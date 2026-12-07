@@ -88,7 +88,8 @@ const PlayerCtl = {
       if (p.wish.lengthSq() > 0) p.wish.normalize();
       if (Input.pressed('Space')) p.jump(true);
       else if (Input.down('Space')) p.jump(false);          // hold Space: hop again on every landing
-      if (Input.pressed('ShiftLeft') || Input.pressed('ShiftRight')) p.trySlide();
+      // Shift: standing still too, toward where you face (first person the camera, third person the body)
+      if (Input.pressed('ShiftLeft') || Input.pressed('ShiftRight')) p.trySlide(mode === 'fp' ? c.yaw : p.bodyYaw);
       const S = Settings.data;
       const crouchPress = Input.pressed('KeyC') || Input.pressed('ControlLeft');
       if (S.easySlide && crouchPress && p.trySlide()) this.crouchToggled = false;

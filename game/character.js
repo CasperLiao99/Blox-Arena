@@ -682,13 +682,18 @@ class Agent {
     }
   }
 
-  /** Shift: slide when running on the ground */
-  trySlide() {
-    if (!this.alive || this.sliding || !this.grounded || this.slideCooldown > 0) return false;
-    const hs = Math.hypot(this.vel.x, this.vel.z);
-    if (hs < SLIDE_RUN_THRESHOLD) return false;
+  /** slide on the ground. Running, it goes the way you're going. Given faceYaw (the slide key; not
+      bots, not the easy-slide crouch key) it also starts from standing still (2026-12-08, their
+      ask): toward the keys you hold as you press it, otherwise where you face */
+  trySlide(faceYaw) {
+    if (!this.alive || this.sliding || !this.grounded || this.slideCooldown > 0 || this.frozen) return false;
+    const hs = Math.hypot(this.vel.x, this.vel.z), still = hs < SLIDE_RUN_THRESHOLD, keys = this.wish.lengthSq() > 0.01;
+    if (still && faceYaw === undefined) return false;
     this.sliding = true; this.crouching = false; this.height = SLIDE_HEIGHT;
-    this.slideDir.set(this.vel.x, 0, this.vel.z).normalize();
+    if (!still) this.slideDir.set(this.vel.x, 0, this.vel.z).normalize();
+    else if (keys) this.slideDir.set(this.wish.x, 0, this.wish.z).normalize();
+    else this.slideDir.set(-Math.sin(faceYaw), 0, -Math.cos(faceYaw));
+    this.slideKeys = keys;
     // ~1.4x a run; a slide started right as you land carries the speed you came down with
     // (landing alone loses it), up to the slide-jump top speed
     const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);
@@ -745,9 +750,12 @@ class Agent {
     if (frozen) { this.vel.x = 0; this.vel.z = 0; this.wish.set(0, 0, 0); }
     if (this.sliding) {
       this.slideTimer -= dt;
-      // let go of the movement keys and the slide dies away (Rivals: you lose the momentum)
-      this.slideSpeed = Math.max(0, this.slideSpeed - SLIDE_FRICTION * (this.wish.lengthSq() > 0.01 ? 1 : 5) * dt);
-      if (this.wish.lengthSq() > 0.01) this.slideDir.lerp(this.wish, dt * 1.4).normalize();
+      // let go of the movement keys and the slide dies away (Rivals: you lose the momentum). A slide
+      // from standing still with no keys held never had any to let go of: it runs its full length
+      const keys = this.wish.lengthSq() > 0.01;
+      if (keys) this.slideKeys = true;
+      this.slideSpeed = Math.max(0, this.slideSpeed - SLIDE_FRICTION * (keys || !this.slideKeys ? 1 : 5) * dt);
+      if (keys) this.slideDir.lerp(this.wish, dt * 1.4).normalize();
       this.vel.x = this.slideDir.x * this.slideSpeed;
       this.vel.z = this.slideDir.z * this.slideSpeed;
       this.dustT -= dt;
