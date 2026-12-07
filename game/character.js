@@ -1,0 +1,996 @@
+/* =====================================================================
+   character.js — Agent (player / bot / dummy / lobby NPC) and Combat.
+   ===================================================================== */
+'use strict';
+
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _fo = new THREE.Vector3(), _fa = new THREE.Vector3(), _fd = new THREE.Vector3(), _fm = new THREE.Vector3(), _fe = new THREE.Vector3();
+const _fr = new THREE.Vector3(), _fu = new THREE.Vector3();
+const _tp = new THREE.Vector3(), _tv = new THREE.Vector3(), _td = new THREE.Vector3(), _tr = new THREE.Vector3(), _te = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+let _agentId = 0;
+
+const FLASH_TEX = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  gr.addColorStop(0, 'rgba(255,255,230,1)'); gr.addColorStop(0.35, 'rgba(255,214,110,0.9)'); gr.addColorStop(1, 'rgba(255,140,40,0)');
+  g.fillStyle = gr;
+  g.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2, r = i % 2 ? 12 : 31;
+    g.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r);
+  }
+  g.closePath(); g.fill();
+  return new THREE.CanvasTexture(c);
+})();
+function makeFlashSprite(size) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: FLASH_TEX, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+  s.scale.setScalar(size || 0.5);
+  s.visible = false;
+  return s;
+}
+
+class Agent {
+  constructor(o) {
+    this.id = ++_agentId;
+    this.name = o.name || 'Guest';
+    this.team = o.team || 'blue';
+    this.kind = o.kind || 'bot';            // player | bot | dummy | npc
+    this.isPlayer = this.kind === 'player';
+    this.colors = o.colors || { skin: '#f5cd30', shirt: TEAMS[this.team] ? TEAMS[this.team].shirt : '#2f6fdb', pants: '#2b3445' };
+    this.rig = Assets.makeRig('r15', this.colors);
+    Assets.setShadows(this.rig, true);
+    World.scene.add(this.rig.root);
+    this.anim = new Animator(this.rig);
+    this.anim.layer('base'); this.anim.layer('upper');   // composite order: legs first, weapon pose on top
+    this.anim.trackVisibility({ LeftItem: 0, GunMag: 1, GunPin: 1, RightGrip: 1 });
+    this.pos = new THREE.Vector3();
+    this.vel = new THREE.Vector3();
+    this.yaw = 0; this.pitch = 0; this.bodyYaw = 0;
+    this.height = STAND_HEIGHT;
+    this.grounded = true; this.airTime = 0; this.landSpeed = 0; this.hitWall = false; this.snapDY = 0;
+    this.crouching = false; this.sliding = false; this.slideDir = new THREE.Vector3(); this.slideSpeed = 0; this.slideTimer = 0; this.slideCooldown = 0; this.dustT = 0;
+    this.wantCrouch = false;
+    this.hasAirJump = true;
+    this.hp = 150; this.maxHp = 150; this.alive = true; this.deadT = 0;
+    this.loadout = (o.loadout || DEFAULT_LOADOUT).slice();
+    this.slot = 0; this.lastSlot = 1;
+    this.ammo = {}; this.reserve = {}; this.nades = {}; this.utilCd = {}; this.stabWin = 0;
+    this.fireCd = 0; this.equipT = 0; this.reloadT = 0; this.rl = null; this.meleeT = 0; this.punchSide = 0; this.meleeHeavy = false;
+    this.nadeState = null; this.nadeT = 0; this.cookT = 0; this.cooking = false; this.nadeHeld = false; this.nadeQuick = false;
+    this.quickReturn = 0; this.quickBackT = 0;
+    this.inspecting = 0; this.ads = 0; this.flashT = 0; this.recoilKick = 0; this.muzzleT = 0;
+    this.kills = 0; this.deaths = 0; this.damage = 0; this.roundKills = 0;
+    this.wish = new THREE.Vector3();
+    this.emote = null; this.speedMul = 1;
+    this.unarmed = !!o.unarmed;
+    this.weaponAtt = null; this.flash = makeFlashSprite(0.55); this.muzzle = null;
+    this.ai = {};
+    this.invulnerable = o.invulnerable || false;
+    this.tagEl = null; this.bubbleEl = null; this.bubbleT = 0;
+    this.lastHitBy = null;
+    this.refill();
+    this.equip(0, true);
+  }
+
+  get weapon() { return WEAPON_DEFS[this.loadout[this.slot]]; }
+
+  /** full mags and reserve, utilities reset (grenade ready, flashbangs back to their per-round count) */
+  refill() {
+    for (const id of this.loadout) {
+      const d = WEAPON_DEFS[id];
+      if (d.mag) { this.ammo[id] = d.mag; this.reserve[id] = d.reserve || 0; }
+      if (d.throwable) { this.utilCd[id] = 0; this.nades[id] = d.perRound || 0; }
+    }
+  }
+
+  utilReady(id) {
+    const d = WEAPON_DEFS[id];
+    if (!d || !d.throwable) return false;
+    if (G.state === 'range') return true;
+    return d.recharge ? (this.utilCd[id] || 0) <= 0 : (this.nades[id] || 0) > 0;
+  }
+
+  setLoadout(ids) {
+    this.loadout = ids.slice();
+    this.refill();
+    this.nadeState = null;
+    this.equip(Math.min(this.slot, 3), true);
+  }
+
+  setUnarmed(on) {
+    this.unarmed = on;
+    if (on) {
+      detachWeapon(this.weaponAtt);
+      this.weaponAtt = null; this.muzzle = null;
+      this.anim.stop('upper', 0.2);
+      this.nadeState = null; this.reloadT = 0;
+    } else this.equip(this.slot, true);
+  }
+
+  spawn(sp) {
+    this.pos.set(sp.x, sp.y || 0, sp.z);
+    this.vel.set(0, 0, 0);
+    this.yaw = this.bodyYaw = sp.yaw || 0;
+    this.pitch = 0;
+    this.hp = this.maxHp; this.alive = true; this.deadT = 0;
+    this.height = STAND_HEIGHT; this.crouching = this.sliding = false;
+    this.grounded = true; this.hasAirJump = true; this.snapDY = 0;
+    this.reloadT = 0; this.rl = null; this.fireCd = 0; this.meleeT = 0; this.stabWin = 0; this.stabCd = 0; this.inspecting = 0; this.flashT = 0;
+    this.nadeState = null; this.quickBackT = 0;
+    this.refill();
+    this.rig.root.visible = true;
+    this.rig.root.position.copy(this.pos);
+    if (!this.unarmed) this.equip(0, true);
+    this.lastHitBy = null;
+  }
+
+  // ---------------------------------------------------------------- weapons
+  equip(slot, instant) {
+    if (slot < 0 || slot > 3) return;
+    const id = this.loadout[slot];
+    const def = WEAPON_DEFS[id];
+    if (this.unarmed) { this.slot = slot; return; }
+    if (this.nadeState === 'pull' || this.nadeState === 'cocked') return;   // a live grenade is in hand
+    // you can take out the utility slot while it recharges (2026-12-07, their call): empty
+    // hands (the arms drop out of view, viewmodel.js), its clock on the hotbar, and the next one
+    // comes out by itself once it's back (update). Bots skip it.
+    if (def.throwable && !instant && !this.utilReady(id) && !this.isPlayer) return;
+    if (slot !== this.slot) this.lastSlot = this.slot;
+    this.slot = slot;
+    // switching cancels a reload: before the new mag is in you keep the old ammo, after it
+    // (the cooldown part) the gun is simply ready
+    this.reloadT = 0; this.rl = null; this.inspecting = 0; this.nadeState = null; this.quickBackT = 0;
+    this.equipT = instant ? 0 : (def.equip || 0.32);
+    detachWeapon(this.weaponAtt);
+    this.weaponAtt = attachWeapon(this.rig, id);
+    this.muzzle = null;
+    if (this.weaponAtt.parts.body && def.mag) {
+      const pts = Assets.points(def.model);
+      this.flash.position.copy(pts.muzzle || new THREE.Vector3(0, 0.1, -1)).add(_v1.set(0, 0, -0.08));
+      this.weaponAtt.parts.body.add(this.flash);
+      this.muzzle = this.flash;
+    }
+    for (const o of this.weaponAtt.objects) o.traverse(m => { if (m.isMesh) m.castShadow = true; });
+    this.anim.play('upper', WEAPON_CLIPS[def.id].tp, { fade: instant ? 0 : 0.18 });
+    this.speedMul = def.speedMul || 1;
+    if (this.isPlayer) { VM.setWeapon(id, instant); UI.onWeaponChanged(); if (!instant) Sfx.play('equip', 0.7); }
+  }
+
+  quickSwitch() { this.equip(this.lastSlot); }
+
+  /* Reload in two parts. Part 1 loads the new magazine (the ammo is in at the end of it).
+     Part 2 is the rest of the animation (racking the gun): a cooldown you can skip by
+     switching weapons, quick melee or quick utility. The shotgun loads shell by shell
+     instead, and can fire the shells it already has at any time. */
+  /** rounds left to load: the reserve (like Rivals, each gun carries its own total). Bots
+      never run dry, and in the range an empty reserve fills straight back up. */
+  spareAmmo(def) {
+    if (!this.isPlayer || !def.reserve) return Infinity;
+    if (this.reserve[def.id] <= 0 && G.state === 'range') this.reserve[def.id] = def.reserve;
+    return this.reserve[def.id] || 0;
+  }
+  takeAmmo(def, n) {
+    const got = Math.min(n, this.spareAmmo(def));
+    if (this.isPlayer && def.reserve) this.reserve[def.id] -= got;
+    return got;
+  }
+
+  reload() {
+    const def = this.weapon;
+    if (!this.alive || this.unarmed || !def.mag || this.rl || this.equipT > 0 || this.nadeState || this.ammo[def.id] >= def.mag) return;
+    if (this.spareAmmo(def) <= 0) { if (this.isPlayer) Sfx.play('empty', 0.6); return; }
+    this.inspecting = 0;
+    const c = WEAPON_CLIPS[def.id];
+    if (def.shells) {
+      this.rl = { kind: 'shells', stage: 'start', t: 0, done: false };
+      this.reloadT = 1;
+      this.anim.play('upper', c.tpShell, { fade: 0.12, restart: true });
+      if (this.isPlayer) VM.play('reloadStart');
+    } else {
+      this.rl = { kind: 'mag', t: 0, dur: def.reload, magAt: def.reload * magInFraction(def.id), loaded: false };
+      this.reloadT = def.reload;
+      const clip = AnimLib.get(c.tpReload);
+      this.anim.play('upper', c.tpReload, { fade: 0.12, restart: true, speed: clip.dur / def.reload });
+      if (this.isPlayer) VM.play('reload', def.reload);
+    }
+    if (this.isPlayer) { UI.onAmmo(); Net.fx({ k: 'rl' }); }
+  }
+
+  // ---------------------------------------------------------------- online: another player
+  /* What someone else's game did, shown on their body here. No hits are worked out from these:
+     their own game sends those to the server. */
+  /** their weapon `id` in their hands now; their next update may still say the old one, so the
+      slot from updates waits a moment (Net.place) */
+  remoteHold(id) {
+    const slot = this.loadout.indexOf(id);
+    if (slot >= 0 && slot !== this.slot) this.equip(slot, true);
+    this.slotHold = 0.3;
+    return this.weapon.id === id;
+  }
+  remoteShot(id, ends) {
+    const def = WEAPON_DEFS[id];
+    if (!isWeaponId(id) || !def.mag || !Array.isArray(ends)) return;
+    this.remoteHold(id);                     // (drawn even if their weapons aren't known here yet)
+    const from = this.muzzleWorld(_fm), sn = id === 'sniper';
+    for (const e of ends) {
+      if (!Array.isArray(e)) continue;
+      FX.tracer(from, _fe.set(+e[0] || 0, +e[1] || 0, +e[2] || 0), sn ? 0xcdebff : 0xfff1a8, sn ? 0.06 : 0.035, sn ? 5 : 2.6);
+    }
+    this.muzzleT = 0.05;
+    this.recoilKick = Math.min(1, this.recoilKick + 0.6);
+    Sfx.play(def.sound, 0.55, this.pos);
+  }
+  remoteMelee(id, heavy) {
+    if (!isWeaponId(id) || !WEAPON_DEFS[id].melee) return;
+    if (!this.remoteHold(id)) { Sfx.play(WEAPON_DEFS[id].sound, 0.4, this.pos); return; }
+    this.fireCd = this.stabCd = 0;
+    this.startMelee(lookDir(this.bodyYaw, this.pitch, _v1), heavy && this.weapon.cls === 'knife');
+  }
+  remoteThrow(id, o, v, fuse) {
+    if (!isWeaponId(id) || !WEAPON_DEFS[id].throwable || !Array.isArray(o) || !Array.isArray(v)) return;
+    if (this.alive) {
+      this.remoteHold(id);
+      this.anim.play('upper', WEAPON_CLIPS.grenade.tpRelease, { fade: 0.04, restart: true,
+        onEnd: () => { if (this.weapon) this.anim.play('upper', WEAPON_CLIPS[this.weapon.id].tp, { fade: 0.15 }); } });
+      Sfx.play('throw', 0.4, this.pos);
+    }
+    FX.throwNade(this, id, _tp.set(+o[0] || 0, +o[1] || 0, +o[2] || 0), _tv.set(+v[0] || 0, +v[1] || 0, +v[2] || 0), clamp(+fuse || 0.05, 0.05, 10));
+  }
+  remoteReload() {
+    const def = this.weapon, c = WEAPON_CLIPS[def.id];
+    if (!def.mag || def.shells || !c || !c.tpReload) return;
+    const dur = AnimLib.get(c.tpReload).dur;
+    this.anim.play('upper', c.tpReload, { fade: 0.12, restart: true, speed: dur / def.reload,
+      onEnd: () => { if (this.weapon === def) this.anim.play('upper', c.tp, { fade: 0.15 }); } });
+  }
+
+  updateReload(dt) {
+    const rl = this.rl, def = this.weapon;
+    rl.t += dt;
+    if (rl.kind === 'mag') {
+      this.reloadT = Math.max(0.0001, rl.dur - rl.t);
+      if (!rl.loaded && rl.t >= rl.magAt) {
+        rl.loaded = true;
+        this.ammo[def.id] += this.takeAmmo(def, def.mag - this.ammo[def.id]);
+        if (this.isPlayer) UI.onAmmo();
+      }
+      if (rl.t >= rl.dur) this.endReload();
+      return;
+    }
+    const S = def.shells;
+    if (rl.stage === 'start') {
+      if (rl.t >= S.start) { rl.stage = 'shell'; rl.t = 0; rl.done = false; if (this.isPlayer) VM.play('reloadShell'); }
+    } else if (rl.stage === 'shell') {
+      if (!rl.done && rl.t >= S.at) {
+        rl.done = true;
+        this.ammo[def.id] = Math.min(def.mag, this.ammo[def.id] + this.takeAmmo(def, 1));
+        if (this.isPlayer) { UI.onAmmo(); Sfx.play('magin', 0.35); }
+      }
+      if (rl.t >= S.each) {
+        if (this.ammo[def.id] < def.mag && this.spareAmmo(def) > 0) { rl.t = 0; rl.done = false; if (this.isPlayer) VM.play('reloadShell'); }
+        else {
+          rl.stage = 'end'; rl.t = 0;
+          this.anim.play('upper', WEAPON_CLIPS[def.id].tpPump, { fade: 0.1, restart: true });
+          if (this.isPlayer) VM.play('reloadEnd');
+        }
+      }
+    } else if (rl.t >= S.end) this.endReload();
+  }
+
+  endReload() {
+    this.rl = null; this.reloadT = 0;
+    this.anim.play('upper', WEAPON_CLIPS[this.weapon.id].tp, { fade: 0.15 });
+    if (this.isPlayer) UI.onAmmo();
+  }
+
+  /** a shotgun part-way through loading can still fire what it has */
+  interruptReload() {
+    const rl = this.rl;
+    if (!rl || rl.kind !== 'shells' || rl.stage === 'end' || this.ammo[this.weapon.id] <= 0) return false;
+    this.endReload();
+    if (this.isPlayer) VM.stopAct();
+    return true;
+  }
+
+  /** for the HUD: phase 1 = loading (0..1), phase 2 = cooldown left (1..0) */
+  reloadProgress() {
+    const rl = this.rl, def = this.weapon;
+    if (!rl) return null;
+    if (rl.kind === 'mag') {
+      if (!rl.loaded) return { phase: 1, p: clamp(rl.t / rl.magAt, 0, 1) };
+      return { phase: 2, p: clamp(1 - (rl.t - rl.magAt) / (rl.dur - rl.magAt), 0, 1) };
+    }
+    const S = def.shells;
+    if (rl.stage === 'end') return { phase: 2, p: clamp(1 - rl.t / S.end, 0, 1) };
+    const part = rl.stage === 'shell' && !rl.done ? clamp(rl.t / S.at, 0, 1) : 0;
+    return { phase: 1, p: clamp((this.ammo[def.id] + part) / def.mag, 0, 1) };
+  }
+
+  inspect() {
+    const def = this.weapon;
+    if (!this.alive || this.unarmed || this.rl || this.equipT > 0 || this.nadeState || !WEAPON_CLIPS[def.id].inspect) return;
+    this.inspecting = AnimLib.get(WEAPON_CLIPS[def.id].inspect).dur;
+    if (this.isPlayer) VM.play('inspect');
+  }
+
+  /** origin: eye position, dir: normalised aim direction, held: button was already down */
+  tryFire(origin, dir, held) {
+    const def = this.weapon;
+    if (!this.alive || this.unarmed || this.equipT > 0 || this.fireCd > 0 || this.nadeState) return false;
+    if (def.throwable) {
+      if (held) return false;
+      if (!this.utilReady(def.id)) { if (this.isPlayer) { Sfx.play('empty', 0.6); UI.flashSlot(3); } return false; }
+      return this.beginThrow(false);
+    }
+    if (def.melee) return (held && !def.auto) ? false : this.startMelee(dir, false);
+    if (this.rl && !this.interruptReload()) return false;
+    if (held && !def.auto) return false;
+    if (this.ammo[def.id] <= 0) { this.reload(); if (this.isPlayer) Sfx.play('empty', 0.6); return false; }
+    this.ammo[def.id]--;
+    this.fireCd = def.cooldown;
+    this.inspecting = 0;
+    const pellets = def.pellets || 1;
+    let spreadDeg = lerp(def.spread, def.adsSpread, this.ads) * (this.crouching ? 0.75 : 1) * (this.grounded ? 1 : 1.5);
+    if (this.kind === 'bot') spreadDeg = Math.max(spreadDeg, 1.2) * (this.ai.spreadMul || 2.5);
+    const tanS = Math.tan(spreadDeg * Math.PI / 180);
+    const o = _fo.copy(origin), aim = _fa.copy(dir);
+    // basis around the aim direction for cone sampling
+    const right = _fr.set(aim.z, 0, -aim.x);
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    right.normalize();
+    const up = _fu.crossVectors(right, aim).normalize();
+    const muzzlePos = this.isPlayer && G.cam.mode === 'fp' ? VM.muzzleWorld(_fm) : this.muzzleWorld(_fm);
+    const relay = this.isPlayer && Net.match ? [] : null;      // online: where your tracers went, for the others
+    for (let p = 0; p < pellets; p++) {
+      const d = _fd.copy(aim);
+      if (tanS > 0) {
+        const r = tanS * Math.sqrt(Math.random()), th = Math.random() * Math.PI * 2;
+        d.addScaledVector(right, r * Math.cos(th)).addScaledVector(up, r * Math.sin(th)).normalize();
+      }
+      const hits = def.pierce ? Combat.hitscanAll(this, o, d, def.range) : null;
+      const res = hits ? (hits.list[0] || { agent: null, dist: hits.wall }) : Combat.hitscan(this, o, d, def.range);
+      const list = hits ? hits.list : (res.agent ? [res] : []);
+      for (const h of list) {
+        const hp = _fe.copy(o).addScaledVector(d, h.dist);
+        let dmg = def.damage * (h.head ? def.head : 1);
+        if (def.falloff) {
+          const [near, far, min] = def.falloff;
+          dmg *= h.dist <= near ? 1 : h.dist >= far ? min : lerp(1, min, (h.dist - near) / (far - near));
+        }
+        Combat.damage(h.agent, dmg, this, h.head, hp.clone(), def.id, d.clone());
+        FX.sparks(hp, h.head ? 0xffe14a : 0xff6b6b, 4);
+      }
+      const endDist = hits ? hits.wall : res.dist;
+      const end = _fe.copy(o).addScaledVector(d, endDist);
+      if (!list.length && endDist < def.range - 0.5) FX.sparks(end, 0xf1f5f9, 3);
+      if (p < 4 || pellets === 1) {
+        const sn = def.id === 'sniper';
+        FX.tracer(muzzlePos, end, sn ? 0xcdebff : 0xfff1a8, sn ? 0.06 : 0.035, sn ? 5 : 2.6);
+        if (relay) relay.push(Net.vec(end));
+      }
+    }
+    if (relay) Net.fx({ k: 'shot', w: def.id, e: relay });
+    this.muzzleT = 0.05;
+    this.recoilKick = Math.min(1, this.recoilKick + 0.6);
+    Sfx.play(def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);
+    if (this.isPlayer) { VM.play('fire'); PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.id === 'shotgun' || def.id === 'sniper' ? 14 : 5); }
+    if (this.ammo[def.id] <= 0) setTimeout(() => { if (this.alive && this.weapon === def) this.reload(); }, 160);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- melee
+  startMelee(dir, heavy) {
+    const def = this.weapon;
+    const c = WEAPON_CLIPS[def.id];
+    this.inspecting = 0;
+    this.meleeHeavy = !!heavy;
+    if (heavy) {
+      this.fireCd = this.stabCd = def.stabCooldown;
+      this.anim.play('upper', c.tpHeavy, { fade: 0.05, restart: true, onEnd: () => this.anim.play('upper', c.tp, { fade: 0.15 }) });
+      this.meleeT = 0.2;
+    } else {
+      this.fireCd = def.cooldown;
+      this.punchSide = 1 - this.punchSide;
+      this.anim.play('upper', c.tpAttack[this.punchSide], { fade: 0.05, restart: true, onEnd: () => this.anim.play('upper', c.tp, { fade: 0.15 }) });
+      this.meleeT = def.cls === 'knife' ? 0.14 : 0.08;
+    }
+    this.meleeDir = (this.meleeDir || new THREE.Vector3()).copy(dir);
+    Sfx.play(def.sound, this.isPlayer ? 0.9 : 0.4, this.isPlayer ? null : this.pos);
+    if (this.isPlayer) { VM.play(heavy ? 'heavy' : 'attack', this.punchSide); Net.fx({ k: 'melee', w: def.id, h: heavy ? 1 : 0 }); }
+    return true;
+  }
+
+  /** knife right-click: slower lunge, kills outright from behind */
+  heavyMelee(dir) {
+    const def = this.weapon;
+    if (!this.alive || this.unarmed || def.cls !== 'knife' || this.fireCd > 0 || this.stabCd > 0 || this.equipT > 0) return false;
+    return this.startMelee(dir, true);
+  }
+
+  /** F: one melee attack from any weapon, then back to it. With the knife it is the
+      stab: a backstab kills, otherwise it does normal knife damage. */
+  quickMelee(dir) {
+    if (!this.alive || this.unarmed || this.nadeState) return;
+    const knife = WEAPON_DEFS[this.loadout[2]].cls === 'knife';
+    // the stab's cooldown runs whatever you hold, so switching can't skip it
+    if (knife && this.stabCd > 0) { if (this.isPlayer) { Sfx.play('empty', 0.6); UI.flashSlot(2); } return; }
+    if (this.slot === 2) { if (this.fireCd <= 0) this.startMelee(dir, knife); return; }
+    if (this.quickBackT > 0) return;
+    const back = this.slot;
+    this.equip(2, true);
+    this.quickReturn = back;
+    this.equipT = 0; this.fireCd = 0;
+    this.startMelee(dir, knife);
+    this.quickBackT = knife ? 0.62 : 0.34;
+  }
+
+  /** back to the gun after a quick melee / quick utility: no equip time and no shot
+      cooldown, so e.g. a sniper can fire again straight away */
+  returnFromQuick(slot) {
+    this.equip(slot, true);
+    this.equipT = 0;
+    this.fireCd = 0;
+    if (this.isPlayer) VM.play('raise');
+  }
+
+  /** returns true when it hit somebody */
+  doMeleeHit() {
+    const def = this.weapon;
+    if (!def.melee || !this.alive) { this.stabWin = 0; return false; }
+    const heavy = this.meleeHeavy;
+    const range = heavy ? def.stabRange : def.range;
+    const eye = _v1.set(this.pos.x, this.pos.y + this.height * 0.75, this.pos.z);
+    let best = null, bestD = range, head = false;
+    for (const o of G.agents) {
+      if (o === this || !o.alive || !Combat.canHurt(this, o)) continue;
+      const c = _v2.set(o.pos.x, o.pos.y + o.height * 0.6, o.pos.z);
+      const to = c.sub(eye);
+      const d = to.length();
+      if (d > bestD + 0.6) continue;
+      to.normalize();
+      if (to.dot(this.meleeDir) < (heavy ? 0.55 : 0.45)) continue;
+      if (World.raycast(eye, to, d) < d - 0.4) continue;
+      best = o; bestD = d; head = this.meleeDir.y > 0.2;
+    }
+    if (!best) return false;
+    let dmg = def.damage * (head ? def.head : 1), tag = null;
+    if (heavy) {
+      // backstab: the victim faces the same way as the line from us to them; otherwise a
+      // stab is just a normal hit
+      const vf = _v2.set(-Math.sin(best.bodyYaw), 0, -Math.cos(best.bodyYaw));
+      const to = _v3.set(best.pos.x - this.pos.x, 0, best.pos.z - this.pos.z).normalize();
+      if (vf.dot(to) > def.backstabDot) { dmg = def.backstab; tag = 'backstab'; }
+    }
+    const hp = _v3.set(best.pos.x, best.pos.y + best.height * 0.65, best.pos.z);
+    best.vel.x += this.meleeDir.x * 6; best.vel.z += this.meleeDir.z * 6;
+    Combat.damage(best, dmg, this, head, hp.clone(), def.id, this.meleeDir.clone(), tag);
+    FX.sparks(hp, tag ? 0xff4040 : 0xffffff, tag ? 12 : 6);
+    Sfx.play(def.cls === 'knife' ? 'slashHit' : 'punchHit', this.isPlayer ? 1 : 0.5, this.isPlayer ? null : this.pos);
+    if (tag && this.isPlayer) UI.toast('BACKSTAB!');
+    return true;
+  }
+
+  // ---------------------------------------------------------------- grenades
+  /* Hold to throw: the pin comes out ~0.1 s after the press and the fuse starts
+     counting then. Keep holding to cook it (the arc shows where it lands);
+     let go to throw. Hold past the fuse and it goes off in your hand. */
+  beginThrow(quick) {
+    const def = this.weapon;
+    if (!def.throwable || this.nadeState || !this.utilReady(def.id)) return false;
+    this.nadeState = 'pull'; this.nadeT = 0; this.nadeHeld = true; this.nadeQuick = !!quick;
+    this.cookT = def.fuse; this.cooking = false;
+    this.inspecting = 0; this.fireCd = 0.2;
+    this.anim.play('upper', WEAPON_CLIPS.grenade.tpPull, { fade: 0.06, restart: true });
+    if (this.isPlayer) VM.play('pull');
+    return true;
+  }
+
+  /** G: pull the utility out and start the throw; letting go of G throws it. Afterwards you're
+      back on what you held: G while already holding the utility keeps you on it */
+  quickUtil() {
+    if (!this.alive || this.unarmed || this.nadeState) return false;
+    const id = this.loadout[3];
+    if (!this.utilReady(id)) { if (this.isPlayer) { Sfx.play('empty', 0.6); UI.flashSlot(3); } return false; }
+    const back = this.slot;
+    if (this.slot !== 3) this.equip(3, true);
+    this.quickReturn = back;
+    this.equipT = 0; this.fireCd = 0;
+    return this.beginThrow(true);
+  }
+
+  updateThrow(dt) {
+    const def = this.weapon;
+    this.nadeT += dt;
+    if (this.nadeState === 'pull' || this.nadeState === 'cocked') {
+      if (!this.cooking && (this.nadeState === 'cocked' || this.nadeT >= 0.1)) {
+        this.cooking = true;
+        Sfx.play('pin', this.isPlayer ? 0.8 : 0.3, this.isPlayer ? null : this.pos);
+      }
+      if (this.cooking) {
+        const before = this.cookT;
+        this.cookT -= dt;
+        if (this.isPlayer && Math.ceil(before * 2) !== Math.ceil(this.cookT * 2)) Sfx.play('tick', 0.45);
+        if (this.cookT <= 0) { this.explodeInHand(); return; }
+      }
+      if (this.nadeState === 'pull' && this.nadeT >= 0.32) {
+        this.nadeState = 'cocked';
+        this.anim.play('upper', WEAPON_CLIPS.grenade.tpCocked, { fade: 0.08 });
+        if (this.isPlayer) VM.play('cocked');
+      }
+      if (this.nadeState === 'cocked' && !this.nadeHeld) this.releaseThrow();
+    } else if (this.nadeState === 'release') {
+      if (this.nadeT >= 0.42) this.finishThrow();
+    }
+  }
+
+  /** where a throw starts and how fast it goes (the aim arc uses the very same numbers) */
+  throwParams(outPos, outVel) {
+    const def = this.weapon;
+    const yaw = this.isPlayer ? G.cam.yaw : this.yaw, pitch = this.isPlayer ? G.cam.pitch : this.pitch;
+    const dir = lookDir(yaw, pitch, _td);
+    const eyeH = this.isPlayer ? PlayerCtl.eyeHeight : this.height * 0.85;
+    const eye = _te.set(this.pos.x, this.pos.y + eyeH, this.pos.z);
+    const right = _tr.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    outPos.copy(eye).addScaledVector(right, 0.28).addScaledVector(dir, 0.45);
+    outPos.y -= 0.12;
+    // never start inside a wall
+    const off = _tr.copy(outPos).sub(eye);
+    const len = off.length();
+    if (len > 1e-4) {
+      off.divideScalar(len);
+      const hit = World.raycast(eye, off, len + 0.15);
+      if (hit < len + 0.15) outPos.copy(eye).addScaledVector(off, Math.max(0, hit - 0.2));
+    }
+    outVel.copy(dir).multiplyScalar(def.throwSpeed || 20);
+    outVel.y += 2.5;
+    outVel.x += this.vel.x * 0.4; outVel.z += this.vel.z * 0.4;
+  }
+
+  releaseThrow() {
+    const def = this.weapon;
+    this.throwParams(_tp, _tv);
+    const fuse = Math.max(0.05, this.cooking ? this.cookT : def.fuse);
+    FX.throwNade(this, def.id, _tp, _tv, fuse);
+    if (this.isPlayer) Net.fx({ k: 'nade', w: def.id, o: Net.vec(_tp), v: Net.vec(_tv), f: fuse });
+    this.consumeUtil(def);
+    this.nadeState = 'release'; this.nadeT = 0;
+    this.anim.play('upper', WEAPON_CLIPS.grenade.tpRelease, { fade: 0.04, restart: true });
+    Sfx.play('throw', this.isPlayer ? 1 : 0.4, this.isPlayer ? null : this.pos);
+    if (this.isPlayer) { VM.play('release'); UI.onAmmo(); }
+  }
+
+  consumeUtil(def) {
+    if (G.state === 'range') return;
+    if (def.recharge) this.utilCd[def.id] = def.recharge;
+    else this.nades[def.id] = Math.max(0, (this.nades[def.id] || 0) - 1);
+  }
+
+  finishThrow() {
+    this.nadeState = null;
+    const id = this.weapon.id, quick = this.nadeQuick;
+    this.nadeQuick = false;
+    // you end up on what you held when the throw started. From the utility slot (a click, or G
+    // while holding it) you keep holding the slot: another one ready is drawn; with none your
+    // hands stay empty (the clock shows the recharge) and it comes out by itself when it's back.
+    // G from another slot goes back to that slot. Bots go back to a gun.
+    let back = quick ? this.quickReturn : this.slot;
+    if (!this.isPlayer && back === 3 && !this.utilReady(id)) back = this.lastSlot !== 3 ? this.lastSlot : 0;
+    if (back === this.slot) { if (this.utilReady(id)) this.equip(3); else if (this.isPlayer) UI.onAmmo(); }
+    else if (quick) this.returnFromQuick(back);
+    else this.equip(back);
+  }
+
+  /** holding the utility slot with nothing to throw (thrown and recharging, or used up) */
+  utilEmpty() { return this.slot === 3 && !this.nadeState && !this.unarmed && !this.utilReady(this.loadout[3]); }
+
+  /** for the HUD clock while you hold them: the knife's stab and the utility's recharge.
+      Unlike the end of a reload, these can't be skipped by switching. */
+  cooldownProgress() {
+    const def = this.weapon;
+    if (def.cls === 'knife' && this.stabCd > 0) return { phase: 2, p: clamp(this.stabCd / def.stabCooldown, 0, 1) };
+    if (def.recharge && this.utilEmpty()) return { phase: 2, p: clamp((this.utilCd[def.id] || 0) / def.recharge, 0, 1) };
+    return null;
+  }
+
+  explodeInHand() {
+    const def = this.weapon, quick = this.nadeQuick;
+    this.handPos(_tp);
+    this.consumeUtil(def);
+    this.nadeState = null; this.nadeQuick = false;
+    if (this.isPlayer) Net.fx({ k: 'nade', w: def.id, o: Net.vec(_tp), v: [0, 0, 0], f: 0.05 });   // the others see it go off in your hand
+    Combat.detonate({ owner: this, id: def.id, def, pos: _tp.clone() });
+    if (this.alive) { this.nadeQuick = quick; this.finishThrow(); }   // as after a throw: you end up on what you held
+  }
+
+  handPos(out) {
+    if (this.rig.root.visible) {
+      this.rig.root.updateMatrixWorld(true);
+      return this.rig.joints.RightGrip.getWorldPosition(out);
+    }
+    return out.set(this.pos.x, this.pos.y + this.height * 0.75, this.pos.z);
+  }
+
+  muzzleWorld(out) {
+    if (this.muzzle && this.rig.root.visible) {
+      this.rig.root.updateMatrixWorld(true);
+      return this.muzzle.getWorldPosition(out);
+    }
+    const r = _v2.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    return out.set(this.pos.x, this.pos.y + this.height * 0.68, this.pos.z).addScaledVector(r, 0.4).addScaledVector(lookDir(this.yaw, this.pitch, _v1), 0.9);
+  }
+
+  // ---------------------------------------------------------------- movement
+  /** fresh = Space was just pressed (holding Space keeps hopping, but air jumps need a fresh press) */
+  jump(fresh) {
+    if (!this.alive) return;
+    if (this.sliding) {
+      if (!fresh) return;
+      if (!World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) return;
+      this.sliding = false; this.crouching = false; this.slideCooldown = SLIDE_COOLDOWN; this.height = STAND_HEIGHT;
+      const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);   // heavy guns slide-jump slower, knife faster
+      // jump early in the slide for the most (~155% of a run); late, the speed is mostly gone
+      const boost = clamp(this.slideSpeed * 1.12, run * 1.15, run * SLIDE_JUMP_MAX);
+      this.vel.x = this.slideDir.x * boost; this.vel.z = this.slideDir.z * boost; this.vel.y = JUMP_VEL * 1.04;
+      this.grounded = false;
+      Sfx.play('airjump', this.isPlayer ? 0.45 : 0.2, this.isPlayer ? null : this.pos);
+      return;
+    }
+    if (this.grounded) {
+      if (this.crouching) {
+        if (!World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) return;
+        this.crouching = false; this.height = STAND_HEIGHT;
+      }
+      this.vel.y = JUMP_VEL; this.grounded = false;
+      if (this.isPlayer) Sfx.play('jump', 0.6);
+      return;
+    }
+    // blasted by an explosion: one free double jump that keeps (and adds to) the launch speed
+    if (fresh && this.blastJump) {
+      this.blastJump = false;
+      this.vel.y = Math.max(this.vel.y, 0) * 0.3 + AIR_JUMP_VEL;
+      const hs = Math.hypot(this.vel.x, this.vel.z);
+      const dir = this.wish.lengthSq() > 0.01 ? this.wish : (hs > 0.1 ? _v1.set(this.vel.x / hs, 0, this.vel.z / hs) : null);
+      if (dir) {
+        const b = Math.max(hs, RUN_SPEED) * 1.25;
+        this.vel.x = dir.x * b; this.vel.z = dir.z * b;
+      }
+      FX.ring(this.pos, 0xffd27a, 0.4, 4.4);
+      Sfx.play('airjump', this.isPlayer ? 0.95 : 0.35, this.isPlayer ? null : this.pos);
+      return;
+    }
+    if (fresh && !this.unarmed && this.weapon.airJump && this.hasAirJump) {
+      this.hasAirJump = false;
+      this.vel.y = AIR_JUMP_VEL;
+      if (this.wish.lengthSq() > 0.01) {
+        const b = RUN_SPEED * 1.15;
+        this.vel.x = this.wish.x * b; this.vel.z = this.wish.z * b;
+      }
+      FX.ring(this.pos, 0xffffff, 0.36, 3.8);
+      Sfx.play('airjump', this.isPlayer ? 0.9 : 0.35, this.isPlayer ? null : this.pos);
+    }
+  }
+
+  /** Shift: slide when running on the ground */
+  trySlide() {
+    if (!this.alive || this.sliding || !this.grounded || this.slideCooldown > 0) return false;
+    const hs = Math.hypot(this.vel.x, this.vel.z);
+    if (hs < SLIDE_RUN_THRESHOLD) return false;
+    this.sliding = true; this.crouching = false; this.height = SLIDE_HEIGHT;
+    this.slideDir.set(this.vel.x, 0, this.vel.z).normalize();
+    // ~1.4x a run; a slide started right as you land carries the speed you came down with
+    // (landing alone loses it), up to the slide-jump top speed
+    const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);
+    const carry = this.landT > 0 ? Math.max(hs, this.landHs) : hs;
+    this.slideSpeed = clamp(carry * 1.05, run * SLIDE_BOOST, run * SLIDE_JUMP_MAX);
+    this.slideTimer = 0.72;
+    Sfx.play('slide', this.isPlayer ? 0.9 : 0.3, this.isPlayer ? null : this.pos);
+    return true;
+  }
+
+  /** C: crouch while held */
+  setCrouch(down) {
+    if (!this.alive || this.sliding) return;
+    if (down && !this.crouching) { this.crouching = true; this.height = CROUCH_HEIGHT; }
+    else if (!down && this.crouching && World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) {
+      this.crouching = false; this.height = STAND_HEIGHT;
+    }
+  }
+
+  /** controllers set this.wish (world XZ direction, length 0..1) before calling update */
+  update(dt, frozen) {
+    if (!this.alive) { this.deadT += dt; return; }
+    this.fireCd = Math.max(0, this.fireCd - dt);
+    this.stabCd = Math.max(0, (this.stabCd || 0) - dt);
+    this.equipT = Math.max(0, this.equipT - dt);
+    if (this.blastT > 0) this.blastT -= dt;
+    this.slideCooldown = Math.max(0, this.slideCooldown - dt);
+    this.muzzleT -= dt;
+    this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
+    this.flashT = Math.max(0, this.flashT - dt);
+    for (const k in this.utilCd) if (this.utilCd[k] > 0) this.utilCd[k] = Math.max(0, this.utilCd[k] - dt);
+    // you, holding the utility slot empty-handed: the next one comes out by itself once it's back
+    const empty = this.isPlayer && this.utilEmpty();
+    if (this.utilWasEmpty && !empty && this.slot === 3 && !this.nadeState && !this.unarmed) this.equip(3);
+    this.utilWasEmpty = empty;
+    if (this.inspecting > 0) this.inspecting = Math.max(0, this.inspecting - dt);
+    if (this.rl) this.updateReload(dt);
+    // a knife stab that misses keeps looking for 0.3 s more (the lunge), so a backstab
+    // lands as you slip in behind someone, not only on one exact frame
+    if (this.meleeT > 0) { this.meleeT -= dt; if (this.meleeT <= 0 && !this.doMeleeHit() && this.meleeHeavy) this.stabWin = 0.3; }
+    else if (this.stabWin > 0) { this.stabWin -= dt; if (this.doMeleeHit()) this.stabWin = 0; }
+    if (this.quickBackT > 0) {
+      this.quickBackT -= dt;
+      if (this.quickBackT <= 0 && this.slot === 2) this.returnFromQuick(this.quickReturn);
+    }
+    if (this.nadeState) this.updateThrow(dt);
+    if (!this.alive) return;
+
+    if (this.landT > 0) this.landT -= dt;
+    if (frozen) { this.vel.x = 0; this.vel.z = 0; this.wish.set(0, 0, 0); }
+    if (this.sliding) {
+      this.slideTimer -= dt;
+      // let go of the movement keys and the slide dies away (Rivals: you lose the momentum)
+      this.slideSpeed = Math.max(0, this.slideSpeed - SLIDE_FRICTION * (this.wish.lengthSq() > 0.01 ? 1 : 5) * dt);
+      if (this.wish.lengthSq() > 0.01) this.slideDir.lerp(this.wish, dt * 1.4).normalize();
+      this.vel.x = this.slideDir.x * this.slideSpeed;
+      this.vel.z = this.slideDir.z * this.slideSpeed;
+      this.dustT -= dt;
+      if (this.grounded && this.dustT <= 0) { FX.dust(this.pos); this.dustT = 0.05; }
+      if (this.slideTimer <= 0 || this.slideSpeed <= SLIDE_MIN_SPEED || (this.hitWall && this.slideTimer < 0.6)) {
+        this.sliding = false; this.slideCooldown = SLIDE_COOLDOWN;
+        if (!this.wantCrouch && World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) { this.crouching = false; this.height = STAND_HEIGHT; }
+        else { this.crouching = true; this.height = CROUCH_HEIGHT; }
+      }
+    } else if (!frozen) {
+      const sp = (this.crouching ? CROUCH_SPEED : RUN_SPEED) * (this.unarmed ? 1 : this.speedMul) * (this.ads > 0.5 ? 0.72 : 1);
+      const hs = Math.hypot(this.vel.x, this.vel.z);
+      if (this.grounded) {
+        // faster than a run (landed from a slide-jump / blast): bleed it off instead of snapping,
+        // so a jump straight off the landing keeps the speed
+        const k = Math.min(1, (hs > sp + 0.5 ? 5 : 16) * dt);
+        this.vel.x += (this.wish.x * sp - this.vel.x) * k;
+        this.vel.z += (this.wish.z * sp - this.vel.z) * k;
+      } else if (this.wish.lengthSq() > 0.01) {
+        // air: steer freely toward the keys without losing momentum above run speed
+        const m = Math.max(sp, hs * (1 - 0.18 * dt));
+        const k = Math.min(1, 6 * dt);
+        this.vel.x += (this.wish.x * m - this.vel.x) * k;
+        this.vel.z += (this.wish.z * m - this.vel.z) * k;
+      } else {
+        const k = Math.min(1, 0.6 * dt);          // no keys: drift, slight drag
+        this.vel.x -= this.vel.x * k; this.vel.z -= this.vel.z * k;
+      }
+    }
+    this.hitWall = false;
+    this.landSpeed = 0;
+    const wasGrounded = this.grounded;
+    World.stepCharacter(this, dt);
+    if (this.grounded) { this.hasAirJump = true; this.airTime = 0; if (this.blastT <= 0) this.blastJump = false; } else this.airTime += dt;
+    if (!wasGrounded && this.grounded && !this.sliding) {
+      // landing loses most of the speed above a run, so hopping doesn't keep a slide jump's
+      // speed going; sliding straight away carries it on (trySlide reads landHs)
+      const hs = Math.hypot(this.vel.x, this.vel.z), sp = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);
+      this.landHs = hs; this.landT = 0.15;
+      if (hs > sp) { const k = (sp + (hs - sp) * 0.35) / hs; this.vel.x *= k; this.vel.z *= k; }
+    }
+    if (!wasGrounded && this.grounded && this.landSpeed > 13) Sfx.play('land', this.isPlayer ? 0.7 : 0.25, this.isPlayer ? null : this.pos);
+  }
+
+  // ---------------------------------------------------------------- third-person animation
+  animate(dt, showBody) {
+    const root = this.rig.root;
+    root.visible = this.alive && showBody !== false;
+    if (!root.visible && !this.alive) return;
+    root.position.copy(this.pos);
+    root.rotation.y = this.bodyYaw;
+    const a = this.anim;
+    const hs = Math.hypot(this.vel.x, this.vel.z);
+    let base = 'idle', speed = 1, fade = 0.2;
+    if (this.sliding) base = 'slide';
+    else if (!this.grounded && this.airTime > 0.1) { base = this.vel.y > 1.5 ? 'jump' : 'fall'; fade = 0.12; }
+    else if (this.crouching) { base = hs > 0.6 ? 'crouchwalk' : 'crouch'; speed = hs > 0.6 ? clamp(hs / 4.5, 0.6, 1.6) : 1; }
+    else if (hs > 0.7) {
+      if (hs > 7) { base = 'run'; speed = clamp(hs / 10.4, 0.7, 1.4); }
+      else { base = 'walk'; speed = clamp(hs / 5, 0.5, 1.4); }
+    } else if (this.emote) base = this.emote;
+    if (base !== 'idle' && this.emote && base !== this.emote) this.emote = null;
+    const cur = a.current('base');
+    if (!cur || cur.clip.name !== base) a.play('base', base, { fade, speed });
+    else cur.speed = speed;
+    const def = this.weapon;
+    const up = a.current('upper');
+    const armed = !(this.kind === 'npc' || this.unarmed || this.emote);
+    if (!armed) { if (up) a.stop('upper', 0.25); }
+    else if (!up) a.play('upper', WEAPON_CLIPS[def.id].tp, { fade: 0.2 });
+    a.update(dt);
+    a.apply();
+    if (armed) {
+      const p = clamp(this.pitch, -1.2, 1.2);
+      _q1.setFromAxisAngle(AXIS_X, p * 0.62);
+      this.rig.joints.UpperTorso.quaternion.premultiply(_q1);
+      _q1.setFromAxisAngle(AXIS_X, p * 0.3);
+      this.rig.joints.Head.quaternion.premultiply(_q1);
+      if (this.recoilKick > 0 && !def.melee) {
+        _q1.setFromAxisAngle(AXIS_X, this.recoilKick * 0.12);
+        this.rig.joints.RightUpperArm.quaternion.premultiply(_q1);
+        this.rig.joints.LeftUpperArm.quaternion.premultiply(_q1);
+      }
+    }
+    if (this.flash) {
+      this.flash.visible = this.muzzleT > 0;
+      if (this.flash.visible) this.flash.material.rotation = Math.random() * 6.28;
+    }
+  }
+
+  say(text) {
+    this.bubbleText = text;
+    this.bubbleT = 5;
+    UI.bubble(this, text);
+  }
+
+  destroy() {
+    World.scene.remove(this.rig.root);
+    detachWeapon(this.weaponAtt);
+    if (this.tagEl) this.tagEl.remove();
+    if (this.bubbleEl) this.bubbleEl.remove();
+    const i = G.agents.indexOf(this);
+    if (i >= 0) G.agents.splice(i, 1);
+  }
+}
+
+/* =====================================================================
+   Combat — hits, damage, kills, explosions
+   ===================================================================== */
+const Combat = {
+  onKill: [],     // listeners (victim, killer, weaponId, head, tag)
+  onDamage: [],   // listeners (victim, dmg, attacker)
+  ffa: false,
+  canHurt(a, b) {
+    if (!a || b.invulnerable || b.netHidden) return false;
+    if (a === b) return false;
+    if (b.kind === 'npc') return false;
+    if (b.kind === 'dummy') return true;
+    if (this.ffa) return true;
+    return a.team !== b.team;
+  },
+  /** every enemy along the ray up to the first wall, nearest first (sniper pierce) */
+  hitscanAll(shooter, o, d, range) {
+    const wall = World.raycast(o, d, range);
+    const list = [];
+    const ix = Math.abs(d.x) > 1e-9 ? 1 / d.x : 1e12, iy = Math.abs(d.y) > 1e-9 ? 1 / d.y : 1e12, iz = Math.abs(d.z) > 1e-9 ? 1 / d.z : 1e12;
+    for (const a of G.agents) {
+      if (!a.alive || a === shooter || !this.canHurt(shooter, a)) continue;
+      const r = a.sliding ? 0.7 : 0.58, h = a.height + 0.05;
+      let t1 = (a.pos.x - r - o.x) * ix, t2 = (a.pos.x + r - o.x) * ix;
+      let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2);
+      t1 = (a.pos.y - o.y) * iy; t2 = (a.pos.y + h - o.y) * iy;
+      tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+      t1 = (a.pos.z - r - o.z) * iz; t2 = (a.pos.z + r - o.z) * iz;
+      tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+      if (tmax >= tmin && tmin > 0.05 && tmin < wall) list.push({ agent: a, dist: tmin, head: o.y + d.y * tmin >= a.pos.y + h - 0.66 });
+    }
+    list.sort((x, y) => x.dist - y.dist);
+    return { list, wall };
+  },
+  /** hitscan against agents and the world; returns {agent, dist, head} */
+  hitscan(shooter, o, d, range) {
+    const wd = World.raycast(o, d, range);
+    let best = null, bestT = wd, head = false;
+    const ix = Math.abs(d.x) > 1e-9 ? 1 / d.x : 1e12, iy = Math.abs(d.y) > 1e-9 ? 1 / d.y : 1e12, iz = Math.abs(d.z) > 1e-9 ? 1 / d.z : 1e12;
+    for (const a of G.agents) {
+      if (!a.alive || a === shooter || !this.canHurt(shooter, a)) continue;
+      const r = a.sliding ? 0.7 : 0.58, h = a.height + 0.05;
+      let t1 = (a.pos.x - r - o.x) * ix, t2 = (a.pos.x + r - o.x) * ix;
+      let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2);
+      t1 = (a.pos.y - o.y) * iy; t2 = (a.pos.y + h - o.y) * iy;
+      tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+      t1 = (a.pos.z - r - o.z) * iz; t2 = (a.pos.z + r - o.z) * iz;
+      tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+      if (tmax >= tmin && tmin > 0.05 && tmin < bestT) {
+        bestT = tmin; best = a;
+        const hy = o.y + d.y * tmin;
+        head = hy >= a.pos.y + h - 0.66;
+      }
+    }
+    return { agent: best, dist: bestT, head };
+  },
+  damage(victim, amount, attacker, head, hitPos, weaponId, dir, tag) {
+    if (!victim.alive || amount <= 0) return;
+    if (G.state === 'match' && Match.phase !== 'fight') return;
+    if (G.state === 'match' && Match.net) {
+      // online: the server keeps everyone's health. Only your own hits on the others go to it
+      // (their games send theirs); what it says back (Match.netDamage / netKill) is what counts.
+      // The hit marker and damage number show at once.
+      if (attacker === G.player && victim.kind === 'remote') {
+        Net.hit(victim, amount, head, weaponId, tag);
+        UI.hitmarker(head || tag === 'backstab', false);
+        Sfx.play(head ? 'headshot' : 'hit', 0.9);
+        if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
+      }
+      return;
+    }
+    victim.hp = Math.max(0, victim.hp - amount);
+    victim.lastHitBy = attacker;
+    if (attacker && attacker !== victim) attacker.damage += amount;
+    if (attacker && attacker.isPlayer && attacker !== victim) {
+      UI.hitmarker(head || tag === 'backstab', victim.hp <= 0);
+      Sfx.play(head ? 'headshot' : 'hit', 0.9);
+      if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
+    }
+    if (victim.isPlayer) { UI.hurt(amount, attacker); Sfx.play('hurt', 0.5); }
+    for (const f of this.onDamage) f(victim, amount, attacker);
+    if (victim.hp <= 0) this.kill(victim, attacker, weaponId, head, dir, tag);
+  },
+  kill(victim, killer, weaponId, head, dir, tag) {
+    victim.alive = false;
+    victim.deaths++;
+    victim.reloadT = 0; victim.rl = null; victim.nadeState = null;
+    // blown up by a grenade: the parts fly with the blast
+    const blast = victim.blastT > 0 && victim.blastImpulse;
+    FX.gib(victim, blast ? victim.blastImpulse : (dir ? _v1.copy(dir).multiplyScalar(6) : null), blast ? 1.6 : 0.6);
+    victim.rig.root.visible = false;
+    Sfx.play('die', victim.isPlayer ? 0.9 : 0.5, victim.isPlayer ? null : victim.pos);
+    if (killer && killer !== victim) { killer.kills++; killer.roundKills++; if (killer.isPlayer) Sfx.play('kill', 0.8); }
+    for (const f of this.onKill) f(victim, killer, weaponId, head, tag);
+  },
+  detonate(g) {
+    const def = g.def;
+    const p = g.pos;
+    if (def.flash) {
+      FX.explosion(p, 3, true);
+      Sfx.play('flash', 1, p);
+      for (const a of G.agents) {
+        if (!a.alive) continue;
+        const eye = _v1.set(a.pos.x, a.pos.y + (a.isPlayer ? PlayerCtl.eyeHeight : a.height * 0.88), a.pos.z);
+        const to = _v2.copy(p).sub(eye);
+        const d = to.length();
+        if (d > def.radius) continue;
+        to.normalize();
+        if (d > 0.5 && World.raycast(eye, to, d) < d - 0.3) continue;
+        const facing = a.isPlayer ? lookDir(G.cam.yaw, G.cam.pitch, _v3).dot(to) : lookDir(a.yaw, a.pitch, _v3).dot(to);
+        const amt = clamp((facing + 0.3) / 1.3, 0.15, 1) * clamp(1.2 - d / def.radius, 0.2, 1);
+        a.flashT = Math.max(a.flashT, def.flash * amt);
+        if (a.isPlayer) UI.flashbang(def.flash * amt);
+      }
+      return;
+    }
+    FX.explosion(p, def.radius * 0.55, false);
+    Sfx.play('boom', 1, p);
+    if (G.player) {
+      const near = clamp(1 - G.player.pos.distanceTo(p) / 28, 0, 1);
+      PlayerCtl.shake(near * 0.7);
+      PlayerCtl.impact(near * 0.05, (Math.random() < 0.5 ? -1 : 1) * near * 0.06, 0.35);   // blast jolt
+    }
+    // everyone in range gets thrown (you and teammates too: grenade jumps), but only
+    // enemies take damage — a grenade never hurts its thrower or their team
+    for (const a of G.agents) {
+      if (!a.alive || a.kind === 'npc') continue;
+      const c = _v1.set(a.pos.x, a.pos.y + a.height * 0.5, a.pos.z);
+      const d = c.distanceTo(p);
+      if (d > def.radius) continue;
+      const to = _v2.copy(c).sub(p);
+      to.y = Math.max(to.y, 0.35);
+      to.normalize();
+      if (d > 0.6 && World.raycast(p, to, d) < d - 0.4) continue;
+      const k = 1 - d / def.radius;
+      if (a.kind !== 'dummy' || !a.mover) {
+        // a grenade at your feet throws you about 30 studs up (matched to the owner's video)
+        a.vel.x += to.x * 22 * k; a.vel.z += to.z * 22 * k;
+        a.vel.y = Math.max(a.vel.y, 0) + 8 + 24 * k;
+        a.grounded = false; a.airTime = 0.2;
+        a.blastJump = true;
+        if (a.sliding) { a.sliding = false; a.height = STAND_HEIGHT; }
+      }
+      a.blastImpulse = (a.blastImpulse || new THREE.Vector3()).set(to.x * 16, 10 + 8 * k, to.z * 16);
+      a.blastT = 0.3;
+      if (a !== g.owner && this.canHurt(g.owner, a)) {
+        const dmg = def.damage * (0.25 + 0.75 * k);
+        this.damage(a, dmg, g.owner, false, c.clone(), g.id, to.clone());
+      }
+    }
+  }
+};

@@ -1,0 +1,224 @@
+/* =====================================================================
+   main.js — boot, the log in / sign up screen and the frame loop.
+
+   FPS cap: VSync follows the monitor; 60-240 run the loop at that rate
+   (240 by default). Browsers only show as many frames as the monitor
+   refreshes, but a higher loop rate still cuts input delay.
+   ===================================================================== */
+'use strict';
+
+/* Frames. VSync, or a Max FPS at the screen's refresh rate or under it: one frame per refresh
+   (requestAnimationFrame), skipping refreshes to stay under a lower cap. A Max FPS above the
+   screen's rate (240 on a 60 Hz screen) runs frames on their own clock between refreshes, as an
+   FPS unlocker does: the screen still shows its own rate, each time the newest frame, so what you
+   see is closer to your mouse. (2026-12-07: a VSync-only loop was tried against camera stutter and
+   rejected: "stuck at 60 FPS". The stutter fixes that stayed: the mouse comes in as it moves, see
+   Input in core.js, and the steadier dynamic resolution in world.js.) */
+const Loop = {
+  fn: null, last: 0, due: 0, hz: 60, raf: null, prevTick: 0, gaps: [], mc: null, fastOn: false,
+  start(fn) {
+    this.fn = fn;
+    this.mc = new MessageChannel();
+    this.mc.port1.onmessage = e => this.fast(e.data);
+    this.raf = t => this.tick(t);
+    requestAnimationFrame(this.raf);
+  },
+  cap() { return Settings.data.fpsCap | 0; },
+  /** a Max FPS above the screen's rate (never in a hidden tab: those stop drawing) */
+  unlocked(cap) { return cap > this.hz + 2 && !document.hidden; },
+  /** frames above the screen's rate: evenly spaced at the cap, between refreshes */
+  fast(gen) {
+    if (!this.fastOn || gen !== this.gen) return;                  // (a chain from before a restart)
+    const cap = this.cap();
+    if (!this.unlocked(cap)) { this.fastOn = false; return; }   // back on the refresh (tick keeps going)
+    const iv = 1000 / cap;
+    let now = performance.now();
+    if (now >= this.due - 0.25) {
+      this.due += iv;
+      if (this.due < now - iv) this.due = now + iv;               // fell behind (a stall): start over
+      this.run(now);
+      now = performance.now();
+    }
+    // a timer for the long part of the wait, then a message loop for the last few ms (timers alone
+    // are too coarse for a 4 ms frame)
+    const wait = this.due - now;
+    if (wait > 6) setTimeout(() => this.fast(gen), wait - 4);
+    else this.mc.port2.postMessage(gen);
+  },
+  run(now) {
+    this.last = now;
+    try { this.fn(now); } catch (e) { console.error(e); }
+  },
+  tick(now) {
+    requestAnimationFrame(this.raf);
+    // the screen's rate, kept up to date (a window dragged to another monitor): a low
+    // percentile of the gaps between refreshes, so slow frames don't count
+    const gap = now - this.prevTick;
+    this.prevTick = now;
+    if (gap > 2 && gap < 60 && this.gaps.push(gap) >= 40) {
+      this.gaps.sort((a, b) => a - b);
+      this.hz = Math.round(1000 / this.gaps[8]) || 60;
+      this.gaps.length = 0;
+    }
+    const cap = this.cap();
+    if (this.unlocked(cap)) {
+      if (!this.fastOn) { this.fastOn = true; this.gen = (this.gen || 0) + 1; this.due = performance.now(); this.mc.port2.postMessage(this.gen); }
+      return;
+    }
+    this.fastOn = false;
+    if (cap > 0 && cap < this.hz - 2) {
+      if (now < this.due - 500 / this.hz) return;         // not due yet (half a refresh of slack)
+      this.due += 1000 / cap;
+      if (this.due < now - 1000 / cap) this.due = now + 1000 / cap;   // fell behind (a stall): start over
+    }
+    this.run(now);
+  },
+  measure() {
+    return new Promise(res => {
+      const d = [];
+      let prev = 0;
+      const step = t => {
+        if (prev) d.push(t - prev);
+        prev = t;
+        if (d.length < 24) requestAnimationFrame(step);
+        else { d.sort((a, b) => a - b); this.hz = Math.round(1000 / d[12]) || 60; res(this.hz); }
+      };
+      requestAnimationFrame(step);
+      setTimeout(() => res(this.hz), 1500);
+    });
+  }
+};
+
+const Boot = {
+  async start() {
+    try {
+      $('load-title').textContent = GAME_TITLE;
+      if (!window.THREE) throw new Error('Three.js did not load (check your internet connection).');
+      if (!THREE.GLTFLoader) throw new Error('GLTFLoader did not load (check your internet connection).');
+      Account.init();
+      Settings.load();
+      World.init();
+      Input.init($('game-canvas'));
+      $('load-s').textContent = 'Unpacking models and animations…';
+      await Assets.init();
+      FX.init();
+      DmgNumbers.init();
+      VM.init({ skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants });
+      Chat.init();
+      G.player = new Agent({ name: Settings.data.name, team: 'lobby', kind: 'player', loadout: Settings.data.loadout, unarmed: true,
+        colors: { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants } });
+      $('load-s').textContent = 'Building icons and maps…';
+      UI.init();
+      Lobby.enter();
+      World.prewarm();
+      addEventListener('pointerdown', () => Sfx.init());
+      addEventListener('keydown', () => Sfx.init(), { once: true });
+      await Loop.measure();
+      UI.bindSettings();
+      $('loading').classList.add('hidden');
+      Loop.start(t => this.frame(t));
+      G.last = performance.now();
+      if (Account.user || new URLSearchParams(location.search).has('autostart')) this.welcome();
+      else this.showAuth();
+      window.__ready = true;
+    } catch (e) {
+      console.error(e);
+      $('load-err').textContent = 'Could not start: ' + (e && e.message ? e.message : e);
+    }
+  },
+
+  // ------------------------------------------------------------ log in / sign up
+  showAuth() {
+    G.uiOpen = 'auth';
+    Input.unlock();
+    const ov = $('auth');
+    ov.classList.remove('hidden');
+    const show = which => {
+      $('au-login').classList.toggle('hidden', which !== 'login');
+      $('au-signup').classList.toggle('hidden', which !== 'signup');
+      $('au-err').textContent = '';
+      const f = $(which === 'login' ? 'li-user' : 'su-user');
+      setTimeout(() => f.focus(), 30);
+    };
+    show(Object.keys(Account.list()).length ? 'login' : 'signup');
+    $('au-to-signup').onclick = e => { e.preventDefault(); show('signup'); };
+    $('au-to-login').onclick = e => { e.preventDefault(); show('login'); };
+    const busy = on => document.querySelectorAll('#auth .btn').forEach(b => { b.disabled = on; b.style.opacity = on ? 0.6 : 1; });
+    $('au-login').onsubmit = async e => {
+      e.preventDefault();
+      busy(true);
+      const err = await Account.logIn($('li-user').value, $('li-pass').value, $('li-remember').checked);
+      busy(false);
+      if (err) { $('au-err').textContent = err; return; }
+      this.afterAuth();
+    };
+    $('au-signup').onsubmit = async e => {
+      e.preventDefault();
+      busy(true);
+      const err = await Account.signUp($('su-user').value, $('su-pass').value, $('su-pass2').value, $('su-remember').checked);
+      busy(false);
+      if (err) { $('au-err').textContent = err; return; }
+      this.afterAuth(true);
+    };
+    $('au-guest').onclick = e => { e.preventDefault(); $('auth').classList.add('hidden'); G.uiOpen = null; this.welcome(); };
+  },
+  afterAuth(isNew) {
+    $('auth').classList.add('hidden');
+    G.uiOpen = null;
+    $('li-pass').value = ''; $('su-pass').value = ''; $('su-pass2').value = '';
+    this.reloadAccount();
+    this.welcome(isNew);
+  },
+  /** re-read the save for whoever is logged in now and apply it */
+  reloadAccount() {
+    Settings.load();
+    const p = G.player, d = Settings.data;
+    p.name = d.name;
+    p.colors = { skin: d.skin, shirt: d.shirt, pants: d.pants };
+    Assets.colorRig(p.rig, p.colors);
+    VM.setColors(p.colors);
+    p.loadout = d.loadout.slice();
+    World.applyQuality();
+    UI.bindSettings(); UI.renderAccount();
+    Lobby.refreshStats();
+    Net.sendMe();
+  },
+  welcome(isNew) {
+    Sfx.init();
+    UI.renderAccount();
+    const who = Account.user ? Account.user.name : Settings.data.name;
+    Chat.system(isNew ? `Account created. Welcome, ${who}!` : `Welcome, ${who}!`);
+    Chat.system('Stand on a team pad to queue, or walk into the Shooting Range portal.');
+    Net.start();                        // opened from the game server: go online
+  },
+
+  // ------------------------------------------------------------ one frame
+  frame(now) {
+    let dt = (now - G.last) / 1000;
+    G.last = now;
+    if (!(dt > 0)) dt = 0.001;
+    World.adaptResolution(Math.min(dt, 0.1));
+    dt = Math.min(dt, 0.05);
+    if (G.testTimeScale !== undefined) dt *= G.testTimeScale;
+    G.dt = dt; G.t += dt; G.frame++;
+    Net.update(dt);                     // online: send yours, place the others (before the lobby animates them)
+    if (G.state === 'lobby') {
+      if (G.uiOpen === 'vote' && Match.vote) Match.updateVote(dt);
+      Lobby.update(dt);
+    } else if (G.state === 'range') Range.update(dt);
+    else if (G.state === 'match') Match.update(dt);
+    FX.update(dt);
+    Net.flush();                        // online: this frame's hits (shots above, grenades in FX) go out
+    DmgNumbers.update(dt);
+    const p = G.player;
+    const showVM = p.alive && G.cam.mode === 'fp' && !p.unarmed && !VM.scoped();
+    if (showVM || VM.scoped()) VM.update(dt, p, PlayerCtl.adsHeld ? 1 : 0);
+    UI.update(dt);
+    Chat.update();
+    World.updateSun(p.alive ? p.pos : World.camera.position, dt);
+    World.render(showVM);
+    Input.endFrame();
+  }
+};
+
+addEventListener('load', () => Boot.start());

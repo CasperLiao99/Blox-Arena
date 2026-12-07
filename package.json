@@ -1,0 +1,13 @@
+{
+  "name": "web-rivals",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web Rivals game server (plain Node, nothing to install)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

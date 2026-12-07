@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Blox Arena</title>
+<link rel="icon" href="data:,">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Montserrat:wght@600;700;800&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<style>
+  :root {
+    --panel: rgba(17, 21, 30, 0.86); --panel2: rgba(30, 36, 50, 0.92); --line: rgba(255,255,255,0.12);
+    --text: #eef2f8; --muted: #9aa4b5; --accent: #ffd24a; --good: #41d67a; --bad: #ff5a52; --blue: #3d8bff; --red: #ff5a52;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1016; color: var(--text); font: 600 14px/1.25 Inter, system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+  input { user-select: text; -webkit-user-select: text; }
+  #game-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  .hidden { display: none !important; }
+  .f { font-family: Fredoka, Inter, sans-serif; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 0 rgba(0,0,0,0.25); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .btn { border: 0; border-radius: 12px; padding: 10px 18px; font: 700 15px Fredoka, Inter, sans-serif; letter-spacing: .3px; color: #121620; background: var(--accent); box-shadow: 0 4px 0 rgba(0,0,0,.3); transition: transform .08s, filter .12s; }
+  .btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.3); }
+  .btn.dark { background: #2c3446; color: var(--text); }
+  .btn.green { background: var(--good); }
+
+  #nametags, #damage-layer, #bubbles { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #nametags { z-index: 5; } #bubbles { z-index: 6; } #damage-layer { z-index: 12; }
+  .tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); text-align: center; white-space: nowrap; will-change: transform; }
+  .tag .n { font: 700 13px Inter, sans-serif; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+  .tag.dummy .n { font: 700 17px Fredoka, sans-serif; }
+  .tag .hp { width: 46px; height: 5px; margin: 2px auto 0; background: rgba(0,0,0,.55); border-radius: 3px; overflow: hidden; }
+  .tag .hp i { display: block; height: 100%; background: var(--good); width: 100%; }
+  .bubble { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); max-width: 240px; background: #fff; color: #1c2230; border-radius: 12px; padding: 6px 10px; font: 600 13px Inter, sans-serif; box-shadow: 0 3px 8px rgba(0,0,0,.3); white-space: normal; text-align: center; will-change: transform; }
+  .bubble:after { content: ''; position: absolute; left: 50%; bottom: -6px; margin-left: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: #fff; }
+  /* damage numbers: one per target, on its head, a thin 1px outline in a darker shade of the
+     number's own colour (--dk); JS pops, tosses, spins and fades the box (effects.js). Sized
+     for 1080p (2026-12-07: 44px was "too big"; headshots ~1.2x) and scaled with the window (--ui) */
+  .dmg { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform, opacity; transform-origin: 0 0; }   /* the text is centred on this corner: it spins about its middle */
+  .dmg span { --dk: rgb(72,72,72); display: block; transform: translate(-50%, -50%); font: 800 calc(30px * var(--ui, 1)) Montserrat, Inter, sans-serif; color: #fff;
+    text-shadow: 1px 0 var(--dk), -1px 0 var(--dk), 0 1px var(--dk), 0 -1px var(--dk), 1px 1px var(--dk), -1px -1px var(--dk),
+      1px -1px var(--dk), -1px 1px var(--dk), 0 0 6px rgba(0,0,0,.35); white-space: nowrap; }
+  .dmg.head span { --dk: rgb(125,16,24); font-size: calc(36px * var(--ui, 1)); }
+
+  #topbar { position: fixed; left: 12px; top: 10px; display: flex; gap: 8px; z-index: 30; }
+  .tb { width: 40px; height: 40px; border-radius: 10px; border: 0; background: rgba(17,21,30,.72); display: grid; place-items: center; }
+  .tb svg { width: 22px; height: 22px; fill: #fff; }
+  .tb:hover { background: rgba(40,48,66,.9); }
+  #acct { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; background: rgba(17,21,30,.72); font: 700 13px Inter; }
+  #acct:before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--good); }
+  #chat { position: fixed; left: 12px; top: 58px; width: min(390px, 92vw); z-index: 30; transition: opacity .4s; }
+  #chat-log { height: 170px; overflow-y: auto; padding: 8px 10px; background: rgba(17,21,30,.3); border-radius: 10px 10px 0 0; font: 600 14px/1.35 Inter, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.9); scrollbar-width: thin; transition: background .4s; }
+  #chat-log::-webkit-scrollbar { width: 6px; } #chat-log::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 3px; }
+  #chat-log .m { margin: 2px 0; word-wrap: break-word; }
+  #chat-log .sys { color: #c8d2e2; }
+  #chat-log .sys b { color: var(--accent); }
+  #chat-in { width: 100%; border: 0; outline: 0; padding: 8px 10px; background: rgba(17,21,30,.62); color: #fff; font: 600 14px Inter, sans-serif; border-radius: 0 0 10px 10px; }
+  #chat-in::placeholder { color: #aab3c2; }
+  #chat.faded #chat-log { background: transparent; }
+  #chat.faded #chat-in { background: rgba(17,21,30,.25); }
+  #chat.faded #chat-log .m.old { opacity: 0; transition: opacity 1s; }
+
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  #score { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 10px; }
+  .sc-team { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 10px; }
+  .sc-team .num { font: 700 28px Fredoka, sans-serif; min-width: 22px; text-align: center; }
+  .sc-dots { display: flex; gap: 4px; }
+  .sc-dots i { width: 9px; height: 9px; border-radius: 50%; display: block; border: 1px solid rgba(255,255,255,.45); }
+  .sc-mid { text-align: center; min-width: 86px; }
+  .sc-mid .r { font: 700 13px Fredoka, sans-serif; color: var(--accent); letter-spacing: .5px; }
+  .sc-mid .t { font: 700 22px Fredoka, sans-serif; }
+  #pill { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); padding: 5px 14px; font: 700 13px Fredoka, sans-serif; letter-spacing: .5px; border-radius: 999px; }
+  #killfeed { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  .kf { padding: 5px 10px; font: 700 13px Inter, sans-serif; display: flex; gap: 7px; align-items: center; border-radius: 9px; }
+  .kf .w { font-size: 11px; color: var(--muted); background: rgba(255,255,255,.08); padding: 2px 6px; border-radius: 5px; }
+  .kf.me { border-color: var(--accent); }
+  #hpbox { position: absolute; left: 14px; bottom: 14px; width: 340px; padding: 10px 12px; }
+  #hpbox .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  #hpbox .lab { font: 700 12px Inter; color: var(--muted); letter-spacing: 1px; }
+  #hp-num { font: 700 24px Fredoka, sans-serif; }
+  .bar { height: 12px; border-radius: 6px; background: rgba(0,0,0,.45); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #36c96d, #58e08a); transition: width .1s; }
+  /* bottom-right cluster: ammo + weapon name sit just left of the hotbar (4 slots x 96px + 3 gaps) */
+  #ammo { position: absolute; right: 446px; bottom: 14px; text-align: right; background: rgba(17,21,30,.72); border-radius: 14px; padding: 8px 14px; min-width: 150px; }
+  #ammo .cur { font: 700 44px Fredoka, sans-serif; line-height: 1; text-shadow: 0 3px 0 rgba(0,0,0,.35); }
+  #ammo .max { font: 700 18px Fredoka, sans-serif; color: var(--muted); }
+  #ammo .wn { font: 800 13px Inter; letter-spacing: 1px; color: #dfe5ef; text-shadow: 0 1px 2px #000; }
+  #ammo .rl { color: var(--accent); font: 800 12px Inter; letter-spacing: 1px; }
+  #hotbar { position: absolute; bottom: 14px; right: 14px; display: flex; gap: 8px; pointer-events: auto; }
+  .slot { width: 92px; height: 62px; border-radius: 12px; background: rgba(17,21,30,.78); border: 2px solid rgba(255,255,255,.1); position: relative; display: grid; place-items: center; transition: transform .12s, border-color .12s; overflow: hidden; }
+  .slot img { max-width: 78px; max-height: 40px; filter: drop-shadow(0 2px 2px rgba(0,0,0,.6)); position: relative; z-index: 1; }
+  .slot .c { position: absolute; right: 7px; bottom: 3px; font: 700 12px Fredoka; color: #fff; z-index: 2; }
+  .slot .cd { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: rgba(0,0,0,.62); z-index: 3; display: grid; place-items: center; font: 700 20px Fredoka; color: #fff; }
+  .slot.on { border-color: var(--accent); transform: translateY(-5px); background: rgba(30,36,50,.92); }
+  .slot.empty img { opacity: .45; }
+  .slot.deny { animation: deny .35s; }
+  @keyframes deny { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); border-color: var(--bad); } 75% { transform: translateX(5px); border-color: var(--bad); } }
+  #crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+  #crosshair i { position: absolute; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.9); border-radius: 1px; }
+  #crosshair .dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
+  #cook { position: absolute; left: 50%; top: calc(50% + 30px); transform: translateX(-50%); font: 700 22px Fredoka; color: #fff; text-shadow: 0 2px 3px rgba(0,0,0,.8); }
+  #cook.danger { color: var(--bad); animation: pulse .25s infinite alternate; }
+  @keyframes pulse { to { transform: translateX(-50%) scale(1.18); } }
+  #toast { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); font: 700 34px Fredoka; color: #ff6b5f; text-shadow: 0 3px 0 rgba(0,0,0,.45); opacity: 0; }
+  #toast.go { animation: toastPop 1.1s ease forwards; }
+  @keyframes toastPop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); } 75% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -60%) scale(1); } }
+  #hitmarker { position: absolute; left: 50%; top: 50%; opacity: 0; transition: opacity .08s; }
+  #hitmarker i { position: absolute; width: 12px; height: 3px; background: #fff; box-shadow: 0 0 2px #000; border-radius: 2px; }
+  #hitmarker.kill i { background: var(--bad); }
+  #hitmarker.head i { background: var(--accent); }
+  #prompt { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 8px 16px; font: 600 15px Inter; border-radius: 999px; }
+  #prompt b { background: var(--accent); color: #121620; padding: 1px 7px; border-radius: 6px; margin-right: 4px; }
+  #banner { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+  #banner .t { font: 700 64px Fredoka, sans-serif; letter-spacing: 1px; text-shadow: 0 5px 0 rgba(0,0,0,.4); }
+  #banner .s { font: 700 20px Fredoka, sans-serif; color: var(--accent); text-shadow: 0 2px 0 rgba(0,0,0,.4); }
+  #banner.win .t { color: #7dffae; } #banner.lose .t { color: #ff8a84; } #banner.go .t { color: var(--accent); }
+  #banner.anim { animation: bannerPop 2.1s ease forwards; }
+  @keyframes bannerPop { 0% { transform: translate(-50%,-50%) scale(.6); opacity: 0; } 15% { transform: translate(-50%,-50%) scale(1.06); opacity: 1; } 80% { transform: translate(-50%,-50%) scale(1); opacity: 1; } 100% { transform: translate(-50%,-50%) scale(.94); opacity: 0; } }
+  #spec { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 10px 16px; text-align: center; pointer-events: none; }
+  #spec .who { font: 700 20px Fredoka; } #spec .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  #prompt.over-spec { bottom: 188px; }   /* "M Change weapons" sits above the spectate panel (~80 px tall) */
+  #hurt { position: fixed; inset: 0; pointer-events: none; z-index: 9; opacity: 0; background: radial-gradient(circle at center, transparent 50%, rgba(220,38,38,.55) 100%); transition: opacity .15s; }
+  #flash { position: fixed; inset: 0; pointer-events: none; z-index: 40; background: #fff; opacity: 0; }
+  /* sniper sight: a squared-off lens frame with a red dot, not a round black tube */
+  #scope { position: fixed; inset: 0; pointer-events: none; z-index: 11; }
+  /* classic round scope: solid black outside one big circle, a dark soft rim inside it,
+     a duplex crosshair (thin black lines through the middle, thick posts from the edge) */
+  #scope:before, #scope:after { content: ''; position: absolute; left: 50%; top: 50%; width: 90vh; height: 90vh; transform: translate(-50%, -50%); border-radius: 50%; }
+  #scope:before { box-shadow: 0 0 0 200vmax #000, inset 0 0 60px 26px rgba(0,0,0,.9), inset 0 0 6px 3px #000; }
+  #scope:after { background-repeat: no-repeat;
+    background-image:
+      linear-gradient(90deg, transparent calc(50% - 1px), #000 calc(50% - 1px), #000 calc(50% + 1px), transparent calc(50% + 1px)),
+      linear-gradient(0deg, transparent calc(50% - 1px), #000 calc(50% - 1px), #000 calc(50% + 1px), transparent calc(50% + 1px)),
+      linear-gradient(#000, #000), linear-gradient(#000, #000), linear-gradient(#000, #000), linear-gradient(#000, #000);
+    background-size: 100% 100%, 100% 100%, 7px 32%, 7px 32%, 32% 7px, 32% 7px;
+    background-position: 0 0, 0 0, 50% 0, 50% 100%, 0 50%, 100% 50%; }
+  #rld { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .rld-bar { width: 64px; height: 7px; border-radius: 4px; background: rgba(255,255,255,.25); overflow: hidden; }
+  .rld-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 4px; }
+  #rld.cool .rld-bar i { background: #dfe6f0; }
+  #rld.cool #rld-ring { stroke: #fff; }
+  .sw-toggle { position: relative; width: 44px; height: 24px; }
+  .sw-toggle input { opacity: 0; width: 0; height: 0; }
+  .sw-toggle span { position: absolute; inset: 0; border-radius: 12px; background: #3a4252; cursor: pointer; transition: background .15s; }
+  .sw-toggle span:before { content: ''; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sw-toggle input:checked + span { background: var(--good); }
+  .sw-toggle input:checked + span:before { transform: translateX(20px); }
+  .field input[type=color] { width: 54px; height: 30px; border: 0; background: none; padding: 0; }
+  .field .v { text-align: right; color: var(--muted); }
+  .tab { padding: 8px 14px; border-radius: 10px; border: 0; background: #2c3446; font: 700 14px Fredoka; color: #fff; }
+  .tab.on { background: var(--accent); color: #121620; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .pk-slot.open { border-style: dashed; border-color: rgba(255,255,255,.35); }
+  #lockhint { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 35; padding: 10px 18px; font: 700 15px Fredoka; pointer-events: none; }
+  .hintbox { position: fixed; right: 14px; top: 14px; z-index: 20; padding: 10px 14px; font: 600 12px/1.6 Inter; color: #d4dbe6; max-width: 270px; }
+  .hintbox b { color: var(--accent); }
+
+  .ov { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(8,10,15,.62); padding: 16px; }
+  .ov .box { width: min(980px, 96vw); max-height: 94vh; overflow-y: auto; padding: 22px; }
+  .ov h2 { margin: 0 0 4px; font: 700 34px Fredoka, sans-serif; }
+  .ov .sub { color: var(--muted); margin-bottom: 16px; }
+  .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #vote .maps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .mapcard { border-radius: 14px; overflow: hidden; background: var(--panel2); border: 3px solid transparent; transition: transform .12s, border-color .12s; text-align: left; padding: 0; }
+  .mapcard:hover { transform: translateY(-3px); }
+  .mapcard.mine { border-color: var(--accent); }
+  .mapcard.win { border-color: var(--good); transform: scale(1.04); }
+  .mapcard img { width: 100%; aspect-ratio: 16/9; display: block; object-fit: cover; background: #222; }
+  .mapcard .info { padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; }
+  .mapcard .nm { font: 700 20px Fredoka; }
+  .mapcard .vt { font: 700 15px Fredoka; background: rgba(255,255,255,.1); padding: 3px 10px; border-radius: 999px; }
+  .vote-timer { font: 700 40px Fredoka; color: var(--accent); }
+  .players { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .players span { padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 12px; }
+
+  /* weapon picker: slot strip on top, grid of weapon tiles below */
+  #picker { background: rgba(14,17,24,.7); }
+  .pk-wrap { width: min(760px, 96vw); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .pk-head { background: linear-gradient(90deg, transparent, rgba(10,12,18,.92) 15%, rgba(10,12,18,.92) 85%, transparent); padding: 10px 80px; text-align: center; }
+  .pk-head .t { font: 700 30px Fredoka; letter-spacing: .5px; }
+  .pk-head .s { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  #pk-timer { color: var(--accent); margin-left: 10px; }
+  .pk-slots { display: flex; gap: 12px; }
+  .pk-slot { width: 96px; height: 96px; border-radius: 16px; border: 4px solid transparent; background: linear-gradient(#2c3240, #171b24); position: relative; padding: 0; display: grid; place-items: center; transition: transform .1s; }
+  .pk-slot img { width: 84px; height: 42px; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(0,0,0,.6)); }
+  .pk-slot span { position: absolute; bottom: 5px; left: 0; right: 0; font: 800 9px Inter; letter-spacing: 1px; color: var(--muted); }
+  .pk-slot.on { border-color: #fff; transform: scale(1.06); }
+  .pk-slot.on span { color: #fff; }
+  #pk-slotname { font: 700 16px Fredoka; color: var(--accent); }
+  .pk-grid { display: grid; grid-template-columns: repeat(4, 150px); gap: 14px; justify-content: center; }
+  .pk-tile { width: 150px; height: 150px; border-radius: 16px; border: 3px solid rgba(255,255,255,.08); padding: 0; position: relative; overflow: visible;
+    background: linear-gradient(160deg, #3a4252, #1b1f29 70%); box-shadow: 0 5px 0 rgba(0,0,0,.35); transition: transform .1s, border-color .1s; }
+  .pk-tile:hover { transform: translateY(-4px) rotate(-1deg); border-color: rgba(255,255,255,.35); }
+  .pk-tile.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,210,74,.25), 0 5px 0 rgba(0,0,0,.35); }
+  .pk-tile img { position: absolute; left: -12px; right: -12px; top: 6px; width: calc(100% + 24px); height: 92px; object-fit: contain; filter: drop-shadow(0 4px 3px rgba(0,0,0,.55)); transform: rotate(-8deg); }
+  .pk-tile .ic { position: absolute; inset: 16px 0 auto 0; display: grid; place-items: center; }
+  .pk-tile.rnd { background: linear-gradient(160deg, #10131a, #05070b); }
+  .pk-tile .nm { position: absolute; left: 6px; right: 6px; bottom: 10px; font: 700 21px Fredoka; color: #fff; text-align: center;
+    text-shadow: 0 2px 0 rgba(0,0,0,.65), 0 0 4px rgba(0,0,0,.7); line-height: 1.05; }
+
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+  .sw { width: 34px; height: 34px; border-radius: 9px; border: 3px solid rgba(0,0,0,.35); }
+  .sw.on { outline: 3px solid #fff; outline-offset: 2px; }
+  .field { display: grid; grid-template-columns: 160px 1fr 70px; align-items: center; gap: 10px; margin: 10px 0; }
+  .field input[type=range] { width: 100%; accent-color: var(--accent); }
+  .field select { background: #1d2331; color: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; }
+  #results table, #board table { width: 100%; border-collapse: collapse; margin: 10px 0 16px; }
+  #results th, #board th { text-align: left; color: var(--muted); font: 700 11px Inter; letter-spacing: 1px; padding: 6px 8px; }
+  #results td, #board td { padding: 7px 8px; border-top: 1px solid var(--line); }
+  #results tr.me td, #board tr.me td { background: rgba(255,210,74,.1); }
+  .teamtag { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+  /* lobby player list: top-right, one row per player, stat columns (Tab hides / shows it) */
+  #plist { position: fixed; right: 14px; top: 64px; z-index: 40; min-width: 250px; font: 600 14px Inter; color: var(--text); pointer-events: none; }
+  #plist .ph, #plist .pr { display: grid; grid-template-columns: 1fr 52px 52px; align-items: center; gap: 4px; padding: 6px 10px; }
+  #plist .ph { background: var(--panel2); border-radius: 10px 10px 0 0; font: 700 11px Inter; letter-spacing: 1px; color: var(--muted); }
+  #plist .pr { background: var(--panel); border-top: 1px solid var(--line); }
+  #plist .pr:last-child { border-radius: 0 0 10px 10px; }
+  #plist .pr.me { background: rgba(255,210,74,.16); }
+  #plist .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #plist .v { text-align: right; font: 700 14px Fredoka, sans-serif; }
+  #board { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(640px, 94vw); z-index: 45; padding: 16px 18px; }
+
+  /* log in / sign up */
+  #auth { z-index: 90; background: radial-gradient(circle at 50% 30%, rgba(31,42,64,.9), rgba(8,10,15,.95)); }
+  .au-box { width: min(400px, 94vw); padding: 26px 26px 20px; text-align: center; }
+  .au-logo { font: 700 42px Fredoka; color: var(--accent); text-shadow: 0 4px 0 rgba(0,0,0,.4); margin-bottom: 2px; }
+  .au-box h3 { margin: 8px 0 16px; font: 700 22px Fredoka; }
+  .au-box form { display: flex; flex-direction: column; gap: 10px; text-align: left; }
+  .au-box input[type=text], .au-box input[type=password] { width: 100%; padding: 12px 14px; border-radius: 10px; border: 2px solid #2c3446; background: #121722; color: #fff; font: 600 15px Inter; outline: 0; }
+  .au-box input:focus { border-color: var(--blue); }
+  .au-box label.chk { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+  .au-box .btn { width: 100%; padding: 12px; font-size: 17px; margin-top: 4px; }
+  .au-box .rules { color: var(--muted); font: 500 12px/1.4 Inter; }
+  #au-err { color: #ff8a84; min-height: 18px; font-size: 13px; margin: 10px 0 0; }
+  .au-alt { margin-top: 12px; color: var(--muted); font-size: 13px; }
+  .au-alt a { color: #8fc2ff; text-decoration: none; cursor: pointer; }
+  .au-note { margin-top: 14px; color: #6f7a8c; font: 500 11px/1.4 Inter; }
+
+  #loading { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, #1f2a40, #0b0e14); }
+  #loading .t { font: 700 56px Fredoka; color: var(--accent); text-shadow: 0 5px 0 rgba(0,0,0,.4); text-align: center; }
+  #loading .s { color: var(--muted); text-align: center; margin-top: 8px; }
+  #loading .err { color: #ff9b95; max-width: 600px; text-align: center; margin-top: 12px; font-size: 13px; }
+  .keys { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 18px; font: 500 13px Inter; color: #cfd6e2; }
+  .keys b { color: #fff; }
+  @media (max-width: 760px) { #vote .maps { grid-template-columns: 1fr 1fr; } .pk-grid { grid-template-columns: repeat(2, 140px); } .pk-tile { width: 140px; height: 140px; } .slot { width: 70px; } #hpbox { width: 180px; } #ammo { right: 14px; bottom: 90px; } }
+
+  /* ===== the owner's UI style (from their OVER Wars / ARENA Roblox UIModule):
+     soft black glow behind panels and text (their Glow: black, 0.65 transparency) instead
+     of hard drop shadows; everything eases Sine Out in 0.1-0.2 s; buttons shrink 8 px while
+     held and flash white, fading over 0.35 s; popups pop 0.9 -> 1 with Back Out 0.3 s;
+     teammate green 66,239,138, enemy pink 255,85,127 ===== */
+  :root { --sine: cubic-bezier(0.61, 1, 0.88, 1); --back: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --glow: 0 0 22px 6px rgba(0,0,0,.35); --tglow: 0 0 10px rgba(0,0,0,.65), 0 0 3px rgba(0,0,0,.5);
+    --good: rgb(66,239,138); --bad: rgb(255,85,127); --red: rgb(255,85,127); }
+  .panel, .slot, #ammo, #plist .ph, #plist .pr, .bubble { box-shadow: var(--glow); }
+  #hpbox, #ammo, .slot, #plist, .tag .n, .dmg, #banner { text-shadow: var(--tglow); }
+  .btn { box-shadow: var(--glow); transition: transform .1s var(--sine), filter .2s var(--sine); position: relative; overflow: hidden; }
+  .btn:hover { transform: none; filter: brightness(1.08); }
+  .btn:active, .slot:active { scale: .94; box-shadow: var(--glow); }
+  .btn, .slot { transition: transform .1s var(--sine), scale .1s var(--sine), border-color .1s var(--sine), background .1s var(--sine), filter .2s var(--sine); }
+  .btn::after, .slot::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; border-radius: inherit; transition: opacity .35s var(--sine); z-index: 4; }
+  .btn:active::after, .slot:active::after { opacity: .5; transition: none; }
+  .slot { transition: transform .1s var(--sine), border-color .1s var(--sine), background .1s var(--sine); }
+  .slot.on { transform: translateY(-5px) scale(1.04); }
+  .bar i { transition: width .2s var(--sine), background .2s var(--sine); }
+  /* the separate `scale` property, so panels centred with transform: translate stay put */
+  .panel:not(.hidden) { animation: pop .3s var(--back); }
+  @keyframes pop { from { scale: .9; opacity: 0; } to { scale: 1; opacity: 1; } }
+  #plist:not(.hidden) { animation: pop .2s var(--sine); transform-origin: top right; }
+  /* closing: the reverse of the pop, quick (UI.closePanel hides it after) */
+  .panel.closing, #plist.closing { animation: popOut .16s var(--sine) forwards; pointer-events: none; }
+  @keyframes popOut { from { scale: 1; opacity: 1; } to { scale: .9; opacity: 0; } }
+
+  /* ===== measured from their OVER Wars StarterGui (2026-12-06): bold white geometric font
+     (their custom font; Montserrat is the closest web font), grey 60,60,60 @ 50% boxes with a
+     2 px 195,195,195 outline, square hotbar slots, white pill bars, numbers with a black
+     outline, black @ 30% rounded top-right buttons, green 85,255,127 @ 50% action buttons ===== */
+  :root { --panel: rgba(60,60,60,.5); --panel2: rgba(0,0,0,.7); --line: rgb(195,195,195);
+    --accent: rgb(85,255,127); --good: rgb(85,255,127); --muted: rgba(255,255,255,.75);
+    --outline: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 6px rgba(0,0,0,.5); }
+  body, .f, #ammo .cur, #ammo .max, #hp-num, .slot .c, #plist .v, .dmg, .btn { font-family: Montserrat, Inter, sans-serif !important; font-weight: 700; }
+  .panel { border: 2px solid var(--line); border-radius: 6px; }
+  .slot { background: rgba(60,60,60,.5); border: 2px solid var(--line); border-radius: 0; }
+  .slot.on { border-color: #fff; background: rgba(60,60,60,.75); }
+  /* health: thick green pill, number inside it in a darker shade of the bar's colour */
+  #hpbox { background: none; border: 0; box-shadow: none; padding: 0; width: 360px; }
+  #hpbox .bar { position: relative; height: 34px; border-radius: 999px; background: rgba(60,60,60,.5); border: 2px solid var(--line); }
+  #hpbox .bar i { border-radius: 999px; }
+  #hp-num { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font: 800 20px Montserrat, Inter, sans-serif;
+    color: var(--hp-dark, rgb(30,120,62)); text-shadow: none; line-height: 1; }
+  .slot .c, #plist { color: #fff; text-shadow: var(--outline); }
+  #ammo, #ammo .cur, #ammo .max, #ammo .wn { background: none; box-shadow: none; text-shadow: none; color: #fff; }
+  #ammo .max { color: rgba(255,255,255,.75); }
+  /* square hotbar slots, the ammo + weapon name to their left, the key strip under them */
+  .slot { width: 76px; height: 76px; }
+  .slot img { max-width: 64px; max-height: 56px; }
+  #hotbar { bottom: 58px; }
+  #ammo { bottom: 58px; right: 360px; }
+  #keystrip { position: absolute; right: 14px; bottom: 12px; display: flex; gap: 18px; align-items: center; padding: 6px 8px 6px 16px;
+    background: rgba(0,0,0,.7); border-radius: 999px; font: 700 14px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.85); white-space: nowrap; pointer-events: none; }
+  #keystrip kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; margin-left: 6px; padding: 0 6px; border-radius: 6px;
+    background: rgba(60,60,60,.9); border: 2px solid var(--line); font: 800 13px Montserrat, Inter, sans-serif; color: #fff; }
+  #keystrip .ks-range { display: none; }
+  /* speed lines: a canvas of thin white streaks coming in from the screen edges when fast */
+  #speedlines { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9; }
+  body.in-range #keystrip .ks-range { display: inline; }
+  .btn { background: rgba(85,255,127,.5); color: #fff; border: 2px solid var(--line); text-shadow: var(--outline); }
+  .btn.dark { background: rgba(0,0,0,.7); }
+  #plist .ph { background: rgba(0,0,0,.7); }
+  #plist .pr { background: rgba(60,60,60,.5); }
+  #plist .pr.me { background: rgba(85,255,127,.3); }
+
+  /* ===== Rivals HUD layout, the owner's style (pass 2, 2026-12-06) ===== */
+  /* health: thinner bar; the number and a heart sit inside it in the bar's darker shade */
+  #hpbox { width: 300px; bottom: 16px; }
+  #hpbox .bar { height: 20px; }
+  /* the number rides the end of the green bar (JS sets --hp-x); white once the bar is too short */
+  #hp-num { right: auto; left: var(--hp-x, 100%); transform: translate(calc(-100% - 8px), -50%); font-size: 13px; white-space: nowrap;
+    transition: left .2s var(--sine), color .2s var(--sine); }
+  #hp-num.out { color: #fff; text-shadow: var(--outline); }
+  #hp-num::after { content: '\2665'; margin-left: 3px; font-size: 12px; }
+  /* thinner key strip */
+  #keystrip { bottom: 12px; gap: 12px; padding: 2px 3px 2px 12px; font-size: 11px; }
+  #keystrip kbd { min-width: 18px; height: 18px; margin-left: 5px; padding: 0 4px; border-radius: 5px; border-width: 1px; font-size: 10px; }
+  #keystrip.on-melee .ks-melee, #keystrip.on-util .ks-util { display: none; }
+  /* headshot damage numbers in red */
+  .dmg.head span, #hitmarker.head i { color: rgb(255,59,59); }
+  #hitmarker.head i { background: rgb(255,59,59); }
+  /* a dark glow under the left side's text */
+  #chat-log, #wstat, .hintbox { text-shadow: 0 0 7px rgba(0,0,0,.9), 0 0 3px rgba(0,0,0,.75); }
+  /* ammo: big rounds, small reserve + bullets, name under; melee / utility show the name only */
+  #ammo { right: 360px; bottom: 56px; text-align: right; padding: 0; min-width: 0; }
+  #ammo .nums { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; }
+  #ammo .cur { font-size: 46px; line-height: 1; }
+  #ammo .res { display: inline-flex; align-items: center; gap: 4px; font: 700 18px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.8); }
+  #ammo .res svg { width: 15px; height: 15px; fill: currentColor; }
+  #ammo .wn { font: 700 18px Montserrat, Inter, sans-serif; letter-spacing: 0; margin-top: 2px; }
+  #ammo.melee .nums { display: none; }
+  #ammo.melee .wn { font-size: 26px; }
+  /* a soft dark shadow under the ammo count, the reserve and the weapon name (their OVER Wars /
+     ARENA glow; no outline) */
+  #ammo .cur, #ammo .res, #ammo .wn { text-shadow: 0 2px 6px rgba(0,0,0,.75), 0 0 3px rgba(0,0,0,.5); }
+  #ammo .res svg { filter: drop-shadow(0 1px 3px rgba(0,0,0,.8)); }
+  /* weapon stats under the chat (shooting range) */
+  #wstat { position: fixed; left: 12px; top: 276px; width: 290px; z-index: 12; padding: 8px 12px 10px; background: rgba(60,60,60,.5);
+    border: 2px solid var(--line); border-radius: 6px; box-shadow: var(--glow); color: #fff; pointer-events: none; }
+  #wstat .wh { display: flex; align-items: center; gap: 8px; font: 700 17px Montserrat, Inter, sans-serif; }
+  #wstat .wh img { height: 26px; filter: drop-shadow(0 0 4px rgba(0,0,0,.6)); }
+  #wstat .wr { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 2px 5px; font: 700 13px Montserrat, Inter, sans-serif; margin-top: 6px; }
+  #wstat .wr .g { font-size: 10px; color: rgba(255,255,255,.7); }
+  #wstat .wb { grid-column: 1 / -1; height: 6px; border-radius: 999px; background: rgba(0,0,0,.45); overflow: hidden; }
+  #wstat .wb i { display: block; height: 100%; width: 0; border-radius: 999px; background: rgb(85,255,127); transition: width .2s var(--sine); }
+  /* top-right: tiny info text, round leave + settings buttons */
+  #tr { position: fixed; right: 12px; top: 10px; z-index: 30; display: flex; align-items: center; gap: 8px; }
+  #tr-info { display: flex; flex-direction: column; align-items: flex-end; font: 700 10px/1.3 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.75);
+    text-shadow: 0 0 6px rgba(0,0,0,.9); margin-right: 2px; }
+  .rb { width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--line); background: rgba(0,0,0,.5); display: grid; place-items: center;
+    box-shadow: var(--glow); position: relative; overflow: hidden; transition: scale .1s var(--sine), filter .2s var(--sine); }
+  .rb svg { width: 18px; height: 18px; fill: #fff; }
+  .rb:hover { filter: brightness(1.15); }
+  .rb:active { scale: .92; }
+  #killfeed { top: 72px; }
+  .hintbox { left: 12px; right: auto; top: 276px; }
+  /* ===== hotbar (2026-12-07): rounded slots; the weapon pictures (posed like Rivals') fill the
+     slot, just over its top edge; the held one is drawn a bit bigger. The cooldown shade stays
+     inside the slot (.clip) ===== */
+  #hotbar { right: 18px; gap: 10px; }
+  #ammo { right: 376px; }
+  .slot { border-radius: 14px; overflow: visible; }
+  .slot img { position: absolute; left: 50%; top: 50%; width: 92px; height: 92px; max-width: none; max-height: none; translate: -50% -54%;
+    pointer-events: none; transition: scale .12s var(--sine); }
+  .slot.on img { scale: 1.14; }
+  .slot .clip { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; z-index: 3; pointer-events: none; }
+  /* ===== match bar on top (Rivals' layout, the owner's colours, 2026-12-07): a card per side with
+     each player's picture (health bar over it) and the score; the round timer between ===== */
+  /* sized for a 1920x1080 window, then scaled with the window (--ui, set by UI.init) the way
+     Roblox's scale-based UI does: the same share of the screen at any size */
+  #score.panel { top: calc(10px * var(--ui, 1)); gap: calc(10px * var(--ui, 1)); padding: 0; background: none; border: 0; box-shadow: none; }
+  #score.panel > * { zoom: var(--ui, 1); }
+  .sc-card { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 16px 0 8px; border-radius: 12px; overflow: hidden; box-shadow: var(--glow); }
+  .sc-card.foe { padding: 0 8px 0 16px; }
+  .sc-card.me { background: linear-gradient(180deg, rgb(66,239,138), rgb(20,105,58)); }
+  .sc-card.foe { background: linear-gradient(180deg, rgb(255,85,127), rgb(125,24,54)); }
+  .sc-av { display: flex; gap: 2px; align-self: flex-end; }
+  .sc-m { position: relative; width: 48px; height: 55px; }
+  .sc-m img { position: absolute; left: 0; bottom: -3px; width: 48px; height: 48px; filter: drop-shadow(0 0 4px rgba(0,0,0,.35)); transition: filter .2s var(--sine); }
+  .sc-m .hp { position: absolute; left: 7px; right: 7px; top: 3px; height: 6px; border-radius: 999px; background: rgba(0,0,0,.45); overflow: hidden; }
+  .sc-m .hp b { display: block; height: 100%; width: 100%; border-radius: 999px; background: rgb(85,255,127); transition: width .15s var(--sine); }
+  .sc-m .hp b.low { background: rgb(255,59,59); }
+  .sc-m.out img { filter: grayscale(1) brightness(.5); }
+  .sc-m.out .hp { opacity: 0; }
+  .sc-num { font: 800 38px Montserrat, Inter, sans-serif; color: #fff; min-width: 28px; text-align: center; text-shadow: var(--tglow); }
+  .sc-mid { display: flex; align-items: center; gap: 7px; height: 46px; padding: 0 14px; border-radius: 12px; background: rgba(0,0,0,.7); box-shadow: var(--glow); }
+  .sc-mid svg { width: 20px; height: 20px; fill: #fff; transition: fill .2s var(--sine); }
+  .sc-mid span { font: 800 24px Montserrat, Inter, sans-serif; color: #fff; min-width: 60px; text-align: center; transition: color .2s var(--sine); }
+  .sc-mid.low svg { fill: rgb(255,59,59); }
+  .sc-mid.low span { color: rgb(255,59,59); }
+  #pill { top: calc(10px + 72px * var(--ui, 1)); }
+  /* server list rows */
+  .sv-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-top: 8px; border-radius: 10px; background: rgba(0,0,0,.35); }
+  .sv-row.here { background: rgba(85,255,127,.2); }
+  .sv-row .sv-n { font-weight: 800; flex: 1; }
+  .sv-row .sv-c { color: var(--muted); }
+  .sv-row .btn { padding: 6px 14px; font-size: 13px; }
+  .sv-row .btn:disabled { opacity: .5; }
+  .sv-row .sv-here { font-size: 12px; color: rgb(85,255,127); letter-spacing: .5px; }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+<div id="nametags"></div>
+<div id="bubbles"></div>
+<div id="damage-layer"></div>
+<div id="hurt"></div>
+<div id="scope" class="hidden"></div>
+<div id="flash"></div>
+
+<div id="topbar">
+  <button class="tb" id="btn-menu" title="Menu (Esc)"><svg viewBox="0 0 24 24"><path d="M4 6h16v2.2H4zM4 11h16v2.2H4zM4 16h16v2.2H4z"/></svg></button>
+  <button class="tb" id="btn-chat" title="Chat (/)"><svg viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></button>
+  <button class="tb" id="btn-avatar" title="Avatar"><svg viewBox="0 0 24 24"><path d="M9 3h6v5H9zM6 9h12v7H6zM7 17h4v4H7zm6 0h4v4h-4z"/></svg></button>
+  <button class="tb hidden" id="btn-servers" title="Servers"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-2.9a15.7 15.7 0 0 0-1.4-3.6A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8.2 8.2 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4zm.8 2h2.9c.3 1.3.8 2.5 1.4 3.6A8 8 0 0 1 5.1 16zM8 8H5.1a8 8 0 0 1 4.3-3.6C8.8 5.5 8.3 6.7 8 8zm4 12c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.3 5.6c.6-1.1 1.1-2.3 1.4-3.6h2.9a8 8 0 0 1-4.3 3.6zm1.7-5.6a16.5 16.5 0 0 0 0-4h3.4a8.2 8.2 0 0 1 0 4z"/></svg></button>
+  <div id="acct" class="hidden"><span id="acct-name"></span></div>
+</div>
+<div id="chat">
+  <div id="chat-log"></div>
+  <input id="chat-in" maxlength="200" autocomplete="off" placeholder='To chat click here or press "/" key' />
+</div>
+
+<div id="hud">
+  <div id="score" class="panel hidden"></div>
+  <div id="pill" class="panel hidden"></div>
+  <div id="killfeed"></div>
+  <div id="hpbox"><div class="bar"><i id="hp-bar"></i><span id="hp-num">150</span></div></div>
+  <!-- like Rivals: rounds in the gun big, the gun's reserve small with a bullets icon, name under them -->
+  <div id="ammo"><div class="nums"><span class="cur" id="ammo-cur">20</span><span class="res"><svg viewBox="0 0 24 24"><path d="M4 9q0-5 2.5-7Q9 4 9 9zM4 10h5v12H4zM9.5 9q0-5 2.5-7 2.5 2 2.5 7zM9.5 10h5v12h-5zM15 9q0-5 2.5-7Q20 4 20 9zM15 10h5v12h-5z"/></svg><span id="ammo-max">100</span></span></div><div class="wn" id="ammo-name">AK-47</div></div>
+  <div id="hotbar"></div>
+  <div id="crosshair"></div>
+  <div id="cook" class="hidden">2.6</div>
+  <div id="rld" class="hidden">
+    <svg viewBox="0 0 48 48" width="46" height="46"><circle cx="24" cy="24" r="19" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="4"/>
+      <circle id="rld-ring" cx="24" cy="24" r="19" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-dasharray="119.4" stroke-dashoffset="119.4" transform="rotate(-90 24 24)"/>
+      <path id="rld-arrow" d="" fill="none"/>
+      <g id="rld-bullets" fill="#fff">
+        <path d="M15.6 22.6 Q15.6 15.8 18.8 12.6 Q22 15.8 22 22.6 Z"/><rect x="15.6" y="23.8" width="6.4" height="9.6" rx="1.2"/>
+        <path d="M26 22.6 Q26 15.8 29.2 12.6 Q32.4 15.8 32.4 22.6 Z"/><rect x="26" y="23.8" width="6.4" height="9.6" rx="1.2"/></g>
+      <g id="rld-clock" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" style="display:none">
+        <line x1="24" y1="24" x2="24" y2="13.5"/><line x1="24" y1="24" x2="31" y2="27.5"/><circle cx="24" cy="24" r="1.6" fill="#fff" stroke="none"/></g></svg>
+    <div class="rld-bar"><i id="rld-fill"></i></div>
+  </div>
+  <div id="toast"></div>
+  <div id="hitmarker"><i style="transform:translate(-14px,-10px) rotate(45deg)"></i><i style="transform:translate(2px,-10px) rotate(-45deg)"></i><i style="transform:translate(-14px,7px) rotate(-45deg)"></i><i style="transform:translate(2px,7px) rotate(45deg)"></i></div>
+  <div id="prompt" class="panel hidden"></div>
+  <div id="banner" class="hidden"><div class="t" id="banner-t"></div><div class="s" id="banner-s"></div></div>
+  <div id="spec" class="panel hidden"><div class="hint">SPECTATING</div><div class="who" id="spec-who"></div><div class="hint">Click / E next · Q previous</div></div>
+</div>
+<div id="hint-range" class="hidden"></div>
+<!-- bottom-right key strip under the hotbar, as in Rivals: the quick key of whatever you're holding hides -->
+<div id="keystrip"><span class="ks-range">Leave Shooting Range <kbd>M</kbd></span><span>Emote <kbd>Y</kbd></span><span class="ks-melee">Quick Melee <kbd>F</kbd></span><span class="ks-util">Quick Utility <kbd>G</kbd></span></div>
+<!-- top-left under the chat (shooting range): the held weapon's eliminations and playtime -->
+<div id="wstat" class="hidden"><div class="wh"><img id="ws-ic" alt=""><span id="ws-name"></span></div>
+  <div class="wr"><span class="l">Eliminations</span><span class="v" id="ws-k">0</span><span class="g" id="ws-kg">/ 10</span><div class="wb"><i id="ws-kb"></i></div></div>
+  <div class="wr"><span class="l">Playtime</span><span class="v" id="ws-t">0m</span><span class="g" id="ws-tg">/ 1h</span><div class="wb"><i id="ws-tb"></i></div></div></div>
+<!-- top-right: tiny server / fps text, round leave and settings buttons -->
+<div id="tr"><div id="tr-info"><span id="tr-server">Singleplayer</span><span id="tr-fps">0 FPS</span></div>
+  <button class="rb hidden" id="btn-leave" title="Leave"><svg viewBox="0 0 24 24"><path d="M10 3h9a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-9v-2.5h8.5v-13H10zM8 7.5l1.8 1.8-1.5 1.5H15v2.4H8.3l1.5 1.5L8 16.5 3.5 12z"/></svg></button>
+  <button class="rb" id="btn-gear" title="Settings (Esc)"><svg viewBox="0 0 24 24"><path d="M10.3 2h3.4l.5 2.6 1.8.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.8 2.6.5v3.4l-2.6.5-.8 1.8 1.5 2.2-2.4 2.4-2.2-1.5-1.8.8-.5 2.6h-3.4l-.5-2.6-1.8-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.8L2 13.7v-3.4l2.6-.5.8-1.8-1.5-2.2 2.4-2.4 2.2 1.5 1.8-.8zM12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z"/></svg></button></div>
+<div id="lockhint" class="panel hidden">Click to play</div>
+<div id="board" class="panel hidden"></div>
+<div id="plist" class="hidden"></div>
+<canvas id="speedlines"></canvas>
+
+<div id="vote" class="ov hidden"><div class="box panel">
+  <div class="row-between"><div><h2>Vote for a map</h2><div class="sub" id="vote-sub"></div></div><div class="vote-timer" id="vote-timer">9</div></div>
+  <div class="maps" id="vote-maps"></div>
+  <div class="players" id="vote-players"></div>
+</div></div>
+
+<div id="picker" class="ov hidden"><div class="pk-wrap">
+  <div class="pk-head"><div class="t"><span id="pk-title">PICK YOUR WEAPONS</span><span id="pk-timer"></span></div><div class="s" id="pk-sub"></div></div>
+  <div class="pk-slots" id="pk-slots"></div>
+  <div id="pk-slotname"></div>
+  <div class="pk-grid" id="pk-grid"></div>
+</div></div>
+
+<div id="avatar" class="ov hidden"><div class="box panel" style="width:min(560px,96vw)">
+  <div class="row-between"><div><h2>Avatar</h2><div class="sub" style="margin:0">Colours for your character.</div></div><button class="btn" id="av-done">DONE</button></div>
+  <div id="av-body" style="margin-top:14px"></div>
+</div></div>
+
+<!-- online: the server list (like Roblox's Servers tab) -->
+<div id="servers" class="ov hidden"><div class="box panel" style="width:min(460px,96vw)">
+  <div class="row-between"><div><h2>Servers</h2><div class="sub" style="margin:0">Up to 12 players in each.</div></div><button class="btn dark" id="sv-close">CLOSE</button></div>
+  <div id="sv-list" style="margin-top:14px"></div>
+</div></div>
+
+<div id="menu" class="ov hidden"><div class="box panel" style="width:min(720px,96vw)">
+  <div class="row-between"><h2>Settings</h2><button class="btn" id="m-resume">RESUME</button></div>
+  <div class="tabs" id="m-tabs" style="margin-top:10px;flex-wrap:wrap"></div>
+  <div id="m-body"></div>
+  <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap"><button class="btn dark hidden" id="m-leave">LEAVE MATCH</button></div>
+</div></div>
+<template id="keys-tpl">
+  <div class="keys"><div><b>WASD</b> move</div><div><b>Space</b> jump (hold: keep hopping)</div><div><b>Shift</b> slide · <b>C</b> crouch</div><div><b>Mouse</b> aim · <b>Right</b> aim down sights</div>
+    <div><b>1-4 / Wheel</b> weapons · <b>Q</b> last weapon</div><div><b>R</b> reload · <b>V</b> inspect</div><div><b>F</b> quick melee (knife: stab)</div><div><b>G</b> quick utility (hold, let go to throw)</div>
+    <div><b>Knife right-click</b> stab, kills from behind</div><div><b>Grenades</b> hold to pull the pin and cook</div><div><b>M</b> change weapons between rounds</div><div><b>Tab</b> scoreboard · <b>/</b> chat</div><div><b>Lobby</b> hold right-click to turn the camera</div><div><b>Range</b> B weapons · M lobby</div></div>
+</template>
+
+<div id="results" class="ov hidden"><div class="box panel" style="width:min(760px,96vw)">
+  <div style="text-align:center"><div class="sub" id="r-sub" style="margin:0">MATCH OVER</div><h2 id="r-title" style="font-size:52px"></h2><div id="r-score" class="f" style="font-size:22px;color:#ffd24a"></div></div>
+  <table><thead><tr><th>PLAYER</th><th style="text-align:right">ELIMS</th><th style="text-align:right">DEATHS</th><th style="text-align:right">DAMAGE</th></tr></thead><tbody id="r-body"></tbody></table>
+  <div style="display:flex;gap:10px;justify-content:center"><button class="btn green" id="r-again">PLAY AGAIN</button><button class="btn dark" id="r-lobby">BACK TO LOBBY (<span id="r-t">14</span>)</button></div>
+</div></div>
+
+<div id="auth" class="ov hidden"><div class="au-box panel">
+  <div class="au-logo">BLOX ARENA</div>
+  <form id="au-login" autocomplete="on">
+    <h3 style="text-align:center">Log in</h3>
+    <input type="text" id="li-user" placeholder="Username" maxlength="20" autocomplete="username" />
+    <input type="password" id="li-pass" placeholder="Password" autocomplete="current-password" />
+    <label class="chk"><input type="checkbox" id="li-remember" checked /> Keep me logged in</label>
+    <button class="btn" type="submit">Log In</button>
+    <div class="au-alt" style="text-align:center">No account yet? <a id="au-to-signup" href="#">Sign up</a></div>
+  </form>
+  <form id="au-signup" class="hidden" autocomplete="on">
+    <h3 style="text-align:center">Sign up</h3>
+    <input type="text" id="su-user" placeholder="Username" maxlength="20" autocomplete="username" />
+    <div class="rules">3-20 letters, numbers or one _ (not at the start or end).</div>
+    <input type="password" id="su-pass" placeholder="Password (at least 8 characters)" autocomplete="new-password" />
+    <input type="password" id="su-pass2" placeholder="Confirm password" autocomplete="new-password" />
+    <label class="chk"><input type="checkbox" id="su-remember" checked /> Keep me logged in</label>
+    <button class="btn green" type="submit">Sign Up</button>
+    <div class="au-alt" style="text-align:center">Have an account? <a id="au-to-login" href="#">Log in</a></div>
+  </form>
+  <div id="au-err"></div>
+  <div class="au-alt"><a id="au-guest" href="#">Play as guest</a></div>
+  <div class="au-note">Accounts are saved in this browser on this computer. Passwords are stored only as a salted hash.</div>
+</div></div>
+
+<div id="loading"><div><div class="t" id="load-title">BLOX ARENA</div><div class="s" id="load-s">Loading…</div><div class="err" id="load-err"></div></div></div>
+
+<script src="game/assets_data.js"></script>
+<script src="game/anim.js"></script>
+<script src="game/assets.js"></script>
+<script src="game/item_textures.js"></script>
+<script src="game/weapon_defs.js"></script>
+<script src="game/account.js"></script>
+<script src="game/core.js"></script>
+<script src="game/audio.js"></script>
+<script src="game/world.js"></script>
+<script src="game/maps.js"></script>
+<script src="game/effects.js"></script>
+<script src="game/character.js"></script>
+<script src="game/viewmodel.js"></script>
+<script src="game/player.js"></script>
+<script src="game/bots.js"></script>
+<script src="game/lobby.js"></script>
+<script src="game/range.js"></script>
+<script src="game/match.js"></script>
+<script src="game/ui.js"></script>
+<script src="game/chat.js"></script>
+<!--GAME_VERSION-->
+<script src="game/net.js"></script>
+<script src="game/main.js"></script>
+</body>
+</html>

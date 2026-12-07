@@ -1,0 +1,947 @@
+/* =====================================================================
+   ui.js — HUD, overlays (log in, map vote, weapon picker, avatar, menu,
+   results), nametags, chat bubbles. DOM is touched only on change.
+   ===================================================================== */
+'use strict';
+
+const SHUFFLE_SVG = '<svg viewBox="0 0 24 24" width="64" height="64" fill="#3b4252"><path d="M17 3l4 4-4 4V8h-2.6l-2.6 3.2-1.3-1.6L13 6h4V3zM3 7h4.4l7.4 9H17v-3l4 4-4 4v-3h-3.2L6.4 9H3V7zm0 10h3.4l2.2-2.7 1.3 1.6L7.4 19H3v-2z"/></svg>';
+
+const UI = {
+  icons: {}, mapThumbs: {}, el: {}, last: {}, fpsAcc: 0, fpsN: 0, hurtT: 0, flashT: 0, flashMax: 1, hmT: 0, spread: 0,
+  promptHtml: null, losT: 0, toastT: 0, picker: null, hotT: 0,
+
+  init() {
+    const ids = ['hud', 'score', 'pill', 'killfeed', 'hpbox', 'hp-num', 'hp-bar', 'ammo', 'ammo-cur', 'ammo-max', 'ammo-name',
+      'hotbar', 'crosshair', 'hitmarker', 'prompt', 'banner', 'banner-t', 'banner-s', 'spec', 'spec-who', 'hurt', 'flash', 'scope',
+      'lockhint', 'hint-range', 'board', 'vote', 'vote-sub', 'vote-timer', 'vote-maps', 'vote-players', 'avatar', 'av-body',
+      'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub',
+      'menu', 'results', 'r-title', 'r-sub', 'r-score', 'r-body', 'r-t', 'nametags', 'bubbles', 'cook', 'toast',
+      'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body'];
+    for (const id of ids) this.el[id] = $(id);
+    // Roblox-style UI scale for what's sized for 1920x1080 (the match bar): follows the window
+    const uiScale = () => document.documentElement.style.setProperty('--ui', clamp(Math.min(innerWidth / 1920, innerHeight / 1080), 0.6, 1.4).toFixed(3));
+    uiScale(); addEventListener('resize', uiScale);
+    this.makeIcons();
+    this.makeMapThumbs();
+    this.buildCrosshair();
+    $('btn-menu').onclick = () => this.toggleMenu();
+    $('btn-chat').onclick = () => Chat.toggle();
+    $('btn-avatar').onclick = () => { if (G.state === 'lobby') this.openAvatar(); else Chat.system('Edit your avatar in the lobby.'); };
+    $('av-done').onclick = () => this.closeAvatar();
+    $('btn-servers').onclick = () => { if (G.uiOpen === 'servers') this.closeServers(); else this.openServers(); };
+    $('sv-close').onclick = () => this.closeServers();
+    $('servers').addEventListener('mousedown', e => { if (e.target.id === 'servers') this.closeServers(); });
+    this.el.picker.addEventListener('mousedown', e => { if (e.target === this.el.picker && this.picker && this.picker.closable) this.closePicker(false); });
+    $('btn-gear').onclick = () => this.toggleMenu(true);
+    $('btn-leave').onclick = () => { if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); };
+    // weapon stats count in matches only (range dummies don't count)
+    Combat.onKill.push((v, k, w) => {
+      if (k && k.isPlayer && v !== k && G.state === 'match' && WEAPON_DEFS[w]) { this.wst(w).k++; Settings.save(); }
+    });
+    $('m-resume').onclick = () => this.toggleMenu(false);
+    $('m-leave').onclick = () => { this.toggleMenu(false); if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); };
+    $('r-again').onclick = () => Match.playAgain();
+    $('r-lobby').onclick = () => Match.backToLobby();
+    this.bindSettings();
+    addEventListener('keydown', e => {
+      if (Chat.isTyping() || G.uiOpen === 'auth') return;
+      if (e.code === 'Escape') {
+        if (G.uiOpen === 'avatar') this.closeAvatar();
+        else if (G.uiOpen === 'picker') this.closePicker(false);
+        else if (G.uiOpen === 'servers') this.closeServers();
+        else if (G.uiOpen === 'menu') this.toggleMenu(false);
+        else if (!G.uiOpen) this.toggleMenu(true);
+      }
+      if (G.uiOpen === 'picker' && this.picker) {
+        const m = /^Digit([1-4])$/.exec(e.code);
+        if (m) this.pickSlot(+m[1] - 1);
+        if (this.picker.closable && e.code === this.picker.key) this.closePicker(false);
+      }
+    });
+    document.querySelectorAll('button').forEach(b => b.addEventListener('mouseenter', () => Sfx.play('hover', 0.5)));
+  },
+
+  // ------------------------------------------------------------ offscreen renders
+  renderToImage(scene, cam, w, h, transparent, fade) {
+    const r = World.renderer;
+    const rt = new THREE.WebGLRenderTarget(w, h);
+    rt.texture.encoding = THREE.sRGBEncoding;
+    const oldColor = r.getClearColor(new THREE.Color()), oldAlpha = r.getClearAlpha();
+    r.setRenderTarget(rt);
+    r.setClearColor(0x000000, transparent ? 0 : 1);
+    r.clear();
+    r.render(scene, cam);
+    const buf = new Uint8Array(w * h * 4);
+    r.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+    r.setRenderTarget(null);
+    r.setClearColor(oldColor, oldAlpha);
+    rt.dispose();
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const img = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    // fade: the bottom third fades out (the Fists' forearms run on out of the picture)
+    if (fade) for (let y = Math.floor(h * 0.66); y < h; y++) {
+      const a = Math.max(0, 1 - (y - h * 0.66) / (h * 0.34));
+      for (let x = 0, i = y * w * 4 + 3; x < w; x++, i += 4) img.data[i] *= a;
+    }
+    g.putImageData(img, 0, 0);
+    return c.toDataURL('image/png');
+  },
+
+  /** two pictures per weapon: `icons` side on (weapon picker, range panel) and `hotIcons` for
+      the hotbar, posed the Rivals way: left side toward you, muzzle up to the LEFT (primaries
+      steeply, pistols a little), turned a little away, in perspective. They fill the slot.
+      only: just that weapon (the Fists after an avatar change) */
+  makeIcons(only) {
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.1));
+    const dl = new THREE.DirectionalLight(0xffffff, 1.0); dl.position.set(2, 3, 4); scene.add(dl);
+    // the hotbar pictures also get a cool light from behind: a dark gun's edges show on the dark slot
+    const rim = new THREE.DirectionalLight(0xdfe8ff, 0.9); rim.position.set(-3, 2.5, -3);
+    this.hotIcons = this.hotIcons || {};
+    for (const id in WEAPON_DEFS) {
+      if (only && id !== only) continue;
+      const def = WEAPON_DEFS[id], grp = new THREE.Group(), nade = def.cls === 'grenade';
+      let fit = null;
+      if (def.model) {
+        const parts = Assets.weaponParts(def.model);
+        for (const k in parts) grp.add(parts[k]);
+        grp.rotation.set(0, nade ? 0.4 : -Math.PI / 2, def.cls === 'knife' ? 0.5 : 0);
+      } else fit = this.addFists(grp);
+      scene.add(grp);
+      this.icons[id] = this.shoot(scene, grp, 256, 128, 0, fit);
+      // turn first (Y: left side to us, muzzle left and a little away), then tip the muzzle up in
+      // the picture (Z, clockwise), then lean the top toward us (X). Grenades stand upright.
+      const tilt = def.cls === 'knife' ? 0.75 : def.slot === 0 ? 0.62 : 0.2;
+      if (def.model) grp.rotation.set(nade ? 0.2 : 0.15, nade ? 0.5 : Math.PI / 2 - 0.35, nade ? -0.1 : -tilt, 'XZY');
+      scene.add(rim);
+      // (the Fists stay orthographic: in perspective the forearms coming at you would loom)
+      this.hotIcons[id] = this.shoot(scene, grp, 256, 256, fit ? 0 : nade ? 1.2 : 1.04, fit);
+      scene.remove(rim, grp);
+    }
+  },
+  /** grp framed in a w x h picture: persp = margin, with a narrow perspective camera (the
+      hotbar), else orthographic. fit(): the box to frame instead of all of grp (the Fists) */
+  shoot(scene, grp, w, h, persp, fit) {
+    grp.updateMatrixWorld(true);
+    const box = fit ? fit() : new THREE.Box3().setFromObject(grp);
+    const size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
+    const aspect = w / h;
+    let cam;
+    if (persp) {
+      const fov = 26, half = Math.max(size.x / aspect, size.y) * 0.5 * persp;
+      cam = new THREE.PerspectiveCamera(fov, aspect, 0.01, 50);
+      cam.position.set(ctr.x, ctr.y, ctr.z + size.z / 2 + half / Math.tan(fov * Math.PI / 360));
+    } else {
+      const half = Math.max(size.x / aspect, size.y) * 0.56;
+      cam = new THREE.OrthographicCamera(-half * aspect, half * aspect, half, -half, 0.01, 20);
+      cam.position.set(ctr.x, ctr.y, ctr.z + 5);
+    }
+    cam.lookAt(ctr);
+    return this.renderToImage(scene, cam, w, h, true, !!fit);
+  },
+  /** the Fists' picture: the first-person arms themselves (same meshes, plain avatar colours),
+      the two forearms stood up side by side with the fists on top leaning in a little (a guard),
+      seen at a slight angle. (Their in-hand pose splays them to the screen corners: no good
+      here.) Returns the box to frame: the fists and the top of the forearms (the rest fades out) */
+  addFists(grp) {
+    const S = Settings.data, pick = { Skin: S.skin || '#f5cd30', Shirt: S.shirt || '#2f6fdb', Pants: S.pants || '#2b3445' };
+    const rig = Assets.makeRig('vm', { skin: pick.Skin, shirt: pick.Shirt, pants: pick.Pants });
+    for (const role in rig.roles) { const mat = Assets.material(role, pick[role] || pick.Shirt); for (const m of rig.roles[role]) m.material = mat; }
+    rig.root.updateMatrixWorld(true);
+    const J = rig.joints, d = new THREE.Vector3(), to = new THREE.Vector3(), w = new THREE.Vector3();
+    for (const [arm, hand, side] of [['VM_R_Arm', 'VM_R_Hand', 1], ['VM_L_Arm', 'VM_L_Hand', -1]]) {
+      if (!J[arm] || !J[hand]) continue;
+      d.copy(J[hand].getWorldPosition(w)).sub(J[arm].getWorldPosition(new THREE.Vector3())).normalize();   // elbow -> wrist at rest
+      J[arm].quaternion.setFromUnitVectors(d, to.set(-side * 0.22, 1, 0).normalize());
+      J[arm].position.set(side * 0.38, 0, 0);
+    }
+    rig.root.rotation.set(0.12, 0.3, 0, 'YXZ');
+    grp.add(rig.root);
+    return () => {
+      const box = new THREE.Box3(), b = new THREE.Box3();
+      for (const m of rig.roles.Skin || []) box.union(b.setFromObject(m));
+      const s = box.getSize(new THREE.Vector3());
+      box.min.y -= s.y * 1.1; box.min.x -= s.x * 0.08; box.max.x += s.x * 0.08;
+      return box;
+    };
+  },
+
+  makeMapThumbs() {
+    for (const m of MAPS.arenas) {
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(m.theme.skyHorizon || '#cfe7ff');
+      scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x7d828c, 1.0));
+      const dl = new THREE.DirectionalLight(0xfff2e0, 1.2); dl.position.set(30, 50, 20); scene.add(dl);
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({ color: m.theme.ground || '#7cb368' }));
+      ground.rotation.x = -Math.PI / 2; scene.add(ground);
+      const buckets = { tile: [], stud: [], smooth: [], neon: [], glass: [] };
+      for (const b of m.boxes) World.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud');
+      const geos = [];
+      for (const k in buckets) {
+        if (!buckets[k].length) continue;
+        const geo = World.buildGeometry(buckets[k]);
+        geos.push(geo);
+        scene.add(new THREE.Mesh(geo, k === 'stud' ? World.mats.stud : (World.mats[k] || World.mats.smooth)));
+      }
+      const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, 400);
+      const R = Math.max(m.size[0], m.size[1]);
+      cam.position.set(R * 0.55, R * 0.62, R * 0.78);
+      cam.lookAt(0, 0, 0);
+      this.mapThumbs[m.id] = this.renderToImage(scene, cam, 384, 216, false);
+      geos.forEach(g => g.dispose());
+    }
+  },
+
+  /** a cross with an optional centre dot (never a round reticle); built from the crosshair settings */
+  buildCrosshair() {
+    const S = Settings.data;
+    const L = S.chSize, T = S.chThick;
+    this.el.crosshair.innerHTML = '';
+    this.chArms = [];
+    const shadow = S.chOutline ? '0 0 0 1px rgba(0,0,0,.85)' : 'none';
+    for (const [w, h] of [[T, L], [T, L], [L, T], [L, T]]) {
+      const i = document.createElement('i');
+      i.style.width = w + 'px'; i.style.height = h + 'px'; i.style.background = S.chColor; i.style.boxShadow = shadow;
+      this.el.crosshair.appendChild(i); this.chArms.push(i);
+    }
+    this.chDot = document.createElement('i'); this.chDot.className = 'dot';
+    const d = Math.max(2, T + 1);
+    Object.assign(this.chDot.style, { width: d + 'px', height: d + 'px', left: -d / 2 + 'px', top: -d / 2 + 'px', background: S.chColor, boxShadow: shadow, display: S.chDot ? '' : 'none' });
+    this.el.crosshair.appendChild(this.chDot);
+    this.last.ch = null;
+  },
+
+  /** reload HUD: phase 1 = ring + bullets filling while the new mag goes in,
+      phase 2 = the bar running down for the rest of the reload (switching skips it) */
+  updateReload(p) {
+    const r = p.alive && G.cam.mode === 'fp' ? p.reloadProgress() || p.cooldownProgress() : null;
+    const key = r ? r.phase + ':' + Math.round(r.p * 60) : 'none';
+    if (key === this.last.rld) return;
+    this.last.rld = key;
+    this.el.rld.classList.toggle('hidden', !r);
+    if (!r) return;
+    // phase 1: arrow ring fills up while the bullets go in; phase 2: a clock whose ring
+    // (and the bar) run down for the rest of the reload
+    const C = 119.4;
+    this.el['rld-ring'].setAttribute('stroke-dashoffset', String(C * (1 - r.p)));
+    const loading = r.phase === 1;
+    this.el['rld-bullets'].style.display = loading ? '' : 'none';
+    this.el['rld-arrow'].style.display = loading ? '' : 'none';
+    this.el['rld-clock'].style.display = loading ? 'none' : '';
+    this.el.rld.classList.toggle('cool', !loading);
+    this.el['rld-fill'].style.width = Math.round(r.p * 100) + '%';
+  },
+
+  // ------------------------------------------------------------ places
+  setHud(mode) {
+    this.hudMode = mode;            // 'lobby' (no combat HUD) | 'combat'
+    this.last.hud = null;
+  },
+  enterLobby() {
+    this.setHud('lobby');
+    this.el.score.classList.add('hidden');
+    this.el.pill.classList.add('hidden'); this.last.pill = null;
+    this.el.killfeed.innerHTML = '';
+    document.body.classList.remove('in-range');
+    this.el.spec.classList.add('hidden');
+    this.el.lockhint.classList.add('hidden');
+    $('m-leave').classList.add('hidden');
+    FX.hidePredict();
+  },
+  enterRange() {
+    this.setHud('combat');
+    document.body.classList.add('in-range');      // key strip shows Leave / Change Weapons
+    this.el.score.classList.add('hidden');
+    $('m-leave').textContent = 'BACK TO LOBBY';
+    $('m-leave').classList.remove('hidden');
+    this.prompt(null);
+    this.renderHotbar();
+    this.onWeaponChanged();
+  },
+  enterMatch(m) {
+    this.setHud('combat');
+    document.body.classList.remove('in-range');
+    this.el.score.classList.remove('hidden');
+    this.el.killfeed.innerHTML = '';
+    $('m-leave').textContent = 'LEAVE MATCH';
+    $('m-leave').classList.remove('hidden');
+    this.prompt(null);
+    this.renderHotbar();
+    this.onWeaponChanged();
+    this.updateScore(m);
+  },
+
+  // ------------------------------------------------------------ weapon HUD
+  renderHotbar() {
+    const p = G.player;
+    this.el.hotbar.innerHTML = p.loadout.map((id, i) => `<div class="slot" data-s="${i}"><img src="${this.hotIcons[id] || this.icons[id]}" alt=""><span class="c"></span><span class="clip"><span class="cd"></span></span></div>`).join('');
+    this.el.hotbar.querySelectorAll('.slot').forEach(s => s.onclick = () => G.player.equip(+s.dataset.s));
+    this.last.slot = -1;
+  },
+  onWeaponChanged() {
+    const p = G.player;
+    if (!p) return;
+    this.el.hotbar.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('on', i === p.slot));
+    const ks = $('keystrip');
+    ks.classList.toggle('on-melee', p.weapon.slot === 2);
+    ks.classList.toggle('on-util', p.weapon.slot === 3);
+    this.onAmmo();
+  },
+  /** like Rivals: the rounds in the gun big, that gun's reserve small beside them, the name
+      under them; melee and utility show only their name (cooldowns are on the hotbar) */
+  onAmmo() {
+    const p = G.player;
+    if (!p) return;
+    const def = p.weapon, gun = !!def.mag;
+    if (this.last.ammoGun !== gun) { this.last.ammoGun = gun; this.el.ammo.classList.toggle('melee', !gun); }
+    if (gun) {
+      this.setText('ammo-cur', p.ammo[def.id]);
+      this.setText('ammo-max', p.reserve[def.id] != null ? p.reserve[def.id] : def.reserve || 0);
+    }
+    this.setText('ammo-name', def.name);
+    this.updateHotbarCounts();
+  },
+  wst(id) { const s = Settings.data.wstats; return s[id] || (s[id] = { k: 0, t: 0 }); },
+  /** top-left weapon panel (range): eliminations and playtime with the held weapon, each
+      against its next goal. Playtime counts while you hold the weapon in a match. */
+  updateWeaponStats(dt) {
+    const p = G.player, id = p.loadout[p.slot];
+    if (G.state === 'match' && p.alive && !p.unarmed && WEAPON_DEFS[id]) {
+      this.wst(id).t += dt;
+      if ((this.wsSave = (this.wsSave || 0) + dt) > 15) { this.wsSave = 0; Settings.save(); }
+    }
+    const show = G.state === 'range' && !!this.last.hud && !!WEAPON_DEFS[id];
+    if (this.last.ws !== show) { this.last.ws = show; $('wstat').classList.toggle('hidden', !show); }
+    if (!show || ((this.wsT = (this.wsT || 0) - dt) > 0 && this.last.wsId === id)) return;
+    this.wsT = 0.5; this.last.wsId = id;
+    const w = this.wst(id);
+    const KG = [10, 25, 50, 100, 250, 500, 1000, 2000, 5000], TG = [1, 3, 6, 12, 24, 48, 100, 250].map(h => h * 3600);
+    const kg = KG.find(g => g > w.k) || KG[KG.length - 1], tg = TG.find(g => g > w.t) || TG[TG.length - 1];
+    const fmt = s => { const m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24); return d ? `${d}d ${h % 24}h` : h ? `${h}h ${m % 60}m` : `${m}m`; };
+    if ($('ws-ic').getAttribute('src') !== this.icons[id]) $('ws-ic').src = this.icons[id];
+    $('ws-name').textContent = WEAPON_DEFS[id].name;
+    $('ws-k').textContent = w.k.toLocaleString(); $('ws-kg').textContent = '/ ' + kg.toLocaleString();
+    $('ws-t').textContent = fmt(w.t); $('ws-tg').textContent = '/ ' + fmt(tg);
+    $('ws-kb').style.width = Math.min(100, w.k / kg * 100) + '%';
+    $('ws-tb').style.width = Math.min(100, w.t / tg * 100) + '%';
+  },
+  /** speed lines: thin white streaks from the screen edges toward the middle, redrawn at
+      random 20 times a second, stronger the faster you go */
+  drawSpeedLines(k) {
+    const c = $('speedlines');
+    const w = innerWidth, h = innerHeight;
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    if (k <= 0) return;
+    const cx = w / 2, cy = h / 2, R = Math.hypot(cx, cy);
+    g.strokeStyle = '#fff';
+    g.lineCap = 'round';
+    g.shadowColor = 'rgba(0,0,0,.5)';      // a soft dark edge, so white streaks still show on a bright map
+    g.shadowBlur = 4;
+    for (let i = 0, n = Math.round(14 + 26 * k); i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r0 = R * (0.56 + Math.random() * 0.24 - k * 0.12);
+      const dx = Math.cos(a), dy = Math.sin(a);
+      g.globalAlpha = (0.3 + Math.random() * 0.5) * k;
+      g.lineWidth = 1.2 + Math.random() * 2.4;
+      g.beginPath(); g.moveTo(cx + dx * r0, cy + dy * r0); g.lineTo(cx + dx * R * 1.02, cy + dy * R * 1.02); g.stroke();
+    }
+    g.globalAlpha = 1;
+  },
+  updateHotbarCounts() {
+    const p = G.player;
+    this.el.hotbar.querySelectorAll('.slot').forEach((s, i) => {
+      const d = WEAPON_DEFS[p.loadout[i]];
+      const c = s.querySelector('.c'), cd = s.querySelector('.cd');
+      let txt = '', cdTxt = '', cdFrac = 0;
+      if (d.throwable && G.state !== 'range') {
+        if (d.recharge) { const t = p.utilCd[d.id] || 0; if (t > 0) { cdTxt = Math.ceil(t) + ''; cdFrac = t / d.recharge; } }
+        else txt = 'x' + (p.nades[d.id] || 0);
+      }
+      if (c.textContent !== txt) c.textContent = txt;
+      if (cd.textContent !== cdTxt) cd.textContent = cdTxt;
+      const h = Math.round(cdFrac * 100) + '%';
+      if (cd.style.height !== h) cd.style.height = h;
+      s.classList.toggle('empty', !!d.throwable && !p.utilReady(d.id));
+    });
+  },
+  flashSlot(i) {
+    const s = this.el.hotbar.querySelectorAll('.slot')[i];
+    if (!s) return;
+    s.classList.remove('deny'); void s.offsetWidth; s.classList.add('deny');
+  },
+  setText(id, v) { const s = String(v); if (this.last[id] !== s) { this.el[id].textContent = s; this.last[id] = s; } },
+  crosshairKick(px) { this.spread = Math.min(26, this.spread + px); },
+  hitmarker(head, kill) {
+    const h = this.el.hitmarker;
+    h.className = kill ? 'kill' : (head ? 'head' : '');
+    h.style.opacity = 1;
+    this.hmT = kill ? 0.3 : 0.14;
+  },
+  hurt(amount) { this.hurtT = Math.min(0.6, 0.15 + amount / 120); },
+  flashbang(t) { this.flashT = Math.max(this.flashT, t); this.flashMax = Math.max(1.2, this.flashT); },
+  toast(text) {
+    const t = this.el.toast;
+    t.textContent = text;
+    t.classList.remove('go'); void t.offsetWidth; t.classList.add('go');
+  },
+  prompt(html) {
+    if (html === this.promptHtml) return;
+    this.promptHtml = html;
+    this.el.prompt.classList.toggle('hidden', !html);
+    if (html) this.el.prompt.innerHTML = html;
+  },
+  banner(t, s, cls) {
+    const b = this.el.banner;
+    this.el['banner-t'].textContent = t;
+    this.el['banner-s'].textContent = s || '';
+    b.className = cls || '';
+    void b.offsetWidth;
+    b.classList.add('anim');
+  },
+  phasePill(text) {
+    if (this.last.pill === text) return;
+    this.last.pill = text;
+    this.el.pill.classList.toggle('hidden', !text);
+    if (text) this.el.pill.textContent = text;
+  },
+
+  // ------------------------------------------------------------ score + feed
+  teamColor(a) { return TEAMS[a.team] ? TEAMS[a.team].ui : (a.colors && a.colors.shirt) || '#fff'; },
+  /** the match bar on top (Rivals' layout, your colours): a card per side with everyone's
+      picture (their health bar over it, grey once they're out) and the side's score, and the
+      round timer between (red with tenths in the last 10 s) */
+  updateScore(m) {
+    if (G.state !== 'match') return;
+    const order = Combat.ffa ? m.teams : [G.player.team, G.player.team === 'blue' ? 'red' : 'blue'];
+    const cards = order.map((t, i) => {
+      const av = `<div class="sc-av">${G.agents.filter(a => a.team === t).map(a =>
+        `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}"><i class="hp"><b></b></i><img src="${this.headshot(a)}" alt=""></div>`).join('')}</div>`;
+      const num = `<div class="sc-num">${m.scores[t]}</div>`;
+      return `<div class="sc-card ${t === G.player.team ? 'me' : 'foe'}">${i === 0 || Combat.ffa ? av + num : num + av}</div>`;
+    });
+    const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="M5 2h14v2h-1.3c-.3 3-2.2 5.5-4.4 8 2.2 2.5 4.1 5 4.4 8H19v2H5v-2h1.3c.3-3 2.2-5.5 4.4-8C8.5 9.5 6.6 7 6.3 4H5z"/></svg><span id="sc-time"></span></div>`;
+    this.el.score.innerHTML = Combat.ffa ? cards.join('') + mid : cards[0] + mid + cards[1];
+    this.scMembers = [...this.el.score.querySelectorAll('.sc-m')].map(el =>
+      ({ a: G.agents.find(x => x.id === +el.dataset.id), el, bar: el.querySelector('b'), w: -1, alive: null })).filter(s => s.a);
+    this.scTime = $('sc-time');
+    this.last.scTime = null; this.last.scLow = null;
+  },
+  /** a picture of an agent's avatar, head and shoulders (its colours and face); cached per look */
+  headshot(a) {
+    const c = a.colors || {}, key = [c.skin, c.shirt, c.pants].join();
+    this.heads = this.heads || {};
+    if (this.heads[key]) return this.heads[key];
+    if (!this.headScene) {
+      const s = this.headScene = new THREE.Scene();
+      s.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.0));
+      const d = new THREE.DirectionalLight(0xffffff, 0.9); d.position.set(-1.5, 2, -3); s.add(d);
+    }
+    const rig = Assets.makeRig('r15', c);
+    this.headScene.add(rig.root);
+    rig.root.updateMatrixWorld(true);
+    const h = rig.joints.Head.getWorldPosition(new THREE.Vector3());   // the neck; the face is ~0.3 above
+    const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 20);
+    cam.position.set(h.x + 0.55, h.y + 0.42, h.z - 1.9);              // in front (faces look along -z), a little to the side
+    cam.lookAt(h.x, h.y + 0.16, h.z);
+    const url = this.renderToImage(this.headScene, cam, 128, 128, true);
+    this.headScene.remove(rig.root);
+    return (this.heads[key] = url);
+  },
+  fmtTime(t) { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); },
+  updateScoreTimer(m) {
+    if (!this.scTime) return;
+    const t = m.phase === 'countdown' || m.phase === 'pick' ? 100 : Math.max(0, m.roundTime);
+    const low = m.phase !== 'countdown' && m.phase !== 'pick' && t <= 10;
+    const s = low ? t.toFixed(1) : this.fmtTime(t);
+    if (s !== this.last.scTime) { this.scTime.textContent = s; this.last.scTime = s; }
+    if (low !== this.last.scLow) { this.last.scLow = low; this.scTime.parentElement.classList.toggle('low', low); }
+    for (const s of this.scMembers || []) {
+      const w = s.a.alive ? Math.round(s.a.hp / s.a.maxHp * 100) : 0;
+      if (w !== s.w) { s.w = w; s.bar.style.width = w + '%'; s.bar.classList.toggle('low', w <= 25); }
+      if (s.alive !== s.a.alive) { s.alive = s.a.alive; s.el.classList.toggle('out', !s.alive); }
+    }
+  },
+  killfeed(k, v, wid, head, tag) {
+    const row = document.createElement('div');
+    row.className = 'kf panel' + ((k && k.isPlayer) || v.isPlayer ? ' me' : '');
+    const kn = k && k !== v ? `<span style="color:${this.teamColor(k)}">${escapeHtml(k.name)}</span>` : '';
+    const what = (WEAPON_DEFS[wid] || { name: '' }).name + (tag === 'backstab' ? ' · BACKSTAB' : head ? ' · HEAD' : '');
+    row.innerHTML = `${kn}<span class="w">${what}</span><span style="color:${this.teamColor(v)}">${escapeHtml(v.name)}</span>`;
+    this.el.killfeed.prepend(row);
+    while (this.el.killfeed.children.length > 5) this.el.killfeed.lastChild.remove();
+    setTimeout(() => row.remove(), 6000);
+  },
+  onPlayerDied(killer) { this.banner('ELIMINATED', killer && killer !== G.player ? 'by ' + killer.name : '', 'lose'); },
+  spectating(a) {
+    const show = !!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results';
+    this.el.spec.classList.toggle('hidden', !show);
+    this.el.prompt.classList.toggle('over-spec', show);      // the two share the bottom-centre spot
+    if (show) this.setText('spec-who', a.name);
+  },
+
+  // ------------------------------------------------------------ results
+  showResults(m, won) {
+    this.el.results.classList.remove('hidden');
+    G.uiOpen = 'results';
+    this.el['r-title'].textContent = won ? 'VICTORY' : 'DEFEAT';
+    this.el['r-title'].style.color = won ? '#7dffae' : '#ff8a84';
+    this.el['r-score'].textContent = Combat.ffa ? '' : this.scoreLineFor(m);
+    const rows = G.agents.slice().sort((a, b) => b.kills - a.kills || b.damage - a.damage);
+    this.el['r-body'].innerHTML = rows.map(a => `<tr class="${a.isPlayer ? 'me' : ''}"><td><span class="teamtag" style="background:${this.teamColor(a)}"></span>${escapeHtml(a.name)}</td><td style="text-align:right">${a.kills}</td><td style="text-align:right">${a.deaths}</td><td style="text-align:right">${Math.round(a.damage)}</td></tr>`).join('');
+  },
+  scoreLineFor(m) { const me = G.player.team, them = me === 'blue' ? 'red' : 'blue'; return `${m.scores[me]} — ${m.scores[them]}`; },
+  resultsTimer(t) { this.setText('r-t', Math.max(0, t)); },
+  hideResults() { this.el.results.classList.add('hidden'); if (G.uiOpen === 'results') G.uiOpen = null; },
+
+  // ------------------------------------------------------------ map vote
+  openVote(v, st, players) {
+    this.el.vote.classList.remove('hidden');
+    this.el['vote-sub'].textContent = `${st.label} · ${players.length} players`;
+    this.el['vote-maps'].innerHTML = v.maps.map((m, i) => `<button class="mapcard" data-i="${i}"><img src="${this.mapThumbs[m.id]}" alt=""><div class="info"><span class="nm">${m.name}</span><span class="vt">0</span></div></button>`).join('');
+    this.el['vote-maps'].querySelectorAll('.mapcard').forEach(b => b.onclick = () => Match.castVote(+b.dataset.i));
+    this.el['vote-players'].innerHTML = players.map(n => `<span style="color:${nameColor(n)}">${escapeHtml(n)}</span>`).join('');
+    this.updateVote(v);
+  },
+  updateVote(v) {
+    this.setText('vote-timer', Math.max(0, Math.ceil(v.t)));
+    this.el['vote-maps'].querySelectorAll('.mapcard').forEach((b, i) => {
+      b.classList.toggle('mine', v.mine === i);
+      const vt = b.querySelector('.vt');
+      if (vt.textContent !== String(v.votes[i])) vt.textContent = v.votes[i];
+    });
+  },
+  hideVote() { this.el.vote.classList.add('hidden'); },
+  closeVote(win) {
+    this.el['vote-maps'].querySelectorAll('.mapcard').forEach(b => b.classList.toggle('win', b.querySelector('.nm').textContent === win.name));
+    this.setText('vote-timer', '');
+    setTimeout(() => this.el.vote.classList.add('hidden'), 850);
+  },
+
+  // ------------------------------------------------------------ weapon picker
+  /** opts.mode: 'range' / 'match' = fresh pick (fills slot by slot, closes itself when all four
+      are chosen); 'repick' / 'rangeChange' = change freely, close with opts.key or Esc */
+  openPicker(opts) {
+    this.picker = Object.assign({ slot: 0 }, opts);
+    // every pick starts by clearing the current weapons: the four slots open empty and fill
+    // one after another; it closes itself once all four are chosen. Changing mid-range or
+    // between rounds can also be closed early (unpicked slots keep their weapon).
+    this.picker.fresh = true;
+    this.picker.closable = opts.mode === 'rangeChange' || opts.mode === 'repick';
+    this.picker.filled = [false, false, false, false];
+    G.uiOpen = 'picker';
+    Input.unlock();
+    const titles = { range: 'SHOOTING RANGE', rangeChange: 'SHOOTING RANGE', match: 'PICK YOUR WEAPONS', repick: 'CHANGE WEAPONS' };
+    const keyName = opts.key === 'KeyB' ? 'B' : 'M';
+    const subs = {
+      range: 'Pick a weapon for each slot. In the range: B = change weapons, M = back to the lobby.',
+      match: 'Pick a weapon for each slot.',
+      rangeChange: `Weapons cleared: pick one for each slot. ${keyName} or Esc closes (unpicked slots keep theirs).`,
+      repick: `Weapons cleared: pick one for each slot (used when the round starts). ${keyName} or Esc closes.`
+    };
+    this.el['pk-title'].textContent = titles[opts.mode] || 'WEAPONS';
+    this.el['pk-sub'].textContent = subs[opts.mode] || '';
+    this.el['pk-timer'].textContent = '';
+    this.el.picker.classList.remove('hidden');
+    this.renderPicker();
+    Sfx.play('click', 0.7);
+  },
+  pickerTimer(t) {
+    if (G.uiOpen === 'picker' && this.picker && (this.picker.mode === 'match' || this.picker.mode === 'repick'))
+      this.setText('pk-timer', Math.max(0, Math.ceil(t)) + 's');
+  },
+  /** the round started with the picker still open: it stays, and what you pick counts on closing */
+  pickerLate() {
+    if (G.uiOpen !== 'picker' || !this.picker) return;
+    this.picker.closable = true;
+    this.setText('pk-timer', '');
+    this.el['pk-sub'].textContent = `The round has started: close this (${this.picker.key === 'KeyB' ? 'B' : 'M'} or Esc) to fight with what you picked.`;
+  },
+  pickSlot(s) { if (!this.picker) return; this.picker.slot = s; this.renderPicker(); Sfx.play('click', 0.5); },
+  renderPicker() {
+    const lo = Settings.data.loadout, pk = this.picker;
+    this.el['pk-slots'].innerHTML = [0, 1, 2, 3].map(s => `<button class="pk-slot ${s === pk.slot ? 'on' : ''} ${pk.filled[s] ? '' : 'open'}" data-s="${s}">${pk.filled[s] ? `<img src="${this.icons[lo[s]]}" alt="">` : ''}<span>${SLOT_NAMES[s]}</span></button>`).join('');
+    this.el['pk-slots'].querySelectorAll('.pk-slot').forEach(b => b.onclick = () => this.pickSlot(+b.dataset.s));
+    this.el['pk-slotname'].textContent = 'Choose your ' + SLOT_NAMES[pk.slot].toLowerCase();
+    const tiles = [`<button class="pk-tile rnd" data-id="random"><span class="ic">${SHUFFLE_SVG}</span><span class="nm">Random</span></button>`]
+      .concat(WEAPONS_BY_SLOT[pk.slot].map(d => `<button class="pk-tile ${pk.filled[pk.slot] && lo[pk.slot] === d.id ? 'on' : ''}" data-id="${d.id}" title="${escapeHtml(d.blurb)}"><img src="${this.icons[d.id]}" alt=""><span class="nm">${d.name}</span></button>`));
+    this.el['pk-grid'].innerHTML = tiles.join('');
+    this.el['pk-grid'].querySelectorAll('.pk-tile').forEach(b => b.onclick = () => {
+      const list = WEAPONS_BY_SLOT[pk.slot];
+      const id = b.dataset.id === 'random' ? pick(list).id : b.dataset.id;
+      Settings.data.loadout[pk.slot] = id;
+      pk.filled[pk.slot] = true;
+      Settings.save();
+      Sfx.play('equip', 0.8);
+      if (pk.fresh) {
+        // go to the next empty slot; once all four are chosen we're ready
+        const next = [1, 2, 3, 4].map(k => (pk.slot + k) % 4).find(s => !pk.filled[s]);
+        if (next === undefined) { this.closePicker(false); return; }
+        pk.slot = next;
+      }
+      this.renderPicker();
+    });
+  },
+  /** silent = closed by the game (timer / round start), not by the player */
+  closePicker(silent) {
+    if (G.uiOpen !== 'picker') return;
+    const pk = this.picker;
+    this.el.picker.classList.add('hidden');
+    G.uiOpen = null;
+    this.picker = null;
+    const p = G.player;
+    if (G.state === 'range') { p.setLoadout(Settings.data.loadout); this.renderHotbar(); this.onWeaponChanged(); }
+    else if (G.state === 'match') Match.applyPicks();
+    if (pk && pk.onDone) pk.onDone();
+    if (!silent && G.state !== 'lobby') Input.lock();   // a click on READY counts as the gesture for the lock
+  },
+
+  // ------------------------------------------------------------ avatar
+  openAvatar() {
+    G.uiOpen = 'avatar';
+    Input.unlock();
+    this.el.avatar.classList.remove('hidden');
+    this.renderAvatar();
+    Sfx.play('click', 0.7);
+  },
+  // ------------------------------------------------------------ server list (online, in the lobby)
+  openServers() {
+    if (!Net.online || G.uiOpen) return;
+    G.uiOpen = 'servers';
+    Input.unlock();
+    $('servers').classList.remove('hidden');
+    $('sv-list').innerHTML = '<div class="sub">Loading…</div>';
+    Net.list();
+    clearInterval(this.svT);
+    this.svT = setInterval(() => Net.list(), 2000);     // counts stay current while it's open
+    Sfx.play('click', 0.7);
+  },
+  closeServers() {
+    clearInterval(this.svT);
+    $('servers').classList.add('hidden');
+    if (G.uiOpen === 'servers') G.uiOpen = null;
+  },
+  renderServers() {
+    if (G.uiOpen !== 'servers' || !Net.rooms) return;
+    $('sv-list').innerHTML = Net.rooms.map(r => {
+      const here = r.id === Net.room, full = r.n >= Net.max;
+      const right = here ? '<span class="sv-here">YOU\'RE HERE</span>' : `<button class="btn" data-r="${r.id}" ${full ? 'disabled' : ''}>${full ? 'FULL' : 'JOIN'}</button>`;
+      return `<div class="sv-row${here ? ' here' : ''}"><span class="sv-n">Server ${r.id}</span><span class="sv-c">${r.n}/${Net.max} players</span>${right}</div>`;
+    }).join('');
+    $('sv-list').querySelectorAll('button[data-r]').forEach(b => b.onclick = () => { Net.joinRoom(+b.dataset.r); this.closeServers(); });
+  },
+
+  closeAvatar() {
+    this.el.avatar.classList.add('hidden');
+    if (G.uiOpen === 'avatar') G.uiOpen = null;
+    this.makeIcons('fists');            // the Fists' picture shows your arms: new colours
+    Net.sendMe();                       // and everyone online sees the new look
+    Sfx.play('click', 0.7);
+  },
+  renderAvatar() {
+    const sw = (key, cols) => `<div class="swatches">${cols.map(c => `<button class="sw ${Settings.data[key] === c ? 'on' : ''}" data-k="${key}" data-c="${c}" style="background:${c}"></button>`).join('')}<input type="color" data-k="${key}" value="${Settings.data[key]}" style="width:44px;height:34px;border:0;background:none"></div>`;
+    this.el['av-body'].innerHTML =
+      `<div class="sub">Skin</div>${sw('skin', ['#f5cd30', '#f2c5a0', '#ead2b2', '#cc8e69', '#8c583a', '#5c3a24', '#f2f3f3', '#80bbdb'])}` +
+      `<div class="sub">Shirt (your team colour replaces it in team matches)</div>${sw('shirt', ['#f4f5f7', '#1f2937', '#e84d4d', '#4d7be8', '#44c26b', '#f2b134', '#9b59b6', '#ec6fb4'])}` +
+      `<div class="sub">Pants</div>${sw('pants', ['#2b3445', '#1f2937', '#3b2f2a', '#334155', '#f4f5f7', '#1e3a8a', '#7c2d12', '#365314'])}`;
+    const apply = (k, c) => {
+      Settings.data[k] = c; Settings.save();
+      const p = G.player;
+      p.colors = { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
+      Assets.colorRig(p.rig, p.colors); VM.setColors(p.colors);
+      this.renderAvatar();
+    };
+    this.el['av-body'].querySelectorAll('.sw').forEach(b => b.onclick = () => apply(b.dataset.k, b.dataset.c));
+    this.el['av-body'].querySelectorAll('input[type=color]').forEach(i => i.onchange = () => apply(i.dataset.k, i.value));
+  },
+
+  // ------------------------------------------------------------ menu + settings
+  toggleMenu(on) {
+    const open = on === undefined ? G.uiOpen !== 'menu' : on;
+    if (open && G.uiOpen && G.uiOpen !== 'menu') return;
+    this.el.menu.classList.toggle('hidden', !open);
+    G.uiOpen = open ? 'menu' : null;
+    if (open) { Input.unlock(); this.renderAccount(); }
+    else if (G.state !== 'lobby') Input.lock();
+    Sfx.play('click', 0.6);
+  },
+  /* Settings, grouped the way shooter settings menus usually are.
+     [type, key, label, ...] — range: min, max, step, fmt; select: options; toggle; color */
+  SETTINGS_TABS: [
+    ['camera', 'Camera', [
+      ['range', 'sens', 'Sensitivity', 0.05, 4, 0.05, v => v.toFixed(2)],
+      ['range', 'scopedSens', 'Scoped sensitivity', 0.1, 2, 0.05, v => v.toFixed(2) + 'x'],
+      ['range', 'fov', 'Field of view', 60, 110, 1, v => v + '°'],
+      ['toggle', 'cameraShake', 'Camera shake'],
+      ['toggle', 'fovEffects', 'Gameplay effects (FOV changes)']]],
+    ['game', 'Game', [
+      ['toggle', 'toggleAim', 'Toggle aim (click instead of hold)'],
+      ['toggle', 'toggleCrouch', 'Toggle crouch'],
+      ['toggle', 'easySlide', 'Easy slide (crouch while running slides)'],
+      ['range', 'volume', 'Volume', 0, 1, 0.05, v => Math.round(v * 100) + '%']]],
+    ['hud', 'HUD', [
+      ['toggle', 'damageNumbers', 'Damage numbers'],
+      ['toggle', 'hideMuzzleFlash', 'Hide muzzle flashes'],
+      ['toggle', 'showFps', 'Show FPS']]],
+    ['crosshair', 'Crosshair', [
+      ['color', 'chColor', 'Colour'],
+      ['range', 'chSize', 'Length', 2, 20, 1, v => v + 'px'],
+      ['range', 'chGap', 'Gap', 0, 20, 1, v => v + 'px'],
+      ['range', 'chThick', 'Thickness', 1, 6, 1, v => v + 'px'],
+      ['toggle', 'chDot', 'Centre dot'],
+      ['toggle', 'chOutline', 'Outline'],
+      ['toggle', 'staticCrosshair', 'Static crosshair'],
+      ['toggle', 'crosshairWhileAiming', 'Show crosshair while aiming']]],
+    ['perf', 'Performance', [
+      ['select', 'quality', 'Graphics', [['low', 'Low (fastest)'], ['medium', 'Medium'], ['high', 'High']]],
+      ['select', 'fpsCap', 'Max FPS', [[0, 'VSync (monitor)'], [60, '60'], [120, '120'], [144, '144'], [165, '165'], [240, '240']]],
+      ['toggle', 'dynRes', 'Dynamic resolution (keeps FPS up)']]],
+    ['account', 'Account', null],
+    ['keys', 'Controls', null]
+  ],
+  settingsTab: 'camera',
+  bindSettings() {
+    const tabs = $('m-tabs');
+    tabs.innerHTML = this.SETTINGS_TABS.map(([id, label]) => `<button class="tab ${id === this.settingsTab ? 'on' : ''}" data-t="${id}">${label}</button>`).join('');
+    tabs.querySelectorAll('.tab').forEach(b => b.onclick = () => { this.settingsTab = b.dataset.t; this.bindSettings(); Sfx.play('click', 0.5); });
+    this.renderSettingsTab();
+    $('tr-fps').classList.toggle('hidden', !Settings.data.showFps);
+  },
+  renderSettingsTab() {
+    const d = Settings.data, body = this.el['m-body'];
+    const tab = this.SETTINGS_TABS.find(t => t[0] === this.settingsTab);
+    if (tab[0] === 'account') { body.innerHTML = '<div id="m-acct" class="row-between"></div>'; this.renderAccount(); return; }
+    if (tab[0] === 'keys') { body.innerHTML = $('keys-tpl').innerHTML; return; }
+    body.innerHTML = tab[2].map((row, i) => {
+      const [type, key, label] = row;
+      let ctl = '', val = '';
+      if (type === 'range') { ctl = `<input type="range" data-i="${i}" min="${row[3]}" max="${row[4]}" step="${row[5]}" value="${d[key]}">`; val = row[6](d[key]); }
+      else if (type === 'toggle') ctl = `<label class="sw-toggle"><input type="checkbox" data-i="${i}" ${d[key] ? 'checked' : ''}><span></span></label>`;
+      else if (type === 'select') ctl = `<select data-i="${i}">${row[3].map(([v, t]) => `<option value="${v}" ${String(d[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+      else if (type === 'color') ctl = `<input type="color" data-i="${i}" value="${d[key]}">`;
+      return `<div class="field"><span>${label}</span>${ctl}<span class="v" id="sv-${i}">${val}</span></div>`;
+    }).join('');
+    body.querySelectorAll('[data-i]').forEach(el => {
+      const row = tab[2][+el.dataset.i];
+      const [type, key] = row;
+      const apply = () => {
+        if (type === 'range') { d[key] = +el.value; $('sv-' + el.dataset.i).textContent = row[6](d[key]); }
+        else if (type === 'toggle') d[key] = el.checked;
+        else if (type === 'select') d[key] = key === 'fpsCap' ? parseInt(el.value, 10) : el.value;
+        else if (type === 'color') d[key] = el.value;
+        Settings.save();
+        this.applySetting(key);
+      };
+      el.addEventListener(type === 'range' || type === 'color' ? 'input' : 'change', apply);
+    });
+  },
+  applySetting(key) {
+    const d = Settings.data;
+    if (key === 'volume' && Sfx.master) Sfx.master.gain.value = d.volume;
+    if (key === 'quality' || key === 'dynRes') World.applyQuality();
+    if (key === 'showFps') $('tr-fps').classList.toggle('hidden', !d.showFps);
+    if (key.startsWith('ch')) this.buildCrosshair();
+    if (key === 'staticCrosshair' || key === 'crosshairWhileAiming') this.last.ch = null;
+  },
+  renderAccount() {
+    const u = Account.user;
+    const chip = $('acct');
+    chip.classList.toggle('hidden', !u);
+    if (u) $('acct-name').textContent = u.name;
+    const m = $('m-acct');
+    if (!m) return;
+    m.innerHTML = u
+      ? `<span>Logged in as <b>${escapeHtml(u.name)}</b></span><button class="btn dark" id="m-logout">LOG OUT</button>`
+      : `<span style="color:#9aa4b5">Playing as a guest (${escapeHtml(Settings.data.name)}).</span><button class="btn dark" id="m-login">LOG IN / SIGN UP</button>`;
+    const lo = $('m-logout'); if (lo) lo.onclick = () => Account.logOut();
+    const li = $('m-login'); if (li) li.onclick = () => { this.toggleMenu(false); Boot.showAuth(); };
+  },
+  showPauseHint(on) { this.el.lockhint.classList.toggle('hidden', !on); },
+
+  // ------------------------------------------------------------ bubbles + nametags
+  bubble(agent, text) {
+    if (!agent.bubbleEl) { agent.bubbleEl = document.createElement('div'); agent.bubbleEl.className = 'bubble'; this.el.bubbles.appendChild(agent.bubbleEl); }
+    agent.bubbleEl.textContent = text;
+    agent.bubbleEl.style.display = '';
+  },
+  _p: new THREE.Vector3(), _d: new THREE.Vector3(),
+  updateTags(dt) {
+    const cam = World.camera, W = innerWidth, H = innerHeight;
+    this.losT -= dt;
+    const doLos = this.losT <= 0;
+    if (doLos) this.losT = 0.2;
+    const me = G.player;
+    for (const a of G.agents) {
+      if (a.bubbleEl) { a.bubbleT -= dt; if (a.bubbleT <= 0) a.bubbleEl.style.display = 'none'; }
+      if (a.isPlayer && !(a.bubbleEl && a.bubbleT > 0 && G.cam.mode === 'tp')) continue;
+      const p = this._p.set(a.pos.x, a.pos.y + a.height + 0.5, a.pos.z);
+      const dist = p.distanceTo(cam.position);
+      const enemy = G.state === 'match' && Combat.canHurt(me, a);
+      if (doLos) {
+        a.tagVisible = true;
+        if (enemy) { const d = this._d.copy(p).sub(cam.position).normalize(); a.tagVisible = World.raycast(cam.position, d, dist) >= dist - 0.6; }
+      }
+      p.project(cam);
+      const onScreen = p.z < 1 && Math.abs(p.x) < 1.2 && Math.abs(p.y) < 1.2;
+      const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
+      if (!a.isPlayer) {
+        const maxD = a.kind === 'dummy' ? 140 : enemy ? 45 : 70;
+        const show = a.alive && !a.netHidden && onScreen && dist < maxD && a.tagVisible;
+        if (!a.tagEl) {
+          a.tagEl = document.createElement('div'); a.tagEl.className = 'tag' + (a.kind === 'dummy' ? ' dummy' : '');
+          const col = a.kind === 'dummy' ? '#ffffff' : (G.state === 'lobby' ? nameColor(a.name) : this.teamColor(a));
+          a.tagEl.innerHTML = `<div class="n" style="color:${col}">${escapeHtml(a.name)}</div>` + (a.kind === 'npc' || (a.kind === 'remote' && a.ctx === 'lobby') ? '' : '<div class="hp"><i></i></div>');
+          this.el.nametags.appendChild(a.tagEl);
+          a.tagHp = a.tagEl.querySelector('.hp i');
+        }
+        if (show !== a.tagShown) { a.tagEl.style.display = show ? '' : 'none'; a.tagShown = show; }
+        if (show) {
+          a.tagEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+          if (a.tagHp) {
+            const w = Math.round((a.hp / a.maxHp) * 100);
+            if (w !== a.tagHpW) { a.tagHp.style.width = w + '%'; a.tagHp.style.background = w > 50 ? '#41d67a' : w > 25 ? '#ffd24a' : '#ff5a52'; a.tagHpW = w; }
+          }
+        }
+      }
+      if (a.bubbleEl && a.bubbleT > 0) {
+        const vis = a.alive && onScreen && dist < 60;
+        a.bubbleEl.style.display = vis ? '' : 'none';
+        if (vis) a.bubbleEl.style.transform = `translate(${x.toFixed(1)}px, ${(y - 26).toFixed(1)}px) translate(-50%, -100%)`;
+      }
+    }
+  },
+
+  // ------------------------------------------------------------ per frame
+  _pp: new THREE.Vector3(), _pv: new THREE.Vector3(),
+  update(dt) {
+    const p = G.player;
+    this.fpsAcc += dt; this.fpsN++;
+    if (this.fpsAcc >= 0.5) {
+      $('tr-fps').textContent = Math.round(this.fpsN / this.fpsAcc) + ' FPS';
+      this.fpsAcc = 0; this.fpsN = 0;
+    }
+    const hp = Math.ceil(p.hp);
+    if (this.last.hp !== hp) {
+      this.last.hp = hp;
+      this.el['hp-num'].textContent = hp;
+      const bar = this.el['hp-bar'];
+      bar.style.width = (hp / p.maxHp * 100) + '%';
+      const f = hp / p.maxHp;     // the owner's colours: green 66,239,138 / pink 255,85,127
+      // the number rides the end of the bar, white once the bar gets too short to hold it
+      this.el.hpbox.style.setProperty('--hp-x', `max(${(f * 100).toFixed(1)}%, 50px)`);
+      this.el['hp-num'].classList.toggle('out', f * (bar.parentElement.clientWidth || 300) < 54);
+      // green bar (their 85,255,127), pink when low; the number is a darker shade of the bar
+      const low = f <= 0.25;
+      bar.style.background = low ? 'rgb(255,85,127)' : 'rgb(85,255,127)';
+      this.el.hpbox.style.setProperty('--hp-dark', low ? 'rgb(130,25,55)' : 'rgb(24,110,52)');
+    }
+    const away = G.state !== 'lobby';
+    if (this.last.away !== away) { this.last.away = away; $('btn-leave').classList.toggle('hidden', !away); }
+    const sv = Net.online && !away;     // the server list: online, from the lobby
+    if (this.last.sv !== sv) { this.last.sv = sv; $('btn-servers').classList.toggle('hidden', !sv); }
+    const showHud = this.hudMode === 'combat' && p.alive && Match.phase !== 'results' && !G.uiOpen;
+    if (this.last.hud !== showHud) {
+      this.last.hud = showHud;
+      for (const k of ['hpbox', 'ammo', 'hotbar', 'crosshair']) this.el[k].style.visibility = showHud ? 'visible' : 'hidden';
+      $('keystrip').style.visibility = showHud ? 'visible' : 'hidden';
+    }
+    // crosshair
+    const S = Settings.data;
+    this.spread = Math.max(0, this.spread - dt * 60);
+    const move = Math.min(8, Math.hypot(p.vel.x, p.vel.z) * 0.5);
+    const gap = S.staticCrosshair ? S.chGap : Math.round((S.chGap + this.spread + move + (p.grounded ? 0 : 6)) * (1 - p.ads * 0.7));
+    // no crosshair while emoting; the Uzi aims over its sights, so it keeps the crosshair
+    const hideCh = VM.scoped() || (p.ads > 0.5 && !S.crosshairWhileAiming && !p.weapon.adsCross) || G.cam.mode !== 'fp';
+    const key = gap + ':' + (hideCh ? 1 : 0);
+    if (key !== this.last.ch) {
+      this.last.ch = key;
+      const [t, b, l, r] = this.chArms;
+      const L = S.chSize, h = S.chThick / 2;
+      t.style.transform = `translate(${-h}px, ${-gap - L}px)`; b.style.transform = `translate(${-h}px, ${gap}px)`;
+      l.style.transform = `translate(${-gap - L}px, ${-h}px)`; r.style.transform = `translate(${gap}px, ${-h}px)`;
+      this.el.crosshair.style.opacity = hideCh ? 0 : 1;
+    }
+    // speed lines: in above run speed (slide, slide jump, blast), redrawn 20 times a second
+    const fast = p.alive && G.cam.mode === 'fp' ? clamp((Math.hypot(p.vel.x, p.vel.z, p.vel.y * 0.5) - RUN_SPEED * 1.3) / 12, 0, 1) : 0;
+    this.slK = damp(this.slK || 0, fast, 8, dt);
+    if (this.slK > 0.03) {
+      if ((this.slT = (this.slT || 0) - dt) <= 0) { this.slT = 0.05; this.drawSpeedLines(this.slK); this.slOn = true; }
+    } else if (this.slOn) { this.slOn = false; this.drawSpeedLines(0); }
+    this.updateWeaponStats(dt);
+    // crosshair turns to an X while sliding, easing with the camera tilt
+    const rot = Math.round(clamp((PlayerCtl.slideRoll || 0) / PlayerCtl.SLIDE_ROLL, 0, 1) * 45);
+    if (this.last.chRot !== rot) { this.last.chRot = rot; this.el.crosshair.style.rotate = rot + 'deg'; }
+    this.updateReload(p);
+    if (this.hmT > 0) { this.hmT -= dt; if (this.hmT <= 0) this.el.hitmarker.style.opacity = 0; }
+    // grenade: aim arc + fuse countdown
+    const cooking = p.alive && (p.nadeState === 'pull' || p.nadeState === 'cocked') && G.cam.mode === 'fp';
+    if (cooking) {
+      p.throwParams(this._pp, this._pv);
+      FX.predict(this._pp, this._pv, p.cooking ? p.cookT : p.weapon.fuse);
+      const txt = p.cooking ? p.cookT.toFixed(1) : p.weapon.fuse.toFixed(1);
+      this.setText('cook', txt);
+      const danger = p.cooking && p.cookT < 1;
+      if (this.last.cookD !== danger) { this.last.cookD = danger; this.el.cook.classList.toggle('danger', danger); }
+    } else if (this.last.cooking) FX.hidePredict();
+    if (this.last.cooking !== cooking) { this.last.cooking = cooking; this.el.cook.classList.toggle('hidden', !cooking); }
+    // hotbar cooldowns (a few times a second is plenty)
+    this.hotT -= dt;
+    if (this.hotT <= 0 && this.hudMode === 'combat') {
+      this.hotT = 0.2;
+      this.updateHotbarCounts();
+      if (p.weapon.throwable) this.onAmmo();
+    }
+    // scope, hurt, flash
+    const sc = VM.scoped() && p.alive;
+    if (this.last.scope !== sc) { this.last.scope = sc; this.el.scope.classList.toggle('hidden', !sc); }
+    if (this.hurtT > 0) { this.hurtT = Math.max(0, this.hurtT - dt); this.el.hurt.style.opacity = Math.min(1, this.hurtT * 2.5).toFixed(2); }
+    if (this.flashT > 0) { this.flashT = Math.max(0, this.flashT - dt); this.el.flash.style.opacity = Math.min(1, this.flashT / Math.min(1, this.flashMax * 0.6)).toFixed(2); this.last.flash = 1; }
+    else if (this.last.flash !== 0) { this.el.flash.style.opacity = 0; this.last.flash = 0; }
+    const hint = G.cam.mode === 'fp' && G.state !== 'lobby' && !Input.locked && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results';
+    if (this.last.lock !== hint) { this.last.lock = hint; this.el.lockhint.classList.toggle('hidden', !hint); }
+    this.updatePlayerList(dt);
+    const tab = (G.state === 'match' || G.state === 'range') && Input.down('Tab') && !G.uiOpen;
+    if (tab) this.renderBoard();
+    if (this.last.tab !== tab) { this.last.tab = tab; if (tab) this.openPanel(this.el.board); else this.closePanel(this.el.board); }
+    if (this.last.slot !== p.slot) { this.last.slot = p.slot; this.onWeaponChanged(); }
+    this.updateTags(dt);
+  },
+  /** show a panel (its opening pop is CSS) / hide it after its closing animation (.closing) */
+  openPanel(el) { clearTimeout(el._closeT); el.classList.remove('closing', 'hidden'); },
+  closePanel(el) {
+    if (el.classList.contains('hidden') || el.classList.contains('closing')) return;
+    el.classList.add('closing');
+    el._closeT = setTimeout(() => { el.classList.remove('closing'); el.classList.add('hidden'); }, 160);
+  },
+  /** lobby: player list in the top-right corner, open by default, Tab toggles it */
+  plistOpen: true,
+  updatePlayerList(dt) {
+    const el = $('plist');
+    const inLobby = G.state === 'lobby';
+    if (inLobby && Input.pressed('Tab') && !G.uiOpen && !Chat.isTyping()) { this.plistOpen = !this.plistOpen; this.plistT = 0; }
+    const show = inLobby && this.plistOpen;
+    if (this.last.plist !== show) { this.last.plist = show; if (show) this.openPanel(el); else this.closePanel(el); }
+    if (!show || (this.plistT = (this.plistT || 0) - dt) > 0) return;
+    this.plistT = 0.5;
+    const s = Settings.data.stats;
+    // you: your saved totals; online: everyone in the server (lobby or not) with their totals;
+    // offline, lobby NPCs: only what they really did this session
+    const you = { name: Account.user ? Account.user.name : G.player.name, wins: s.wins, kills: s.kills, me: true };
+    const rows = Net.online ? [you].concat([...Net.players.values()].map(p => ({ name: p.name, wins: p.wins, kills: p.kills })))
+      : G.agents.filter(a => a.isPlayer || a.kind === 'npc').map(a => a.isPlayer ? you : { name: a.name, wins: a.wins || 0, kills: a.kills || 0 });
+    rows.sort((a, b) => b.wins - a.wins || b.kills - a.kills);
+    el.innerHTML = `<div class="ph"><span>PLAYERS · ${rows.length}</span><span class="v" style="font:inherit">WINS</span><span class="v" style="font:inherit">ELIMS</span></div>` +
+      rows.map(r => `<div class="pr ${r.me ? 'me' : ''}"><span class="n">${escapeHtml(r.name)}</span><span class="v">${r.wins}</span><span class="v">${r.kills}</span></div>`).join('');
+  },
+  renderBoard() {
+    if ((this.boardT = (this.boardT || 0) - 1) > 0) return;
+    this.boardT = 15;
+    const rows = G.agents.slice().sort((a, b) => (a.team > b.team ? 1 : a.team < b.team ? -1 : b.kills - a.kills));
+    this.el.board.innerHTML = `<div class="row-between"><b class="f" style="font-size:22px">${Match.mode ? Match.mode.label : ''} · ${Match.map ? Match.map.name : ''}</b><span class="sub" style="margin:0">Round ${Match.round}</span></div>` +
+      `<table><thead><tr><th>PLAYER</th><th style="text-align:right">ELIMS</th><th style="text-align:right">DEATHS</th><th style="text-align:right">DAMAGE</th></tr></thead><tbody>` +
+      rows.map(a => `<tr class="${a.isPlayer ? 'me' : ''}" style="opacity:${a.alive ? 1 : 0.55}"><td><span class="teamtag" style="background:${this.teamColor(a)}"></span>${escapeHtml(a.name)}</td><td style="text-align:right">${a.kills}</td><td style="text-align:right">${a.deaths}</td><td style="text-align:right">${Math.round(a.damage)}</td></tr>`).join('') + '</tbody></table>';
+  }
+};

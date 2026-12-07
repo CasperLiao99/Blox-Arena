@@ -1,0 +1,222 @@
+/* =====================================================================
+   core.js — shared state, settings, input, small helpers.
+   ===================================================================== */
+'use strict';
+
+const GAME_TITLE = 'BLOX ARENA';
+
+// --- world scale: 1 stud = 0.5 units ---------------------------------------
+const GRAVITY = -34.0;
+const JUMP_VEL = 13.4;
+const AIR_JUMP_VEL = 13.6;
+// Movement follows Rivals' proportions (a RIVALS movement guide's estimates: slide ~130-140% of
+// a run, slide jump ~150-160%; landing without a new slide drops you back to a run). The base
+// was 24 studs/s, read as "pure fast"; their video put Rivals' run at about 20-22.
+const RUN_SPEED = 11.0;          // 22 studs/s base (weapons scale it: sniper x0.8, fists x1.05, knife x1.1)
+const CROUCH_SPEED = 4.2;        // 2026-12-07: 6.0 was asked to be slower
+const SLIDE_BOOST = 1.38;        // a slide starts at this x your run speed
+const SLIDE_JUMP_MAX = 1.6;      // fastest a slide (jump) gets, x your run speed
+const SLIDE_MIN_SPEED = 5.5;
+const SLIDE_RUN_THRESHOLD = 6.0;
+const SLIDE_FRICTION = 11.0;
+const SLIDE_COOLDOWN = 0.45;
+const PLAYER_RADIUS = 0.45;
+const STAND_HEIGHT = 2.6;
+const CROUCH_HEIGHT = 2.05;
+const SLIDE_HEIGHT = 1.45;
+const STAND_EYE = 2.32;
+const CROUCH_EYE = 1.45;         // 2026-12-07: 1.78 was asked to go "more down"
+const SLIDE_EYE = 1.18;
+const ROUNDS_TO_WIN = 5;
+const FPS_CAPS = [0, 60, 120, 144, 165, 240];   // 0 = VSync (match the monitor)
+
+const TEAMS = {
+  blue:   { id: 'blue',   name: 'BLUE',   shirt: '#2f6fdb', ui: '#3d8bff', dark: '#1d4ed8' },
+  red:    { id: 'red',    name: 'RED',    shirt: '#d8413b', ui: '#ff5a52', dark: '#b91c1c' },
+  green:  { id: 'green',  name: 'GREEN',  shirt: '#2fae5b', ui: '#41d67a', dark: '#15803d' },
+  yellow: { id: 'yellow', name: 'YELLOW', shirt: '#e8b52f', ui: '#ffd24a', dark: '#a16207' },
+  ffa:    { id: 'ffa',    name: 'FFA',    shirt: '#8b5cf6', ui: '#a78bfa', dark: '#6d28d9' }
+};
+
+const G = {
+  t: 0, dt: 0, frame: 0,
+  state: 'boot',          // boot | lobby | range | match
+  player: null,           // local Agent
+  agents: [],             // every live Agent in the current place
+  cam: { yaw: 0, pitch: -0.15, dist: 6.25, targetDist: 6.25, colDist: 6.25, mode: 'tp' },
+  uiOpen: null            // name of a modal that owns the mouse (picker, avatar, vote, menu, auth, results)
+};
+
+// --- helpers ---------------------------------------------------------------
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const damp = (a, b, rate, dt) => a + (b - a) * (1 - Math.exp(-rate * dt));
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function lerpAngle(a, b, t) {
+  let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+function angleDiff(a, b) {
+  let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+function lookDir(yaw, pitch, out) {
+  out = out || new THREE.Vector3();
+  return out.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const NAME_COLORS = ['#fd2943', '#01a2ff', '#02b857', '#a75eb8', '#f58225', '#f5cd30', '#e8bac8', '#d7c59a'];
+function nameColor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return NAME_COLORS[h % NAME_COLORS.length];
+}
+const $ = id => document.getElementById(id);
+
+// --- settings (saved per account, or one guest save) --------------------------
+const Settings = {
+  data: null,
+  defaults() {
+    return {
+      name: 'Guest' + Math.floor(1000 + Math.random() * 8999),
+      sens: 1.0, scopedSens: 1.0, fov: 70, quality: 'medium', showFps: true, volume: 0.8,
+      fpsCap: 240,
+      cameraShake: true, fovEffects: true, toggleAim: false, toggleCrouch: false, easySlide: false,
+      damageNumbers: true, hideMuzzleFlash: false, staticCrosshair: false, crosshairWhileAiming: false,
+      chColor: '#ffffff', chSize: 9, chGap: 5, chThick: 2, chDot: true, chOutline: true, dynRes: true,
+      skin: '#f5cd30', shirt: '#f4f5f7', pants: '#2b3445',
+      loadout: DEFAULT_LOADOUT.slice(),
+      stats: { matches: 0, wins: 0, kills: 0, deaths: 0 },
+      wstats: {}          // per weapon: { k: eliminations, t: seconds held } (matches only)
+    };
+  },
+  load() {
+    this.data = this.defaults();
+    try {
+      const raw = localStorage.getItem(Account.storageKey());
+      if (raw) {
+        const d = JSON.parse(raw);
+        Object.assign(this.data, d);
+        this.data.stats = Object.assign({ matches: 0, wins: 0, kills: 0, deaths: 0 }, d.stats || {});
+        if (!this.data.wstats || typeof this.data.wstats !== 'object') this.data.wstats = {};
+      }
+    } catch (e) { /* private mode: keep defaults */ }
+    if (Account.user) this.data.name = Account.user.name;
+    if (!FPS_CAPS.includes(this.data.fpsCap)) this.data.fpsCap = 240;
+    this.data.sens = clamp(+this.data.sens || 1, 0.1, 4);
+    const lo = this.data.loadout;
+    for (let s = 0; s < 4; s++) {
+      if (!WEAPON_DEFS[lo[s]] || WEAPON_DEFS[lo[s]].slot !== s) lo[s] = DEFAULT_LOADOUT[s];
+    }
+  },
+  save() {
+    try { localStorage.setItem(Account.storageKey(), JSON.stringify(this.data)); } catch (e) { /* ignore */ }
+  }
+};
+
+// --- input -----------------------------------------------------------------
+/* First person: the mouse is locked and always turns the camera.
+   Third person: the cursor is free; holding the right button locks it in place
+   (it can't move) while the drag turns the camera, like Roblox. */
+const Input = {
+  keys: {}, pressedKeys: {}, releasedKeys: {},
+  mouse: { x: 0, y: 0, dx: 0, dy: 0, lmb: false, rmb: false, lmbPressed: false, rmbPressed: false, lmbReleased: false, rmbReleased: false, wheel: 0 },
+  locked: false, dragLock: false, skipMoves: 0, ema: 0.75, moveT: 0, raw: false, rawMoves: false, rawT: 0,
+  canvas: null,
+  init(canvas) {
+    this.canvas = canvas;
+    addEventListener('keydown', e => {
+      if (Chat.isTyping() || (e.target && e.target.tagName === 'INPUT')) return;
+      if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+      if (!this.keys[e.code]) this.pressedKeys[e.code] = true;
+      this.keys[e.code] = true;
+    });
+    addEventListener('keyup', e => { this.keys[e.code] = false; this.releasedKeys[e.code] = true; });
+    addEventListener('blur', () => {
+      this.keys = {};
+      this.mouse.lmb = this.mouse.rmb = false;
+      if (this.dragLock) { this.dragLock = false; this.unlock(); }
+    });
+    canvas.addEventListener('mousedown', e => {
+      if (e.button === 0) { this.mouse.lmb = true; this.mouse.lmbPressed = true; }
+      if (e.button === 2) { this.mouse.rmb = true; this.mouse.rmbPressed = true; }
+      if (G.uiOpen || Chat.isTyping()) return;
+      if (G.cam.mode === 'fp') { if (!this.locked) this.lock(); }
+      else if (e.button === 2) { this.dragLock = true; this.lock(); }
+    });
+    addEventListener('mouseup', e => {
+      if (e.button === 0) { this.mouse.lmb = false; this.mouse.lmbReleased = true; }
+      if (e.button === 2) {
+        this.mouse.rmb = false; this.mouse.rmbReleased = true;
+        if (this.dragLock) { this.dragLock = false; if (G.cam.mode === 'tp') this.unlock(); }
+      }
+    });
+    // A locked mouse's moves come in as they happen where the browser can (pointerrawupdate:
+    // Chrome / Edge, on https or localhost) instead of gathered up once per screen refresh, so with
+    // frames above the screen's rate (Loop) every frame turns the camera by its own share. The same
+    // moves come again as mousemove, skipped then (unless the raw ones stop coming).
+    if ('onpointerrawupdate' in window) addEventListener('pointerrawupdate', e => {
+      if (!this.locked || e.pointerType !== 'mouse') return;
+      if (!this.rawMoves && !e.movementX && !e.movementY) return;
+      this.rawMoves = true; this.rawT = e.timeStamp;
+      this.move(e);
+    });
+    addEventListener('mousemove', e => {
+      if (!this.locked) { this.mouse.x = e.clientX; this.mouse.y = e.clientY; return; }
+      if (this.rawMoves && e.timeStamp - this.rawT < 250) return;
+      this.rawMoves = false;
+      this.move(e);
+    });
+    canvas.addEventListener('wheel', e => { e.preventDefault(); this.mouse.wheel += Math.sign(e.deltaY); }, { passive: false });
+    // no browser menu on a right-click anywhere in the game, menus and HUD included (text boxes
+    // keep theirs, for paste)
+    addEventListener('contextmenu', e => { if (!(e.target.closest && e.target.closest('input, textarea'))) e.preventDefault(); });
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === canvas;
+      this.skipMoves = 1;
+      this.ema = 0.75;
+      if (!this.locked) this.dragLock = false;
+    });
+  },
+  /** one locked mouse move (from either event in init) */
+  move(e) {
+    if (this.skipMoves > 0) { this.skipMoves--; return; }
+    const mx = e.movementX || 0, my = e.movementY || 0;
+    const mag = Math.max(Math.abs(mx), Math.abs(my));
+    // Chrome's cursor-warping input now and then reports one bogus huge jump in movementX/Y
+    // (the old "camera teleporting"). Raw input (see lock) has no such jumps, so it is never
+    // filtered: the old filter threw away the second event of every fast flick, and every
+    // move gathered up behind a slow frame, which read as the camera lagging. Without raw
+    // input a jump is judged by speed (px/ms), so a move held up by a slow frame still counts.
+    const gap = clamp(e.timeStamp - this.moveT, 4, 100), rate = mag / gap;
+    this.moveT = e.timeStamp;
+    if (!this.raw && mag > 300 && rate > this.ema * 12) return;
+    this.ema = this.ema * 0.75 + rate * 0.25;
+    this.mouse.dx += mx; this.mouse.dy += my;
+  },
+  /** raw mouse input when the browser has it (Chrome/Edge: unadjustedMovement), the way PC
+      games read the mouse: no Windows pointer acceleration and no bogus jumps */
+  lock() {
+    const plain = () => { try { const p = this.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ } };
+    let p;
+    try { p = this.canvas.requestPointerLock({ unadjustedMovement: true }); } catch (e) { this.raw = false; plain(); return; }
+    if (p && p.then) p.then(() => { this.raw = true; }, () => { this.raw = false; plain(); });
+    else this.raw = false;
+  },
+  unlock() { if (document.pointerLockElement) document.exitPointerLock(); },
+  down(code) { return !!this.keys[code]; },
+  pressed(code) { return !!this.pressedKeys[code]; },
+  released(code) { return !!this.releasedKeys[code]; },
+  endFrame() {
+    this.pressedKeys = {}; this.releasedKeys = {};
+    this.mouse.dx = 0; this.mouse.dy = 0; this.mouse.wheel = 0;
+    this.mouse.lmbPressed = false; this.mouse.rmbPressed = false; this.mouse.lmbReleased = false; this.mouse.rmbReleased = false;
+  }
+};
