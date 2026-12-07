@@ -35,7 +35,7 @@ const WEAPON_DEFS = {
   g17: {
     id: 'g17', name: 'Handgun', slot: 1, cls: 'pistol', model: 'g17', auto: false,
     cooldown: 0.13, damage: 12, head: 1.25, falloff: [20, 70, 0.25], mag: 13, reserve: 91, reload: 1.06, equip: 0.2,
-    spread: 0.5, adsSpread: 0.1, range: 140, recoil: 0.02, adsFov: 0.85, speedMul: 1.0, sound: 'pistol',
+    spread: 0.5, adsSpread: 0.1, range: 140, recoil: 0.02, adsFov: 0.85, speedMul: 1.0, sound: 'g17',
     blurb: 'Quick, accurate sidearm.'
   },
   mp: {
@@ -48,7 +48,7 @@ const WEAPON_DEFS = {
   revolver: {
     id: 'revolver', name: 'Revolver', slot: 1, cls: 'pistol', model: 'revolver', auto: false,
     cooldown: 0.4, damage: 30, head: 4 / 3, falloff: [37.5, 75, 0.5], mag: 6, reserve: 36, reload: 1.8, equip: 0.6,
-    spread: 0.5, adsSpread: 0.05, range: 160, recoil: 0.045, adsFov: 0.82, speedMul: 1.0, sound: 'pistol',
+    spread: 0.5, adsSpread: 0.05, range: 160, recoil: 0.045, adsFov: 0.82, speedMul: 1.0, sound: 'revolver',
     blurb: 'Six heavy rounds. 40 to the head.'
   },
   fists: {
@@ -89,7 +89,8 @@ const WEAPON_CLIPS = {
     reloadShell: 'shotgun_insert', reloadEnd: 'shotgun_reload_end', inspect: 'shotgun_inspect', tp: 'tp_shotgun', tpShell: 'tp_shell', tpPump: 'tp_pump' },
   sniper: { idle: 'sniper_idle', equip: 'sniper_equip', fire: 'sniper_fire', pumpFire: true, reload: 'sniper_reload', inspect: 'sniper_inspect',
     tp: 'tp_sniper', tpReload: 'tp_reload_sniper' },
-  g17: PISTOL_CLIPS, mp: PISTOL_CLIPS,
+  // the Handgun's own reload racks the slide (with its Handgun Cock sound); the Uzi keeps the plain one
+  g17: Object.assign({}, PISTOL_CLIPS, { reload: 'g17_reload' }), mp: PISTOL_CLIPS,
   revolver: { idle: 'revolver_idle', equip: 'revolver_equip', fire: 'revolver_fire', reload: 'revolver_reload',
     inspect: 'revolver_inspect', tp: 'tp_pistol', tpReload: 'tp_reload_pistol' },
   fists: { idle: 'fists_idle', equip: 'fists_equip', attack: ['fists_punch_r', 'fists_punch_l'], tp: 'tp_fists', tpAttack: ['tp_punch_r', 'tp_punch_l'] },

@@ -4,7 +4,8 @@
    ===================================================================== */
 'use strict';
 
-const SHUFFLE_SVG = '<svg viewBox="0 0 24 24" width="64" height="64" fill="#3b4252"><path d="M17 3l4 4-4 4V8h-2.6l-2.6 3.2-1.3-1.6L13 6h4V3zM3 7h4.4l7.4 9H17v-3l4 4-4 4v-3h-3.2L6.4 9H3V7zm0 10h3.4l2.2-2.7 1.3 1.6L7.4 19H3v-2z"/></svg>';
+const HOURGLASS_PATH = 'M5 2h14v2h-1.3c-.3 3-2.2 5.5-4.4 8 2.2 2.5 4.1 5 4.4 8H19v2H5v-2h1.3c.3-3 2.2-5.5 4.4-8C8.5 9.5 6.6 7 6.3 4H5z';
+const SHUFFLE_SVG ='<svg viewBox="0 0 24 24" width="64" height="64" fill="#3b4252"><path d="M17 3l4 4-4 4V8h-2.6l-2.6 3.2-1.3-1.6L13 6h4V3zM3 7h4.4l7.4 9H17v-3l4 4-4 4v-3h-3.2L6.4 9H3V7zm0 10h3.4l2.2-2.7 1.3 1.6L7.4 19H3v-2z"/></svg>';
 
 const UI = {
   icons: {}, mapThumbs: {}, el: {}, last: {}, fpsAcc: 0, fpsN: 0, hurtT: 0, flashT: 0, flashMax: 1, hmT: 0, spread: 0,
@@ -13,7 +14,7 @@ const UI = {
   init() {
     const ids = ['hud', 'score', 'pill', 'killfeed', 'hpbox', 'hp-num', 'hp-bar', 'ammo', 'ammo-cur', 'ammo-max', 'ammo-name',
       'hotbar', 'crosshair', 'hitmarker', 'prompt', 'banner', 'banner-t', 'banner-s', 'spec', 'spec-who', 'hurt', 'flash', 'scope',
-      'lockhint', 'hint-range', 'board', 'vote', 'vote-sub', 'vote-timer', 'vote-maps', 'vote-players', 'avatar', 'av-body',
+      'lockhint', 'hint-range', 'board', 'vote', 'vote-top', 'vote-maps', 'vsbar', 'vs-row', 'vs-count', 'avatar', 'av-body',
       'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub',
       'menu', 'results', 'r-title', 'r-sub', 'r-score', 'r-body', 'r-t', 'nametags', 'bubbles', 'cook', 'toast',
       'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body'];
@@ -177,15 +178,8 @@ const UI = {
       const dl = new THREE.DirectionalLight(0xfff2e0, 1.2); dl.position.set(30, 50, 20); scene.add(dl);
       const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({ color: m.theme.ground || '#7cb368' }));
       ground.rotation.x = -Math.PI / 2; scene.add(ground);
-      const buckets = { tile: [], stud: [], smooth: [], neon: [], glass: [] };
-      for (const b of m.boxes) World.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud');
       const geos = [];
-      for (const k in buckets) {
-        if (!buckets[k].length) continue;
-        const geo = World.buildGeometry(buckets[k]);
-        geos.push(geo);
-        scene.add(new THREE.Mesh(geo, k === 'stud' ? World.mats.stud : (World.mats[k] || World.mats.smooth)));
-      }
+      for (const mesh of World.meshesFor(m.boxes)) { geos.push(mesh.geometry); scene.add(mesh); }
       const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, 400);
       const R = Math.max(m.size[0], m.size[1]);
       cam.position.set(R * 0.55, R * 0.62, R * 0.78);
@@ -408,6 +402,29 @@ const UI = {
     this.el.pill.classList.toggle('hidden', !text);
     if (text) this.el.pill.textContent = text;
   },
+  /** on a queue pad (Lobby.vsInfo; null hides it): both sides' pictures at the bottom, "…" for a
+      place nobody has taken yet, and the 3-2-1 over them (or "waiting for players") */
+  vsBar(info) {
+    const el = this.el.vsbar;
+    if (!info) { if (this.last.vs !== null) { this.last.vs = null; this.last.vsCount = null; el.classList.add('hidden'); } return; }
+    const key = info.ffa + JSON.stringify(info.sides.map(s => s.map(p => p ? p.name + JSON.stringify(p.colors || {}) : 0)));
+    if (key !== this.last.vs) {
+      if (this.last.vs === null || this.last.vs === undefined) el.classList.remove('hidden');
+      this.last.vs = key;
+      const slot = p => p ? `<div class="vs-slot"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}"></div>` : '<div class="vs-slot open"><i></i><i></i><i></i></div>';
+      const side = s => `<div class="vs-side">${s.map(slot).join('')}</div>`;
+      this.el['vs-row'].innerHTML = info.ffa ? side(info.sides[0]) : side(info.sides[0]) + '<div class="vs-mid">VS</div>' + side(info.sides[1]);
+    }
+    const c = info.count ? String(info.count) : 'waiting for players';
+    if (c !== this.last.vsCount) {
+      this.last.vsCount = c;
+      const ce = this.el['vs-count'];
+      ce.textContent = c;
+      ce.classList.toggle('wait', !info.count);
+      ce.classList.remove('tick');
+      if (info.count) { void ce.offsetWidth; ce.classList.add('tick'); }
+    }
+  },
 
   // ------------------------------------------------------------ score + feed
   teamColor(a) { return TEAMS[a.team] ? TEAMS[a.team].ui : (a.colors && a.colors.shirt) || '#fff'; },
@@ -423,7 +440,7 @@ const UI = {
       const num = `<div class="sc-num">${m.scores[t]}</div>`;
       return `<div class="sc-card ${t === G.player.team ? 'me' : 'foe'}">${i === 0 || Combat.ffa ? av + num : num + av}</div>`;
     });
-    const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="M5 2h14v2h-1.3c-.3 3-2.2 5.5-4.4 8 2.2 2.5 4.1 5 4.4 8H19v2H5v-2h1.3c.3-3 2.2-5.5 4.4-8C8.5 9.5 6.6 7 6.3 4H5z"/></svg><span id="sc-time"></span></div>`;
+    const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="sc-time"></span></div>`;
     this.el.score.innerHTML = Combat.ffa ? cards.join('') + mid : cards[0] + mid + cards[1];
     this.scMembers = [...this.el.score.querySelectorAll('.sc-m')].map(el =>
       ({ a: G.agents.find(x => x.id === +el.dataset.id), el, bar: el.querySelector('b'), w: -1, alive: null })).filter(s => s.a);
@@ -454,9 +471,12 @@ const UI = {
   fmtTime(t) { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); },
   updateScoreTimer(m) {
     if (!this.scTime) return;
-    const t = m.phase === 'countdown' || m.phase === 'pick' ? 100 : Math.max(0, m.roundTime);
-    const low = m.phase !== 'countdown' && m.phase !== 'pick' && t <= 10;
-    const s = low ? t.toFixed(1) : this.fmtTime(t);
+    // picking and the countdown show their own time (as in their video: 0:15, then 9.1 ... 0.0);
+    // the round's last 10 s go red with tenths
+    const pre = m.phase === 'countdown' || m.phase === 'pick';
+    const t = Math.max(0, pre ? m.phaseT : m.roundTime);
+    const low = !pre && t <= 10;
+    const s = (pre ? t < 10 : low) ? t.toFixed(1) : this.fmtTime(t);
     if (s !== this.last.scTime) { this.scTime.textContent = s; this.last.scTime = s; }
     if (low !== this.last.scLow) { this.last.scLow = low; this.scTime.parentElement.classList.toggle('low', low); }
     for (const s of this.scMembers || []) {
@@ -498,27 +518,71 @@ const UI = {
   hideResults() { this.el.results.classList.add('hidden'); if (G.uiOpen === 'results') G.uiOpen = null; },
 
   // ------------------------------------------------------------ map vote
-  openVote(v, st, players) {
-    this.el.vote.classList.remove('hidden');
-    this.el['vote-sub'].textContent = `${st.label} · ${players.length} players`;
-    this.el['vote-maps'].innerHTML = v.maps.map((m, i) => `<button class="mapcard" data-i="${i}"><img src="${this.mapThumbs[m.id]}" alt=""><div class="info"><span class="nm">${m.name}</span><span class="vt">0</span></div></button>`).join('');
-    this.el['vote-maps'].querySelectorAll('.mapcard').forEach(b => b.onclick = () => Match.castVote(+b.dataset.i));
-    this.el['vote-players'].innerHTML = players.map(n => `<span style="color:${nameColor(n)}">${escapeHtml(n)}</span>`).join('');
+  /** match.js has the rules. On top: the two sides' pictures with the clock between (as the match
+      bar); under it a card for Random and each map. Each card carries the pictures of who voted for
+      it, and its name its share of the votes ("Arena [50%]"); yours is outlined. */
+  openVote(v, st) {
+    const el = this.el.vote;
+    el.classList.remove('hidden', 'done');
+    if (this.voteFly) { this.voteFly.remove(); this.voteFly = null; }
+    const pic = p => `<div class="sc-m"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}"></div>`;
+    const side = s => v.people.filter(p => p.side === s).map(pic).join('');
+    const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="vote-timer"></span></div>`;
+    this.el['vote-top'].innerHTML = st.ffa
+      ? `<div class="sc-card all"><div class="sc-av">${side(0)}</div></div>${mid}`
+      : `<div class="sc-card me"><div class="sc-av">${side(0)}</div><div class="sc-num">0</div></div>${mid}<div class="sc-card foe"><div class="sc-num">0</div><div class="sc-av">${side(1)}</div></div>`;
+    this.voteTimer = $('vote-timer');
+    this.el['vote-maps'].innerHTML = v.opts.map((m, i) => `<button class="mapcard${i ? '' : ' rnd'}" data-i="${i}">`
+      + (i ? `<img class="pic" src="${this.mapThumbs[m.id]}" alt="">` : `<span class="pic">${SHUFFLE_SVG}</span>`)
+      + `<div class="who"></div><div class="info"><span class="nm">${m.name}</span></div></button>`).join('');
+    this.voteCards = [...this.el['vote-maps'].querySelectorAll('.mapcard')].map(b => {
+      b.onclick = () => Match.castVote(+b.dataset.i);
+      b.onmouseenter = () => Sfx.play('hover', 0.35);
+      return { b, who: b.querySelector('.who'), nm: b.querySelector('.nm'), key: null };
+    });
+    this.last.voteT = null;
     this.updateVote(v);
   },
   updateVote(v) {
-    this.setText('vote-timer', Math.max(0, Math.ceil(v.t)));
-    this.el['vote-maps'].querySelectorAll('.mapcard').forEach((b, i) => {
-      b.classList.toggle('mine', v.mine === i);
-      const vt = b.querySelector('.vt');
-      if (vt.textContent !== String(v.votes[i])) vt.textContent = v.votes[i];
+    const t = Math.max(0, v.t).toFixed(1);
+    if (t !== this.last.voteT && this.voteTimer) { this.last.voteT = t; this.voteTimer.textContent = t; }
+    const total = v.who.size, mine = v.who.get(v.me);
+    this.voteCards.forEach((c, i) => {
+      const keys = v.people.filter(p => v.who.get(p.key) === i);
+      const key = keys.map(p => p.key).join() + '|' + total + '|' + (mine === i);
+      if (key === c.key) return;
+      c.key = key;
+      c.b.classList.toggle('mine', mine === i);
+      c.who.innerHTML = keys.map(p => `<img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}">`).join('');
+      c.nm.textContent = v.opts[i].name + (keys.length ? ` [${Math.round(keys.length / total * 100)}%]` : '');
     });
   },
-  hideVote() { this.el.vote.classList.add('hidden'); },
-  closeVote(win) {
-    this.el['vote-maps'].querySelectorAll('.mapcard').forEach(b => b.classList.toggle('win', b.querySelector('.nm').textContent === win.name));
-    this.setText('vote-timer', '');
-    setTimeout(() => this.el.vote.classList.add('hidden'), 850);
+  hideVote() {
+    this.el.vote.classList.add('hidden');
+    if (this.voteFly) { this.voteFly.remove(); this.voteFly = null; }
+  },
+  /** the vote is over: the clock goes red, every card but the winner goes, and the winner (if
+      Random won, the map it picked) comes to the middle, waits, and shrinks away */
+  closeVote(v, win, map) {
+    const el = this.el.vote, card = (this.voteCards[win] || this.voteCards[0]).b;
+    if (this.voteTimer) this.voteTimer.textContent = '0.0';
+    el.classList.add('done');
+    const r = card.getBoundingClientRect();
+    const fly = this.voteFly = document.createElement('div');
+    fly.className = 'mapcard fly';
+    fly.innerHTML = `<img class="pic" src="${this.mapThumbs[map.id]}" alt=""><div class="info"><span class="nm">${map.name}</span></div>`;
+    Object.assign(fly.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px' });
+    document.body.appendChild(fly);     // (not in #vote: its blur makes "fixed" mean fixed to it)
+    const dx = innerWidth / 2 - (r.left + r.width / 2), dy = innerHeight / 2 - (r.top + r.height / 2);
+    const s = Math.max(1, Math.min(1.6, innerWidth * 0.26 / r.width)), to = `translate(${dx}px, ${dy}px)`;
+    fly.animate([
+      { transform: 'translate(0, 0) scale(1)' },
+      { transform: `${to} scale(${s})`, offset: 0.2, easing: 'ease-in-out' },
+      { transform: `${to} scale(${s})`, offset: 0.68, opacity: 1 },
+      { transform: `${to} scale(${s * 0.15})`, opacity: 0 }
+    ], { duration: VOTE_REVEAL_MS, easing: 'cubic-bezier(0.61, 1, 0.88, 1)', fill: 'forwards' });
+    Sfx.play('go', 0.6);
+    setTimeout(() => { if (this.voteFly === fly) this.hideVote(); }, VOTE_REVEAL_MS);
   },
 
   // ------------------------------------------------------------ weapon picker
@@ -534,23 +598,27 @@ const UI = {
     this.picker.filled = [false, false, false, false];
     G.uiOpen = 'picker';
     Input.unlock();
-    const titles = { range: 'SHOOTING RANGE', rangeChange: 'SHOOTING RANGE', match: 'PICK YOUR WEAPONS', repick: 'CHANGE WEAPONS' };
+    // a match's first pick is headed with the map, as in their video ("Map: Arena")
+    const titles = { range: 'SHOOTING RANGE', rangeChange: 'SHOOTING RANGE', match: 'Map: ' + (Match.map ? Match.map.name : ''), repick: 'CHANGE WEAPONS' };
     const keyName = opts.key === 'KeyB' ? 'B' : 'M';
     const subs = {
       range: 'Pick a weapon for each slot. In the range: B = change weapons, M = back to the lobby.',
-      match: 'Pick a weapon for each slot.',
+      match: '',
       rangeChange: `Weapons cleared: pick one for each slot. ${keyName} or Esc closes (unpicked slots keep theirs).`,
       repick: `Weapons cleared: pick one for each slot (used when the round starts). ${keyName} or Esc closes.`
     };
     this.el['pk-title'].textContent = titles[opts.mode] || 'WEAPONS';
     this.el['pk-sub'].textContent = subs[opts.mode] || '';
     this.el['pk-timer'].textContent = '';
+    // in a match it opens under the top bar, whose clock shows the time left to pick (their video)
+    this.el.picker.classList.toggle('below-bar', opts.mode === 'match' || opts.mode === 'repick');
     this.el.picker.classList.remove('hidden');
     this.renderPicker();
     Sfx.play('click', 0.7);
   },
   pickerTimer(t) {
-    if (G.uiOpen === 'picker' && this.picker && (this.picker.mode === 'match' || this.picker.mode === 'repick'))
+    // (a match's first pick: the top bar's clock has it; between rounds it's the next round's start)
+    if (G.uiOpen === 'picker' && this.picker && this.picker.mode === 'repick')
       this.setText('pk-timer', Math.max(0, Math.ceil(t)) + 's');
   },
   /** the round started with the picker still open: it stays, and what you pick counts on closing */

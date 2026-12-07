@@ -41,6 +41,8 @@ const Assets = {
     this.mergeWeapons();
     this.buildR15Skin();
     AnimLib.load(this.data);
+    // a weapon clip the build doesn't have yet (blender/build_assets.py not re-run): the plain one
+    if (!AnimLib.get(WEAPON_CLIPS.g17.reload)) WEAPON_CLIPS.g17.reload = PISTOL_CLIPS.reload;
     this.faceTex = this.makeFaceTexture();
     this.ready = true;
   },
@@ -255,7 +257,8 @@ const Assets = {
   },
 
   setShadows(rig, cast) {
-    rig.root.traverse(o => { if (o.isMesh && o !== rig.face) { o.castShadow = cast; o.receiveShadow = false; } });
+    // (they take shadows too: someone walking into a wall's shadow goes dark with it; the face as well)
+    rig.root.traverse(o => { if (o.isMesh) { o.receiveShadow = true; if (o !== rig.face) o.castShadow = cast; } });
   },
 
   /** Weapon parts as fresh Object3Ds keyed by part name (body, mag, slide, pump, pin, spoon). */

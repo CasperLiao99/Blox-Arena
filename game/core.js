@@ -21,6 +21,7 @@ const SLIDE_RUN_THRESHOLD = 6.0;
 const SLIDE_FRICTION = 11.0;
 const SLIDE_COOLDOWN = 0.45;
 const PLAYER_RADIUS = 0.45;
+const STEP_LEN = 3.4;            // distance between footstep sounds (a run: ~3 a second)
 const STAND_HEIGHT = 2.6;
 const CROUCH_HEIGHT = 2.05;
 const SLIDE_HEIGHT = 1.45;

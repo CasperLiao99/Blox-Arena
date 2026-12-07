@@ -163,21 +163,51 @@
   .ov h2 { margin: 0 0 4px; font: 700 34px Fredoka, sans-serif; }
   .ov .sub { color: var(--muted); margin-bottom: 16px; }
   .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  #vote .maps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-  .mapcard { border-radius: 14px; overflow: hidden; background: var(--panel2); border: 3px solid transparent; transition: transform .12s, border-color .12s; text-align: left; padding: 0; }
-  .mapcard:hover { transform: translateY(-3px); }
-  .mapcard.mine { border-color: var(--accent); }
-  .mapcard.win { border-color: var(--good); transform: scale(1.04); }
-  .mapcard img { width: 100%; aspect-ratio: 16/9; display: block; object-fit: cover; background: #222; }
-  .mapcard .info { padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; }
-  .mapcard .nm { font: 700 20px Fredoka; }
-  .mapcard .vt { font: 700 15px Fredoka; background: rgba(255,255,255,.1); padding: 3px 10px; border-radius: 999px; }
-  .vote-timer { font: 700 40px Fredoka; color: var(--accent); }
-  .players { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
-  .players span { padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 12px; }
+  /* map vote (2026-12-08, from their video of Rivals; their colours): the blurred world behind,
+     the sides and the clock on top, the cards under it (scrolls if there are many) */
+  #vote { display: block; overflow-y: auto; padding: 0; background: rgba(16,12,28,.72); backdrop-filter: blur(10px); }
+  #vote .vote-top { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 10px 0 6px; zoom: var(--ui, 1); }
+  #vote .maps { width: min(1080px, 94vw); margin: 8px auto 40px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .mapcard { position: relative; display: block; padding: 0; overflow: hidden; border-radius: 10px; background: rgba(0,0,0,.7);
+    border: 2px solid var(--line); box-shadow: var(--glow); transition: filter .15s var(--sine), scale .1s var(--sine); }
+  .mapcard:hover { filter: brightness(1.12); }
+  .mapcard:active { scale: .97; }
+  .mapcard.mine { border-color: rgb(85,255,127); box-shadow: 0 0 0 2px rgb(85,255,127), var(--glow); }
+  .mapcard .pic { width: 100%; aspect-ratio: 16/9; display: block; object-fit: cover; background: #222; }
+  .mapcard span.pic { display: grid; place-items: center; background: linear-gradient(160deg, #10131a, #05070b); }
+  .mapcard span.pic svg { width: 34%; height: auto; fill: #fff; }
+  .mapcard .who { position: absolute; left: 0; right: 0; top: 18%; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; pointer-events: none; }
+  .mapcard .who img { width: 54px; height: 54px; filter: drop-shadow(0 0 4px rgba(0,0,0,.6)); animation: pop .25s var(--back); }
+  .mapcard .info { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 8px 6px; text-align: center; background: linear-gradient(transparent, rgba(0,0,0,.8)); }
+  .mapcard .nm { font: 800 20px Montserrat, Inter, sans-serif; color: #fff; text-shadow: var(--outline); }
+  .mapcard.fly { position: fixed; z-index: 51; margin: 0; pointer-events: none; }
+  #vote.done .maps { opacity: 0; transition: opacity .2s var(--sine); pointer-events: none; }
+  #vote.done .sc-mid svg { fill: rgb(255,59,59); }
+  #vote.done .sc-mid span { color: rgb(255,59,59); }
+  .sc-card.all { background: rgba(0,0,0,.7); padding: 0 8px; }
+  /* on a queue pad: the bar at the bottom */
+  #vsbar { position: fixed; left: 50%; bottom: calc(16px * var(--ui, 1)); transform: translateX(-50%); z-index: 12; display: flex; flex-direction: column;
+    align-items: center; gap: 4px; pointer-events: none; }
+  #vsbar > * { zoom: var(--ui, 1); }
+  #vs-count { font: 800 52px/60px Montserrat, Inter, sans-serif; color: #fff; text-shadow: var(--tglow); min-height: 60px; }
+  #vs-count.wait { font-size: 15px; line-height: 60px; color: rgba(255,255,255,.85); }
+  #vs-count.tick { animation: vsTick .9s var(--sine) forwards; }
+  @keyframes vsTick { from { scale: 1.7; opacity: 0; } 22% { scale: 1; opacity: 1; } to { scale: 1; opacity: .9; } }
+  .vs-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 12px; background: rgba(0,0,0,.7); box-shadow: var(--glow); }
+  .vs-side { display: flex; gap: 6px; }
+  .vs-slot { width: 58px; height: 58px; border-radius: 10px; background: rgba(60,60,60,.5); border: 2px solid var(--line); display: flex;
+    align-items: center; justify-content: center; gap: 4px; overflow: hidden; }
+  .vs-slot img { width: 58px; height: 58px; }
+  .vs-slot i { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: vsDot 1.2s var(--sine) infinite; }
+  .vs-slot i:nth-child(2) { animation-delay: .2s; } .vs-slot i:nth-child(3) { animation-delay: .4s; }
+  @keyframes vsDot { 0%, 100% { opacity: .35; } 40% { opacity: 1; } }
+  .vs-mid { font: 800 28px Montserrat, Inter, sans-serif; color: #fff; text-shadow: var(--tglow); padding: 0 2px; }
 
-  /* weapon picker: slot strip on top, grid of weapon tiles below */
-  #picker { background: rgba(14,17,24,.7); }
+  /* weapon picker: slot strip on top, grid of weapon tiles below (over the blurred match, five to
+     a row, as in their video) */
+  #picker { background: rgba(14,17,24,.35); backdrop-filter: blur(8px); }
+  #picker.below-bar { top: calc(14px + 72px * var(--ui, 1)); }
+  .pk-head .s:empty { display: none; }
   .pk-wrap { width: min(760px, 96vw); display: flex; flex-direction: column; align-items: center; gap: 14px; }
   .pk-head { background: linear-gradient(90deg, transparent, rgba(10,12,18,.92) 15%, rgba(10,12,18,.92) 85%, transparent); padding: 10px 80px; text-align: center; }
   .pk-head .t { font: 700 30px Fredoka; letter-spacing: .5px; }
@@ -190,15 +220,15 @@
   .pk-slot.on { border-color: #fff; transform: scale(1.06); }
   .pk-slot.on span { color: #fff; }
   #pk-slotname { font: 700 16px Fredoka; color: var(--accent); }
-  .pk-grid { display: grid; grid-template-columns: repeat(4, 150px); gap: 14px; justify-content: center; }
-  .pk-tile { width: 150px; height: 150px; border-radius: 16px; border: 3px solid rgba(255,255,255,.08); padding: 0; position: relative; overflow: visible;
+  .pk-grid { display: grid; grid-template-columns: repeat(5, 128px); gap: 12px; justify-content: center; }
+  .pk-tile { width: 128px; height: 128px; border-radius: 16px; border: 3px solid rgba(255,255,255,.08); padding: 0; position: relative; overflow: visible;
     background: linear-gradient(160deg, #3a4252, #1b1f29 70%); box-shadow: 0 5px 0 rgba(0,0,0,.35); transition: transform .1s, border-color .1s; }
   .pk-tile:hover { transform: translateY(-4px) rotate(-1deg); border-color: rgba(255,255,255,.35); }
   .pk-tile.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,210,74,.25), 0 5px 0 rgba(0,0,0,.35); }
-  .pk-tile img { position: absolute; left: -12px; right: -12px; top: 6px; width: calc(100% + 24px); height: 92px; object-fit: contain; filter: drop-shadow(0 4px 3px rgba(0,0,0,.55)); transform: rotate(-8deg); }
+  .pk-tile img { position: absolute; left: -12px; right: -12px; top: 4px; width: calc(100% + 24px); height: 80px; object-fit: contain; filter: drop-shadow(0 4px 3px rgba(0,0,0,.55)); transform: rotate(-8deg); }
   .pk-tile .ic { position: absolute; inset: 16px 0 auto 0; display: grid; place-items: center; }
   .pk-tile.rnd { background: linear-gradient(160deg, #10131a, #05070b); }
-  .pk-tile .nm { position: absolute; left: 6px; right: 6px; bottom: 10px; font: 700 21px Fredoka; color: #fff; text-align: center;
+  .pk-tile .nm { position: absolute; left: 6px; right: 6px; bottom: 8px; font: 700 18px Fredoka; color: #fff; text-align: center;
     text-shadow: 0 2px 0 rgba(0,0,0,.65), 0 0 4px rgba(0,0,0,.7); line-height: 1.05; }
 
   .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
@@ -473,11 +503,13 @@
 <div id="plist" class="hidden"></div>
 <canvas id="speedlines"></canvas>
 
-<div id="vote" class="ov hidden"><div class="box panel">
-  <div class="row-between"><div><h2>Vote for a map</h2><div class="sub" id="vote-sub"></div></div><div class="vote-timer" id="vote-timer">9</div></div>
+<!-- map vote (as in their video of Rivals): the two sides + clock on top, a card for Random and each map -->
+<div id="vote" class="ov hidden">
+  <div class="vote-top" id="vote-top"></div>
   <div class="maps" id="vote-maps"></div>
-  <div class="players" id="vote-players"></div>
-</div></div>
+</div>
+<!-- on a queue pad: the 3-2-1 over both sides' pictures -->
+<div id="vsbar" class="hidden"><div id="vs-count"></div><div class="vs-row" id="vs-row"></div></div>
 
 <div id="picker" class="ov hidden"><div class="pk-wrap">
   <div class="pk-head"><div class="t"><span id="pk-title">PICK YOUR WEAPONS</span><span id="pk-timer"></span></div><div class="s" id="pk-sub"></div></div>
@@ -549,6 +581,7 @@
 <script src="game/weapon_defs.js"></script>
 <script src="game/account.js"></script>
 <script src="game/core.js"></script>
+<script src="game/sounds_data.js"></script>
 <script src="game/audio.js"></script>
 <script src="game/world.js"></script>
 <script src="game/maps.js"></script>

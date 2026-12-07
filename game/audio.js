@@ -1,10 +1,83 @@
 /* =====================================================================
-   audio.js — tiny Web Audio synth (no sound files needed).
+   audio.js — sound. The files in the Sounds folder (packed into
+   game/sounds_data.js by tools/build_sounds.js) play where SOUND_TABLE
+   says; everything else keeps its small Web Audio synth sound.
    ===================================================================== */
 'use strict';
 
+/* What plays for a sound name: a game event ('jump', 'equip', 'aimIn'), a weapon's shot (its
+   def.sound) or a reload step ('<weapon id>:<marker>'; the markers come from the weapon's clips:
+   magout, magin, rack, bolt, boltin, pump, shell). A value is:
+     'Folder/File'       that file: its path in Sounds/ without the extension. A name also finds
+                         a file that only starts with it (the sniper's "... (need to split ...)").
+     {pick: [...]}       one of them at random, never the same one twice in a row
+     {seq: [[x, s]...]}  each x, s seconds after the first
+     null                nothing (that weapon makes no sound there)
+   A '<weapon>:<marker>:reload' name plays instead during that weapon's reload, if listed.
+   A name that isn't listed, or whose file isn't packed, plays its synth sound. */
+const SOUND_TABLE = {
+  ak: 'Assault Rifle/Assault Rifle Shoot',
+  'ak:magout': 'Assault Rifle/Assault Rifle Mag Out',
+  'ak:magin': 'Assault Rifle/Assault Rifle Mag In',
+  'ak:rack': { seq: [['Assault Rifle/Assault Rifle Bolt Pull', 0], ['Assault Rifle/Assault Rifle Bolt Release', 0.16]] },
+  g17: 'Handgun/Handgun Shoot',
+  'g17:magout': 'Handgun/Handgun Mag Out',
+  'g17:magin': 'Handgun/Handgun Mag In',
+  'g17:rack': 'Handgun/Handgun Cock',
+  mp: 'Uzi/Uzi Shoot',
+  'mp:magout': 'Uzi/Uzi Mag Out',
+  'mp:magin': 'Uzi/Uzi Mag In',
+  'mp:rack': null,
+  // their one sniper file, cut into four WAVs next to it at its quiet points, 0.592 / 0.768 /
+  // 0.955 s (measured, 2026-12-08): shot, bolt pull, bolt release, bullet drop. The case drops as
+  // long after the bolt goes forward as in their file. Without the pieces the shot plays the
+  // whole file (the name finds it by its start).
+  sniper: 'Sniper/Sniper Shoot',
+  'sniper:bolt': 'Sniper/Sniper Bolt Pull',
+  'sniper:boltin': { seq: [['Sniper/Sniper Bolt Release', 0], ['Sniper/Sniper Bullet Drop', 0.187]] },
+  'sniper:boltin:reload': 'Sniper/Sniper Bolt Release',
+  'sniper:magout': 'Sniper/Sniper Mag Out',
+  'sniper:magin': 'Sniper/Sniper Mag In',
+  // shotgun: the pump after every shot and at the end of a reload, a shell for each one loaded
+  shotgun: 'Shotgun/Shotgun Shoot',
+  'shotgun:pump': 'Shotgun/Shotgun Pump',
+  'shotgun:rack': 'Shotgun/Shotgun Pump',
+  'shotgun:shell': 'Shotgun/Shotgun Single Reload',
+  // revolver reload: the cylinder swings out, the rounds go in, it flicks shut
+  revolver: 'Revolver/Revolver Shoot',
+  'revolver:magout': 'Revolver/Revolver Cylinder Out',
+  'revolver:magin': 'Revolver/Revolver Bullets In Cylinder',
+  'revolver:rack': 'Revolver/Revolver Cylinder In',
+  fist: { pick: ['Fists/Fists Punch 1', 'Fists/Fists Punch 2'] },
+  knife: { pick: ['Knife/Knife Swing 1', 'Knife/Knife Swing 2'] },
+  // the stab's swing (their file, renamed 2026-12-08: it is the swing, not the hit); a backstab
+  // that lands plays the synth 'backstab' hit
+  backstabSwing: 'Knife/Knife Backstab Swing',
+  pin: 'Grenade/Grenade Pin Pull',
+  boom: 'Grenade/Grenade Explode',
+  flash: 'Flashbang/Flashbang Pop',
+  ring: 'Flashbang/Flashbang Ring',
+  throw: 'Throw',
+  equip: 'Equip',
+  aimIn: 'Enter Aim',
+  aimOut: 'Exit Aim',
+  stepL: 'Footstep Left',
+  stepR: 'Footstep Right',
+  jump: 'Jump',
+  airjump: { pick: ['Double Jump', 'Double Jump(1)', 'Double Jump(2)'] },
+  land: 'Land',
+  slide: 'Slide'
+};
+
+/* Their files' own levels differ a lot (measured: Land peaks 25 dB under a shot, the aim sounds
+   18 dB under); these few are lifted so they can be heard at all. */
+const SOUND_GAIN = { Land: 2, 'Enter Aim': 1.5, 'Exit Aim': 1.5, Equip: 1.3 };
+
+const _sndR = new THREE.Vector3(), _sndD = new THREE.Vector3();
+
 const Sfx = {
   ctx: null, master: null, noiseBuf: null, last: {},
+  bufs: {}, names: [], alias: {}, lastPick: {}, ends: [], decoding: 0, failed: [], tag: null, cut: [],
   init() {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -16,10 +89,137 @@ const Sfx = {
       this.noiseBuf = this.ctx.createBuffer(1, len, sr);
       const d = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.loadFiles();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     this.master.gain.value = Settings.data.volume;
   },
+
+  // ------------------------------------------------------------------ files
+  /** decode every packed sound file (base64 MP3s); until one is ready its synth plays */
+  loadFiles() {
+    const src = window.SOUND_FILES;
+    if (!src) return;
+    this.names = Object.keys(src).sort();
+    for (const key of this.names) {
+      let bytes;
+      try {
+        const s = atob(src[key]);
+        bytes = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+      } catch (e) { this.failed.push(key); continue; }
+      this.decoding++;
+      this.ctx.decodeAudioData(bytes.buffer).then(b => { this.bufs[key] = b; }, () => { this.failed.push(key); })
+        .then(() => { this.decoding--; });
+    }
+  },
+  /** the decoded file for a table name: exact, else the first file whose name starts with it */
+  buf(name) {
+    if (this.bufs[name]) return this.bufs[name];
+    let k = this.alias[name];
+    if (k === undefined) {
+      const low = name.toLowerCase();
+      k = this.names.find(n => n.toLowerCase().startsWith(low)) || null;
+      if (this.names.length) this.alias[name] = k;
+    }
+    return k ? this.bufs[k] || null : null;
+  },
+  /** play a decoded file now (+delay) */
+  playBuf(b, v, pan, delay, rate) {
+    // plenty playing already: skip this one (no synth either)
+    const nowMs = performance.now();
+    this.ends = this.ends.filter(t => t > nowMs);
+    if (this.ends.length > 48) return true;
+    this.ends.push(nowMs + ((delay || 0) + b.duration / (rate || 1)) * 1000);
+    const c = this.ctx, src = c.createBufferSource();
+    src.buffer = b;
+    if (rate) src.playbackRate.value = rate;
+    const g = c.createGain();
+    g.gain.value = v;
+    src.connect(g);
+    let out = g;
+    if (pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; g.connect(p); out = p; }
+    out.connect(this.master);
+    src.start(c.currentTime + (delay || 0));
+    if (this.tag) {
+      // started by playTag: kept until it ends, so stop(tag) can cut it off
+      const s = { src, g, tag: this.tag };
+      this.cut.push(s);
+      src.onended = () => { const i = this.cut.indexOf(s); if (i >= 0) this.cut.splice(i, 1); };
+    }
+    if (this.onPlay) this.onPlay(b);
+    return true;
+  },
+  /** play() a sound that stop(tag) can cut off later: a slide's sound once the slide ends, a
+      weapon's reload / pump / bolt / equip once that weapon is put away (their call, 2026-12-08) */
+  playTag(tag, type, vol, pos) {
+    this.tag = tag;
+    try { this.play(type, vol, pos); } finally { this.tag = null; }
+  },
+  /** cut off what was started with this tag, with a quick fade so it doesn't click (a piece
+      still waiting for its turn in a {seq} never starts) */
+  stop(tag) {
+    if (!this.ctx || !this.cut.length) return;
+    const t = this.ctx.currentTime;
+    this.cut = this.cut.filter(s => {
+      if (s.tag !== tag) return true;
+      try {
+        s.g.gain.cancelScheduledValues(t);
+        s.g.gain.setValueAtTime(s.g.gain.value, t);
+        s.g.gain.linearRampToValueAtTime(0.0001, t + 0.05);
+        s.src.stop(t + 0.06);
+      } catch (e) { /* already stopped */ }
+      return false;
+    });
+  },
+  /** play a SOUND_TABLE value; false when its file isn't there (the synth plays instead) */
+  playSpec(s, v, pan, delay) {
+    if (typeof s === 'string') {
+      const b = this.buf(s);
+      const gain = SOUND_GAIN[s.slice(s.lastIndexOf('/') + 1)] || 1;
+      return !!b && this.playBuf(b, v * gain, pan, delay, s.startsWith('Footstep') ? 1 + (Math.random() - 0.5) * 0.08 : 0);
+    }
+    if (s.pick) {
+      const opts = s.pick.filter(n => this.buf(n));
+      if (!opts.length) return false;
+      let n = pick(opts);
+      if (opts.length > 1 && n === this.lastPick[s.pick[0]]) n = opts[(opts.indexOf(n) + 1) % opts.length];
+      this.lastPick[s.pick[0]] = n;
+      return this.playSpec(n, v, pan, delay);
+    }
+    if (s.seq) {
+      let any = false;
+      for (const [x, d] of s.seq) any = this.playSpec(x, v, pan, (delay || 0) + d) || any;
+      return any;
+    }
+    return false;
+  },
+
+  /** play(name, volume, worldPos?) — a world position fades with distance and pans left/right */
+  play(type, vol, pos) {
+    if (!this.ctx || Settings.data.volume <= 0) return;
+    let v = vol === undefined ? 1 : vol, pan = 0;
+    if (pos && World.camera) {
+      const cam = World.camera.position, d = pos.distanceTo(cam);
+      v *= clamp(1 - d / 70, 0, 1) ** 1.6;
+      if (v < 0.02) return;
+      if (d > 0.5) {
+        _sndR.setFromMatrixColumn(World.camera.matrixWorld, 0);
+        pan = clamp(_sndR.dot(_sndD.copy(pos).sub(cam).divideScalar(d)), -1, 1) * 0.7;
+      }
+    }
+    const nowMs = performance.now();
+    if (this.last[type] && nowMs - this.last[type] < 18) return; // de-dupe bursts
+    this.last[type] = nowMs;
+    const spec = SOUND_TABLE[type];
+    if (spec === null && this.names.length) return;
+    try {
+      if (spec && this.playSpec(spec, v, pan, 0)) return;
+      this.synth(type.indexOf(':') > 0 ? type.split(':')[1] : type, v);
+    } catch (e) { /* audio context hiccup */ }
+  },
+
+  // ------------------------------------------------------------------ synth
   _noise(now, dur, vol, type, f0, f1, q) {
     const c = this.ctx;
     const src = c.createBufferSource();
@@ -50,60 +250,55 @@ const Sfx = {
     o.start(now);
     o.stop(t + dur + 0.02);
   },
-  /** play(type, volume, worldPos?) — worldPos fades with distance from the camera */
-  play(type, vol, pos) {
-    if (!this.ctx || Settings.data.volume <= 0) return;
-    let v = vol === undefined ? 1 : vol;
-    if (pos && World.camera) {
-      const d = pos.distanceTo(World.camera.position);
-      v *= clamp(1 - d / 70, 0, 1) ** 1.6;
-      if (v < 0.02) return;
-    }
-    const nowMs = performance.now();
-    if (this.last[type] && nowMs - this.last[type] < 18) return; // de-dupe bursts
-    this.last[type] = nowMs;
+  synth(type, v) {
     const now = this.ctx.currentTime;
-    try {
-      switch (type) {
-        case 'ak': this._noise(now, 0.11, 0.32 * v, 'bandpass', 1500, 500, 0.8); this._tone(now, 0.08, 0.25 * v, 'triangle', 180, 50); break;
-        case 'mp': this._noise(now, 0.07, 0.22 * v, 'bandpass', 2200, 900, 0.9); this._tone(now, 0.05, 0.14 * v, 'square', 260, 90); break;
-        case 'pistol': this._noise(now, 0.12, 0.3 * v, 'bandpass', 1900, 600, 0.8); this._tone(now, 0.09, 0.2 * v, 'triangle', 240, 60); break;
-        case 'shotgun': this._noise(now, 0.3, 0.45 * v, 'lowpass', 2600, 300); this._tone(now, 0.18, 0.32 * v, 'sawtooth', 120, 35); break;
-        case 'sniper': this._noise(now, 0.42, 0.42 * v, 'lowpass', 3200, 250); this._tone(now, 0.25, 0.3 * v, 'sawtooth', 160, 30); this._noise(now + 0.05, 0.5, 0.08 * v, 'bandpass', 600, 200, 2); break;
-        case 'fist': this._noise(now, 0.12, 0.2 * v, 'bandpass', 900, 280, 1.2); break;
-        case 'knife': this._noise(now, 0.16, 0.22 * v, 'highpass', 2400, 900); break;
-        case 'punchHit': this._tone(now, 0.1, 0.35 * v, 'sine', 160, 45); this._noise(now, 0.05, 0.15 * v, 'lowpass', 1200); break;
-        case 'slashHit': this._noise(now, 0.1, 0.25 * v, 'bandpass', 1800, 600, 2); this._tone(now, 0.08, 0.2 * v, 'sine', 300, 120); break;
-        case 'hit': this._tone(now, 0.06, 0.22 * v, 'triangle', 980, 620); break;
-        case 'headshot': this._tone(now, 0.07, 0.24 * v, 'triangle', 1480, 2100); this._tone(now, 0.05, 0.12 * v, 'sine', 2600, 2600, 0.03); break;
-        case 'kill': this._tone(now, 0.12, 0.2 * v, 'square', 660, 660); this._tone(now, 0.18, 0.2 * v, 'square', 990, 990, 0.08); break;
-        case 'magout': this._tone(now, 0.05, 0.1 * v, 'square', 420, 300); this._noise(now, 0.06, 0.08 * v, 'highpass', 3000); break;
-        case 'magin': this._tone(now, 0.05, 0.12 * v, 'square', 620, 520); this._noise(now, 0.05, 0.1 * v, 'highpass', 3500); break;
-        case 'rack': this._noise(now, 0.08, 0.14 * v, 'bandpass', 2500, 1200, 3); this._tone(now, 0.04, 0.1 * v, 'square', 820, 600, 0.05); break;
-        case 'equip': this._noise(now, 0.1, 0.09 * v, 'bandpass', 1400, 700, 2); break;
-        case 'empty': this._tone(now, 0.04, 0.12 * v, 'square', 1200, 900); break;
-        case 'throw': this._noise(now, 0.2, 0.16 * v, 'bandpass', 600, 1500, 1.4); break;
-        case 'pin': this._tone(now, 0.06, 0.1 * v, 'square', 1400, 1800); this._noise(now, 0.05, 0.08 * v, 'highpass', 4000); break;
-        case 'tick': this._tone(now, 0.03, 0.09 * v, 'square', 1900, 1900); break;
-        case 'bounce': this._tone(now, 0.05, 0.12 * v, 'triangle', 420, 300); break;
-        case 'boom': this._noise(now, 0.9, 0.6 * v, 'lowpass', 1400, 80); this._tone(now, 0.6, 0.45 * v, 'sine', 90, 30); break;
-        case 'flash': this._noise(now, 0.5, 0.5 * v, 'highpass', 1500); this._tone(now, 1.6, 0.12 * v, 'sine', 3400, 3300); break;
-        case 'jump': this._noise(now, 0.12, 0.08 * v, 'bandpass', 500, 900, 1.2); break;
-        case 'airjump': this._noise(now, 0.22, 0.24 * v, 'bandpass', 420, 1850, 1.6); this._tone(now, 0.15, 0.12 * v, 'sine', 260, 640); break;
-        case 'slide': this._noise(now, 0.34, 0.15 * v, 'bandpass', 1100, 320, 1); break;
-        case 'land': this._noise(now, 0.08, 0.1 * v, 'lowpass', 600); break;
-        case 'hurt': this._tone(now, 0.12, 0.16 * v, 'sawtooth', 220, 120); break;
-        case 'die': this._tone(now, 0.3, 0.22 * v, 'sawtooth', 340, 90); break;
-        case 'click': this._tone(now, 0.03, 0.1 * v, 'square', 900, 900); break;
-        case 'hover': this._tone(now, 0.02, 0.05 * v, 'sine', 1400, 1400); break;
-        case 'chat': this._tone(now, 0.05, 0.06 * v, 'sine', 900, 1200); break;
-        case 'pad': this._tone(now, 0.07, 0.1 * v, 'triangle', 600, 900); break;
-        case 'count': this._tone(now, 0.09, 0.14 * v, 'square', 520, 520); break;
-        case 'go': this._tone(now, 0.25, 0.16 * v, 'square', 880, 880); this._tone(now, 0.25, 0.1 * v, 'square', 1320, 1320, 0.05); break;
-        case 'roundWin': [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this._tone(now, 0.25, 0.14 * v, 'triangle', f, f, i * 0.09)); break;
-        case 'roundLose': [392, 349.23, 311.13].forEach((f, i) => this._tone(now, 0.28, 0.14 * v, 'triangle', f, f, i * 0.11)); break;
-        case 'step': this._noise(now, 0.05, 0.05 * v, 'lowpass', 500); break;
-      }
-    } catch (e) { /* audio context hiccup */ }
+    switch (type) {
+      case 'ak': this._noise(now, 0.11, 0.32 * v, 'bandpass', 1500, 500, 0.8); this._tone(now, 0.08, 0.25 * v, 'triangle', 180, 50); break;
+      case 'mp': this._noise(now, 0.07, 0.22 * v, 'bandpass', 2200, 900, 0.9); this._tone(now, 0.05, 0.14 * v, 'square', 260, 90); break;
+      case 'g17':
+      case 'revolver':
+      case 'pistol': this._noise(now, 0.12, 0.3 * v, 'bandpass', 1900, 600, 0.8); this._tone(now, 0.09, 0.2 * v, 'triangle', 240, 60); break;
+      case 'shotgun': this._noise(now, 0.3, 0.45 * v, 'lowpass', 2600, 300); this._tone(now, 0.18, 0.32 * v, 'sawtooth', 120, 35); break;
+      case 'sniper': this._noise(now, 0.42, 0.42 * v, 'lowpass', 3200, 250); this._tone(now, 0.25, 0.3 * v, 'sawtooth', 160, 30); this._noise(now + 0.05, 0.5, 0.08 * v, 'bandpass', 600, 200, 2); break;
+      case 'fist': this._noise(now, 0.12, 0.2 * v, 'bandpass', 900, 280, 1.2); break;
+      case 'backstabSwing':
+      case 'knife': this._noise(now, 0.16, 0.22 * v, 'highpass', 2400, 900); break;
+      case 'punchHit': this._tone(now, 0.1, 0.35 * v, 'sine', 160, 45); this._noise(now, 0.05, 0.15 * v, 'lowpass', 1200); break;
+      case 'backstab':
+      case 'slashHit': this._noise(now, 0.1, 0.25 * v, 'bandpass', 1800, 600, 2); this._tone(now, 0.08, 0.2 * v, 'sine', 300, 120); break;
+      case 'hit': this._tone(now, 0.06, 0.22 * v, 'triangle', 980, 620); break;
+      case 'headshot': this._tone(now, 0.07, 0.24 * v, 'triangle', 1480, 2100); this._tone(now, 0.05, 0.12 * v, 'sine', 2600, 2600, 0.03); break;
+      case 'kill': this._tone(now, 0.12, 0.2 * v, 'square', 660, 660); this._tone(now, 0.18, 0.2 * v, 'square', 990, 990, 0.08); break;
+      case 'magout': this._tone(now, 0.05, 0.1 * v, 'square', 420, 300); this._noise(now, 0.06, 0.08 * v, 'highpass', 3000); break;
+      case 'shell':
+      case 'magin': this._tone(now, 0.05, 0.12 * v, 'square', 620, 520); this._noise(now, 0.05, 0.1 * v, 'highpass', 3500); break;
+      case 'pump':
+      case 'rack': this._noise(now, 0.08, 0.14 * v, 'bandpass', 2500, 1200, 3); this._tone(now, 0.04, 0.1 * v, 'square', 820, 600, 0.05); break;
+      case 'equip': this._noise(now, 0.1, 0.09 * v, 'bandpass', 1400, 700, 2); break;
+      case 'empty': this._tone(now, 0.04, 0.12 * v, 'square', 1200, 900); break;
+      case 'throw': this._noise(now, 0.2, 0.16 * v, 'bandpass', 600, 1500, 1.4); break;
+      case 'pin': this._tone(now, 0.06, 0.1 * v, 'square', 1400, 1800); this._noise(now, 0.05, 0.08 * v, 'highpass', 4000); break;
+      case 'tick': this._tone(now, 0.03, 0.09 * v, 'square', 1900, 1900); break;
+      case 'bounce': this._tone(now, 0.05, 0.12 * v, 'triangle', 420, 300); break;
+      case 'boom': this._noise(now, 0.9, 0.6 * v, 'lowpass', 1400, 80); this._tone(now, 0.6, 0.45 * v, 'sine', 90, 30); break;
+      case 'flash': this._noise(now, 0.5, 0.5 * v, 'highpass', 1500); this._tone(now, 1.6, 0.12 * v, 'sine', 3400, 3300); break;
+      case 'jump': this._noise(now, 0.12, 0.08 * v, 'bandpass', 500, 900, 1.2); break;
+      case 'airjump': this._noise(now, 0.22, 0.24 * v, 'bandpass', 420, 1850, 1.6); this._tone(now, 0.15, 0.12 * v, 'sine', 260, 640); break;
+      case 'slide': this._noise(now, 0.34, 0.15 * v, 'bandpass', 1100, 320, 1); break;
+      case 'land': this._noise(now, 0.08, 0.1 * v, 'lowpass', 600); break;
+      case 'hurt': this._tone(now, 0.12, 0.16 * v, 'sawtooth', 220, 120); break;
+      case 'die': this._tone(now, 0.3, 0.22 * v, 'sawtooth', 340, 90); break;
+      case 'click': this._tone(now, 0.03, 0.1 * v, 'square', 900, 900); break;
+      case 'hover': this._tone(now, 0.02, 0.05 * v, 'sine', 1400, 1400); break;
+      case 'chat': this._tone(now, 0.05, 0.06 * v, 'sine', 900, 1200); break;
+      case 'pad': this._tone(now, 0.07, 0.1 * v, 'triangle', 600, 900); break;
+      case 'count': this._tone(now, 0.09, 0.14 * v, 'square', 520, 520); break;
+      case 'go': this._tone(now, 0.25, 0.16 * v, 'square', 880, 880); this._tone(now, 0.25, 0.1 * v, 'square', 1320, 1320, 0.05); break;
+      case 'roundWin': [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this._tone(now, 0.25, 0.14 * v, 'triangle', f, f, i * 0.09)); break;
+      case 'roundLose': [392, 349.23, 311.13].forEach((f, i) => this._tone(now, 0.28, 0.14 * v, 'triangle', f, f, i * 0.11)); break;
+      case 'stepL':
+      case 'stepR':
+      case 'step': this._noise(now, 0.05, 0.05 * v, 'lowpass', 500); break;
+    }
   }
 };

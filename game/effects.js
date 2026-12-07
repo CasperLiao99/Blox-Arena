@@ -54,6 +54,32 @@ function makeDotTexture(ring) {
   return new THREE.CanvasTexture(c);
 }
 
+/** the scope glint's star: a warm halo (so it still shows against the white maps, where pure
+    white would vanish), four long rays and four short ones, and a white-hot core */
+function makeGlintTexture() {
+  const S = 128, m = S / 2, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.globalCompositeOperation = 'lighter';
+  const gr = g.createRadialGradient(m, m, 0, m, m, m * 0.62);
+  gr.addColorStop(0, 'rgba(255,210,110,0.75)'); gr.addColorStop(0.45, 'rgba(255,170,60,0.32)'); gr.addColorStop(1, 'rgba(255,150,40,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  const ray = (ang, len, w) => {
+    g.save(); g.translate(m, m); g.rotate(ang);
+    const lg = g.createLinearGradient(0, 0, len, 0);
+    lg.addColorStop(0, 'rgba(255,236,170,0.95)'); lg.addColorStop(1, 'rgba(255,200,90,0)');
+    g.fillStyle = lg; g.beginPath(); g.moveTo(0, -w); g.lineTo(len, 0); g.lineTo(0, w); g.closePath(); g.fill();
+    g.restore();
+  };
+  for (let i = 0; i < 4; i++) ray(i * Math.PI / 2, m * 0.98, 3.6);
+  for (let i = 0; i < 4; i++) ray(Math.PI / 4 + i * Math.PI / 2, m * 0.5, 2.4);
+  const core = g.createRadialGradient(m, m, 0, m, m, m * 0.16);
+  core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = core; g.fillRect(0, 0, S, S);
+  return new THREE.CanvasTexture(c);
+}
+const _gl1 = new THREE.Vector3(), _gl2 = new THREE.Vector3(), _gl3 = new THREE.Vector3();
+
 const FX = {
   group: null,
   tracers: [], tracerGeo: null,
@@ -248,7 +274,50 @@ const FX = {
   },
   hidePredict() { if (this.pred) { this.pred.dots.visible = false; this.pred.ring.visible = false; } },
 
+  // ---------------------------------------------------------------- scope glint
+  /* Their request (2026-12-08, "like roblox rivals", where the Sniper "gives off sniper glare when
+     scoping"; the look here is ours): anyone else scoped in with a scoped gun shows a bright
+     star on the front lens of the scope. It is strongest with the scope pointed at you and fades
+     to nothing side-on (none from behind). It stays about the same size on screen at any range,
+     so a far-off sniper gives themselves away; walls still hide it. You never see your own. */
+  glints: new Map(), glintTex: null, glintLens: {},
+  updateGlints() {
+    const cam = World.camera, now = new Set();
+    for (const a of G.agents) {
+      if (a.isPlayer || !a.alive || a.netHidden || a.unarmed || !a.weapon || !a.weapon.scope || !(a.ads > 0.5) || !a.rig.root.visible) continue;
+      const body = a.weaponAtt && a.weaponAtt.parts.body, m = a.weapon.model;
+      if (!(m in this.glintLens)) { const p = Assets.points(m); this.glintLens[m] = p.fsight || p.muzzle || null; }
+      const lens = this.glintLens[m];
+      if (!body || !lens) continue;
+      const at = _gl1.copy(lens).applyMatrix4(body.matrixWorld);
+      const to = _gl2.copy(cam.position).sub(at), dist = Math.max(0.01, to.length());
+      to.divideScalar(dist);
+      const face = lookDir(a.bodyYaw, a.pitch, _gl3).dot(to);          // 1 = the scope looks right at you
+      if (face <= 0.02) continue;
+      const x = Math.min(1, face / 0.95), I = Math.pow(x * x * (3 - 2 * x), 1.5);
+      let sp = this.glints.get(a);
+      if (!sp) {
+        if (!this.glintTex) this.glintTex = makeGlintTexture();
+        sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glintTex, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+        this.group.add(sp); this.glints.set(a, sp);
+      }
+      const size = clamp(dist * 0.085, 0.8, 9) * (0.55 + 0.45 * I) * (1 + 0.15 * Math.sin(G.t * 11 + a.id * 1.7));
+      sp.scale.set(size, size, 1);
+      sp.material.opacity = Math.min(1, I * 1.15);
+      sp.material.rotation = G.t * 0.6 + a.id;
+      sp.position.copy(at).addScaledVector(to, Math.min(0.4, dist * 0.5));   // just in front of the gun
+      sp.visible = true;
+      now.add(a);
+    }
+    for (const [a, sp] of this.glints) {
+      if (now.has(a)) continue;
+      sp.visible = false;
+      if (!G.agents.includes(a)) { this.group.remove(sp); sp.material.dispose(); this.glints.delete(a); }
+    }
+  },
+
   update(dt) {
+    this.updateGlints();
     for (const t of this.tracers) if (t.life > 0) this.updateTracer(t, dt);
     for (const r of this.rings) {
       if (r.life <= 0) continue;

@@ -183,7 +183,8 @@ const Net = {
   },
   state() {
     const p = G.player, r = v => Math.round(v * 100) / 100;
-    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0);
+    // (32: aiming down sights, so the others' games can show a scoped sniper's glint)
+    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0);
     return [r(p.pos.x), r(p.pos.y), r(p.pos.z), r(p.vel.x), r(p.vel.y), r(p.vel.z), r(p.bodyYaw), r(p.pitch), f, p.slot | 0];
   },
   /** end of the frame: this frame's hits go out, one message per victim */
@@ -281,6 +282,7 @@ const Net = {
     a.vel.set(L[3], L[4], L[5]); a.pitch = L[7];
     a.grounded = !!(f & 1); a.crouching = !!(f & 2); a.sliding = !!(f & 4);
     a.emote = f & 8 ? 'dance' : null;
+    a.ads = f & 32 ? 1 : 0;
     if (!inMatch) a.alive = !!(f & 16);             // in a match the server says who is alive
     a.airTime = a.grounded ? 0 : a.airTime + dt;
     a.height = a.sliding ? SLIDE_HEIGHT : a.crouching ? CROUCH_HEIGHT : STAND_HEIGHT;

@@ -19,8 +19,14 @@ const VM = {
     this.anim = new Animator(this.rig);
     this.anim.trackVisibility({ VM_L_Item: 0, VM_Mag: 1, VM_Gun: 1, VM_Pin: 1 });
     this.anim.layer('base'); this.anim.layer('ads'); this.anim.layer('act');
-    this.anim.onEvent = (name) => {
-      if (name === 'magout' || name === 'magin' || name === 'rack' || name === 'equip') Sfx.play(name, 0.55);
+    // reload steps play this weapon's own files ('ak:magout' ...; audio.js SOUND_TABLE). The equip
+    // sound is played by Agent.equip, so the clip's "equip" marker stays quiet (it doubled it)
+    this.anim.onEvent = (name, e) => {
+      if (name === 'magout' || name === 'magin' || name === 'rack' || name === 'bolt' || name === 'boltin' || name === 'pump' || name === 'shell') {
+        let key = this.weaponId + ':' + name;
+        if (e && e.clip && /_reload/.test(e.clip.name) && SOUND_TABLE[key + ':reload'] !== undefined) key += ':reload';
+        Sfx.playTag('wpn' + G.player.id, key, SOUND_TABLE[key] !== undefined ? 0.85 : 0.55);   // stops if it's put away
+      }
     };
     this.flash = makeFlashSprite(0.42);
     this.flash.renderOrder = 10;

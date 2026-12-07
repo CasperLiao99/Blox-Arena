@@ -6,18 +6,13 @@
    ===================================================================== */
 'use strict';
 
-/** the same shuffle on every player's game (the online map vote's three maps) */
-function seededShuffle(a, seed) {
-  let s = seed >>> 0;
-  const rnd = () => {
-    s = (s + 0x6D2B79F5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
-  return a;
-}
+/* The map vote works as in their video of Rivals (2026-12-08): every map plus Random, 10 s on
+   the clock (in tenths); click a card to vote, click another to change it; each card shows who
+   voted for it and its share; then only the winner stays, comes to the middle and shrinks away
+   as its map loads (VOTE_REVEAL_MS). Choice 0 is Random, 1.. are MAPS.arenas in order. */
+const VOTE_SECONDS = 10, VOTE_REVEAL_MS = 1500;
+/** someone matched in to fill a place (a bot offline): a name and a look */
+function botEntry() { return { name: Bots.name(), skin: pick(SKINS), shirt: pick(NPC_SHIRTS), pants: pick(PANTS) }; }
 
 const Match = {
   mode: null, map: null, teams: [], scores: {}, round: 1, phase: 'none', phaseT: 0, roundTime: 0,
@@ -25,46 +20,58 @@ const Match = {
   net: null, ready: false,       // online: your match (Net.match) / your weapons are picked
 
   // ------------------------------------------------------------ queue + vote
+  /** a new vote. people: [{key, name, side (0 / 1; FFA: 0), colors}], you first */
+  newVote(people, net) {
+    return { opts: [{ id: 'random', name: 'Random' }].concat(MAPS.arenas), who: new Map(), people, me: people[0].key,
+      t: VOTE_SECONDS, net: !!net, bots: [] };
+  },
   /** station: QUEUE_STATIONS entry; myTeam: index of the pad the player stood on;
-      roster: per-team arrays of the other players' names */
+      roster: per-team arrays of the others ({name, skin, shirt, pants}; botEntry) */
   queue(station, myTeam, roster) {
     this.mode = station;
     this.myTeam = myTeam || 0;
     this.roster = roster;
-    const players = [Settings.data.name].concat(...roster);
-    const pool = shuffle(MAPS.arenas.slice()).slice(0, 3);
-    this.vote = { maps: pool, votes: new Array(pool.length).fill(0), mine: -1, t: 9,
-      botVotes: players.slice(1).map(() => ({ at: rand(1, 7.5), done: false })) };
+    const S = Settings.data, people = [{ key: 'me', name: G.player.name, side: 0, colors: { skin: S.skin, shirt: S.shirt, pants: S.pants } }];
+    roster.forEach((list, ti) => list.forEach(r => people.push({ key: r.name, name: r.name, side: station.ffa || ti === this.myTeam ? 0 : 1,
+      colors: { skin: r.skin, shirt: r.shirt, pants: r.pants } })));
+    this.vote = this.newVote(people, false);
+    // the others vote too, each at some moment in the 10 s
+    this.vote.bots = people.slice(1).map(p => ({ key: p.key, at: rand(0.8, 8.5) }));
     G.uiOpen = 'vote';
     Input.unlock();
-    UI.openVote(this.vote, station, players);
+    UI.openVote(this.vote, station);
     Chat.system(`Match found: ${station.label}. Vote for a map!`);
   },
   castVote(i) {
     const v = this.vote;
-    if (!v) return;
-    if (v.net) { v.mine = i; Net.send({ t: 'vote', i }); Sfx.play('click', 0.8); UI.updateVote(v); return; }   // the server counts
-    if (v.mine >= 0) v.votes[v.mine]--;
-    v.mine = i; v.votes[i]++;
+    if (!v || v.t <= 0 || v.who.get(v.me) === i) return;
+    v.who.set(v.me, i);
     Sfx.play('click', 0.8);
+    if (v.net) Net.send({ t: 'vote', i });          // online the server counts (and says so: netVote)
     UI.updateVote(v);
   },
   updateVote(dt) {
     const v = this.vote;
     v.t -= dt;
     if (v.net) { UI.updateVote(v); return; }       // online the server picks the map (netVote)
-    for (const b of v.botVotes) {
-      if (!b.done && v.t < 9 - b.at) { b.done = true; v.votes[randInt(0, v.votes.length - 1)]++; Sfx.play('hover', 0.6); }
-    }
+    for (const b of v.bots) if (!b.done && VOTE_SECONDS - v.t >= b.at) { b.done = true; v.who.set(b.key, randInt(0, v.opts.length - 1)); Sfx.play('hover', 0.6); }
     UI.updateVote(v);
     if (v.t <= 0) {
-      const max = Math.max(...v.votes);
-      const best = v.votes.map((n, i) => (n === max ? i : -1)).filter(i => i >= 0);
-      const win = v.maps[pick(best)];
-      this.vote = null;
-      UI.closeVote(win);
-      setTimeout(() => this.start(win), 900);
+      const n = new Map();
+      for (const i of v.who.values()) n.set(i, (n.get(i) || 0) + 1);
+      const top = Math.max(0, ...n.values()), best = top ? [...n.keys()].filter(i => n.get(i) === top) : [0];
+      this.endVote(pick(best), randInt(0, 1e9));
     }
+  },
+  /** the vote is over: choice `win` (0 = Random: the map `rs` picks) is shown, then played */
+  endVote(win, rs, net) {
+    const v = this.vote, maps = MAPS.arenas;
+    const map = win >= 1 && maps[win - 1] ? maps[win - 1] : maps[(rs >>> 0) % maps.length];
+    this.vote = null;
+    UI.closeVote(v, win >= 1 && maps[win - 1] ? win : 0, map);
+    setTimeout(() => {
+      if (net ? Net.match === net && G.state === 'lobby' : G.state === 'lobby') this.start(map, net);
+    }, VOTE_REVEAL_MS);
   },
 
   // ------------------------------------------------------------ online (the server's word)
@@ -82,23 +89,26 @@ const Match = {
     roster.forEach((r, i) => { n.sp[r.id] = st.ffa ? i : (per[r.team] = (per[r.team] || 0) + 1) - 1; });
     for (const r of roster) { const p = Net.players.get(r.id); if (p) p.load = null; }
     this.mode = st; this.myTeam = 0; this.roster = null; this.ready = false;
-    this.vote = { maps: seededShuffle(MAPS.arenas.slice(), m.seed | 0).slice(0, 3), votes: [0, 0, 0], mine: -1, t: 9, botVotes: [], net: true };
+    // you first, then your side, then theirs
+    const look = c => ({ skin: (c && c.skin) || '#f5cd30', shirt: (c && c.shirt) || '#2f6fdb', pants: (c && c.pants) || '#2b3445' });
+    const people = roster.map(r => ({ key: r.id, name: r.name, side: st.ffa || r.team === me.team ? 0 : 1, colors: look(r.colors) }))
+      .sort((a, b) => (b.key === Net.id) - (a.key === Net.id) || a.side - b.side);
+    this.vote = this.newVote(people, true);
     G.uiOpen = 'vote';
     Input.unlock();
     Sfx.play('go', 0.7);
-    UI.openVote(this.vote, st, roster.map(r => r.name));
+    UI.openVote(this.vote, st);
     Chat.system(`Match found: ${st.label}. Vote for a map!`);
   },
-  /** the vote so far ({n}), or its result ({n, win}) */
+  /** who has voted for what ({v: [[id, choice]...]}), and at the end the winner ({win, rs}) */
   netVote(m) {
     const v = this.vote;
     if (!v || !v.net) return;
-    if (Array.isArray(m.n)) { for (let i = 0; i < 3; i++) v.votes[i] = m.n[i] | 0; UI.updateVote(v); }
-    if (m.win === undefined) return;
-    const win = v.maps[m.win | 0] || v.maps[0], net = Net.match;
-    this.vote = null;
-    UI.closeVote(win);
-    setTimeout(() => { if (net && Net.match === net && G.state === 'lobby') this.start(win, net); }, 900);
+    if (Array.isArray(m.v)) {
+      v.who = new Map(m.v.filter(e => Array.isArray(e) && v.people.some(p => p.key === e[0])).map(e => [e[0], clamp(e[1] | 0, 0, v.opts.length - 1)]));
+      UI.updateVote(v);
+    }
+    if (m.win !== undefined) this.endVote(m.win | 0, m.rs | 0, Net.match);
   },
   netPhase(m) {
     const n = this.net;
@@ -195,16 +205,16 @@ const Match = {
     G.agents = [p];
     this.bots = [];
     const ffaColors = ['#e84d4d', '#44c26b', '#f2b134', '#9b59b6', '#1fb5c9', '#ec6fb4'];
-    const make = (name, team, shirt) => {
-      const b = Bots.make(team, 'bot', { name, shirt, skill: rand(0.15, 0.5) });
+    // (each one looks as in the vote: their skin and pants; in teams the team's shirt)
+    const make = (r, team, shirt) => {
+      const b = Bots.make(team, 'bot', { name: r.name, shirt, skin: r.skin, pants: r.pants, skill: rand(0.15, 0.5) });
       this.bots.push(b); G.agents.push(b);
     };
     if (net) Net.matchAgents();        // online: everyone else is a real player, moved by their own game
     else if (ffa) {
-      const names = this.roster.flat();
-      names.forEach((n, i) => make(n, this.teams[i + 1], ffaColors[i % ffaColors.length]));
+      this.roster.flat().forEach((r, i) => make(r, this.teams[i + 1], r.shirt || ffaColors[i % ffaColors.length]));
     } else {
-      this.roster.forEach((names, ti) => names.forEach(n => make(n, this.teams[ti], TEAMS[this.teams[ti]].shirt)));
+      this.roster.forEach((list, ti) => list.forEach(r => make(r, this.teams[ti], TEAMS[this.teams[ti]].shirt)));
     }
     this.round = 1;
     this.spectate = null;
@@ -348,17 +358,18 @@ const Match = {
 
   update(dt) {
     const p = G.player;
+    // (the pick and the countdown run on the clock at the top, as in their video)
     if (this.phase === 'pick') {
       this.phaseT -= dt;
       UI.pickerTimer(this.phaseT);
-      UI.phasePill(`${this.ready ? 'Waiting for the others' : 'Pick your weapons'} · ${Math.max(0, Math.ceil(this.phaseT))}`);
+      UI.phasePill(this.ready ? 'Waiting for the other players' : null);
       if (this.phaseT <= 0 && !this.net) this.startRound();      // (online: the server starts the round)
     } else if (this.phase === 'countdown') {
       const before = Math.ceil(this.phaseT);
       this.phaseT -= dt;
       const after = Math.ceil(this.phaseT);
       if (after !== before && after > 0) Sfx.play('count', 0.7);
-      UI.phasePill(`Starting in ${Math.max(1, after)}`);
+      UI.phasePill(null);
       UI.pickerTimer(this.phaseT);
       if (this.phaseT <= 0 && !this.net) this.beginFight();
     } else if (this.phase === 'fight') {
@@ -385,8 +396,9 @@ const Match = {
     UI.prompt(canPick && !G.uiOpen ? '<b>M</b> Change weapons' : null);
     if (canPick && !G.uiOpen && !Chat.isTyping() && Input.pressed('KeyM')) UI.openPicker({ mode: 'repick', key: 'KeyM' });
     const frozen = this.phase === 'countdown' || this.phase === 'pick' || this.phase === 'results';
+    p.frozen = frozen || G.uiOpen === 'picker';      // set before the controls read Space this frame (jump() checks it)
     PlayerCtl.update(dt);
-    p.update(dt, frozen || G.uiOpen === 'picker');
+    p.update(dt, p.frozen);
     for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen);
     if (!p.alive) {
       if (!this.spectate || !this.spectate.alive) this.spectate = this.nextSpectate(0);
@@ -459,7 +471,7 @@ const Match = {
     if (this.net) { this.backToLobby(); Chat.system('Step on a pad to play again.'); return; }   // online: real players only
     const st = this.mode, my = this.myTeam;
     this.backToLobby();
-    const roster = st.teams.map((n, i) => Array.from({ length: n - (i === my ? 1 : 0) }, () => Bots.name()));
+    const roster = st.teams.map((n, i) => Array.from({ length: n - (i === my ? 1 : 0) }, () => botEntry()));
     setTimeout(() => this.queue(st, my, roster), 300);
   },
 

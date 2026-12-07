@@ -1,7 +1,10 @@
 /* =====================================================================
-   maps.js — the lobby and the arenas. Every solid is an axis-aligned
-   box: [x, yCenter, z, sizeX, sizeY, sizeZ, color, kind, collide]
-   kind: 'stud' (studded top) | 'smooth' | 'neon' | 'glass'
+   maps.js — the lobby and the arenas. Every solid is a box, or a ramp:
+   [x, yCenter, z, sizeX, sizeY, sizeZ, color, kind, collide, ramp]
+   kind: 'tile' (big panels) | 'stud' | 'smooth' | 'ceil' (roof slabs: plain,
+         cast no shadow) | 'neon' | 'ceilLight' (neon on a ceiling: no shadow
+         either) | 'glass' (no shadow)
+   ramp: the side a ramp rises toward: '+x' | '-x' | '+z' | '-z'
    ===================================================================== */
 'use strict';
 
@@ -10,16 +13,26 @@ function B(x, z, sx, sz, h, color, y0, kind, collide) {
   const b = y0 || 0;
   return [x, b + h / 2, z, sx, h, sz, color, kind || 'stud', collide !== false];
 }
-/** mirror a list of boxes across Z (team symmetry) */
-function mirrorZ(list) { return list.map(b => [b[0], b[1], -b[2], b[3], b[4], b[5], b[6], b[7], b[8]]); }
-function mirrorX(list) { return list.map(b => [-b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8]]); }
-function stairs(x0, dirX, z, width, steps, totalH, totalLen, color, alongZ) {
-  const out = [];
-  for (let i = 0; i < steps; i++) {
-    const h = (totalH / steps) * (i + 1), len = totalLen / steps;
-    const c = x0 + dirX * (len * i + len / 2);
-    out.push(alongZ ? B(z, c, width, len + 0.03, h, color) : B(c, z, len + 0.03, width, h, color));
+/** decoration: nothing collides with it */
+function D(x, z, sx, sz, h, color, y0, kind) { return B(x, z, sx, sz, h, color, y0, kind || 'smooth', false); }
+/** a ramp from y0 up h, rising toward `rise` */
+function RAMP(x, z, sx, sz, h, rise, color, y0, kind) { const b = y0 || 0; return [x, b + h / 2, z, sx, h, sz, color, kind || 'tile', true, rise]; }
+const flipRise = r => (r[0] === '+' ? '-' : '+') + r[1];
+/** the same pieces turned half way round the middle: the other team's side */
+function rot180(list) { return list.map(b => { const c = b.slice(); c[0] = -b[0]; c[2] = -b[2]; if (b[9]) c[9] = flipRise(b[9]); return c; }); }
+const shade = (c, k) => '#' + new THREE.Color(c).multiplyScalar(k).getHexString();
+/** a straight wall (along x, or along z) with holes: [offset from its middle, width, bottom, top] */
+function holed(x, z, len, alongZ, h, thick, holes, col, kind, y0) {
+  const out = [], base = alongZ ? z : x, yb = y0 || 0, k = kind || 'tile';
+  const seg = (c, l, y, hh) => { if (l > 0.01 && hh > 0.01) out.push(alongZ ? B(x, c, thick, l, hh, col, yb + y, k) : B(c, z, l, thick, hh, col, yb + y, k)); };
+  let at = -len / 2;
+  for (const [o, w, bot, top] of holes.slice().sort((a, b) => a[0] - b[0])) {
+    seg(base + (at + o - w / 2) / 2, o - w / 2 - at, 0, h);
+    seg(base + o, w, 0, bot);
+    seg(base + o, w, top, h - top);
+    at = o + w / 2;
   }
+  seg(base + (at + len / 2) / 2, len / 2 - at, 0, h);
   return out;
 }
 function perimeter(hx, hz, h, color, trim) {
@@ -34,94 +47,128 @@ function perimeter(hx, hz, h, color, trim) {
   }
   return out;
 }
-function tree(x, z, s) {
-  s = s || 1;
-  return [B(x, z, 0.7 * s, 0.7 * s, 2.6 * s, '#7a5230', 0, 'smooth'),
-    B(x, z, 3.2 * s, 3.2 * s, 2.4 * s, '#3f9b4b', 2.2 * s, 'smooth'),
-    B(x, z, 2.2 * s, 2.2 * s, 1.4 * s, '#4fb35b', 4.5 * s, 'smooth')];
+function tree(x, z, s, y0) {
+  s = s || 1; const y = y0 || 0;
+  return [B(x, z, 0.7 * s, 0.7 * s, 2.6 * s, '#7a5230', y, 'smooth'),
+    B(x, z, 3.2 * s, 3.2 * s, 2.4 * s, '#3f9b4b', y + 2.2 * s, 'smooth'),
+    B(x, z, 2.2 * s, 2.2 * s, 1.4 * s, '#4fb35b', y + 4.5 * s, 'smooth')];
 }
-function teamSpawns(z, yaw, count, spread) {
+function teamSpawns(z, yaw, count, spread, y) {
   const out = [];
-  for (let i = 0; i < count; i++) out.push({ x: (i - (count - 1) / 2) * (spread || 3.4), y: 0, z, yaw });
+  for (let i = 0; i < count; i++) out.push({ x: (i - (count - 1) / 2) * (spread || 3.4), y: y || 0, z, yaw });
   return out;
 }
-function ringSpawns(r, n) {
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    out.push({ x: Math.sin(a) * r, y: 0, z: Math.cos(a) * r, yaw: Math.atan2(Math.sin(a), Math.cos(a)) });
-  }
-  return out;
-}
+const faceCentre = (x, z) => Math.atan2(x, z);
+function spots(list) { return list.map(([x, z, y]) => ({ x, z, y: y || 0, yaw: faceCentre(x, z) })); }
 
 // ============================================================ LOBBY
-/* Queue stations: one pad per team (FFA: one shared pad). Players standing on a
-   pad fill that team; when every pad of a station is full the match starts. */
-const QUEUE_Z = -24;
+/* An indoor hub (2026-12-07, their screenshots of a hall with queue bays; the look is ours).
+   You spawn in the main hall facing the queue hall: it runs north with a bay per station on
+   each side (two pads, or one shared FFA pad, and a screen over each pad). West: the avatar
+   booth. East: the door to the shooting range. Everything casts a shadow (2026-12-08, they
+   asked for that) except the roof slabs and the lights on them: a roof's shadow would cover
+   the whole floor, and no other shadow would show. */
 const PAD_COLORS = ['#3d8bff', '#ff5a52'];
 const FFA_COLOR = '#c084fc';
+const LOBBY_HALL = { half: 7, z0: -18, z1: -66, h: 10 };        // the queue hall: |x| < 7
 const QUEUE_STATIONS = [
-  { id: '1v1', label: '1v1', x: -27, teams: [1, 1] },
-  { id: '2v2', label: '2v2', x: -9, teams: [2, 2] },
-  { id: '3v3', label: '3v3', x: 9, teams: [3, 3] },
-  { id: 'ffa', label: 'FFA', x: 27, teams: [5], ffa: true }
+  { id: '1v1', label: '1v1', teams: [1, 1], side: -1, z: -30 },
+  { id: '2v2', label: '2v2', teams: [2, 2], side: 1, z: -30 },
+  { id: '3v3', label: '3v3', teams: [3, 3], side: -1, z: -50 },
+  { id: 'ffa', label: 'FFA', teams: [5], ffa: true, side: 1, z: -50 }
 ];
 for (const st of QUEUE_STATIONS) {
+  st.x = st.side * 12.6;                     // the pads' line, inside the bay
   st.pads = st.ffa
-    ? [{ x: st.x, z: QUEUE_Z, half: 3.0, size: 5, color: FFA_COLOR, team: 0 }]
-    : [{ x: st.x - 3.0, z: QUEUE_Z, half: 2.3, size: 1, color: PAD_COLORS[0], team: 0 },
-       { x: st.x + 3.0, z: QUEUE_Z, half: 2.3, size: 1, color: PAD_COLORS[1], team: 1 }];
+    ? [{ x: st.x, z: st.z, half: 3.0, color: FFA_COLOR, team: 0 }]
+    : [{ x: st.x, z: st.z - 3.7, half: 2.3, color: PAD_COLORS[0], team: 0 },
+       { x: st.x, z: st.z + 3.7, half: 2.3, color: PAD_COLORS[1], team: 1 }];
   st.pads.forEach((p, i) => { p.size = st.teams[i]; });
 }
-const LOBBY_KIOSK = { x: -40, z: 6 };       // avatar booth
-const RANGE_PORTAL = { x: 44, z: 8 };       // walk through it to teleport to the shooting range
+const LOBBY_KIOSK = { x: -29, z: 2 };       // avatar booth (west)
+const RANGE_PORTAL = { x: 24, z: 2 };       // the door to the shooting range (east): walk through it
 
 function buildLobby() {
-  const boxes = [];
-  const floor = '#d9dee6', path = '#c2c9d4', dark = '#2b3140', frame = '#39404f';
-  boxes.push(B(0, 0, 96, 96, 0.04, floor, 0, 'stud', false));
-  boxes.push(B(0, -6, 8, 30, 0.05, path, 0, 'stud', false));
-  boxes.push(B(0, QUEUE_Z, 76, 10, 0.05, path, 0, 'stud', false));
-  boxes.push(B(23, 8, 42, 6, 0.05, path, 0, 'stud', false));
-  // queue stations: back wall, roof beam, pads with neon edges
+  const b = [];
+  const floor = '#cdd2d9', floorHall = '#4a515d', wall = '#e6e9ee', wall2 = '#d5dae1', dark = '#2a303b', frame = '#3a4150',
+    ceil = '#c3c8d0', yellow = '#ffd24a', cyan = '#47c6ff', light = '#eef6ff';
+  // ---- main hall: x -24..24, z -18..22, 14 high, a skylight over the middle
+  b.push(B(0, 2, 48, 40, 0.04, floor, 0, 'tile', false));
+  b.push(...holed(0, -18.5, 50, false, 14, 1, [[0, 14, 0, LOBBY_HALL.h]], wall, 'tile'));      // north: into the queue hall
+  b.push(B(0, 22.5, 50, 1, 14, wall, 0, 'tile'));
+  b.push(...holed(-24.5, 2, 41, true, 14, 1, [[0, 12, 0, 7]], wall, 'tile'));                    // west: the avatar booth
+  b.push(...holed(24.5, 2, 41, true, 14, 1, [[0, 6, 0, 7.5]], wall, 'tile'));                    // east: the range door
+  b.push(B(0, -12.5, 50, 13, 0.6, ceil, 14, 'ceil', false), B(0, 16.5, 50, 13, 0.6, ceil, 14, 'ceil', false),
+    B(-16.5, 2, 17, 16, 0.6, ceil, 14, 'ceil', false), B(16.5, 2, 17, 16, 0.6, ceil, 14, 'ceil', false));
+  b.push(D(0, -6, 16.4, 0.3, 0.2, light, 13.8, 'ceilLight'), D(0, 10, 16.4, 0.3, 0.2, light, 13.8, 'ceilLight'),
+    D(-8, 2, 0.3, 16, 0.2, light, 13.8, 'ceilLight'), D(8, 2, 0.3, 16, 0.2, light, 13.8, 'ceilLight'));
+  // pillars along the walls, a dark band and a light strip round the room
+  for (const x of [-23.3, 23.3]) for (const z of [-17.3, -9, 13, 21.3]) b.push(B(x, z, 1.4, 1.4, 14, wall2, 0, 'tile'));
+  for (const x of [-17, -11, 11, 17]) b.push(B(x, -17.3, 1.4, 1.4, 14, wall2, 0, 'tile'), B(x, 21.3, 1.4, 1.4, 14, wall2, 0, 'tile'));
+  for (const [x, z, sx, sz] of [[-15.5, -17.9, 17, 0.2], [15.5, -17.9, 17, 0.2], [0, 21.9, 48, 0.2], [-23.9, -11, 0.2, 14], [-23.9, 15, 0.2, 14], [23.9, -9.5, 0.2, 17], [23.9, 13.5, 0.2, 17]]) {
+    b.push(D(x, z, sx, sz, 0.7, frame, 0, 'smooth'), D(x, z, sx, sz, 0.12, cyan, 3.6, 'neon'));
+  }
+  // the dais in the middle: an eight-sided step with a light ring (the game's title floats over it)
+  b.push(B(0, 2, 10, 5, 0.4, wall2, 0, 'tile'), B(0, 2, 5, 10, 0.4, wall2, 0, 'tile'), B(0, 2, 8.4, 8.4, 0.4, wall2, 0, 'tile'));
+  for (const [x, z, sx, sz] of [[0, -1.2, 6.6, 0.22], [0, 5.2, 6.6, 0.22], [-3.2, 2, 0.22, 6.6], [3.2, 2, 0.22, 6.6]]) b.push(D(x, z, sx, sz, 0.03, yellow, 0.4, 'neon'));
+  b.push(D(0, 2, 2.4, 2.4, 0.03, cyan, 0.4, 'neon'));
+  // ---- the queue hall: a dark walkway with light lines, bays left and right
+  const H = LOBBY_HALL, zc = (H.z0 + H.z1) / 2, len = H.z0 - H.z1;
+  b.push(B(0, zc, 14, len, 0.05, floorHall, 0, 'tile', false));
+  b.push(D(-6.4, zc, 0.28, len, 0.07, yellow, 0, 'neon'), D(6.4, zc, 0.28, len, 0.07, cyan, 0, 'neon'));
+  for (let z = H.z0 - 4; z > H.z1 + 2; z -= 8) b.push(D(0, z, 2.6, 0.5, 0.06, '#6b7380', 0, 'smooth'), D(0, z - 1, 1.4, 0.5, 0.06, '#6b7380', 0, 'smooth'));
+  const bayHoles = [...new Set(QUEUE_STATIONS.map(s => s.z))].map(z => [z - zc, 16, 0, 7.5]);
+  for (const sx of [-1, 1]) b.push(...holed(sx * 7.5, zc, len, true, H.h, 1, bayHoles, wall, 'tile'));
+  b.push(B(0, H.z1 - 0.5, 16, 1, H.h, wall, 0, 'tile'));
+  // open to the sky (2026-12-08, their call: the sun under a roof made no sense): beams across
+  // the top, each with a light strip under it
+  for (let z = H.z0 - 3; z > H.z1; z -= 6) b.push(D(0, z, 15, 0.6, 0.8, frame, H.h - 0.8, 'smooth'), D(0, z, 12, 0.22, 0.06, light, H.h - 0.86, 'neon'));
+  // bays: back wall, side walls, a lower ceiling with a light, a darker floor; the pads
   for (const st of QUEUE_STATIONS) {
-    const wz = QUEUE_Z - 5;
-    boxes.push(B(st.x, wz, 15, 1, 9.5, frame), B(st.x, wz + 0.9, 15.6, 2.6, 0.6, dark, 9.5));
-    boxes.push(B(st.x - 7.6, wz + 2.2, 0.8, 5, 9.5, frame), B(st.x + 7.6, wz + 2.2, 0.8, 5, 9.5, frame));
+    const s = st.side, cx = s * 12.75;
+    b.push(B(s * 18.5, st.z, 1, 18, 7.5, wall2, 0, 'tile'));
+    b.push(B(cx, st.z - 8.5, 11, 1, 7.5, wall, 0, 'tile'), B(cx, st.z + 8.5, 11, 1, 7.5, wall, 0, 'tile'));
+    b.push(B(cx, st.z, 11, 18, 0.5, ceil, 7.5, 'ceil', false), D(cx, st.z, 6, 0.3, 0.1, light, 7.4, 'ceilLight'));
+    b.push(B(cx, st.z, 10.5, 16, 0.05, '#3f4652', 0, 'tile', false));
+    b.push(D(s * 7.8, st.z, 0.3, 16, 0.06, st.ffa ? FFA_COLOR : yellow, 0, 'neon'));
     for (const p of st.pads) {
-      const s = p.half * 2;
-      boxes.push(B(p.x, p.z, s + 0.8, s + 0.8, 0.26, dark, 0, 'smooth'));
-      boxes.push(B(p.x, p.z, s, s, 0.3, p.color, 0, 'stud'));
-      const e = s / 2 + 0.25;
-      boxes.push(B(p.x, p.z - e, s + 0.7, 0.18, 0.34, p.color, 0, 'neon', false), B(p.x, p.z + e, s + 0.7, 0.18, 0.34, p.color, 0, 'neon', false),
-        B(p.x - e, p.z, 0.18, s + 0.7, 0.34, p.color, 0, 'neon', false), B(p.x + e, p.z, 0.18, s + 0.7, 0.34, p.color, 0, 'neon', false));
+      const w = p.half * 2;
+      b.push(B(p.x, p.z, w + 0.8, w + 0.8, 0.26, dark, 0, 'smooth'));
+      b.push(D(p.x, p.z, w, w, 0.3, p.color, 0, 'neon'), B(p.x, p.z, w - 0.5, w - 0.5, 0.32, shade(p.color, 0.35), 0, 'smooth'));
+      b.push(D(p.x, p.z, 1.2, 1.2, 0.02, p.color, 0.32, 'neon'));
     }
   }
-  // fountain
-  boxes.push(B(0, 0, 9, 9, 0.8, '#aab3c2'), B(0, 0, 7.6, 7.6, 0.7, '#55b6ff', 0.15, 'glass', false), B(0, 0, 1.6, 1.6, 2.2, '#aab3c2'), B(0, 0, 3.2, 3.2, 0.4, '#aab3c2', 2.2));
-  // avatar booth (west)
+  // the space between the bays (behind the hall wall) is solid
+  for (const s of [-1, 1]) b.push(B(s * 12.75, -40, 11, 3, 7.5, wall, 0, 'tile'));
+  // ---- avatar booth (west): a small room with a stand in the middle
   const k = LOBBY_KIOSK;
-  boxes.push(B(k.x - 3, k.z, 1, 8, 5, dark), B(k.x + 0.5, k.z - 3.6, 6, 0.8, 5, dark), B(k.x + 0.5, k.z + 3.6, 6, 0.8, 5, dark),
-    B(k.x + 0.5, k.z, 7, 8.6, 0.6, '#ffb02e', 5), B(k.x + 1.5, k.z, 1.6, 5, 1.6, frame), B(k.x + 2.35, k.z, 0.1, 4.6, 0.2, '#3d8bff', 1.6, 'neon', false));
-  // stats board + credits (west wall)
-  boxes.push(B(-46.6, -8, 1, 9, 6.5, dark), B(-46.6, 16, 1, 6, 3, dark));
-  // shooting range portal (east): frame + glowing doorway
+  b.push(B(-33.5, k.z, 1, 13, 7, wall2, 0, 'tile'), B(-28.75, k.z - 6.5, 9.5, 1, 7, wall, 0, 'tile'), B(-28.75, k.z + 6.5, 9.5, 1, 7, wall, 0, 'tile'));
+  b.push(B(-28.75, k.z, 10, 14, 0.4, ceil, 7, 'ceil', false), D(-28.75, k.z, 0.3, 8, 0.1, light, 6.9, 'ceilLight'));
+  b.push(B(-28.75, k.z, 9, 12, 0.05, '#3f4652', 0, 'tile', false));
+  b.push(B(k.x, k.z, 3.2, 3.2, 0.35, dark, 0, 'smooth'), D(k.x, k.z, 3.5, 3.5, 0.06, '#ffb02e', 0, 'neon'));
+  b.push(D(-24.3, k.z, 0.2, 12.4, 0.3, '#ffb02e', 7, 'neon'));
+  // ---- the range door (east): a lit doorway into a glowing portal
   const rp = RANGE_PORTAL;
-  boxes.push(B(rp.x + 0.6, rp.z - 3.6, 1.4, 1.2, 7.5, frame), B(rp.x + 0.6, rp.z + 3.6, 1.4, 1.2, 7.5, frame), B(rp.x + 0.6, rp.z, 1.6, 8.4, 1.2, frame, 7.5));
-  boxes.push(B(rp.x + 0.9, rp.z, 0.3, 6, 7.5, '#47c6ff', 0, 'glass', false), B(rp.x + 1.6, rp.z, 1, 9, 9, dark));
-  boxes.push(B(rp.x - 0.2, rp.z, 0.2, 6.6, 0.25, '#47c6ff', 0, 'neon', false));
-  // benches, lamps, trees
-  for (const [x, z] of [[-12, 10], [12, 16], [-12, 20], [12, 26]]) boxes.push(B(x, z, 4, 1.2, 0.9, '#8b5a33'), B(x, z + 0.5, 4, 0.3, 1.8, '#8b5a33'));
-  for (const [x, z] of [[-38, -34], [38, -34], [-30, 30], [-30, -8], [30, -4], [0, 34], [-14, 36], [14, 36]]) {
-    boxes.push(B(x, z, 0.5, 0.5, 5, frame), B(x, z, 1.1, 1.1, 0.6, '#fff4c2', 5, 'neon', false));
-  }
-  for (const [x, z, s] of [[-42, -42, 1.2], [-20, 44, 1.1], [8, 46, 1], [42, -42, 1.2], [-6, 44, 1], [26, 40, 1.1], [-40, 34, 1.2], [40, 30, 1]]) boxes.push(...tree(x, z, s));
-  boxes.push(...perimeter(50, 50, 2.5, '#9aa5b5', '#ffb02e'));
+  b.push(B(rp.x + 2.5, rp.z - 3.5, 4, 1, 8, wall2, 0, 'tile'), B(rp.x + 2.5, rp.z + 3.5, 4, 1, 8, wall2, 0, 'tile'), B(rp.x + 4.8, rp.z, 1, 8, 8, dark, 0, 'tile'));
+  b.push(B(rp.x + 2.5, rp.z, 4, 8, 0.4, ceil, 7.5, 'ceil', false));
+  b.push(B(rp.x + 3.2, rp.z, 0.3, 6, 7.5, cyan, 0, 'glass', false));
+  b.push(D(rp.x - 0.6, rp.z - 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(rp.x - 0.6, rp.z + 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(rp.x - 0.6, rp.z, 0.15, 6.4, 0.25, cyan, 7.5, 'neon'));
+  b.push(D(rp.x - 1.2, rp.z, 0.2, 6, 0.05, cyan, 0, 'neon'));
+  // ---- crates, benches, planters
+  const crate = (x, z, s, y) => [B(x, z, s, s, s, '#a8743f', y || 0, 'smooth'), D(x, z, s + 0.06, 0.16, s + 0.04, '#7b5129', y || 0), D(x, z, 0.16, s + 0.06, s + 0.04, '#7b5129', y || 0)];
+  const ammo = (x, z, alongZ) => [B(x, z, alongZ ? 1.3 : 2.4, alongZ ? 2.4 : 1.3, 1.1, '#4f7a3f', 0, 'smooth'), D(x, z, alongZ ? 1.36 : 2.0, alongZ ? 2.0 : 1.36, 0.16, '#33502a', 0.9)];
+  b.push(...crate(-20.5, 18.5, 2), ...crate(-18, 19, 1.5), ...crate(-20.3, 18.6, 1.4, 2), ...ammo(-16.5, 19.6, false));
+  b.push(...crate(20.5, -14.5, 2), ...crate(20.6, -12, 1.5), ...ammo(17.6, -15.4, false));
+  b.push(...crate(-20.5, -14.5, 1.8), ...ammo(-20.6, -11.6, true));
+  for (const x of [-8, 0, 8]) b.push(B(x, 20.2, 4, 1.2, 0.8, frame, 0, 'smooth'), B(x, 20.9, 4, 0.3, 1.8, frame, 0, 'smooth'));
+  for (const [x, z] of [[-14, 18], [14, 18], [-20, -2], [20, 9]]) b.push(B(x, z, 1.8, 1.8, 0.9, wall2, 0, 'tile'), D(x, z, 1.5, 1.5, 1.2, '#3f9b4b', 0.9), D(x, z, 1.0, 1.0, 0.7, '#4fb35b', 2.1));
   return {
-    id: 'lobby', name: 'Lobby', size: [100, 100], boxes,
-    theme: { skyTop: '#4a9cff', skyHorizon: '#cfe8ff', ground: '#6fb35a', fogNear: 90, fogFar: 230 },
+    id: 'lobby', name: 'Lobby', size: [72, 142], boxes: b,
+    theme: { skyTop: '#4a9cff', skyHorizon: '#cfe8ff', ground: '#9aa3ad', fogNear: 120, fogFar: 260, hemi: 0.8, sun: 1.7, hemiGround: '#e2e5ea' },
     spawn: { x: 0, y: 0, z: 14, yaw: 0 },
-    wander: [[0, 12], [-10, 6], [10, 6], [-14, -12], [14, -12], [-20, 14], [20, 20], [0, 26], [-24, 0], [24, 2], [8, -8], [-30, -14], [30, -14]]
+    wander: [[0, 12], [-10, 8], [10, 8], [-14, -8], [14, -8], [-16, 14], [16, 14], [0, -10], [-9, 2], [9, 2],
+      [0, -26], [0, -36], [0, -46], [0, -56], [-3, -42], [3, -32]],
+    door: { z: H.z0, half: 5 }       // the way between the main hall and the queue hall (lobby walkers go through it)
   };
 }
 
@@ -150,132 +197,224 @@ function buildRange() {
 }
 
 // ============================================================ ARENAS
-/* One clean style for every arena: light tiled blocks, a thin grey cap on walls,
-   team colour only at the spawns. Heights stick to a few values (low cover 1.2,
-   chest cover 1.6, walls 2.8, platforms 1.6 / 3.2) so the maps read at a glance. */
-const PAL = { floor: '#e6e9ee', floor2: '#d8dde5', wall: '#f6f7f9', wall2: '#e8ebf0', trim: '#99a2af', A: '#3d8bff', B: '#ff5a52' };
+/* Every arena is built for two teams: blue spawns at the -z end, red at +z, and each side is the
+   other turned half way round (rot180), so neither has the better half. Heights keep to a few
+   values: low cover 1.1-1.4, chest walls 2.4, walls 3.2+, platforms 3.2-3.8 (up a ramp).
+   One jump clears 2.6. */
+const PAL = { floor: '#c4cad2', floor2: '#b4bbc5', wall: '#eef0f3', wall2: '#e0e4e9', ramp: '#d5dae1', trim: '#7b8592', A: '#3d8bff', B: '#ff5a52' };
 function T(x, z, sx, sz, h, col, y0) { return B(x, z, sx, sz, h, col || PAL.wall, y0, 'tile'); }
-/** a tiled block with a thin trim cap on top */
-function W(x, z, sx, sz, h, y0, col) {
-  const b = y0 || 0;
-  return [T(x, z, sx, sz, h, col, b), B(x, z, sx + 0.06, sz + 0.06, 0.12, PAL.trim, b + h, 'smooth', false)];
+function cap(x, z, sx, sz, y, col) { return B(x, z, sx + 0.06, sz + 0.06, 0.14, col || PAL.trim, y, 'smooth', false); }
+/** a panelled block with a thin trim cap */
+function W(x, z, sx, sz, h, y0, col) { const b = y0 || 0; return [T(x, z, sx, sz, h, col, b), cap(x, z, sx, sz, b + h)]; }
+/** a panelled wall with window / door holes and a trim cap */
+function PW(x, z, len, alongZ, h, holes, col, thick) {
+  const t = thick || 0.8;
+  return [...holed(x, z, len, alongZ, h, t, holes, col || PAL.wall, 'tile'), alongZ ? cap(x, z, t, len, h) : cap(x, z, len, t, h)];
 }
-function tStairs(x0, dir, c, width, steps, totalH, totalLen, alongZ, y0) {
-  const out = [];
-  for (let i = 0; i < steps; i++) {
-    const h = (totalH / steps) * (i + 1), len = totalLen / steps, p = x0 + dir * (len * i + len / 2);
-    out.push(alongZ ? T(c, p, width, len + 0.03, h, PAL.wall2, y0) : T(p, c, len + 0.03, width, h, PAL.wall2, y0));
-  }
-  return out;
+/** a team's spawn: a darker band with the team colour along its front (blue at -z) */
+function spawnBase(z, w, col) {
+  const blue = z < 0;
+  return [B(0, z, w, 7, 0.05, col || PAL.floor2, 0, 'tile', false), B(0, z + (blue ? 3.5 : -3.5), w, 0.3, 0.08, blue ? PAL.A : PAL.B, 0, 'neon', false)];
 }
-function arenaShell(hx, hz, h) {
-  return [B(0, 0, hx * 2, hz * 2, 0.03, PAL.floor, 0, 'tile', false),
-    ...W(0, -hz - 1, hx * 2 + 4, 2, h), ...W(0, hz + 1, hx * 2 + 4, 2, h), ...W(-hx - 1, 0, 2, hz * 2, h), ...W(hx + 1, 0, 2, hz * 2, h)];
-}
-function spawnBase(z, dir, w, y0) {
-  const col = dir < 0 ? PAL.A : PAL.B, y = y0 || 0;
-  return [B(0, z, w, 7, 0.05, PAL.floor2, y, 'tile', false), B(0, z - dir * 3.5, w, 0.25, 0.07, col, y, 'neon', false)];
-}
-const faceCentre = (x, z) => Math.atan2(x, z);
-function spots(list) { return list.map(([x, z, y]) => ({ x, z, y: y || 0, yaw: faceCentre(x, z) })); }
 
+/* ---- Arena: light panels, tall walls. A gate in the middle (walk through it, or up the ramps
+   onto its roof), a walkway along one wall with a ramp at each end, a small house with doors and
+   windows, window walls to shoot through. */
 function mapArena() {
-  const b = [...arenaShell(30, 30, 7)];
-  for (const s of [-1, 1]) {
-    b.push(...spawnBase(s * 26.5, -s, 24));
-    b.push(...W(-8.5, s * 21.5, 7, 1, 2.8), ...W(8.5, s * 21.5, 7, 1, 2.8), ...W(0, s * 21.5, 3, 1, 1.2));
-  }
-  b.push(T(0, 0, 10, 10, 1.6, PAL.wall2), ...tStairs(-9, 1, 0, 4, 3, 1.6, 4), ...tStairs(9, -1, 0, 4, 3, 1.6, 4));
-  b.push(...W(0, 0, 4.4, 1, 1.2, 1.6));
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    b.push(...W(sx * 13, sz * 9, 7, 1, 2.8), ...W(sx * 16, sz * 12.5, 1, 6, 2.8), ...W(sx * 6, sz * 15, 2, 2, 4.2));
-  }
-  for (const sx of [-1, 1]) b.push(...W(sx * 23, 0, 1, 10, 1.2), ...W(sx * 25.5, sx * 14, 3, 3, 1.6));
+  const b = [B(0, 0, 60, 60, 0.03, PAL.floor, 0, 'tile', false)];
+  for (const [x, z, sx, sz] of [[0, -31, 64, 2], [0, 31, 64, 2], [-31, 0, 2, 60], [31, 0, 2, 60]]) b.push(...W(x, z, sx, sz, 8));
+  b.push(...spawnBase(-26.5, 30), ...spawnBase(26.5, 30));
+  b.push(T(-4, 0, 0.8, 10, 3.2, PAL.wall2), T(4, 0, 0.8, 10, 3.2, PAL.wall2), T(0, 0, 8.8, 10, 0.6, PAL.wall, 3.2));
+  b.push(RAMP(-8.2, 0, 7.6, 4, 3.8, '+x', PAL.ramp), RAMP(8.2, 0, 7.6, 4, 3.8, '-x', PAL.ramp));
+  b.push(...W(0, -4.3, 3.4, 0.6, 1.1, 3.8), ...W(0, 4.3, 3.4, 0.6, 1.1, 3.8));
+  const s = [];
+  s.push(...PW(0, -20.5, 16, false, 3.2, [[-4.6, 2.4, 1.1, 2.5], [0, 2.4, 1.1, 2.5], [4.6, 2.4, 1.1, 2.5]]));
+  s.push(...W(-26.5, -7, 7, 18, 3.2, 0, PAL.wall2));
+  s.push(RAMP(-28, -19.5, 4, 7, 3.2, '+z', PAL.ramp), RAMP(-28, 5, 4, 6, 3.2, '-z', PAL.ramp));
+  s.push(...W(-23.3, -7, 0.6, 9, 1.1, 3.2));
+  s.push(...PW(14, -11, 8, true, 3.6, [[0, 2.4, 0, 2.8]]), ...PW(24, -11, 8, true, 3.6, [[0, 2.4, 0, 2.8]]));
+  s.push(...PW(19, -7, 10.8, false, 3.6, [[-2.6, 2.2, 1.2, 2.6], [2.6, 2.2, 1.2, 2.6]]), ...PW(19, -15, 10.8, false, 3.6, []));
+  s.push(T(19, -11, 10.8, 8.8, 0.5, PAL.wall2, 3.6));
+  s.push(...PW(-15, 0, 8, true, 3.2, [[-1.9, 2.2, 1.1, 2.5], [1.9, 2.2, 1.1, 2.5]]));
+  s.push(...W(-8, -13, 4.5, 1, 1.4), ...W(6.5, -17, 1, 4, 1.4), ...W(9, -4.6, 1, 5, 2.4));
+  s.push(T(-13, -18, 2, 2, 4.4, PAL.wall2), cap(-13, -18, 2, 2, 4.4));
+  b.push(...s, ...rot180(s));
   return {
     id: 'arena', name: 'Arena', size: [60, 60], boxes: b,
     theme: { skyTop: '#3f8ff0', skyHorizon: '#d3e8ff', ground: '#cfd6df' },
     spawns: { a: teamSpawns(-26.5, Math.PI, 5, 3.6), b: teamSpawns(26.5, 0, 5, 3.6),
-      ffa: spots([[-20, -20], [20, -20], [-20, 20], [20, 20], [-26, 0], [26, 0], [0, -26], [0, 26]]) },
-    waypoints: [[0, -3, 1.6], [0, 3, 1.6], [-9, 0], [9, 0], [0, -12], [0, 12], [-13, 0], [13, 0], [-20, -15], [20, -15], [-20, 15], [20, 15],
-      [-26, -5], [26, 5], [-6, -20], [6, 20], [-12, -18], [12, 18]]
+      ffa: spots([[-20, -25], [20, 25], [20, -24], [-20, 24], [-9, -9], [9, 9], [-27, -8, 3.2], [27, 8, 3.2], [0, -12], [0, 12]]) },
+    waypoints: [[0, -12], [0, 12], [0, 0], [-13, -3], [13, 3], [19, -11], [-19, 11], [-24, -24], [24, 24], [-12, -4], [12, 4],
+      [-20, -20], [20, 20], [-6, -23], [6, 23], [-21, 0], [21, 0], [26, -12], [-26, 12]]
   };
 }
 
-function mapBridges() {
-  const b = [...arenaShell(32, 36, 8)];
-  for (const s of [-1, 1]) {
-    b.push(T(0, s * 29, 64, 14, 3.2, PAL.wall2));                 // raised spawn deck
-    b.push(...spawnBase(s * 31, -s, 30, 3.2));
-    b.push(...W(-11, s * 22.6, 18, 0.8, 1.0, 3.2), ...W(11, s * 22.6, 18, 0.8, 1.0, 3.2));
-    b.push(...tStairs(s * 22, -s, 0, 4, 6, 3.2, 6, true));       // stairs down the middle
+/* ---- Docks: a container yard. A warehouse in the middle (doors east and west, open toward
+   both spawns), container rows for cover, one container to climb up a ramp, a crane overhead. */
+function container(x, z, alongZ, col, y0) {
+  const y = y0 || 0, L = 6, Wd = 2.4, Hc = 2.6, sx = alongZ ? Wd : L, sz = alongZ ? L : Wd, dk = shade(col, 0.72);
+  const out = [B(x, z, sx, sz, Hc, col, y, 'smooth')];
+  for (let i = -2; i <= 2; i++) {
+    const o = i * 1.2;
+    if (alongZ) out.push(D(x - Wd / 2 - 0.03, z + o, 0.08, 0.2, Hc - 0.3, dk, y + 0.15), D(x + Wd / 2 + 0.03, z + o, 0.08, 0.2, Hc - 0.3, dk, y + 0.15));
+    else out.push(D(x + o, z - Wd / 2 - 0.03, 0.2, 0.08, Hc - 0.3, dk, y + 0.15), D(x + o, z + Wd / 2 + 0.03, 0.2, 0.08, Hc - 0.3, dk, y + 0.15));
   }
-  for (const sx of [-1, 1]) {
-    b.push(T(sx * 14, 0, 4, 44.2, 0.4, PAL.wall2, 2.8));          // bridge (clearance underneath)
-    b.push(...W(sx * 16.2, 0, 0.4, 44, 0.9, 3.2));
-    for (const z of [-9, 9]) b.push(T(sx * 14, z, 1.4, 1.4, 2.8, PAL.wall));
+  out.push(D(x, z, sx + 0.1, sz + 0.1, 0.18, dk, y + Hc - 0.16), D(x, z, sx + 0.1, sz + 0.1, 0.16, dk, y));
+  return out;
+}
+function crates(x, z, n) {
+  const c = '#a8743f', e = '#7b5129', one = (cx, cz, y) => [B(cx, cz, 1.6, 1.6, 1.6, c, y, 'smooth'),
+    D(cx, cz, 1.66, 0.18, 1.64, e, y), D(cx, cz, 0.18, 1.66, 1.64, e, y)];
+  if (n === 1) return one(x, z, 0);
+  return [...one(x - 0.85, z, 0), ...one(x + 0.85, z, 0), ...one(x, z, 1.6)];
+}
+function barrels(x, z) {
+  return [[0, 0, '#3f6fb5'], [1.1, 0.2, '#c0392b'], [0.5, 1.0, '#3f6fb5']].flatMap(([dx, dz, c]) =>
+    [B(x + dx, z + dz, 0.95, 0.95, 1.3, c, 0, 'smooth'), D(x + dx, z + dz, 1.0, 1.0, 0.08, shade(c, 0.7), 0.4), D(x + dx, z + dz, 1.0, 1.0, 0.08, shade(c, 0.7), 0.9)]);
+}
+function mapDocks() {
+  const C = { floor: '#a3a9b0', wall: '#bfc4cb', line: '#f2c94c', roof: '#7e8792' };
+  const b = [B(0, 0, 64, 64, 0.03, C.floor, 0, 'tile', false)];
+  for (const [x, z, sx, sz] of [[0, -33, 68, 2], [0, 33, 68, 2], [-33, 0, 2, 64], [33, 0, 2, 64]]) {
+    b.push(B(x, z, sx, sz, 8, C.wall, 0, 'tile'), D(x, z, sx + 0.12, sz + 0.12, 1.0, '#5d646e', 0), D(x, z, sx + 0.1, sz + 0.1, 0.3, C.line, 8));
   }
-  b.push(...W(0, 0, 8, 1, 1.6), ...W(-5, -9, 1, 4, 2.8), ...W(5, 9, 1, 4, 2.8), ...W(-24, -6, 6, 1, 1.2), ...W(24, 6, 6, 1, 1.2));
-  b.push(...W(-26, 10, 2.5, 2.5, 1.6), ...W(26, -10, 2.5, 2.5, 1.6), ...W(0, -15, 3, 1, 1.2), ...W(0, 15, 3, 1, 1.2));
+  b.push(...spawnBase(-28.5, 34, '#959ca5'), ...spawnBase(28.5, 34, '#959ca5'));
+  for (const x of [-12.5, 12.5]) b.push(D(x, 0, 0.3, 44, 0.04, C.line, 0));
+  for (const z of [-12, 12]) b.push(D(0, z, 18, 0.3, 0.04, C.line, 0));
+  // the warehouse
+  for (const x of [-9.6, 9.6]) b.push(...holed(x, 0, 15, true, 5.6, 0.8, [[0, 4.4, 0, 3.8]], C.wall, 'tile'));
+  for (const z of [-7.2, 7.2]) b.push(...holed(0, z, 20, false, 5.6, 0.6, [[0, 16.4, 0, 4.2]], C.wall, 'tile'));
+  b.push(B(0, 0, 20.6, 15.4, 0.5, C.roof, 5.6, 'tile'), D(0, 0, 21, 15.8, 0.2, C.line, 6.1));
+  b.push(...crates(-4.5, -2.5, 2), ...crates(4.5, 2.5, 2), ...crates(0, 0, 1));
+  const s = [];
+  s.push(...container(-14, -20, false, '#c0392b'), ...container(14, -21.5, false, '#2e86de'));
+  s.push(...container(-24, -10, true, '#27ae60'), RAMP(-24, -16.5, 2.4, 7, 2.6, '+z', '#7b848e'));
+  s.push(D(-25.25, -16.5, 0.1, 7, 0.08, C.line, 0), D(-22.75, -16.5, 0.1, 7, 0.08, C.line, 0));
+  s.push(...container(20, -8, true, '#e67e22'), ...container(20, -8, true, '#b9561d', 2.6));
+  s.push(...container(-16.5, -4.6, false, '#8e44ad'));
+  s.push(...crates(-4, -16, 2), ...crates(6.5, -13, 1), ...crates(27, -22.5, 2), ...barrels(-28, -24), ...barrels(8.5, -25.5));
+  b.push(...s, ...rot180(s));
+  // a gantry crane across the yard (its legs are posts in the way)
+  for (const x of [-30.5, 30.5]) for (const z of [-3, 3]) b.push(B(x, z, 0.8, 0.8, 15, '#f2b134', 0, 'smooth'));
+  b.push(D(0, -3, 62, 0.9, 1.1, '#f2b134', 15), D(0, 3, 62, 0.9, 1.1, '#f2b134', 15), D(6, 0, 3, 7, 1.4, '#d99a1e', 14.6), D(6, 0, 0.12, 0.12, 6, '#2b2f36', 8.6));
   return {
-    id: 'bridges', name: 'Bridges', size: [64, 72], boxes: b,
-    theme: { skyTop: '#357fe6', skyHorizon: '#cfe4fb', ground: '#c9d1db', fogNear: 80, fogFar: 230 },
-    spawns: { a: teamSpawns(-30, Math.PI, 5, 3.6).map(s => Object.assign(s, { y: 3.2 })), b: teamSpawns(30, 0, 5, 3.6).map(s => Object.assign(s, { y: 3.2 })),
-      ffa: spots([[-24, -28, 3.2], [24, -28, 3.2], [-24, 28, 3.2], [24, 28, 3.2], [-26, 0], [26, 0], [-8, -14], [8, 14]]) },
-    waypoints: [[0, 0], [-14, -10, 3.2], [14, 10, 3.2], [-14, 10, 3.2], [14, -10, 3.2], [-24, 0], [24, 0], [-8, -14], [8, 14],
-      [0, -19], [0, 19], [-20, -28, 3.2], [20, 28, 3.2]]
+    id: 'docks', name: 'Docks', size: [64, 64], boxes: b,
+    theme: { skyTop: '#3d86e0', skyHorizon: '#d6e7f7', ground: '#8f969e' },
+    spawns: { a: teamSpawns(-28.5, Math.PI, 5, 3.6), b: teamSpawns(28.5, 0, 5, 3.6),
+      ffa: spots([[-24, -27], [24, 27], [24, -26], [-24, 26], [-24, -10, 2.6], [24, 10, 2.6], [0, -10], [0, 10], [-28, 3], [28, -3]]) },
+    waypoints: [[2, -3], [-2, 3], [-6, -4], [6, 4], [0, -10], [0, 10], [-14, 0], [14, 0], [-20.5, -16], [20.5, 16], [-21, -9], [21, 9],
+      [-12, -14], [12, 14], [26, -14], [-26, 14], [-8, -22], [8, 22], [-28, 0], [28, 0]]
   };
 }
 
-function mapCrossfire() {
-  const b = [...arenaShell(32, 32, 8)];
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    b.push(...W(sx * 15, sz * 15, 13, 13, 6.5, 0, PAL.wall2));      // four solid blocks around a plus of streets
-    b.push(...W(sx * 8.9, sz * 13, 1.2, 3, 1.4));                    // doorstep cover on the plaza side
+/* ---- Plaza: a small town square. Four houses around a cross of streets, a fountain in the
+   middle, market stalls, trees and lamps; a raised terrace on two of the houses. */
+function house(x, z, w, d, h, col, door) {
+  const out = [B(x, z, w, d, h, col, 0, 'tile'), B(x, z, w + 0.4, d + 0.4, 0.45, shade(col, 0.8), h, 'smooth')];
+  const glass = '#3b4a5c', sill = '#f4efe6';
+  for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const len = nx ? d : w, n = Math.max(1, Math.floor((len - 1) / 3.2));
+    const isDoor = door && door[0] === nx && door[1] === nz;
+    for (let i = 0; i < n; i++) {
+      const off = (i - (n - 1) / 2) * 3.2;
+      for (let y = 1.3; y + 1.6 < h - 0.3; y += 3) {
+        if (isDoor && y < 2 && Math.abs(off) < 1.7) continue;
+        const fx = nx ? x + nx * (w / 2 + 0.05) : x + off, fz = nz ? z + nz * (d / 2 + 0.05) : z + off;
+        out.push(D(fx, fz, nx ? 0.1 : 1.3, nz ? 0.1 : 1.3, 1.6, glass, y));
+        out.push(D(nx ? fx + nx * 0.06 : fx, nz ? fz + nz * 0.06 : fz, nx ? 0.14 : 1.7, nz ? 0.14 : 1.7, 0.16, sill, y - 0.16));
+      }
+    }
+    if (isDoor) {
+      const fx = nx ? x + nx * (w / 2 + 0.05) : x, fz = nz ? z + nz * (d / 2 + 0.05) : z;
+      out.push(D(fx, fz, nx ? 0.1 : 1.6, nz ? 0.1 : 1.6, 2.6, '#6b4a2f', 0));
+      out.push(D(nx ? fx + nx * 0.6 : fx, nz ? fz + nz * 0.6 : fz, nx ? 1.2 : 3.4, nz ? 1.2 : 3.4, 0.14, door[2] || '#c0392b', 3.0));
+    }
   }
-  for (const s of [-1, 1]) {
-    b.push(...spawnBase(s * 27.5, -s, 16));
-    b.push(...W(-4.5, s * 20, 5, 1, 1.4), ...W(4.5, s * 20, 5, 1, 1.4));
-    b.push(...W(s * 26, 0, 1, 6, 1.4), ...W(s * 26.5, s * 24, 3, 3, 1.6));
+  return out;
+}
+function stall(x, z, col) {
+  const out = [];
+  for (const dx of [-1.5, 1.5]) for (const dz of [-1, 1]) out.push(B(x + dx, z + dz, 0.2, 0.2, 2.7, '#6b4a2f', 0, 'smooth'));
+  for (let i = 0; i < 4; i++) out.push(D(x - 1.35 + i * 0.9, z, 0.9, 2.6, 0.14, i % 2 ? '#f4efe6' : col, 2.7));
+  out.push(B(x, z + 0.6, 3.2, 0.9, 1.05, '#8b5a33', 0, 'smooth'), D(x - 0.7, z + 0.6, 0.8, 0.6, 0.3, '#e74c3c', 1.05), D(x + 0.6, z + 0.6, 0.9, 0.6, 0.3, '#f1c40f', 1.05));
+  return out;
+}
+function lamp(x, z) { return [B(x, z, 0.25, 0.25, 4, '#2f3540', 0, 'smooth'), D(x, z, 0.6, 0.6, 0.5, '#fff4c2', 4, 'neon'), D(x, z, 0.8, 0.8, 0.12, '#2f3540', 4.5)]; }
+function mapPlaza() {
+  const C = { floor: '#cfc3b1', street: '#b9ad9c', wall: '#d9c6a8' };
+  const b = [B(0, 0, 64, 64, 0.03, C.floor, 0, 'tile', false)];
+  // the town wall round it: house fronts of different colours and heights
+  const fronts = [['#e3b98f', 9], ['#d98b6c', 7.5], ['#a8c5a0', 8.5], ['#efe0c2', 7], ['#c9a2c8', 9.5], ['#8fb9c9', 8]];
+  let i = 0;
+  for (const [x, z, sx, sz] of [[-21.5, -33, 23, 2], [0, -33, 20, 2], [21.5, -33, 23, 2], [-21.5, 33, 23, 2], [0, 33, 20, 2], [21.5, 33, 23, 2],
+    [-33, -20, 2, 24], [-33, 0, 2, 16], [-33, 20, 2, 24], [33, -20, 2, 24], [33, 0, 2, 16], [33, 20, 2, 24]]) {
+    const [col, h] = fronts[i++ % fronts.length];
+    b.push(...house(x, z, sx, sz, h, col));
   }
-  b.push(T(0, 0, 6, 6, 1.6, PAL.wall2), ...tStairs(-5, 1, 0, 3, 3, 1.6, 2), ...tStairs(5, -1, 0, 3, 3, 1.6, 2));
-  b.push(...W(0, -9, 1, 4, 2.8), ...W(0, 9, 1, 4, 2.8));
+  b.push(...spawnBase(-28, 30, C.street), ...spawnBase(28, 30, C.street));
+  b.push(B(0, 0, 64, 9, 0.04, C.street, 0, 'tile', false), B(0, 0, 9, 64, 0.04, C.street, 0, 'tile', false));
+  // fountain
+  b.push(B(0, 0, 7, 7, 0.8, '#d8d0c2', 0, 'tile'), B(0, 0, 6, 6, 0.06, '#5bb8f0', 0.8, 'glass', false), T(0, 0, 1.2, 1.2, 2.4, '#e8e1d4'),
+    B(0, 0, 2.8, 2.8, 0.35, '#d8d0c2', 2.4, 'tile'), D(0, 0, 0.5, 0.5, 1.0, '#9fd8ff', 2.75, 'glass'));
+  const s = [];
+  s.push(...house(-18, -14, 12, 16, 6.5, '#e8c39e', [0, 1, '#2e86de']), ...house(18, -14, 12, 16, 7.5, '#d98b6c', [-1, 0, '#27ae60']));
+  // a terrace on the west house, up a ramp from the cross street, with a rail to hide behind
+  s.push(T(-10.8, -14, 2.4, 12, 3.2, '#d8c9b2'), RAMP(-10.8, -5, 2.4, 6, 3.2, '-z', '#cdbea7'), ...W(-9.75, -15, 0.3, 7, 1.0, 3.2, '#f4efe6'));
+  s.push(...stall(-6.5, -16, '#e74c3c'), ...stall(7, -19, '#2e86de'));
+  s.push(...crates(5, -9, 1), ...crates(-27, -9, 2), ...barrels(26, -24));
+  s.push(B(-10.5, -24, 2, 2, 0.7, '#b8a58a', 0, 'tile'), ...tree(-10.5, -24, 1, 0.7), B(10.5, -9, 2, 2, 0.7, '#b8a58a', 0, 'tile'), ...tree(10.5, -9, 1, 0.7));
+  s.push(...lamp(-5.5, -6), ...lamp(25, -5.5), ...lamp(-25, -26));
+  s.push(...W(-28, -4, 1, 5, 1.4, 0, '#d8c9b2'));
+  b.push(...s, ...rot180(s));
   return {
-    id: 'crossfire', name: 'Crossfire', size: [64, 64], boxes: b,
-    theme: { skyTop: '#4a92ee', skyHorizon: '#dbe9fa', ground: '#cdd4de' },
-    spawns: { a: teamSpawns(-27.5, Math.PI, 5, 3), b: teamSpawns(27.5, 0, 5, 3),
-      ffa: spots([[-27, -28], [27, -28], [-27, 28], [27, 28], [-27, -8], [27, 8], [-4, -26], [4, 26]]) },
-    waypoints: [[0, 0, 1.6], [-5, -5], [5, 5], [-5, 5], [5, -5], [0, -16], [0, 16], [-26, 0], [26, 0], [-26, -20], [26, 20],
-      [-16, 0], [16, 0], [0, -26], [0, 26]]
+    id: 'plaza', name: 'Plaza', size: [64, 64], boxes: b,
+    theme: { skyTop: '#4a92ee', skyHorizon: '#e3eefb', ground: '#b9ad9c' },
+    spawns: { a: teamSpawns(-28, Math.PI, 5, 3.4), b: teamSpawns(28, 0, 5, 3.4),
+      ffa: spots([[-27, -27], [27, 27], [27, -27], [-27, 27], [-27, 0], [27, 0], [-5, -12], [5, 12], [-10.8, -14, 3.2], [10.8, 14, 3.2]]) },
+    waypoints: [[0, -6], [0, 6], [-6, 0], [6, 0], [-16, 0], [16, 0], [-27, 0], [27, 0], [-8, -12], [8, 12], [-27, -14], [27, 14],
+      [0, -20], [0, 20], [-9, -22], [9, 22], [8, -14], [-8, 14], [27, -16], [-27, 16]]
   };
 }
 
+/* ---- Courtyard: a temple garden. Covered walkways along the east and west walls, a raised
+   pavilion in the middle (steps up, a roof on four pillars), hedges for cover, two ponds. */
 function mapCourtyard() {
-  const b = [...arenaShell(30, 30, 7)];
-  for (const s of [-1, 1]) {
-    b.push(...spawnBase(s * 26.5, -s, 22));
-    b.push(...W(-6, s * 21, 6, 1, 2.8), ...W(6, s * 21, 6, 1, 2.8));
-    // arcade: a roofed walkway on each side of the yard
-    for (const x of [-22, -14, 14, 22]) b.push(T(x, s * 13, 1.2, 1.2, 4, PAL.wall));
-    b.push(T(-18, s * 13, 10, 2.4, 0.5, PAL.wall2, 4), T(18, s * 13, 10, 2.4, 0.5, PAL.wall2, 4));
-    b.push(...W(-18, s * 16, 6, 1, 1.2), ...W(18, s * 16, 6, 1, 1.2));
-  }
-  b.push(T(0, 0, 12, 12, 1.2, PAL.wall2), T(0, 0, 6, 6, 0.6, PAL.floor2, 1.2), ...W(0, 0, 1.6, 1.6, 2.4, 1.8));
-  b.push(...tStairs(-9, 1, 0, 4, 2, 1.2, 3), ...tStairs(9, -1, 0, 4, 2, 1.2, 3), ...tStairs(-9, 1, 0, 4, 2, 1.2, 3, true), ...tStairs(9, -1, 0, 4, 2, 1.2, 3, true));
-  for (const sx of [-1, 1]) b.push(...W(sx * 25, 0, 1, 8, 1.4), ...W(sx * 12, 0, 1, 4, 1.6));
+  const C = { floor: '#d6cdbb', path: '#c8bea9', stone: '#e9e2d3', roof: '#a65a42', hedge: '#4f8f4a', hedge2: '#5ea457', wall: '#d9cfbb' };
+  const b = [B(0, 0, 60, 60, 0.03, C.floor, 0, 'tile', false)];
+  for (const [x, z, sx, sz] of [[0, -31, 64, 2], [0, 31, 64, 2], [-31, 0, 2, 60], [31, 0, 2, 60]]) b.push(B(x, z, sx, sz, 7, C.wall, 0, 'tile'), B(x, z, sx + 0.4, sz + 0.4, 0.5, C.roof, 7, 'smooth'));
+  b.push(...spawnBase(-26.5, 26, C.path), ...spawnBase(26.5, 26, C.path));
+  b.push(B(0, 0, 4, 46, 0.04, C.path, 0, 'tile', false), B(0, 0, 40, 4, 0.04, C.path, 0, 'tile', false));
+  // pavilion: a step, a platform, four pillars and a tiled roof
+  b.push(T(0, 0, 13, 13, 0.5, C.stone), T(0, 0, 11, 11, 1.0, C.stone));
+  for (const x of [-4.6, 4.6]) for (const z of [-4.6, 4.6]) b.push(T(x, z, 1, 1, 4.2, '#f4efe6', 1.0));
+  b.push(B(0, 0, 12.4, 12.4, 0.5, C.roof, 5.2, 'tile'), B(0, 0, 9, 9, 0.6, shade(C.roof, 0.85), 5.7, 'tile'), B(0, 0, 4, 4, 0.5, C.roof, 6.3, 'tile'));
+  b.push(...W(0, -2.2, 3.2, 0.8, 1.0, 1.0, '#f4efe6'), ...W(0, 2.2, 3.2, 0.8, 1.0, 1.0, '#f4efe6'));
+  const s = [];
+  // covered walkway along the west wall (pillars, a roof you can't stand on), a low wall between pillars
+  for (let z = -21; z <= -3; z += 6) s.push(T(-25, z, 0.9, 0.9, 4, '#f4efe6'));
+  s.push(B(-27.5, -12, 6, 20, 0.4, C.roof, 4, 'tile'), ...W(-25, -15, 0.6, 4.6, 1.1, 0, C.stone));
+  // hedges
+  s.push(B(-14, -13, 8, 1.4, 1.6, C.hedge, 0, 'smooth'), B(-17.3, -16.3, 1.4, 5.2, 1.6, C.hedge, 0, 'smooth'));
+  s.push(B(11, -15, 1.4, 7, 2.6, C.hedge2, 0, 'smooth'), B(14, -9, 7, 1.4, 1.6, C.hedge, 0, 'smooth'), B(4.5, -21, 5, 1.4, 1.6, C.hedge, 0, 'smooth'));
+  s.push(B(-6, -20.5, 3, 1.4, 1.6, C.hedge, 0, 'smooth'));
+  // pond with a stone rim (step over it), a lantern, trees
+  s.push(B(17.5, -21, 8, 6, 0.35, C.stone, 0, 'tile'), B(17.5, -21, 7, 5, 0.06, '#5bb8f0', 0.35, 'glass', false));
+  s.push(...lamp(-9, -7), ...tree(-25.5, -27, 1.1), ...tree(24, -14, 0.9), ...crates(-20, -6, 1));
+  b.push(...s, ...rot180(s));
   return {
     id: 'courtyard', name: 'Courtyard', size: [60, 60], boxes: b,
-    theme: { skyTop: '#3d8de8', skyHorizon: '#e4eefb', ground: '#d3d9e2' },
+    theme: { skyTop: '#3d8de8', skyHorizon: '#e4eefb', ground: '#c8bea9' },
     spawns: { a: teamSpawns(-26.5, Math.PI, 5, 3.4), b: teamSpawns(26.5, 0, 5, 3.4),
-      ffa: spots([[-22, -22], [22, -22], [-22, 22], [22, 22], [-27, 6], [27, -6], [-8, -24], [8, 24]]) },
-    waypoints: [[-4, 0, 1.2], [4, 0, 1.2], [-9, -9], [9, 9], [-9, 9], [9, -9], [-18, -9], [18, 9], [-18, 9], [18, -9], [-26, 0], [26, 0],
-      [0, -18], [0, 18], [-22, -22], [22, 22]]
+      ffa: spots([[-22, -24], [22, 24], [22, -25], [-22, 25], [-27, -12], [27, 12], [-8, -8], [8, 8], [0, 0, 1.0], [-14, 6]]) },
+    waypoints: [[0, -9], [0, 9], [-9, 0], [9, 0], [0, 0, 1.0], [-20, -12], [20, 12], [-14, -18], [14, 18], [17, -12], [-17, 12],
+      [-27, -12], [27, 12], [6, -18], [-6, 18], [-10, -24], [10, 24], [22, -6], [-22, 6]]
   };
 }
 
 const MAPS = {
   lobby: buildLobby(),
   range: buildRange(),
-  arenas: [mapArena(), mapBridges(), mapCrossfire(), mapCourtyard()]
+  arenas: [mapArena(), mapDocks(), mapPlaza(), mapCourtyard()]
 };
 MAPS.byId = {};
 for (const m of MAPS.arenas) MAPS.byId[m.id] = m;

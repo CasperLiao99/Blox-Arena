@@ -25,6 +25,9 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 // only what the game itself loads: index.html and game/*.js (the models, Blender files and
 // this server stay private)
 const MAX_CONNS = 600;               // players at once on this server (50 full servers)
+// the Sounds folder, packed into game/sounds_data.js first when it changed (Render has no Sounds
+// folder: it gets the pack that Publish.bat made)
+try { if (fs.existsSync(path.join(ROOT, 'tools', 'build_sounds.js'))) require('./tools/build_sounds.js').build(false); } catch (e) { console.log('sounds: ' + e.message); }
 const GAME_FILES = ['index.html'].concat(fs.readdirSync(path.join(ROOT, 'game')).filter(f => /^[\w-]+\.js$/.test(f)).sort().map(f => 'game/' + f));
 /** this build of the game: one hash of every file it loads. A game opened from another build (the
     server was updated while it was open) loads the new one when it reconnects (net.js), the way
@@ -238,7 +241,8 @@ function checkPads(room) {
 /* The phases and their lengths are game/match.js's. Each game works out its own player's hits
    and sends them ('hit'); this keeps everyone's health, the clock, the rounds and the score, and
    passes on what the others need to see (shots, swings, grenades: 'fx'). */
-const PHASE_MS = { vote: 9000, pick: 16000, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
+// (pick: the games' 1.5 s map reveal after the vote + their 15 s weapon pick)
+const PHASE_MS = { vote: 10000, pick: 16700, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
 const ROUNDS_TO_WIN = 5, MAX_HP = 150;
 const LATE_HIT_MS = 3000;            // a hit from someone already dead still counts this long (their grenade, a trade)
 let nextMatch = 1;
@@ -265,7 +269,7 @@ function launch(room, k) {
     mt.scores[r.team] = 0;
   }
   (room.matches || (room.matches = new Set())).add(mt);
-  toMatch(mt, { t: 'mstart', id: mt.id, st: k, seed: Math.floor(Math.random() * 2147483647),
+  toMatch(mt, { t: 'mstart', id: mt.id, st: k,
     roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors })) });
   log(`match ${mt.id} (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
 }
@@ -306,10 +310,12 @@ function stepMatch(mt, now) {
   if (now < mt.endsAt) return;
   switch (mt.phase) {
     case 'vote': {
-      const n = [0, 0, 0];
-      for (const i of mt.votes.values()) n[i]++;
-      const top = Math.max(...n), best = [0, 1, 2].filter(i => n[i] === top);
-      toMatch(mt, { t: 'mvote', n, win: best[Math.floor(Math.random() * best.length)] });
+      // the most votes wins (a tie: one of them); nobody voted: Random. The games turn the winner
+      // into a map (0 = Random: the one `rs` picks), so this needn't know the maps
+      const n = new Map();
+      for (const i of mt.votes.values()) n.set(i, (n.get(i) || 0) + 1);
+      const top = Math.max(0, ...n.values()), best = top ? [...n.keys()].filter(i => n.get(i) === top) : [0];
+      toMatch(mt, { t: 'mvote', v: [...mt.votes], win: best[Math.floor(Math.random() * best.length)], rs: Math.floor(Math.random() * 1e9) });
       mt.phase = 'pick'; mt.endsAt = now + PHASE_MS.pick;
       break;
     }
@@ -393,13 +399,11 @@ function onMessage(p, text) {
       else p.conn.send(padsMsg(p.room));       // that side is full: your game still gets the pads as they are
       break;
     }
-    case 'vote': {   // map vote: 0-2
+    case 'vote': {   // map vote: 0 = Random, 1.. = the maps in game/maps.js's order (MAPS.arenas)
       const mt = p.match, i = m.i | 0;
-      if (!mt || mt.phase !== 'vote' || i < 0 || i > 2) return;
+      if (!mt || mt.phase !== 'vote' || i < 0 || i > 31) return;
       mt.votes.set(p.id, i);
-      const n = [0, 0, 0];
-      for (const v of mt.votes.values()) n[v]++;
-      toMatch(mt, { t: 'mvote', n });
+      toMatch(mt, { t: 'mvote', v: [...mt.votes] });      // who voted for what: [[id, choice], ...]
       break;
     }
     case 'ready':    // weapons picked (the round can start once everyone has)

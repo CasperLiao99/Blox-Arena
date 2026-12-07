@@ -58,13 +58,18 @@ const World = {
     this.vmScene.add(this.vmSun, this.vmSun.target);
     this.vmLit = 1; this.vmLitT = 0;
     this.studTex = this.makeStudTexture();
-    this.tileTex = this.makeTileTexture();
+    this.tileTex = this.makePanelTexture();
     this.resScale = 1; this.ftAvg = 1 / 60; this.resT = 0;
+    const smooth = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const tile = new THREE.MeshLambertMaterial({ vertexColors: true, map: this.tileTex });
+    const neon = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     this.mats = {
-      tile: new THREE.MeshLambertMaterial({ vertexColors: true, map: this.tileTex }),
+      tile,
       stud: new THREE.MeshLambertMaterial({ vertexColors: true, map: this.studTex }),
-      smooth: new THREE.MeshLambertMaterial({ vertexColors: true }),
-      neon: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+      smooth,
+      ceil: smooth,               // roof slabs: cast no shadow, so the sun still lights the floor (and its shadows) under them
+      neon,
+      ceilLight: neon,            // lights on a ceiling: glow like neon, and cast no shadow, like the roof they hang from
       glass: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.38, depthWrite: false })
     };
     this.applyQuality();
@@ -171,19 +176,40 @@ const World = {
     return t;
   },
 
-  /** clean light tile: thin seams every 2 units, slightly darker corners */
-  makeTileTexture() {
+  /** Big panels for walls and floors (they called the old small white tiles "toilet tiles",
+      2026-12-07): 2 x 2 panels per texture, each 4 units (8 studs) wide in its own slight shade,
+      with a soft bevel, a thin groove, a small bolt in each corner and a faint grain. One texture
+      covers 8 units (buildGeometry's 0.125). */
+  makePanelTexture() {
+    const S = 512, P = S / 2;
     const c = document.createElement('canvas');
-    c.width = c.height = 128;
+    c.width = c.height = S;
     const g = c.getContext('2d');
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
-    const gr = g.createLinearGradient(0, 0, 128, 128);
-    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.035)');
-    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
-    g.fillStyle = 'rgba(40,50,70,0.16)';
-    g.fillRect(0, 0, 128, 2); g.fillRect(0, 0, 2, 128);
-    g.fillStyle = 'rgba(40,50,70,0.1)';
-    g.fillRect(0, 126, 128, 2); g.fillRect(126, 0, 2, 128);
+    const shades = [255, 246, 250, 242];
+    for (let i = 0; i < 4; i++) {
+      const x = (i % 2) * P, y = (i >> 1) * P, s = shades[i];
+      g.fillStyle = `rgb(${s},${s},${s + 1 > 255 ? 255 : s + 1})`; g.fillRect(x, y, P, P);
+      const gr = g.createLinearGradient(0, y, 0, y + P);
+      gr.addColorStop(0, 'rgba(255,255,255,0.12)'); gr.addColorStop(1, 'rgba(0,0,0,0.04)');
+      g.fillStyle = gr; g.fillRect(x, y, P, P);
+    }
+    let seed = 11;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 6000; i++) {
+      g.fillStyle = rnd() < 0.5 ? 'rgba(20,30,50,0.035)' : 'rgba(255,255,255,0.06)';
+      g.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 2, 1 + rnd() * 2);
+    }
+    for (let i = 0; i < 4; i++) {
+      const x = (i % 2) * P, y = (i >> 1) * P;
+      g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(x + 3, y + 3, P - 6, 3); g.fillRect(x + 3, y + 3, 3, P - 6);
+      g.fillStyle = 'rgba(30,40,60,0.09)'; g.fillRect(x + 3, y + P - 8, P - 6, 5); g.fillRect(x + P - 8, y + 3, 5, P - 6);
+      g.fillStyle = 'rgba(30,40,60,0.32)'; g.fillRect(x, y, P, 2); g.fillRect(x, y, 2, P);
+      g.fillStyle = 'rgba(30,40,60,0.14)'; g.fillRect(x, y + P - 1, P, 1); g.fillRect(x + P - 1, y, 1, P);
+      for (const [bx, by] of [[16, 16], [P - 16, 16], [16, P - 16], [P - 16, P - 16]]) {
+        g.beginPath(); g.arc(x + bx, y + by, 4, 0, Math.PI * 2); g.fillStyle = 'rgba(30,40,60,0.16)'; g.fill();
+        g.beginPath(); g.arc(x + bx - 1, y + by - 1, 2, 0, Math.PI * 2); g.fillStyle = 'rgba(255,255,255,0.55)'; g.fill();
+      }
+    }
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.encoding = THREE.sRGBEncoding;
@@ -281,33 +307,111 @@ const World = {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * gsize, uv.getY(i) * gsize);
     const gtex = this.studTex.clone();
     gtex.needsUpdate = true;
-    const ground = new THREE.Mesh(ggeo, new THREE.MeshLambertMaterial({ color: new THREE.Color(th.ground || '#7cb368'), map: gtex }));
+    // (pushed back in depth: the maps' floors lie only 0.03-0.05 over it, which flickered far off)
+    const ground = new THREE.Mesh(ggeo, new THREE.MeshLambertMaterial({ color: new THREE.Color(th.ground || '#7cb368'), map: gtex,
+      polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }));
     ground.receiveShadow = true;
     this.mapGroup.add(ground);
     this.ground = ground;
-    // merged boxes
-    const buckets = { tile: [], stud: [], smooth: [], neon: [], glass: [] };
+    // merged boxes (and ramps: a 10th entry, the side they rise toward)
     for (const b of def.boxes) {
-      const [x, y, z, sx, sy, sz, color, kind, collide] = b;
-      const k = kind || 'stud';
-      this.pushBox(buckets, x, y, z, sx, sy, sz, color, k);
-      if (collide !== false && k !== 'neon') this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
+      const [x, y, z, sx, sy, sz, , kind, collide, shape] = b;
+      if (collide !== false && kind !== 'neon' && kind !== 'ceilLight') this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
     }
-    for (const k in buckets) {
-      const arr = buckets[k];
-      if (!arr.length) continue;
-      const geo = this.buildGeometry(arr);
-      const mesh = new THREE.Mesh(geo, this.mats[k]);
-      mesh.castShadow = k !== 'neon' && k !== 'glass';
-      mesh.receiveShadow = k !== 'neon';
-      mesh.matrixAutoUpdate = false;
-      this.mapGroup.add(mesh);
-    }
+    for (const m of this.meshesFor(def.boxes)) this.mapGroup.add(m);
     if (def.extras) def.extras(this.mapGroup);
   },
 
-  pushBox(buckets, x, y, z, sx, sy, sz, color, kind) {
+  /** one merged mesh per material for a list of boxes (the map, and the vote's map pictures) */
+  meshesFor(boxes) {
+    const buckets = { tile: [], stud: [], smooth: [], ceil: [], neon: [], ceilLight: [], glass: [] }, out = [];
+    const cuts = this.zCuts(boxes);
+    boxes.forEach((b, i) => this.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud', b[9], cuts[i]));
+    for (const k in buckets) {
+      if (!buckets[k].length) continue;
+      const mesh = new THREE.Mesh(this.buildGeometry(buckets[k]), this.mats[k]);
+      mesh.userData.kind = k;
+      // everything casts a shadow but glass (you see through it), roof slabs and the lights on them
+      mesh.castShadow = k !== 'glass' && k !== 'ceil' && k !== 'ceilLight';
+      mesh.receiveShadow = k !== 'neon' && k !== 'ceilLight';
+      mesh.matrixAutoUpdate = false;
+      out.push(mesh);
+    }
+    return out;
+  },
+
+  /** a ramp: a wedge rising toward `shape` ('+x', '-x', '+z' or '-z'), built rising toward +x and turned */
+  pushRamp(buckets, x, y, z, sx, sy, sz, col, kind, shape) {
+    const alongZ = shape[1] === 'z', neg = shape[0] === '-';
+    const hl = (alongZ ? sz : sx) / 2, hw = (alongZ ? sx : sz) / 2, hy = sy / 2;
+    const turn = alongZ ? (neg ? p => [p[2], p[1], -p[0]] : p => [-p[2], p[1], p[0]]) : (neg ? p => [-p[0], p[1], -p[2]] : p => p);
+    const A = [-hl, -hy, -hw], B = [-hl, -hy, hw], C = [hl, -hy, -hw], D = [hl, -hy, hw], E = [hl, hy, -hw], F = [hl, hy, hw];
+    const len = Math.hypot(2 * hl, 2 * hy);
+    const faces = [[[0, -1, 0], [A, C, D, B], 0.72, false], [[1, 0, 0], [D, C, E, F], 0.9, false],
+      [[-2 * hy / len, 2 * hl / len, 0], [B, F, E, A], 1.0, true], [[0, 0, 1], [B, D, F, B], 0.95, false], [[0, 0, -1], [C, A, A, E], 0.95, false]];
+    for (const [n, vs, shade, top] of faces) {
+      if (n[1] === -1 && y - hy <= 0.001) continue;     // its underside on the ground: never seen
+      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind];
+      target.push({ n: turn(n), v: vs.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; }),
+        c: [col.r * shade, col.g * shade, col.b * shade], top, tile: kind === 'tile' });
+    }
+  },
+
+  /** Z-fighting (their report, 2026-12-08). Two faces at (nearly) the same depth flicker, so for
+      each face of each box this finds where another box would draw over it:
+      - a box sitting on it whose own face is only just in front (stacked floors 0.01-0.05 apart, a
+        light strip laid on a floor, a pad's layers): that part of the lower face is hidden anyway;
+      - a box whose face lies in the same plane, facing the same way (walls overlapping at a
+        corner, a light strip flush with a lintel): the later box in the list keeps its face.
+      Returns per box: undefined (drawn whole) or, per face (pushBox's order), the pieces left as
+      [lo, hi, lo, hi] on the face's two other axes (lower axis first). Ramps aren't cut and don't
+      cut (a wedge isn't a box); glass doesn't cut (you see through it). */
+  zCuts(boxes) {
+    const TOL = 0.002, NEAR = 0.1, AX = [1, 1, 0, 0, 2, 2];
+    const bx = boxes.map(b => ({ lo: [b[0] - b[3] / 2, b[1] - b[4] / 2, b[2] - b[5] / 2], hi: [b[0] + b[3] / 2, b[1] + b[4] / 2, b[2] + b[5] / 2],
+      ramp: !!b[9], solid: !b[9] && b[7] !== 'glass' }));
+    const sub = (list, u0, u1, v0, v1) => {
+      const out = [];
+      for (const r of list) {
+        if (r[1] <= u0 || r[0] >= u1 || r[3] <= v0 || r[2] >= v1) { out.push(r); continue; }
+        const m0 = Math.max(r[0], u0), m1 = Math.min(r[1], u1);
+        if (r[0] < u0) out.push([r[0], u0, r[2], r[3]]);
+        if (r[1] > u1) out.push([u1, r[1], r[2], r[3]]);
+        if (r[2] < v0) out.push([m0, m1, r[2], v0]);
+        if (r[3] > v1) out.push([m0, m1, v1, r[3]]);
+      }
+      return out.filter(r => r[1] - r[0] > 1e-4 && r[3] - r[2] > 1e-4);
+    };
+    return bx.map((A, ia) => {
+      if (A.ramp) return undefined;
+      let res;
+      for (let f = 0; f < 6; f++) {
+        const a = AX[f], out = f % 2 === 0, i = a === 0 ? 1 : 0, j = a === 2 ? 1 : 2;
+        const p = out ? A.hi[a] : -A.lo[a];          // the face, measured outward
+        let rects = null;
+        for (let ib = 0; ib < bx.length; ib++) {
+          const B = bx[ib];
+          if (ib === ia || !B.solid) continue;
+          const u0 = Math.max(A.lo[i], B.lo[i]), u1 = Math.min(A.hi[i], B.hi[i]);
+          if (u1 - u0 <= TOL) continue;
+          const v0 = Math.max(A.lo[j], B.lo[j]), v1 = Math.min(A.hi[j], B.hi[j]);
+          if (v1 - v0 <= TOL) continue;
+          const b0 = out ? B.lo[a] : -B.hi[a], b1 = out ? B.hi[a] : -B.lo[a];
+          const onTop = b0 <= p + TOL && b1 > p + TOL && b1 <= p + NEAR;
+          const samePlane = Math.abs(b1 - p) <= TOL && ib > ia;
+          if (!onTop && !samePlane) continue;
+          rects = sub(rects || [[A.lo[i], A.hi[i], A.lo[j], A.hi[j]]], u0, u1, v0, v1);
+          if (!rects.length) break;
+        }
+        if (rects) (res = res || [])[f] = rects;
+      }
+      return res;
+    });
+  },
+
+  pushBox(buckets, x, y, z, sx, sy, sz, color, kind, shape, cuts) {
     const col = new THREE.Color(color);
+    if (shape) { this.pushRamp(buckets, x, y, z, sx, sy, sz, col, kind, shape); return; }
     const hx = sx / 2, hy = sy / 2, hz = sz / 2;
     // faces: [normal, 4 corners] (ccw seen from outside)
     const F = [
@@ -319,11 +423,21 @@ const World = {
       [[0, 0, -1], [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]]]
     ];
     for (let f = 0; f < 6; f++) {
-      const top = f === 0;
+      const top = f === 0, pieces = cuts && cuts[f];
+      if (pieces && !pieces.length) continue;          // all of it under other boxes (zCuts)
+      if (f === 1 && y - hy <= 0.001) continue;         // an underside on the ground: never seen
       const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind];
-      // subtle side shading baked into colour (cheap fake AO at the bottom)
-      const shade = f === 1 ? 0.72 : (top ? 1.0 : (f < 4 ? 0.9 : 0.95));
-      target.push({ n: F[f][0], v: F[f][1].map(p => [p[0] + x, p[1] + y, p[2] + z]), c: [col.r * shade, col.g * shade, col.b * shade], top, tile: kind === 'tile' });
+      // subtle side shading baked into colour (cheap fake AO at the bottom; a ceiling's underside
+      // is what you see of it, so it stays light)
+      const shade = f === 1 ? (kind === 'ceil' ? 1.0 : 0.72) : (top ? 1.0 : (f < 4 ? 0.9 : 0.95));
+      const c = [col.r * shade, col.g * shade, col.b * shade], tile = kind === 'tile';
+      if (!pieces) { target.push({ n: F[f][0], v: F[f][1].map(p => [p[0] + x, p[1] + y, p[2] + z]), c, top, tile }); continue; }
+      // what's left of a cut face: each piece takes the face's corners (same winding), moved to
+      // its own edges; the textures are laid in world space, so the pieces join seamlessly
+      const a = f < 2 ? 1 : (f < 4 ? 0 : 2), i = a === 0 ? 1 : 0, j = a === 2 ? 1 : 2;
+      for (const r of pieces) {
+        target.push({ n: F[f][0], v: F[f][1].map(p => { const q = [p[0] + x, p[1] + y, p[2] + z]; q[i] = p[i] > 0 ? r[1] : r[0]; q[j] = p[j] > 0 ? r[3] : r[2]; return q; }), c, top, tile });
+      }
     }
   },
 
@@ -339,10 +453,12 @@ const World = {
         nor.set(q.n, i * 12 + k * 3);
         colr.set(q.c, i * 12 + k * 3);
         if (q.tile) {
-          // world-space tiles on every face, one tile per 2 units
-          const u = q.n[1] !== 0 ? p[0] : (q.n[0] !== 0 ? p[2] : p[0]);
-          const v = q.n[1] !== 0 ? p[2] : p[1];
-          uv[i * 8 + k * 2] = u * 0.5; uv[i * 8 + k * 2 + 1] = v * 0.5;
+          // world-space panels on every face (a ramp's slope by its steepest side), 8 units per texture
+          const ax = Math.abs(q.n[0]), ay = Math.abs(q.n[1]), az = Math.abs(q.n[2]);
+          const flat = ay >= ax && ay >= az;
+          const u = flat ? p[0] : (ax >= az ? p[2] : p[0]);
+          const v = flat ? p[2] : p[1];
+          uv[i * 8 + k * 2] = u * 0.125; uv[i * 8 + k * 2 + 1] = v * 0.125;
         } else if (q.top) { uv[i * 8 + k * 2] = p[0]; uv[i * 8 + k * 2 + 1] = p[2]; }
         else { uv[i * 8 + k * 2] = 0.03; uv[i * 8 + k * 2 + 1] = 0.03; }
       }
@@ -360,10 +476,15 @@ const World = {
   },
 
   // ------------------------------------------------------------------ colliders
-  addCollider(minX, minY, minZ, maxX, maxY, maxZ, tag) {
+  addCollider(minX, minY, minZ, maxX, maxY, maxZ, tag, shape) {
     // thin posts (lamps, trunks) don't pull the 3rd-person camera in, so it doesn't jump around them
     const thin = (maxX - minX) < 0.9 && (maxZ - minZ) < 0.9;
-    const b = { minX, minY, minZ, maxX, maxY, maxZ, s: 0, tag: tag || null, thin };
+    const b = { minX, minY, minZ, maxX, maxY, maxZ, s: 0, tag: tag || null, thin, ramp: null };
+    if (shape) {
+      // a ramp: solid under a slope from minY (low side) to maxY (the side it rises toward)
+      const z = shape[1] === 'z', a0 = z ? minZ : minX, a1 = z ? maxZ : maxX;
+      b.ramp = { z, s: shape[0] === '-' ? -1 : 1, a0, a1, k: (maxY - minY) / (a1 - a0) };
+    }
     this.colliders.push(b);
     const c = this.cell;
     for (let gx = Math.floor(minX / c); gx <= Math.floor(maxX / c); gx++) {
@@ -376,6 +497,14 @@ const World = {
     }
     return b;
   },
+
+  /** a ramp's surface height over (x, z) (clamped to its ends) */
+  rampTop(b, x, z) {
+    const r = b.ramp, c = r.z ? z : x;
+    return b.minY + clamp(r.s > 0 ? c - r.a0 : r.a1 - c, 0, r.a1 - r.a0) * r.k;
+  },
+  /** the top of a collider over (x, z): its flat top, or a ramp's slope there */
+  topAt(b, x, z) { return b.ramp ? this.rampTop(b, x, z) : b.maxY; },
 
   /** candidate colliders overlapping an XZ rectangle (deduped) */
   query(minX, minZ, maxX, maxZ, out) {
@@ -410,6 +539,14 @@ const World = {
       tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
       t1 = (b.minZ - o.z) * iz; t2 = (b.maxZ - o.z) * iz;
       tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+      if (b.ramp && tmax >= tmin) {
+        // a ramp: also below its slope (g <= 0 along the ray: g0 + g1 t)
+        const r = b.ramp, oc = r.z ? o.z : o.x, dc = r.z ? d.z : d.x;
+        const g0 = o.y - b.minY - r.k * (r.s > 0 ? oc - r.a0 : r.a1 - oc), g1 = d.y - r.k * r.s * dc;
+        if (Math.abs(g1) < 1e-9) { if (g0 > 0) continue; }
+        else if (g1 > 0) tmax = Math.min(tmax, -g0 / g1);
+        else tmin = Math.max(tmin, -g0 / g1);
+      }
       if (tmax >= tmin && tmin > 0 && tmin < best) best = tmin;
     }
     return best;
@@ -421,7 +558,7 @@ const World = {
   boxFree(x, y, z, r, h) {
     const list = this.query(x - r, z - r, x + r, z + r, this._pq);
     for (const b of list) {
-      if (x + r > b.minX && x - r < b.maxX && y + h > b.minY && y < b.maxY && z + r > b.minZ && z - r < b.maxZ) return false;
+      if (x + r > b.minX && x - r < b.maxX && y + h > b.minY && y < this.topAt(b, x, z) && z + r > b.minZ && z - r < b.maxZ) return false;
     }
     return true;
   },
@@ -430,17 +567,19 @@ const World = {
   stepCharacter(a, dt) {
     const r = PLAYER_RADIUS, h = a.height, maxStep = 0.56;
     const list = this.query(a.pos.x - r - 2, a.pos.z - r - 2, a.pos.x + r + 2, a.pos.z + r + 2, this._pq);
-    const over = (px, py, pz, rr, hh, b) => px + rr > b.minX && px - rr < b.maxX && py + hh > b.minY && py < b.maxY && pz + rr > b.minZ && pz - rr < b.maxZ;
+    // (a ramp's top is its slope under the character's centre: walking up it is a run of tiny steps,
+    // its sides and high end block like walls)
+    const over = (px, py, pz, rr, hh, b) => px + rr > b.minX && px - rr < b.maxX && py + hh > b.minY && py < (b.ramp ? this.rampTop(b, px, pz) : b.maxY) && pz + rr > b.minZ && pz - rr < b.maxZ;
     // X then Z with step-up
     for (const axis of ['x', 'z']) {
       a.pos[axis] += a.vel[axis] * dt;
       for (const b of list) {
         if (!over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, b)) continue;
-        const stepH = b.maxY - a.pos.y;
-        if (a.grounded && stepH > 0 && stepH <= maxStep) {
+        const top = this.topAt(b, a.pos.x, a.pos.z), stepH = top - a.pos.y;
+        if ((a.grounded || b.ramp) && stepH > 0 && stepH <= maxStep) {
           let clear = true;
-          for (const c of list) { if (over(a.pos.x, b.maxY + 0.01, a.pos.z, r, h, c)) { clear = false; break; } }
-          if (clear) { a.snapDY += b.maxY - a.pos.y; a.pos.y = b.maxY; continue; }
+          for (const c of list) { if (over(a.pos.x, top + 0.01, a.pos.z, r, h, c)) { clear = false; break; } }
+          if (clear) { a.snapDY += top - a.pos.y; a.pos.y = top; continue; }
         }
         const minK = axis === 'x' ? b.minX : b.minZ, maxK = axis === 'x' ? b.maxX : b.maxZ;
         if (a.vel[axis] > 0) a.pos[axis] = minK - r - 0.0005;
@@ -462,16 +601,20 @@ const World = {
     if (a.pos.y <= 0) { a.pos.y = 0; if (a.vel.y < 0) a.landSpeed = -a.vel.y; a.vel.y = 0; a.grounded = true; }
     for (const b of list) {
       if (!over(a.pos.x, a.pos.y, a.pos.z, r - 0.01, h, b)) continue;
-      if (a.vel.y <= 0) { a.pos.y = b.maxY; if (a.vel.y < 0) a.landSpeed = -a.vel.y; a.vel.y = 0; a.grounded = true; }
+      const top = this.topAt(b, a.pos.x, a.pos.z);
+      if (b.ramp && a.vel.y > 0) { a.pos.y = top; continue; }         // jumping up a slope: ride over it
+      if (a.vel.y <= 0) { a.pos.y = top; if (a.vel.y < 0) a.landSpeed = -a.vel.y; a.vel.y = 0; a.grounded = true; }
       else { a.pos.y = b.minY - h - 0.001; a.vel.y = 0; }
     }
-    // stick to ground when walking down small steps
-    if (!a.grounded && wasGrounded && a.vel.y <= 0 && a.vel.y > -6) {
+    // stick to ground when walking down small steps (and down ramps)
+    if (!a.grounded && wasGrounded && a.vel.y <= 0 && a.vel.y > -8) {
+      let best = -1;
       for (const b of list) {
-        if (a.pos.x + r > b.minX && a.pos.x - r < b.maxX && a.pos.z + r > b.minZ && a.pos.z - r < b.maxZ && b.maxY <= a.pos.y && a.pos.y - b.maxY < 0.6) {
-          a.snapDY += b.maxY - a.pos.y; a.pos.y = b.maxY; a.vel.y = 0; a.grounded = true; break;
-        }
+        if (!(a.pos.x + r > b.minX && a.pos.x - r < b.maxX && a.pos.z + r > b.minZ && a.pos.z - r < b.maxZ)) continue;
+        const top = this.topAt(b, a.pos.x, a.pos.z);
+        if (top <= a.pos.y && a.pos.y - top < 0.6 && top > best) best = top;
       }
+      if (best >= 0) { a.snapDY += best - a.pos.y; a.pos.y = best; a.vel.y = 0; a.grounded = true; }
     }
     const lx = this.bounds.x - r, lz = this.bounds.z - r;
     if (a.pos.x < -lx) { a.pos.x = -lx; a.vel.x = 0; }

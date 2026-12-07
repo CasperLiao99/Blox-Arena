@@ -1,7 +1,8 @@
 /* =====================================================================
-   lobby.js — the walk-around lobby (third person, no weapons):
-   queue stations (one pad per team + a screen with the count), the
-   shooting-range portal, the avatar booth, stats board, wandering players.
+   lobby.js — the walk-around lobby (third person, no weapons): the
+   queue bays (one pad per team + a screen with the count), the
+   shooting-range door, the avatar booth, stats board, wandering players.
+   The building itself is buildLobby in maps.js.
    ===================================================================== */
 'use strict';
 
@@ -41,7 +42,9 @@ function makeBoard(w, h, draw, px) {
   const tex = new THREE.CanvasTexture(c);
   tex.encoding = THREE.sRGBEncoding;
   tex.anisotropy = 4;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  // it casts a shadow onto the wall behind it (a plate has one side: both go into the shadow map)
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, shadowSide: THREE.DoubleSide }));
+  m.castShadow = true;
   m.userData = { canvas: c, tex, draw };
   return m;
 }
@@ -55,6 +58,7 @@ const Lobby = {
   npcs: [], decor: [], pads: [], kioskNear: false, statsBoard: null, myPad: null, bgT: 2,
 
   enter() {
+    if (this.npcs && this.npcs.length) this.exit();     // (entered twice: the old NPCs and their name tags go)
     G.state = 'lobby';
     Combat.ffa = false;
     World.load(MAPS.lobby);
@@ -75,9 +79,9 @@ const Lobby = {
     this.buildDecor();
     this.npcs = [];
     for (let i = 0; i < (Net.online ? 0 : 8); i++) {     // online, the people here are real
-      const n = Bots.make('lobby', 'npc', { shirt: pick(['#e84d4d', '#4d7be8', '#44c26b', '#f2b134', '#9b59b6', '#f4f5f7', '#1f2937', '#ec6fb4']), unarmed: true });
+      const n = Bots.make('lobby', 'npc', { shirt: pick(NPC_SHIRTS), unarmed: true });
       n.invulnerable = true;
-      n.spawn({ x: rand(-22, 22), y: 0, z: rand(-8, 22), yaw: rand(0, 6.28) });
+      n.spawn({ x: rand(-17, 17), y: 0, z: rand(-12, 17), yaw: rand(0, 6.28) });
       this.npcs.push(n);
       G.agents.push(n);
     }
@@ -86,40 +90,44 @@ const Lobby = {
     UI.enterLobby();
   },
 
+  /** a flat sign: text on a dark plate with a coloured edge (on a wall, facing `rotY`) */
+  sign(text, w, h, col, sub) {
+    return makeBoard(w, h, (g, W, H) => {
+      g.fillStyle = '#151a24'; g.fillRect(0, 0, W, H);
+      g.fillStyle = col; g.fillRect(0, H - 12, W, 12); g.fillRect(0, 0, W, 6);
+      g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `bold ${Math.round(H * (sub ? 0.42 : 0.56))}px Fredoka, Inter, sans-serif`;
+      g.fillText(text, W / 2, H * (sub ? 0.4 : 0.52));
+      if (sub) { g.fillStyle = col; g.font = `700 ${Math.round(H * 0.17)}px Inter, sans-serif`; g.fillText(sub, W / 2, H * 0.76); }
+    }, 100);
+  },
+
   buildDecor() {
     this.decor = [];
     this.pads = [];
-    const add = o => { World.mapGroup.add(o); this.decor.push(o); return o; };
+    const add = (o, x, y, z, rotY) => { o.position.set(x, y, z); o.rotation.y = rotY || 0; World.mapGroup.add(o); this.decor.push(o); return o; };
     for (const st of QUEUE_STATIONS) {
-      const sign = add(makeLabel(st.label, { size: 84, color: '#1b2030', bg: '#f4f5f7', height: 1.6 }));
-      sign.position.set(st.x, 8.6, QUEUE_Z - 4.3);
+      // the station's sign over the bay, on the hall wall; a screen over each pad on the bay's back wall
+      const s = st.side, face = -s * Math.PI / 2, col = st.ffa ? FFA_COLOR : '#ffd24a';
+      add(this.sign(st.label, 5.6, 1.9, col, st.ffa ? 'FREE FOR ALL' : st.teams[0] * 2 + ' PLAYERS'), s * 6.95, 8.75, st.z, face);
       st.startT = 0;
       for (const pd of st.pads) {
         const w = st.ffa ? 5.4 : 4.4, h = 4.4;
         const pad = { st, def: pd, members: [], screen: null, key: '' };
-        const scr = add(makeBoard(w, h, (g, W, H) => this.drawScreen(pad, g, W, H), 100));
-        scr.position.set(pd.x, 4.6, QUEUE_Z - 4.45);
-        pad.screen = scr;
+        pad.screen = add(makeBoard(w, h, (g, W, H) => this.drawScreen(pad, g, W, H), 100), s * 17.94, 4.0, pd.z, face);
         this.pads.push(pad);
       }
     }
-    const title = add(makeLabel(GAME_TITLE, { size: 120, color: '#ffd24a', bg: false, stroke: '#1b2030', height: 3.0 }));
-    title.position.set(0, 13.5, QUEUE_Z - 5);
+    add(makeLabel(GAME_TITLE, { size: 120, color: '#ffd24a', bg: false, stroke: '#1b2030', height: 2.6 }), 0, 7.2, 2);
+    add(this.sign('PLAY', 7, 2.2, '#ffd24a', 'queue for a match'), 0, 11.9, -17.94);
     const k = LOBBY_KIOSK;
-    const ks = add(makeLabel('AVATAR', { size: 64, color: '#1b2030', bg: '#ffb02e', height: 1.1 }));
-    ks.position.set(k.x + 1, 6.4, k.z);
-    const kp = add(makeLabel('Press E', { size: 40, height: 0.55 }));
-    kp.position.set(k.x + 2.4, 3.0, k.z);
+    add(this.sign('AVATAR', 6, 1.9, '#ffb02e', 'press E inside'), -23.94, 9.2, k.z, Math.PI / 2);
     const rp = RANGE_PORTAL;
-    const rl = add(makeLabel('SHOOTING RANGE', { size: 60, color: '#fff', bg: '#1f6fb8', height: 1.1 }));
-    rl.position.set(rp.x - 0.5, 9.4, rp.z);
-    const rs = add(makeLabel('walk in to try every weapon', { size: 36, height: 0.5 }));
-    rs.position.set(rp.x - 0.5, 8.4, rp.z);
-    const board = add(makeBoard(8.4, 5.8, (g, w, h) => this.drawStats(g, w, h)));
-    board.position.set(-46.05, 3.2, -8);
-    board.rotation.y = Math.PI / 2;
+    add(this.sign('SHOOTING RANGE', 8, 1.9, '#47c6ff', 'walk in to try every weapon'), 23.94, 9.4, rp.z, -Math.PI / 2);
+    // stats (west) and credits (east): on the walls between the pillars, in front of the light strip
+    const board = add(makeBoard(6.2, 4.3, (g, w, h) => this.drawStats(g, w, h), 135.5), -23.75, 4.4, 17.15, Math.PI / 2);
     this.statsBoard = board;
-    const credit = add(makeBoard(5.6, 2.6, (g, w, h) => {
+    add(makeBoard(5.6, 2.6, (g, w, h) => {
       g.fillStyle = '#1b2030'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#ffd24a'; g.font = 'bold 30px Inter, sans-serif'; g.fillText('Weapon models (sketchfab.com)', 20, 46);
       g.fillStyle = '#e7ebf2'; g.font = '18px Inter, sans-serif';
@@ -128,9 +136,7 @@ const Lobby = {
       g.fillText('"Low-Poly Weapon Asset Pack" by r2detta — CC BY 4.0', 20, 160);
       g.fillText('(Sniper, Uzi, Shotgun, Revolver)', 20, 186);
       g.fillText('"Low-Poly M67" by TastyTony — CC BY 4.0', 20, 220);
-    }));
-    credit.position.set(-46.05, 1.6, 16);
-    credit.rotation.y = Math.PI / 2;
+    }), 23.75, 2.6, 17.15, -Math.PI / 2);
   },
 
   drawScreen(pad, g, W, H) {
@@ -146,13 +152,20 @@ const Lobby = {
     g.fillText(`${n}/${pd.size}`, 26, 22);
     g.font = '700 26px Inter, sans-serif'; g.fillStyle = pd.color; g.textAlign = 'right';
     g.fillText(st.ffa ? 'FREE FOR ALL' : (pd.team === 0 ? 'TEAM A' : 'TEAM B'), W - 26, 30);
-    g.textAlign = 'left';
-    const names = this.names(pad), mine = this.onIt(pad);
-    g.font = '700 30px Inter, sans-serif';
-    names.forEach((nm, i) => {
+    // everyone on it: their picture with their name under it (as the pad screens in their video)
+    const ppl = this.people(pad), mine = this.onIt(pad);
+    const cols = Math.min(3, pd.size), rows = Math.ceil(pd.size / cols), cw = (W - 40) / cols;
+    const s = Math.min(cw - 16, (H - 210) / rows - 34);
+    g.textAlign = 'center'; g.font = '700 24px Inter, sans-serif';
+    ppl.forEach((p, i) => {
+      const x = 20 + (i % cols) * cw + (cw - s) / 2, y = 100 + Math.floor(i / cols) * (s + 38);
+      g.fillStyle = 'rgba(255,255,255,0.07)'; g.fillRect(x, y, s, s);
+      const img = this.headImg(p.colors);
+      if (img) g.drawImage(img, x, y, s, s);
       g.fillStyle = mine === i ? '#ffd24a' : '#e7eefb';
-      g.fillText(nm, 30, 110 + i * 44);
+      g.fillText(p.name, x + s / 2, y + s + 4, cw - 6);
     });
+    g.textAlign = 'left';
     if (st.startT > 0) {
       g.fillStyle = 'rgba(12,21,38,0.85)'; g.fillRect(16, H - 96, W - 32, 76);
       g.fillStyle = '#7dffae'; g.font = 'bold 44px Fredoka, Inter, sans-serif'; g.textAlign = 'center';
@@ -165,9 +178,30 @@ const Lobby = {
   // online the pads are the server's (Net.pads: player ids per pad); offline you plus made-up players
   netIds(pad) { const q = Net.pads && Net.pads[pad.st.id]; return (q && Array.isArray(q.p) && q.p[pad.def.team]) || []; },
   count(pad) { return Net.online ? this.netIds(pad).length : pad.members.length + (this.myPad === pad ? 1 : 0); },
-  names(pad) {
-    if (Net.online) return this.netIds(pad).map(id => id === Net.id ? G.player.name : ((Net.players.get(id) || {}).name || 'Player'));
-    return (this.myPad === pad ? [G.player.name] : []).concat(pad.members.map(m => m.name));
+  /** who is on a pad: [{name, colors}] */
+  people(pad) {
+    const me = { name: G.player.name, colors: G.player.colors };
+    if (Net.online) return this.netIds(pad).map(id => id === Net.id ? me : { name: (Net.players.get(id) || {}).name || 'Player', colors: (Net.players.get(id) || {}).colors });
+    return (this.myPad === pad ? [me] : []).concat(pad.members.map(m => ({ name: m.name, colors: m.npc ? m.npc.colors : m.look })));
+  },
+  names(pad) { return this.people(pad).map(p => p.name); },
+  /** a head picture (UI.headshot) as an Image the pad screens can draw; null until it has loaded
+      (then they draw again) */
+  headImg(colors) {
+    const url = UI.headshot({ colors: colors || {} });
+    this.imgs = this.imgs || {};
+    let im = this.imgs[url];
+    if (!im) { im = this.imgs[url] = new Image(); im.onload = () => { for (const p of this.pads) p.key = ''; }; im.src = url; }
+    return im.complete && im.naturalWidth ? im : null;
+  },
+  /** the bar at the bottom while you're on a pad (their video): your side's pictures, VS, theirs;
+      a place nobody has taken yet is "…"; the 3-2-1 over it once it's starting */
+  vsInfo() {
+    const pad = this.myPad;
+    if (!pad || (Net.online && this.onIt(pad) < 0)) return null;
+    const st = pad.st, order = [pad].concat(this.pads.filter(x => x.st === st && x !== pad));
+    const sides = order.map(x => { const ppl = this.people(x); return Array.from({ length: x.def.size }, (_, i) => ppl[i] || null); });
+    return { sides, ffa: !!st.ffa, count: st.startT > 0 ? Math.ceil(st.startT) : 0 };
   },
   /** your line on the pad's screen (-1: you're not on it) */
   onIt(pad) { return Net.online ? this.netIds(pad).indexOf(Net.id) : this.myPad === pad ? 0 : -1; },
@@ -216,6 +250,7 @@ const Lobby = {
     for (const pad of this.pads) pad.members.length = 0;
     this.myPad = null;
     UI.prompt(null);
+    UI.vsBar(null);
   },
 
   // ------------------------------------------------------------ queue
@@ -228,9 +263,14 @@ const Lobby = {
       const i = pad.members.length + (this.myPad === pad ? 1 : 0);
       const ang = (i / Math.max(1, spots)) * Math.PI * 2;
       free.ai.spot = { x: pad.def.x + Math.cos(ang) * pad.def.half * 0.45, z: pad.def.z + Math.sin(ang) * pad.def.half * 0.45 };
+      // the way there: through the doorway into the queue hall, then in front of the bay
+      const door = MAPS.lobby.door;
+      free.ai.path = [];
+      if (free.pos.z > door.z - 0.5) free.ai.path.push({ x: rand(-3, 3), z: door.z - 1.5 });
+      free.ai.path.push({ x: pad.st.side * 2.5, z: pad.st.z });
       pad.members.push({ name: free.name, npc: free });
     } else {
-      pad.members.push({ name: Bots.name(), npc: null });
+      pad.members.push({ name: Bots.name(), npc: null, look: { skin: pick(SKINS), shirt: pick(NPC_SHIRTS), pants: pick(PANTS) } });
     }
   },
   removeMember(pad, m) {
@@ -272,30 +312,17 @@ const Lobby = {
       }
       if (this.myPad) this.myPad.st.startT = 0;
       this.myPad = on;
-      if (on) { Sfx.play('pad', 0.8); on.st.fillT = rand(1.0, 2.0); }
+      // as in their video: the 3-2-1 starts as soon as you're on; the places still open ("…")
+      // are filled by matchmaking when it ends (made-up players: bots in the match)
+      if (on) { Sfx.play('pad', 0.8); on.st.startT = 3.0; Sfx.play('count', 0.7); }
     }
     for (const st of QUEUE_STATIONS) {
       const pads = this.pads.filter(x => x.st === st);
-      const mine = this.myPad && this.myPad.st === st;
-      const full = pads.every(x => this.count(x) >= x.def.size);
-      if (mine) {
-        // others keep joining until every pad of this station is full
-        st.fillT -= dt;
-        if (!full && st.fillT <= 0) {
-          const open = pads.filter(x => this.count(x) < x.def.size);
-          open.sort((a, b) => (this.count(a) / a.def.size) - (this.count(b) / b.def.size));
-          this.addMember(open[0]);
-          st.fillT = rand(0.7, 1.8);
-        }
-        if (full) {
-          if (st.startT <= 0) { st.startT = 3.0; Sfx.play('count', 0.7); }
-          else {
-            const before = Math.ceil(st.startT);
-            st.startT -= dt;
-            if (Math.ceil(st.startT) !== before && st.startT > 0) Sfx.play('count', 0.7);
-            if (st.startT <= 0) { this.launch(st); return; }
-          }
-        } else st.startT = 0;
+      if (this.myPad && this.myPad.st === st) {
+        const before = Math.ceil(st.startT);
+        st.startT -= dt;
+        if (st.startT <= 0) { this.launch(st); return; }
+        if (Math.ceil(st.startT) !== before) Sfx.play('count', 0.7);
       } else {
         st.startT = 0;
         // background life: people drift on and off other pads (never filling the last spot);
@@ -312,11 +339,16 @@ const Lobby = {
     for (const pad of this.pads) this.refreshScreen(pad);
   },
 
-  /** every pad full: hand the roster to the match */
+  /** the countdown ran out: the people on the pads, and made-up players for the places still
+      open (matchmaking), go to the match */
   launch(st) {
     const pads = this.pads.filter(x => x.st === st);
     const myTeam = this.myPad.def.team;
-    const roster = pads.map(x => x.members.map(m => m.name));
+    const roster = pads.map(x => {
+      const list = x.members.map(m => { const c = m.npc ? m.npc.colors : m.look; return { name: m.name, skin: c.skin, shirt: c.shirt, pants: c.pants }; });
+      while (list.length + (x === this.myPad ? 1 : 0) < x.def.size) list.push(botEntry());
+      return list;
+    });
     for (const pad of pads) {
       for (const m of pad.members) {
         if (!m.npc) continue;
@@ -327,6 +359,7 @@ const Lobby = {
     }
     for (const pad of pads) pad.members.length = 0;
     st.startT = 0;
+    this.myPad = null;          // (back in the lobby still on the pad, e.g. a vote that fell through: a fresh 3-2-1)
     Sfx.play('go', 0.7);
     Match.queue(st, myTeam, roster);
   },
@@ -338,11 +371,13 @@ const Lobby = {
     p.update(dt, !!G.uiOpen);
     for (const n of this.npcs) {
       if (n.ai.queued) {
-        const s = n.ai.spot;
+        const path = n.ai.path || [];
+        if (path.length && Math.hypot(path[0].x - n.pos.x, path[0].z - n.pos.z) < 1.3) path.shift();
+        const s = path.length ? path[0] : n.ai.spot;
         const mv = _b3.set(s.x - n.pos.x, 0, s.z - n.pos.z);
         const d = mv.length();
-        if (d > 0.35) { mv.divideScalar(d); n.wish.copy(mv); n.bodyYaw = lerpAngle(n.bodyYaw, Math.atan2(-mv.x, -mv.z), Math.min(1, dt * 8)); }
-        else { n.wish.set(0, 0, 0); n.bodyYaw = lerpAngle(n.bodyYaw, Math.PI, Math.min(1, dt * 5)); }
+        if (d > 0.35 || path.length) { mv.divideScalar(Math.max(d, 0.01)); n.wish.copy(mv); n.bodyYaw = lerpAngle(n.bodyYaw, Math.atan2(-mv.x, -mv.z), Math.min(1, dt * 8)); }
+        else { n.wish.set(0, 0, 0); n.bodyYaw = lerpAngle(n.bodyYaw, n.ai.queued.st.side * Math.PI / 2, Math.min(1, dt * 5)); }   // facing the hall
         if (n.grounded && d > 0.6 && World.raycast(_b1.set(n.pos.x, n.pos.y + 0.6, n.pos.z), mv, 1.2) < 1.0) n.jump(true);
         n.update(dt, false);
       } else Bots.updateNPC(n, dt);
@@ -358,11 +393,10 @@ const Lobby = {
     const k = LOBBY_KIOSK;
     const near = Math.hypot(p.pos.x - (k.x + 1), p.pos.z - k.z) < 4.5;
     if (this.myPad && Net.online && this.onIt(this.myPad) < 0) UI.prompt(this.count(this.myPad) >= this.myPad.def.size ? 'This side is full' : 'Joining…');
-    else if (this.myPad) {
-      const st = this.myPad.st;
-      UI.prompt(st.startT > 0 ? `<b>${st.label}</b> starting in ${Math.ceil(st.startT)}…` : `Queued for <b>${st.label}</b> — waiting for players (${this.pads.filter(x => x.st === st).reduce((s, x) => s + this.count(x), 0)}/${st.teams.reduce((a, b) => a + b, 0)})`);
-    } else if (near) UI.prompt('<b>E</b> Edit avatar');
+    else if (this.myPad) UI.prompt(null);          // the VS bar at the bottom says it all
+    else if (near) UI.prompt('<b>E</b> Edit avatar');
     else UI.prompt(null);
+    UI.vsBar(G.uiOpen ? null : this.vsInfo());
     if (!G.uiOpen && !Chat.isTyping() && near && Input.pressed('KeyE')) UI.openAvatar();
     for (const a of G.agents) a.animate(dt, a !== p || PlayerCtl.showBody());
     PlayerCtl.placeCamera(dt);

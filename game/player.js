@@ -128,6 +128,8 @@ const PlayerCtl = {
     // shot); holding right-click scopes back in once the next shot is ready
     const boltDown = p.weapon.scope && p.fireCd > 0.05;
     if (boltDown) this.adsHeld = false;
+    const aimNow = this.adsHeld && p.reloadT <= 0;
+    if (aimNow !== !!this.aimWas) { this.aimWas = aimNow; if (p.alive) Sfx.play(aimNow ? 'aimIn' : 'aimOut', 0.8); }
     p.ads = damp(p.ads, this.adsHeld && p.reloadT <= 0 ? 1 : 0, 16, dt);
     if (fpLook && Input.mouse.rmbPressed && p.alive && !hold && p.weapon.cls === 'knife') p.heavyMelee(lookDir(c.yaw, c.pitch, this._dir));
     // ---- body facing

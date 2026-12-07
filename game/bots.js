@@ -8,6 +8,7 @@ const BOT_NAMES = ['NovaPlays', 'Blockstar', 'PixelRush', 'ToastyTom', 'Zenith_7
   'OrbitOwl', 'SnappyJo', 'Glitchy', 'TurboTaco', 'Kiwi_Kid', 'Lumen', 'Brickley', 'Vex', 'Mochi', 'Juno_x'];
 const SKINS = ['#f5cd30', '#f2c5a0', '#cc8e69', '#8c583a', '#ead2b2', '#ffcc99'];
 const PANTS = ['#2b3445', '#1f2937', '#3b2f2a', '#334155', '#4b5563'];
+const NPC_SHIRTS = ['#e84d4d', '#4d7be8', '#44c26b', '#f2b134', '#9b59b6', '#f4f5f7', '#1f2937', '#ec6fb4'];
 const _b1 = new THREE.Vector3(), _b2 = new THREE.Vector3(), _b3 = new THREE.Vector3();
 const _bp = new THREE.Vector3(), _bv = new THREE.Vector3();
 const _bs = { pos: new THREE.Vector3(), vel: new THREE.Vector3() };
@@ -29,7 +30,7 @@ const Bots = {
     const name = o.name || this.name();
     const shirt = o.shirt || (TEAMS[team] ? TEAMS[team].shirt : '#888');
     const a = new Agent({ name, team, kind: kind || 'bot', loadout: o.loadout || this.randomLoadout(),
-      colors: { skin: pick(SKINS), shirt, pants: pick(PANTS) }, invulnerable: o.invulnerable, unarmed: o.unarmed });
+      colors: { skin: o.skin || pick(SKINS), shirt, pants: o.pants || pick(PANTS) }, invulnerable: o.invulnerable, unarmed: o.unarmed });
     a.ai = { skill: o.skill !== undefined ? o.skill : rand(0.15, 0.5), losT: 0, wp: null, wpT: 0, strafe: 1, strafeT: 0,
       jumpCd: 0, react: 0, nadeT: rand(5, 10), stuckT: 0, lastPos: new THREE.Vector3(), chatT: rand(8, 30), nadeHold: 0, wantNade: false,
       burstT: 0, pauseT: 0 };
@@ -79,6 +80,7 @@ const Bots = {
     }
     const t = ai.target && ai.target.alive ? ai.target : null;
     const move = _b3.set(0, 0, 0);
+    b.ads = 0;                     // (scoped in again below while it has a target for a scoped gun)
     if (ai.strafeT <= 0) { ai.strafe = Math.random() < 0.5 ? 1 : -1; ai.strafeT = rand(0.6, 1.6); }
     if (t && b.flashT <= 0) {
       const d = ai.targetD;
@@ -114,13 +116,15 @@ const Bots = {
           b.nadeHeld = ai.nadeHold > 0;
         }
       } else {
+        // a scoped gun stays scoped in while there's a target in range, as a player would (and
+        // its scope glints: FX.updateGlints)
+        b.ads = def.scope && b.equipT <= 0 && b.reloadT <= 0 && d < def.range * 0.7 ? 1 : 0;
         // fire in short bursts with breaks, only roughly on target
         if (ai.pauseT > 0) ai.pauseT -= dt;
         const aligned = Math.abs(angleDiff(b.yaw, yawT)) < 0.1 && Math.abs(b.pitch - pitchT) < 0.1;
         if (aligned && ai.react <= 0 && ai.pauseT <= 0) {
           const inRange = def.melee ? d < def.range + 0.8 : d < def.range * 0.7;
           if (inRange) {
-            b.ads = def.scope ? 1 : 0;
             if (b.tryFire(eye, lookDir(b.yaw, b.pitch, _b2), false) && def.auto) {
               ai.burstT += def.cooldown;
               if (ai.burstT > rand(0.35, 0.7)) { ai.burstT = 0; ai.pauseT = rand(0.35, 0.8); }
@@ -183,24 +187,29 @@ const Bots = {
   updateNPC(b, dt) {
     const ai = b.ai;
     ai.wpT -= dt; ai.chatT -= dt;
+    const door = MAPS.lobby.door;
     if (!ai.wp || ai.wpT <= 0) {
       if (ai.pause > 0) { ai.pause -= dt; b.wish.set(0, 0, 0); }
       else {
         const w = pick(MAPS.lobby.wander);
         ai.wp = { x: w[0] + rand(-2, 2), z: w[1] + rand(-2, 2) };
-        ai.wpT = rand(5, 9);
+        ai.wpT = rand(9, 14);
         ai.pause = 0;
+        // the queue hall and the main hall meet at one doorway: go through it
+        ai.via = door && (b.pos.z < door.z) !== (ai.wp.z < door.z) ? { x: rand(-door.half, door.half), z: door.z } : null;
       }
     }
     if (ai.wp) {
-      const mv = _b3.set(ai.wp.x - b.pos.x, 0, ai.wp.z - b.pos.z);
+      if (ai.via && Math.hypot(ai.via.x - b.pos.x, ai.via.z - b.pos.z) < 1.5) ai.via = null;
+      const to = ai.via || ai.wp;
+      const mv = _b3.set(to.x - b.pos.x, 0, to.z - b.pos.z);
       const d = mv.length();
-      if (d < 1.2) {
+      if (d < 1.2 && !ai.via) {
         ai.wp = null; ai.pause = rand(1.5, 5); ai.wpT = ai.pause;
         b.wish.set(0, 0, 0);
         if (Math.random() < 0.18) { b.emote = 'dance'; ai.danceT = rand(3, 6); }
       } else {
-        mv.divideScalar(d);
+        mv.divideScalar(Math.max(d, 0.01));
         b.wish.copy(mv).multiplyScalar(0.9);
         b.bodyYaw = lerpAngle(b.bodyYaw, Math.atan2(-mv.x, -mv.z), Math.min(1, dt * 8));
         b.yaw = b.bodyYaw;

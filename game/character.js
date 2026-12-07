@@ -104,6 +104,7 @@ class Agent {
   setUnarmed(on) {
     this.unarmed = on;
     if (on) {
+      Sfx.stop('wpn' + this.id);
       detachWeapon(this.weaponAtt);
       this.weaponAtt = null; this.muzzle = null;
       this.anim.stop('upper', 0.2);
@@ -129,7 +130,9 @@ class Agent {
   }
 
   // ---------------------------------------------------------------- weapons
-  equip(slot, instant) {
+  /** keepSounds: the automatic way back after a quick melee / quick utility (the punch or slash
+      finishes; it wasn't you switching) */
+  equip(slot, instant, keepSounds) {
     if (slot < 0 || slot > 3) return;
     const id = this.loadout[slot];
     const def = WEAPON_DEFS[id];
@@ -154,10 +157,14 @@ class Agent {
       this.weaponAtt.parts.body.add(this.flash);
       this.muzzle = this.flash;
     }
-    for (const o of this.weaponAtt.objects) o.traverse(m => { if (m.isMesh) m.castShadow = true; });
+    for (const o of this.weaponAtt.objects) o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
     this.anim.play('upper', WEAPON_CLIPS[def.id].tp, { fade: instant ? 0 : 0.18 });
     this.speedMul = def.speedMul || 1;
-    if (this.isPlayer) { VM.setWeapon(id, instant); UI.onWeaponChanged(); if (!instant) Sfx.play('equip', 0.7); }
+    // the weapon put away takes its sounds with it: a shot still ringing (the sniper's is long), a
+    // swing, a reload, a pump, a bolt, its equip sound. Switching slots, a quick melee and a quick
+    // utility all come through here (their rule, 2026-12-08); for everyone, not just you
+    if (!keepSounds) Sfx.stop('wpn' + this.id);
+    if (this.isPlayer) { VM.setWeapon(id, instant); UI.onWeaponChanged(); if (!instant) Sfx.playTag('wpn' + this.id, 'equip', 0.7); }
   }
 
   quickSwitch() { this.equip(this.lastSlot); }
@@ -222,11 +229,11 @@ class Agent {
     }
     this.muzzleT = 0.05;
     this.recoilKick = Math.min(1, this.recoilKick + 0.6);
-    Sfx.play(def.sound, 0.55, this.pos);
+    Sfx.playTag('wpn' + this.id, def.sound, 0.55, this.pos);
   }
   remoteMelee(id, heavy) {
     if (!isWeaponId(id) || !WEAPON_DEFS[id].melee) return;
-    if (!this.remoteHold(id)) { Sfx.play(WEAPON_DEFS[id].sound, 0.4, this.pos); return; }
+    if (!this.remoteHold(id)) { Sfx.playTag('wpn' + this.id, heavy && WEAPON_DEFS[id].cls === 'knife' ? 'backstabSwing' : WEAPON_DEFS[id].sound, 0.4, this.pos); return; }
     this.fireCd = this.stabCd = 0;
     this.startMelee(lookDir(this.bodyYaw, this.pitch, _v1), heavy && this.weapon.cls === 'knife');
   }
@@ -268,7 +275,7 @@ class Agent {
       if (!rl.done && rl.t >= S.at) {
         rl.done = true;
         this.ammo[def.id] = Math.min(def.mag, this.ammo[def.id] + this.takeAmmo(def, 1));
-        if (this.isPlayer) { UI.onAmmo(); Sfx.play('magin', 0.35); }
+        if (this.isPlayer) UI.onAmmo();        // (its sound: the insert clip's "shell" marker, viewmodel.js)
       }
       if (rl.t >= S.each) {
         if (this.ammo[def.id] < def.mag && this.spareAmmo(def) > 0) { rl.t = 0; rl.done = false; if (this.isPlayer) VM.play('reloadShell'); }
@@ -376,7 +383,7 @@ class Agent {
     if (relay) Net.fx({ k: 'shot', w: def.id, e: relay });
     this.muzzleT = 0.05;
     this.recoilKick = Math.min(1, this.recoilKick + 0.6);
-    Sfx.play(def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);
+    Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);   // (cut if it's put away)
     if (this.isPlayer) { VM.play('fire'); PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.id === 'shotgun' || def.id === 'sniper' ? 14 : 5); }
     if (this.ammo[def.id] <= 0) setTimeout(() => { if (this.alive && this.weapon === def) this.reload(); }, 160);
     return true;
@@ -399,7 +406,8 @@ class Agent {
       this.meleeT = def.cls === 'knife' ? 0.14 : 0.08;
     }
     this.meleeDir = (this.meleeDir || new THREE.Vector3()).copy(dir);
-    Sfx.play(def.sound, this.isPlayer ? 0.9 : 0.4, this.isPlayer ? null : this.pos);
+    // the knife's stab (right-click / F) has its own swing sound: "Knife Backstab Swing"
+    Sfx.playTag('wpn' + this.id, heavy ? 'backstabSwing' : def.sound, this.isPlayer ? 0.9 : 0.4, this.isPlayer ? null : this.pos);
     if (this.isPlayer) { VM.play(heavy ? 'heavy' : 'attack', this.punchSide); Net.fx({ k: 'melee', w: def.id, h: heavy ? 1 : 0 }); }
     return true;
   }
@@ -431,7 +439,7 @@ class Agent {
   /** back to the gun after a quick melee / quick utility: no equip time and no shot
       cooldown, so e.g. a sniper can fire again straight away */
   returnFromQuick(slot) {
-    this.equip(slot, true);
+    this.equip(slot, true, true);
     this.equipT = 0;
     this.fireCd = 0;
     if (this.isPlayer) VM.play('raise');
@@ -469,7 +477,7 @@ class Agent {
     best.vel.x += this.meleeDir.x * 6; best.vel.z += this.meleeDir.z * 6;
     Combat.damage(best, dmg, this, head, hp.clone(), def.id, this.meleeDir.clone(), tag);
     FX.sparks(hp, tag ? 0xff4040 : 0xffffff, tag ? 12 : 6);
-    Sfx.play(def.cls === 'knife' ? 'slashHit' : 'punchHit', this.isPlayer ? 1 : 0.5, this.isPlayer ? null : this.pos);
+    Sfx.play(tag ? 'backstab' : def.cls === 'knife' ? 'slashHit' : 'punchHit', this.isPlayer ? 1 : 0.5, this.isPlayer ? null : this.pos);
     if (tag && this.isPlayer) UI.toast('BACKSTAB!');
     return true;
   }
@@ -626,7 +634,7 @@ class Agent {
   // ---------------------------------------------------------------- movement
   /** fresh = Space was just pressed (holding Space keeps hopping, but air jumps need a fresh press) */
   jump(fresh) {
-    if (!this.alive) return;
+    if (!this.alive || this.frozen) return;          // frozen: before the round starts (and in a menu), no jumping
     if (this.sliding) {
       if (!fresh) return;
       if (!World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) return;
@@ -636,7 +644,7 @@ class Agent {
       const boost = clamp(this.slideSpeed * 1.12, run * 1.15, run * SLIDE_JUMP_MAX);
       this.vel.x = this.slideDir.x * boost; this.vel.z = this.slideDir.z * boost; this.vel.y = JUMP_VEL * 1.04;
       this.grounded = false;
-      Sfx.play('airjump', this.isPlayer ? 0.45 : 0.2, this.isPlayer ? null : this.pos);
+      Sfx.play('jump', this.isPlayer ? 0.7 : 0.3, this.isPlayer ? null : this.pos);     // a jump, not the double jump
       return;
     }
     if (this.grounded) {
@@ -687,7 +695,8 @@ class Agent {
     const carry = this.landT > 0 ? Math.max(hs, this.landHs) : hs;
     this.slideSpeed = clamp(carry * 1.05, run * SLIDE_BOOST, run * SLIDE_JUMP_MAX);
     this.slideTimer = 0.72;
-    Sfx.play('slide', this.isPlayer ? 0.9 : 0.3, this.isPlayer ? null : this.pos);
+    Sfx.playTag('slide' + this.id, 'slide', this.isPlayer ? 0.9 : 0.3, this.isPlayer ? null : this.pos);
+    this.slideSnd = true;                 // update() cuts it off when the slide ends
     return true;
   }
 
@@ -702,6 +711,9 @@ class Agent {
 
   /** controllers set this.wish (world XZ direction, length 0..1) before calling update */
   update(dt, frozen) {
+    this.frozen = !!frozen;
+    // the slide's sound lasts only as long as the slide (jumped out of, ran out, died, respawned)
+    if (this.slideSnd && (!this.sliding || !this.alive)) { this.slideSnd = false; Sfx.stop('slide' + this.id); }
     if (!this.alive) { this.deadT += dt; return; }
     this.fireCd = Math.max(0, this.fireCd - dt);
     this.stabCd = Math.max(0, (this.stabCd || 0) - dt);
@@ -780,11 +792,31 @@ class Agent {
     if (!wasGrounded && this.grounded && this.landSpeed > 13) Sfx.play('land', this.isPlayer ? 0.7 : 0.25, this.isPlayer ? null : this.pos);
   }
 
+  /** footsteps: one every STEP_LEN on the ground, left and right in turn (quiet when crouched).
+      Other online players' games run their jumps and landings, so those are heard from here. */
+  stepSounds(dt) {
+    const mine = this.isPlayer, at = mine ? null : this.pos;
+    if (this.kind === 'remote') {
+      if (this._gnd && !this.grounded && this.vel.y > 4) Sfx.play('jump', 0.5, at);
+      if (!this._gnd && this.grounded && this._fall > 13) Sfx.play('land', 0.3, at);
+      this._fall = this.grounded ? 0 : Math.max(this._fall || 0, -this.vel.y);
+      this._gnd = this.grounded;
+    }
+    const hs = Math.hypot(this.vel.x, this.vel.z);
+    if (!this.alive || this.netHidden || !this.grounded || this.sliding || hs < 2) { this.stepD = STEP_LEN * 0.55; return; }
+    this.stepD = (this.stepD || 0) + hs * dt;
+    if (this.stepD < STEP_LEN) return;
+    this.stepD -= STEP_LEN;
+    this.stepLeft = !this.stepLeft;
+    Sfx.play(this.stepLeft ? 'stepL' : 'stepR', (mine ? 0.45 : 0.55) * (this.crouching ? 0.35 : 1), at);
+  }
+
   // ---------------------------------------------------------------- third-person animation
   animate(dt, showBody) {
     const root = this.rig.root;
     root.visible = this.alive && showBody !== false;
     if (!root.visible && !this.alive) return;
+    this.stepSounds(dt);
     root.position.copy(this.pos);
     root.rotation.y = this.bodyYaw;
     const a = this.anim;
@@ -929,6 +961,7 @@ const Combat = {
     victim.alive = false;
     victim.deaths++;
     victim.reloadT = 0; victim.rl = null; victim.nadeState = null;
+    Sfx.stop('wpn' + victim.id);          // a reload cut short by dying goes quiet too
     // blown up by a grenade: the parts fly with the blast
     const blast = victim.blastT > 0 && victim.blastImpulse;
     FX.gib(victim, blast ? victim.blastImpulse : (dir ? _v1.copy(dir).multiplyScalar(6) : null), blast ? 1.6 : 0.6);
@@ -954,7 +987,7 @@ const Combat = {
         const facing = a.isPlayer ? lookDir(G.cam.yaw, G.cam.pitch, _v3).dot(to) : lookDir(a.yaw, a.pitch, _v3).dot(to);
         const amt = clamp((facing + 0.3) / 1.3, 0.15, 1) * clamp(1.2 - d / def.radius, 0.2, 1);
         a.flashT = Math.max(a.flashT, def.flash * amt);
-        if (a.isPlayer) UI.flashbang(def.flash * amt);
+        if (a.isPlayer) { UI.flashbang(def.flash * amt); Sfx.play('ring', clamp(amt, 0.3, 1)); }   // your ears ring
       }
       return;
     }
