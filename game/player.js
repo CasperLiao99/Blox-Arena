@@ -20,8 +20,11 @@ const PlayerCtl = {
   ray: new THREE.Raycaster(),
 
   /** lobby: third person; range / match: first person, except while emoting (Y), when the
-      camera swings out so you can see yourself dance, like Rivals */
-  mode() { return G.state === 'lobby' || (G.player && G.player.emote && G.player.alive) ? 'tp' : 'fp'; },
+      camera swings out so you can see yourself dance, like Rivals, and on the end screen (no
+      first-person arms: match.js points the camera at the winner) */
+  mode() {
+    return G.state === 'lobby' || (G.state === 'match' && Match.phase === 'results') || (G.player && G.player.emote && G.player.alive) ? 'tp' : 'fp';
+  },
 
   addRecoil(def) {
     const k = def.recoil || 0.01;

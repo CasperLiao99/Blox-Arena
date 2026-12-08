@@ -16,6 +16,7 @@ const Range = {
   dummies: [],
 
   enter() {
+    UI.cover();                         // (dark at once, lifting as the range comes in)
     Lobby.exit();
     G.state = 'range';
     Combat.ffa = false;
@@ -27,7 +28,7 @@ const Range = {
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
     p.unarmed = false;
-    p.setLoadout(Settings.data.loadout);
+    p.setLoadout(Settings.data.rangeLoadout);          // (the range's own four: any weapon, to try)
     p.spawn(MAPS.range.spawn);
     G.agents = [p];
     G.cam.mode = 'fp';
@@ -56,6 +57,7 @@ const Range = {
   },
 
   backToLobby() {
+    UI.cover();
     this.exit();
     Lobby.enter();
     Lobby.refreshStats();

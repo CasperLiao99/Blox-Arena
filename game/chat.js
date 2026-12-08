@@ -56,7 +56,7 @@ const Chat = {
     if (text[0] === '/') { this.command(text); return; }
     // online: the server sends it back to everyone (you too), so all see the same order
     if (Net.online) { Net.chat(text.slice(0, 150)); return; }
-    this.add(p.name, text, G.state === 'match' && TEAMS[p.team] ? TEAMS[p.team].ui : nameColor(p.name));
+    this.add(p.name, text, G.state === 'match' && TEAMS[p.team] ? TEAMS[p.team].ui : Progress.nameColorOf(p));
     p.say(text);
     // bots sometimes answer
     const others = G.agents.filter(a => a.kind === 'npc' || a.kind === 'bot');
@@ -72,7 +72,7 @@ const Chat = {
   },
   say(agent, text) {
     if (!agent || !G.agents.includes(agent)) return;
-    const col = G.state === 'match' && TEAMS[agent.team] ? TEAMS[agent.team].ui : nameColor(agent.name);
+    const col = G.state === 'match' && TEAMS[agent.team] ? TEAMS[agent.team].ui : Progress.nameColorOf(agent);
     this.add(agent.name, text, col);
     agent.say(text);
   },

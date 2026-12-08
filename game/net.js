@@ -21,7 +21,7 @@ addEventListener('pagehide', () => { if (Net.ws) Net.ws.close(); });
 
 const Net = {
   enabled: /^https?:$/.test(location.protocol),
-  ws: null, wanted: false, online: false, id: 0, room: 0, max: 12,
+  ws: null, wanted: false, online: false, id: 0, room: 0, max: 12, ping: 0,
   players: new Map(),        // id -> { id, name, colors, wins, kills, w, buf: [{t, d}], agent, load }
   rooms: null, sendT: 0, tries: 0, retryT: 0,
   pads: null,                // the lobby's pads as the server has them: { '1v1': { p: [[ids], [ids]], s: seconds to start }, ... }
@@ -43,8 +43,9 @@ const Net = {
   send(m) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); },
   me() {
     const s = Settings.data;
+    // (and what the others show of you: level, win streak, name colour, your wraps)
     return { name: Account.user ? Account.user.name : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants },
-      wins: s.stats.wins | 0, kills: s.stats.kills | 0 };
+      wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll() };
   },
   /** your name, look or totals changed */
   sendMe() { if (this.online) this.send(Object.assign({ t: 'me' }, this.me())); },
@@ -102,11 +103,14 @@ const Net = {
       case 'mgone': Match.netGone(m.id); break;
       case 'mend': Match.netEnd(m); break;
       case 'fx': this.onFx(m); break;
+      case 'ping': this.send({ t: 'pong', k: m.k }); this.onPings(m.l); break;
+      case 'mm': Menus.onSearch(m); break;          // the PLAY queue
     }
   },
   onClose() {
     const was = this.online;
-    this.ws = null; this.online = false; this.rooms = null; this.pads = null; this.hits.clear();
+    this.ws = null; this.online = false; this.rooms = null; this.pads = null; this.hits.clear(); this.ping = 0;
+    Menus.onSearch({ st: null });                 // (a search can't go on without the server)
     if (this.match) Match.netLost();              // a match can't go on without the server
     this.clear();
     this.info('Singleplayer');
@@ -142,9 +146,30 @@ const Net = {
   setInfo(p, d) {
     const name = String(d.name || 'Player');
     p.wins = d.wins | 0; p.kills = d.kills | 0; p.colors = d.colors || p.colors;
+    const badge = [p.lv, p.sk, p.paint].join();
+    p.lv = Math.max(1, d.lv | 0); p.sk = d.sk | 0;
+    p.paint = typeof d.paint === 'string' && PAINT_BY_ID[d.paint] ? d.paint : null;
+    const wraps = d.wraps && typeof d.wraps === 'object' ? d.wraps : {}, wrapsChanged = JSON.stringify(wraps) !== JSON.stringify(p.wraps || {});
+    p.wraps = wraps;
     if (p.agent && name !== p.name) this.dropAgent(p);          // a new name: rebuilt (name tag) next frame
-    else if (p.agent) Assets.colorRig(p.agent.rig, p.colors);
+    else if (p.agent) {
+      const a = p.agent;
+      Assets.colorRig(a.rig, p.colors);
+      a.level = p.lv; a.streak = p.sk; a.paint = p.paint; a.wraps = p.wraps;
+      if (badge !== [p.lv, p.sk, p.paint].join() && a.tagEl) { a.tagEl.remove(); a.tagEl = null; }     // (its tag is drawn again)
+      if (wrapsChanged && a.weaponAtt) Progress.applyWrap(a.weaponAtt, Progress.wrapFor(a, a.weaponAtt.id));
+    }
     p.name = name;
+  },
+  /** everyone's ping in this server ([[id, ms]...]): yours, and the others' for the Tab board */
+  onPings(l) {
+    if (!Array.isArray(l)) return;
+    for (const e of l) {
+      if (!Array.isArray(e)) continue;
+      if (e[0] === this.id) { this.ping = e[1] | 0; continue; }
+      const p = this.players.get(e[0]);
+      if (p) { p.ping = e[1] | 0; if (p.agent) p.agent.netPing = p.ping; }
+    }
   },
   remove(p) { if (p.agent) this.dropAgent(p); this.players.delete(p.id); },
   dropAgent(p) {                                                // rig, name tag and bubble go, and out of G.agents
@@ -204,8 +229,9 @@ const Net = {
     const r = mt && mt.roster.find(x => x.id === p.id);
     const colors = Object.assign({}, p.colors);
     if (r && !Combat.ffa && TEAMS[r.team]) colors.shirt = TEAMS[r.team].shirt;
-    const a = p.agent = new Agent({ name: p.name, team: r ? r.team : 'lobby', kind: 'remote', colors, unarmed: !r, loadout: (r && p.load) || undefined });
+    const a = p.agent = new Agent({ name: p.name, team: r ? r.team : 'lobby', kind: 'remote', colors, unarmed: !r, loadout: (r && p.load) || undefined, wraps: p.wraps });
     a.ctx = ctx; a.netId = p.id; a.slotHold = 0;
+    a.level = p.lv || 1; a.streak = p.sk || 0; a.paint = p.paint || null; a.netPing = p.ping || 0;
     a.invulnerable = !r;
     a.netHidden = !!r;
     const d = p.buf.length ? p.buf[p.buf.length - 1].d : null;
@@ -307,8 +333,12 @@ const Net = {
     const name = String(m.name || ''), text = String(m.text || '');
     if (!text) return;
     const mine = m.id === this.id;
-    Chat.add(name, text, mine && G.state === 'match' && TEAMS[G.player.team] ? TEAMS[G.player.team].ui : nameColor(name));
+    // (yours in a match: your team's colour; else the name colour they chose, or the usual one)
+    const p = mine ? null : this.players.get(m.id), paint = mine ? Settings.data.paint : p && p.paint;
+    const col = mine && G.state === 'match' && TEAMS[G.player.team] ? TEAMS[G.player.team].ui
+      : paint && PAINT_BY_ID[paint] ? PAINT_BY_ID[paint].color : nameColor(name);
+    Chat.add(name, text, col);
     if (mine) G.player.say(text);
-    else { const p = this.players.get(m.id); if (p && p.agent && G.agents.includes(p.agent)) p.agent.say(text); }
+    else if (p && p.agent && G.agents.includes(p.agent)) p.agent.say(text);
   }
 };

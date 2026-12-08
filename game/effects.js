@@ -207,11 +207,14 @@ const FX = {
     }
   },
 
-  /** break an R15 rig into flying parts (blocky knockout) */
+  /** break an R15 rig into flying parts (blocky knockout). As in their video (2026-12-08) the
+      parts then glow red, lose their weight and float up, fading away (one shared red material
+      per body, so they fade together) */
   gib(agent, impulse, impulseK) {
     const rig = agent.rig;
     rig.root.updateMatrixWorld(true);
     const def = Assets.rigDefs.r15;
+    const red = { mat: new THREE.MeshBasicMaterial({ color: 0xff3048, transparent: true, opacity: 0.9, depthWrite: false }), n: 0 };
     for (const part of Assets.r15Parts) {
       const t = Assets.templates[part.mesh];
       const j = rig.joints[part.joint];
@@ -220,14 +223,19 @@ const FX = {
       j.getWorldQuaternion(g.quaternion);
       const v = new THREE.Vector3(rand(-4, 4), rand(3, 8), rand(-4, 4));
       if (impulse) v.addScaledVector(impulse, (impulseK || 0.6) * rand(0.7, 1.2));
-      this.addGib(g, v, 2.6);
+      this.addGib(g, v, 1.7, red);
     }
   },
-  addGib(mesh, v, life) {
-    if (this.gibs.length > 90) { const old = this.gibs.shift(); this.group.remove(old.mesh); }
+  addGib(mesh, v, life, red) {
+    if (this.gibs.length > 90) this.dropGib(this.gibs.shift());
     mesh.castShadow = true;
     this.group.add(mesh);
-    this.gibs.push({ mesh, v, w: new THREE.Vector3(rand(-8, 8), rand(-8, 8), rand(-8, 8)), life });
+    if (red) red.n++;
+    this.gibs.push({ mesh, v, w: new THREE.Vector3(rand(-8, 8), rand(-8, 8), rand(-8, 8)), life, max: life, red });
+  },
+  dropGib(g) {
+    this.group.remove(g.mesh);
+    if (g.red && --g.red.n <= 0) g.red.mat.dispose();
   },
 
   /** spawn a thrown grenade (id = weapon id) with `fuse` seconds left */
@@ -357,12 +365,20 @@ const FX = {
     for (let i = this.gibs.length - 1; i >= 0; i--) {
       const g = this.gibs[i];
       g.life -= dt;
-      g.v.y += GRAVITY * 0.8 * dt;
+      const age = g.max - g.life;
+      if (g.red && age > 0.12) {
+        // red: weightless, slowing down and drifting up, the whole body fading out together
+        if (g.mesh.material !== g.red.mat) { g.mesh.material = g.red.mat; g.mesh.castShadow = false; }
+        const k = Math.exp(-3.2 * dt);
+        g.v.x *= k; g.v.z *= k; g.v.y = g.v.y * k + 2.2 * (1 - k);
+        g.w.multiplyScalar(Math.exp(-1.5 * dt));
+        g.red.mat.opacity = 0.9 * clamp(g.life / (g.max - 0.12), 0, 1);      // (its parts share a life: same value)
+      } else g.v.y += GRAVITY * 0.8 * dt;
       g.mesh.position.addScaledVector(g.v, dt);
       g.mesh.rotation.x += g.w.x * dt; g.mesh.rotation.y += g.w.y * dt; g.mesh.rotation.z += g.w.z * dt;
       if (g.mesh.position.y < 0.15) { g.mesh.position.y = 0.15; g.v.y = Math.abs(g.v.y) * 0.3; g.v.x *= 0.7; g.v.z *= 0.7; g.w.multiplyScalar(0.7); }
-      if (g.life < 0.4) g.mesh.scale.setScalar(Math.max(0.01, g.life / 0.4));
-      if (g.life <= 0) { this.group.remove(g.mesh); this.gibs.splice(i, 1); }
+      if (!g.red && g.life < 0.4) g.mesh.scale.setScalar(Math.max(0.01, g.life / 0.4));
+      if (g.life <= 0) { this.dropGib(g); this.gibs.splice(i, 1); }
     }
     for (let i = this.nades.length - 1; i >= 0; i--) {
       const g = this.nades[i];
@@ -387,7 +403,7 @@ const FX = {
   },
 
   clearAll() {
-    for (const g of this.gibs) this.group.remove(g.mesh);
+    for (const g of this.gibs) this.dropGib(g);
     this.gibs.length = 0;
     for (const g of this.nades) this.group.remove(g.mesh);
     this.nades.length = 0;

@@ -9,6 +9,8 @@ const GAME_TITLE = 'BLOX ARENA';
 const GRAVITY = -34.0;
 const JUMP_VEL = 13.4;
 const AIR_JUMP_VEL = 13.6;
+const AIR_JUMP_BOOST = 1.3;      // the Fists' double jump: x your speed toward where you look (at least a run's)...
+const AIR_JUMP_MAX = 2.0;        // ...up to this x a run (a faster launch keeps its own speed)
 // Movement follows Rivals' proportions (a RIVALS movement guide's estimates: slide ~130-140% of
 // a run, slide jump ~150-160%; landing without a new slide drops you back to a run). The base
 // was 24 studs/s, read as "pure fast"; their video put Rivals' run at about 20-22.
@@ -95,7 +97,7 @@ const Settings = {
       skin: '#f5cd30', shirt: '#f4f5f7', pants: '#2b3445',
       loadout: DEFAULT_LOADOUT.slice(),
       stats: { matches: 0, wins: 0, kills: 0, deaths: 0 },
-      wstats: {}          // per weapon: { k: eliminations, t: seconds held } (matches only)
+      wstats: {}          // per weapon: { k: eliminations (Flashbang: enemies blinded), t: seconds held, lt: seconds in your loadout } (matches only)
     };
   },
   load() {
@@ -116,9 +118,15 @@ const Settings = {
     for (let s = 0; s < 4; s++) {
       if (!WEAPON_DEFS[lo[s]] || WEAPON_DEFS[lo[s]].slot !== s) lo[s] = DEFAULT_LOADOUT[s];
     }
+    if (typeof Progress !== 'undefined') Progress.fix();     // what you own, your level, the Pass... (and only owned weapons in the loadout)
+    // the range's own four, apart from your match loadout: any weapon (the range lends them all to try)
+    const rl = this.data.rangeLoadout;
+    if (!Array.isArray(rl) || rl.length !== 4 || rl.some((id, s) => !WEAPON_DEFS[id] || WEAPON_DEFS[id].slot !== s)) this.data.rangeLoadout = lo.slice();
   },
   save() {
+    this.data.savedAt = Date.now();         // (the newer of two copies wins: account.js)
     try { localStorage.setItem(Account.storageKey(), JSON.stringify(this.data)); } catch (e) { /* ignore */ }
+    Account.saved();                         // an account on the game server: sent there a moment later
   }
 };
 

@@ -364,6 +364,14 @@ const Lobby = {
     Match.queue(st, myTeam, roster);
   },
 
+  /** PLAY offline (menus.js): nobody else to find, so every other place is a bot */
+  launchBots(st) {
+    const roster = st.teams.map((size, ti) => { const list = []; while (list.length + (ti === 0 ? 1 : 0) < size) list.push(botEntry()); return list; });
+    if (this.myPad) { this.myPad.st.startT = 0; this.myPad = null; }
+    Sfx.play('go', 0.7);
+    Match.queue(st, 0, roster);
+  },
+
   // ------------------------------------------------------------ frame
   update(dt) {
     const p = G.player;

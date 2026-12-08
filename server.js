@@ -12,7 +12,7 @@
    (render.com) runs this server from there, updating it on every publish.
    ===================================================================== */
 'use strict';
-const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), zlib = require('zlib');
+const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), zlib = require('zlib');
 
 const ROOT = __dirname;
 const PORT = +(process.env.PORT || process.argv.slice(2).find(a => /^\d+$/.test(a)) || 8080);
@@ -172,7 +172,19 @@ function uniqueName(room, want, self) {
   for (let k = 2; taken(name); k++) name = want.slice(0, 17) + ' ' + k;
   return name;
 }
-const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w });
+const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps });
+const ID = /^\w{1,16}$/;
+/** level, win streak, name colour and wraps (weapon -> wrap) as a game says them: only in their shapes */
+function cleanBadges(p, m) {
+  p.lv = Math.max(1, Math.min(9999, Math.floor(+m.lv) || 1));
+  p.sk = Math.max(0, Math.min(999, Math.floor(+m.sk) || 0));
+  p.paint = typeof m.paint === 'string' && ID.test(m.paint) ? m.paint : null;
+  const w = {};
+  if (m.wraps && typeof m.wraps === 'object' && !Array.isArray(m.wraps)) {
+    for (const k of Object.keys(m.wraps).slice(0, 16)) if (ID.test(k) && typeof m.wraps[k] === 'string' && ID.test(m.wraps[k])) w[k] = m.wraps[k];
+  }
+  p.wraps = w;
+}
 function toRoom(room, msg, except) {
   const s = JSON.stringify(msg);
   for (const o of room.players.values()) if (o !== except) o.conn.send(s);
@@ -190,6 +202,7 @@ function enter(p, room) {
 function leave(p) {
   const room = p.room;
   if (!room) return;
+  unqueue(p);
   leaveMatch(p);
   const padded = unpad(p);
   room.players.delete(p.id);
@@ -241,8 +254,8 @@ function checkPads(room) {
 /* The phases and their lengths are game/match.js's. Each game works out its own player's hits
    and sends them ('hit'); this keeps everyone's health, the clock, the rounds and the score, and
    passes on what the others need to see (shots, swings, grenades: 'fx'). */
-// (pick: the games' 1.5 s map reveal after the vote + their 15 s weapon pick)
-const PHASE_MS = { vote: 10000, pick: 16700, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
+// (pick: the games' 2 s map reveal after the vote (match.js VOTE_REVEAL_MS) + their 15 s weapon pick)
+const PHASE_MS = { vote: 10000, pick: 17200, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
 const ROUNDS_TO_WIN = 5, MAX_HP = 150;
 const LATE_HIT_MS = 3000;            // a hit from someone already dead still counts this long (their grenade, a trade)
 let nextMatch = 1;
@@ -262,16 +275,71 @@ function launch(room, k) {
   q.pads = STATIONS[k].map(() => []); q.startAt = 0;
   toRoom(room, padsMsg(room));
   if (roster.length < 2) return;
-  const mt = { id: nextMatch++, room, st: k, ffa, players: new Map(), scores: {}, round: 1, phase: 'vote', endsAt: Date.now() + PHASE_MS.vote, votes: new Map(), winner: null };
+  startMatch(room, k, roster);
+}
+/** a match for these players ([{ p, team }], all in this room). Its ID (shown on the Tab board)
+    is a short code, so a match can be told apart in a report */
+function startMatch(room, k, roster) {
+  const ffa = k === 'ffa', code = crypto.randomBytes(3).toString('hex').toUpperCase();
+  for (const r of roster) unqueue(r.p, true);
+  const mt = { id: nextMatch++, code, room, st: k, ffa, players: new Map(), scores: {}, round: 1, phase: 'vote', endsAt: Date.now() + PHASE_MS.vote, votes: new Map(), winner: null };
   for (const r of roster) {
     r.p.match = mt;
     mt.players.set(r.p.id, { p: r.p, team: r.team, hp: MAX_HP, alive: true, diedAt: 0, ready: false, gone: false });
     mt.scores[r.team] = 0;
   }
   (room.matches || (room.matches = new Set())).add(mt);
-  toMatch(mt, { t: 'mstart', id: mt.id, st: k,
+  toMatch(mt, { t: 'mstart', id: mt.id, code, st: k,
     roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors })) });
-  log(`match ${mt.id} (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
+  log(`match ${mt.id} [${code}] (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
+}
+
+// ------------------------------------------------------------------ PLAY: the online queue
+/* The lobby's PLAY button (their ask, 2026-12-08: not a walk to the pads): you're queued for a mode
+   with everyone searching on this whole game server, whichever of its servers (rooms) they're in.
+   Once there are enough for a match it starts; players from other rooms are moved to one room
+   first (as Roblox moves you to a match's server): the one most of them are in that has space for
+   the rest, else a new one. The pads stay for playing with the people in your own room. */
+const MM = {};
+for (const k in STATIONS) MM[k] = [];                         // mode -> who is searching, longest first
+const mmNeed = k => STATIONS[k].reduce((a, b) => a + b, 0);
+/** everyone searching for k: how many are */
+function mmTell(k) {
+  const s = JSON.stringify({ t: 'mm', st: k, n: MM[k].length, need: mmNeed(k) });
+  for (const o of MM[k]) o.conn.send(s);
+}
+/** off the queue (quiet: their game needn't be told, a match is starting) */
+function unqueue(p, quiet) {
+  const k = p.mm;
+  if (!k) return false;
+  p.mm = null;
+  const i = MM[k].indexOf(p);
+  if (i >= 0) MM[k].splice(i, 1);
+  if (!quiet) p.conn.send({ t: 'mm', st: null });
+  mmTell(k);
+  return true;
+}
+function mmJoin(p, k) {
+  if (p.mm) unqueue(p, true);
+  if (!isStation(k) || !p.room || p.match || p.w !== 0) { p.conn.send({ t: 'mm', st: null }); return; }
+  if (unpad(p)) checkPads(p.room);
+  p.mm = k;
+  MM[k].push(p);
+  mmTell(k);
+  const need = mmNeed(k);
+  while (MM[k].length >= need) {
+    const group = MM[k].splice(0, need);
+    for (const o of group) o.mm = null;
+    const n = new Map();
+    for (const o of group) n.set(o.room, (n.get(o.room) || 0) + 1);
+    let room = null;
+    for (const [r, c] of [...n].sort((a, b) => b[1] - a[1])) if (r.players.size + need - c <= MAX_PLAYERS) { room = r; break; }
+    if (!room) { room = { id: nextRoom++, players: new Map() }; rooms.set(room.id, room); }
+    for (const o of group) if (o.room !== room) { leave(o); enter(o, room); }
+    const order = shuffle(group.slice());
+    startMatch(room, k, order.map((o, i) => ({ p: o, team: k === 'ffa' ? 'ffa' + i : i < STATIONS[k][0] ? 'blue' : 'red' })));
+  }
+  mmTell(k);
 }
 function setPhase(mt, phase, ms, extra) {
   mt.phase = phase; mt.endsAt = Date.now() + ms;
@@ -375,22 +443,26 @@ function onMessage(p, text) {
     case 'hello':
       if (p.room) return;
       p.want = cleanName(m.name); p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
+      cleanBadges(p, m);
       enter(p, pickRoom(+m.room));
       break;
     case 'me':       // new name, look or totals
       if (!p.room) return;
       p.want = cleanName(m.name); p.name = uniqueName(p.room, p.want, p);
       p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
+      cleanBadges(p, m);
       toRoom(p.room, Object.assign({ t: 'me' }, info(p)));
       break;
     case 's':        // where you are: [x, y, z, vx, vy, vz, yaw, pitch, flags, slot], w = 0 lobby / 1 range / 2 match
       if (!p.room || !Array.isArray(m.d) || (m.d.length !== 9 && m.d.length !== 10) || !m.d.every(v => typeof v === 'number' && Math.abs(v) < 1e5)) return;
       p.d = m.d; p.w = m.w === 1 || m.w === 2 ? m.w : 0;
       if (p.w !== 0 && unpad(p)) checkPads(p.room);      // left the lobby: off the pads
+      if (p.w !== 0 && p.mm && !p.match) unqueue(p);      // (and off the PLAY queue)
       break;
     case 'pad': {    // stepped on a pad ({st, i}: station, pad) or off them all ({st: null})
       if (!p.room || p.match) return;
       const q = queueOf(p.room), i = m.i | 0;
+      if (m.st) unqueue(p);                                  // (on a pad: not searching with PLAY any more)
       let changed = unpad(p);
       if (p.w === 0 && isStation(m.st) && i >= 0 && i < q[m.st].pads.length && q[m.st].pads[i].length < STATIONS[m.st][i]) {
         q[m.st].pads[i].push(p.id); changed = true;
@@ -437,6 +509,16 @@ function onMessage(p, text) {
       break;
     }
     case 'mleave': leaveMatch(p); break;
+    case 'mm':       // PLAY: search for a mode ({st}), or stop ({st: null})
+      if (!p.room) return;
+      if (m.st) mmJoin(p, m.st);
+      else if (!unqueue(p)) p.conn.send({ t: 'mm', st: null });
+      break;
+    case 'pong': {   // the answer to a ping: the time it took is this game's ping
+      const k = +m.k, rtt = now - k;
+      if (k > 0 && rtt >= 0 && rtt < 20000) p.ping = p.ping ? Math.round(p.ping * 0.6 + rtt * 0.4) : rtt;
+      break;
+    }
     case 'chat': {
       if (!p.room || now - p.chatT < 400) return;
       const t = String(m.text || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 150);
@@ -477,15 +559,305 @@ setInterval(() => {
     } catch (e) { log(`server ${room.id}: ${e.message}`); }
   }
 }, 100);
+// pings: every 2 s each game is asked to answer ('pong': its ping is the time that took); the room's
+// pings go with it (the Tab board shows them)
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) toRoom(room, { t: 'ping', k: now, l: [...room.players.values()].map(o => [o.id, o.ping | 0]) });
+}, 2000);
 // keep links alive through proxies / tunnels, and drop the ones that went silent
 setInterval(() => {
   const now = Date.now();
   for (const c of conns) { if (now - c.seen > 60000) c.close(1001); else c.frame(9, Buffer.alloc(0)); }
 }, 20000);
 
+// ------------------------------------------------------------------ accounts (kept by this server)
+/* Sign up / log in from the game (game/account.js): the same account and save on any computer or
+   browser, and "Keep me logged in" is a login token the browser keeps (never the password). An
+   account is its name, a salted PBKDF2 hash of its password, its save (the game's Settings.data:
+   look, loadout, cubes, what it owns...) and what it bought with real money.
+   Kept in an Upstash Redis database when this server is given one (env UPSTASH_REDIS_REST_URL and
+   UPSTASH_REDIS_REST_TOKEN): Render wipes its own disk on every restart and update. Without one it
+   uses data/accounts.json next to this file (Play Online.bat; Publish.bat never uploads it), and
+   on Render accounts stay off: the games keep them in the browser, as before. */
+const ACC_ITER = 120000;              // PBKDF2-SHA256 rounds (as account.js's own)
+const SESSION_DAYS = 180;             // "Keep me logged in" lasts this long without playing
+const MAX_SAVE = 48 * 1024;           // bytes of save (the game's is a few KB)
+
+/** a small https request with a JSON answer (nothing to install: no fetch on older Node) */
+function httpsJson(url, opts) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url), body = opts.body || null;
+    const req = https.request({ hostname: u.hostname, port: u.port || 443, path: u.pathname + u.search, method: opts.method || 'POST', timeout: 10000,
+      headers: Object.assign(body ? { 'Content-Length': Buffer.byteLength(body) } : {}, opts.headers || {}) }, res => {
+      const parts = [];
+      res.on('data', d => parts.push(d));
+      res.on('end', () => { const text = Buffer.concat(parts).toString('utf8'); let json = null; try { json = JSON.parse(text); } catch (e) { /* not JSON */ } resolve({ status: res.statusCode, json, text }); });
+    });
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+const Store = (() => {
+  const url = process.env.UPSTASH_REDIS_REST_URL, tok = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (url && tok) {
+    const cmd = async args => {
+      const r = await httpsJson(url, { headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+      if (!r.json || r.json.error) throw new Error('database: ' + ((r.json && r.json.error) || 'HTTP ' + r.status));
+      return r.json.result;
+    };
+    return { kind: 'Upstash Redis', on: true,
+      get: async k => { const v = await cmd(['GET', k]); return v ? JSON.parse(v) : null; },
+      set: (k, v, sec) => cmd(sec ? ['SET', k, JSON.stringify(v), 'EX', String(sec)] : ['SET', k, JSON.stringify(v)]),
+      del: k => cmd(['DEL', k]), flush() {} };
+  }
+  const file = process.env.ACCOUNTS_FILE || path.join(ROOT, 'data', 'accounts.json');      // (ACCOUNTS_FILE: a test's own)
+  let db = {}, timer = null;
+  try { db = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (e) { db = {}; }
+  const flush = () => {
+    clearTimeout(timer); timer = null;
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(db)); fs.renameSync(file + '.tmp', file); }
+    catch (e) { log('accounts file: ' + e.message); }
+  };
+  const later = () => { if (!timer) timer = setTimeout(flush, 1000); };
+  return { kind: 'file ' + (process.env.ACCOUNTS_FILE ? file : 'data/accounts.json'), on: !process.env.RENDER,
+    get: async k => { const e = db[k]; if (!e) return null; if (e.x && e.x < Date.now()) { delete db[k]; later(); return null; } return JSON.parse(JSON.stringify(e.v)); },
+    set: async (k, v, sec) => { db[k] = { v: JSON.parse(JSON.stringify(v)), x: sec ? Date.now() + sec * 1000 : 0 }; later(); },
+    del: async k => { delete db[k]; later(); }, flush };
+})();
+// (one server: what was read or written is kept here too, so a save is one database write)
+const accCache = new Map(), sessCache = new Map();
+function remember(map, k, v) { map.delete(k); map.set(k, v); if (map.size > 2000) map.delete(map.keys().next().value); }
+async function getAccount(key) {
+  if (accCache.has(key)) return accCache.get(key);
+  const a = await Store.get('acct:' + key);
+  if (a) remember(accCache, key, a);
+  return a;
+}
+async function putAccount(a) { remember(accCache, a.key, a); await Store.set('acct:' + a.key, a); }
+const tokenId = t => crypto.createHash('sha256').update(t).digest('hex');      // (the database keeps no usable token)
+const isToken = t => typeof t === 'string' && /^[0-9a-f]{48}$/.test(t);
+async function sessionAccount(token) {
+  if (!isToken(token)) return null;
+  const id = tokenId(token);
+  let key = sessCache.get(id);
+  if (key === undefined) { const s = await Store.get('sess:' + id); key = (s && s.key) || null; remember(sessCache, id, key); }
+  return key ? getAccount(key) : null;
+}
+async function newSession(a) {
+  const token = crypto.randomBytes(24).toString('hex'), id = tokenId(token);
+  await Store.set('sess:' + id, { key: a.key, at: Date.now() }, SESSION_DAYS * 86400);
+  remember(sessCache, id, a.key);
+  return token;
+}
+/** the game's rules (account.js checkName / checkPassword): an error, or null */
+function badName(n) {
+  if (!n || n.length < 3 || n.length > 20) return 'Usernames must be 3 to 20 characters.';
+  if (!/^[A-Za-z0-9_]+$/.test(n)) return 'Only letters, numbers and _ are allowed.';
+  if (n[0] === '_' || n[n.length - 1] === '_') return 'Usernames can\'t start or end with _.';
+  if ((n.match(/_/g) || []).length > 1) return 'Usernames can have at most one _.';
+  return null;
+}
+function badPass(p, name) {
+  if (!p || p.length < 8) return 'Passwords must be at least 8 characters.';
+  if (p.length > 200) return 'That password is too long.';
+  if (name && p.toLowerCase() === name.toLowerCase()) return 'Your password can\'t be your username.';
+  if (/^(.)\1+$/.test(p)) return 'That password is too easy to guess.';
+  return null;
+}
+const hashPass = (pass, salt) => new Promise((res, rej) => crypto.pbkdf2(String(pass), Buffer.from(salt, 'hex'), ACC_ITER, 32, 'sha256', (e, k) => (e ? rej(e) : res(k.toString('hex')))));
+const paidOf = a => ({ cubes: (a.paid && a.paid.cubes) || 0, prem: !!(a.paid && a.paid.prem) });
+/** too many tries from one place (sign-ups, wrong passwords): true = no */
+const tries = new Map();
+function limited(ip, kind, max, ms) {
+  const k = ip + '|' + kind, now = Date.now(), list = (tries.get(k) || []).filter(t => now - t < ms);
+  const over = list.length >= max;
+  if (!over) list.push(now);
+  tries.set(k, list);
+  return over;
+}
+setInterval(() => { const now = Date.now(); for (const [k, l] of tries) if (!l.length || now - l[l.length - 1] > 3600000) tries.delete(k); }, 600000);
+// (behind Render's proxy the caller is the last address it added)
+const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || '?';
+
+// ------------------------------------------------------------------ real money (Stripe)
+/* The shop's cube packs and the Premium Pass are bought with real dollars through Stripe Checkout
+   (Stripe's own payment page). Off until this server has STRIPE_SECRET_KEY and
+   STRIPE_WEBHOOK_SECRET (and keeps accounts): see the reply that came with this. A payment is
+   added to the account when Stripe calls /stripe/webhook (signed with the webhook secret, so
+   nobody else can), never on the game's word. The games pick it up by themselves (account.js).
+   Keep in step with game/menus.js STORE_DEFAULT. */
+const PRODUCTS = [
+  { id: 'cubes40', name: '40 Cubes', cubes: 40, usd: 0.99 },
+  { id: 'cubes220', name: '220 Cubes', cubes: 220, usd: 4.99, tag: '+10%' },
+  { id: 'cubes480', name: '480 Cubes', cubes: 480, usd: 9.99, tag: '+20%' },
+  { id: 'cubes1000', name: '1,000 Cubes', cubes: 1000, usd: 19.99, tag: 'Best value' },
+  { id: 'pass', name: 'Premium Pass (Season 1)', pass: true, usd: 4.99 }
+];
+const payOn = () => !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET && Store.on);
+const storeInfo = () => ({ on: payOn(), items: PRODUCTS.map(p => ({ id: p.id, cubes: p.cubes || 0, pass: !!p.pass, usd: p.usd, tag: p.tag || '' })) });
+const publicUrl = req => String(process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL
+  || ((String(req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https' ? 'https' : 'http') + '://' + req.headers.host)).replace(/\/+$/, '');
+function stripeApi(pathname, form) {
+  return httpsJson('https://api.stripe.com/v1/' + pathname, { body: new URLSearchParams(form).toString(),
+    headers: { Authorization: 'Bearer ' + process.env.STRIPE_SECRET_KEY, 'Content-Type': 'application/x-www-form-urlencoded' } });
+}
+/** a paid checkout: the cubes / the Pass go on its account (once, however often Stripe says it) */
+async function credit(s) {
+  const md = s.metadata || {}, it = PRODUCTS.find(x => x.id === md.item), a = md.account ? await getAccount(String(md.account)) : null;
+  if (!a || !it) { log(`payment ${s.id}: no account or item (${md.account}, ${md.item})`); return; }
+  a.paid = a.paid || { cubes: 0, prem: false, ids: [] };
+  if (!Array.isArray(a.paid.ids)) a.paid.ids = [];
+  if (a.paid.ids.includes(s.id)) return;
+  a.paid.ids.push(s.id);
+  if (a.paid.ids.length > 300) a.paid.ids.shift();
+  if (it.cubes) a.paid.cubes = (a.paid.cubes || 0) + it.cubes;
+  if (it.pass) a.paid.prem = true;
+  await putAccount(a);
+  log(`payment: ${a.name} bought ${it.id} (${(s.amount_total || 0) / 100} ${s.currency || ''})`);
+}
+async function stripeWebhook(req, res) {
+  const raw = await readBody(req, 512 * 1024), secret = process.env.STRIPE_WEBHOOK_SECRET;
+  if (!raw || !secret) { res.writeHead(400); res.end(); return; }
+  let t = 0; const sigs = [];
+  for (const kv of String(req.headers['stripe-signature'] || '').split(',')) { const i = kv.indexOf('='), k = kv.slice(0, i), v = kv.slice(i + 1); if (k === 't') t = +v; else if (k === 'v1' && v) sigs.push(v); }
+  const want = crypto.createHmac('sha256', secret).update(t + '.' + raw.toString('utf8')).digest('hex');
+  const ok = t && Math.abs(Date.now() / 1000 - t) < 300 && sigs.some(v => v.length === want.length && crypto.timingSafeEqual(Buffer.from(v), Buffer.from(want)));
+  if (!ok) { res.writeHead(400); res.end('bad signature'); return; }
+  let ev = null;
+  try { ev = JSON.parse(raw.toString('utf8')); } catch (e) { /* bad body */ }
+  const s = ev && ev.data && ev.data.object;
+  if (s && (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') && s.payment_status === 'paid') await credit(s);
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('ok');
+}
+/** where Stripe's page sends you back: a thank-you (the game, still open in its own tab, gets it by itself) */
+function paidPage(req, res) {
+  const ok = new URL(req.url, 'http://x').searchParams.get('ok') === '1';
+  const body = Buffer.from(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web Rivals</title>
+<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#12151d;color:#fff;font:600 17px system-ui,sans-serif;text-align:center">
+<div style="padding:24px"><div style="font-size:30px;font-weight:800;margin-bottom:10px">${ok ? 'Thank you!' : 'Payment cancelled'}</div>
+<div>${ok ? 'Your purchase is on its way to your account. Go back to the game: it arrives there by itself in a few seconds.' : 'Nothing was charged.'}</div>
+<p style="margin-top:22px"><a style="color:#4fe6ff" href="/">Open the game</a></p></div></body>`);
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
+  res.end(body);
+}
+
+// ------------------------------------------------------------------ /api: what account.js asks
+function sendJson(res, code, obj) {
+  const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length });
+  res.end(b);
+}
+/** the request's body, or null if it's bigger than max */
+function readBody(req, max) {
+  return new Promise(resolve => {
+    const parts = []; let n = 0, done = false;
+    const end = v => { if (!done) { done = true; resolve(v); } };
+    req.on('data', d => { if (done) return; n += d.length; if (n > max) { end(null); req.resume(); } else parts.push(d); });
+    req.on('end', () => end(Buffer.concat(parts)));
+    req.on('error', () => end(null));
+    req.on('close', () => end(null));
+  });
+}
+async function api(req, res, name) {
+  const ip = clientIp(req);
+  if (limited(ip, 'api', 240, 60000)) return sendJson(res, 429, { ok: false, error: 'Too many requests: wait a moment.' });
+  if (name === 'hello' || name === 'store') return sendJson(res, 200, { ok: true, accounts: Store.on, store: storeInfo() });
+  if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only.' });
+  const raw = await readBody(req, MAX_SAVE + 4096);
+  if (!raw) return sendJson(res, 413, { ok: false, error: 'Too big.' });
+  let m = null;
+  try { m = JSON.parse(raw.toString('utf8')); } catch (e) { /* bad body */ }
+  if (!m || typeof m !== 'object') return sendJson(res, 400, { ok: false, error: 'Bad request.' });
+  if (!Store.on) return sendJson(res, 503, { ok: false, error: 'This server doesn\'t keep accounts.' });
+  switch (name) {
+    case 'signup': {
+      const nm = String(m.name || '').trim(), pass = String(m.pass || ''), e = badName(nm) || badPass(pass, nm);
+      if (e) return sendJson(res, 400, { ok: false, error: e });
+      if (limited(ip, 'signup', 8, 3600000)) return sendJson(res, 429, { ok: false, error: 'Too many new accounts from here: try again later.' });
+      const key = nm.toLowerCase();
+      if (await getAccount(key)) return sendJson(res, 409, { ok: false, error: 'That username is already taken.' });
+      const salt = crypto.randomBytes(16).toString('hex'), hash = await hashPass(pass, salt);
+      if (await getAccount(key)) return sendJson(res, 409, { ok: false, error: 'That username is already taken.' });     // (two at once)
+      const a = { key, name: nm, salt, hash, created: Date.now(), data: null, savedAt: 0, paid: { cubes: 0, prem: false, ids: [] } };
+      await putAccount(a);
+      log(`new account: ${nm}`);
+      return sendJson(res, 200, { ok: true, name: nm, token: await newSession(a), data: null, paid: paidOf(a) });
+    }
+    case 'login': {
+      if (limited(ip, 'login', 15, 300000)) return sendJson(res, 429, { ok: false, error: 'Too many tries: wait a few minutes.' });
+      const nm = String(m.name || '').trim(), a = nm && nm.length <= 20 ? await getAccount(nm.toLowerCase()) : null;
+      // (nouser: the game may still have it from before accounts were kept here, and moves it up)
+      if (!a) return sendJson(res, 401, { ok: false, code: 'nouser', error: 'Incorrect username or password.' });
+      const h = Buffer.from(await hashPass(String(m.pass || '').slice(0, 200), a.salt), 'hex'), want = Buffer.from(a.hash, 'hex');
+      if (h.length !== want.length || !crypto.timingSafeEqual(h, want)) return sendJson(res, 401, { ok: false, error: 'Incorrect username or password.' });
+      return sendJson(res, 200, { ok: true, name: a.name, token: await newSession(a), data: a.data, paid: paidOf(a) });
+    }
+    case 'session': {      // still logged in? (the game opening)
+      const a = await sessionAccount(m.token);
+      if (!a) return sendJson(res, 401, { ok: false, error: 'Logged out.' });
+      return sendJson(res, 200, { ok: true, name: a.name, data: a.data, paid: paidOf(a) });
+    }
+    case 'save': {
+      const a = await sessionAccount(m.token), d = m.data;
+      if (!a) return sendJson(res, 401, { ok: false, error: 'Logged out.' });
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return sendJson(res, 400, { ok: false, error: 'Bad save.' });
+      a.data = d; a.data.name = a.name; a.savedAt = +d.savedAt || Date.now();
+      await putAccount(a);
+      return sendJson(res, 200, { ok: true, paid: paidOf(a) });
+    }
+    case 'paid': {         // a payment came in yet? (the game asks while you're paying)
+      const a = await sessionAccount(m.token);
+      if (!a) return sendJson(res, 401, { ok: false, error: 'Logged out.' });
+      return sendJson(res, 200, { ok: true, paid: paidOf(a) });
+    }
+    case 'logout': {
+      if (isToken(m.token)) { const id = tokenId(m.token); sessCache.delete(id); await Store.del('sess:' + id); }
+      return sendJson(res, 200, { ok: true });
+    }
+    case 'buy': {          // Stripe's payment page for one of PRODUCTS
+      if (!payOn()) return sendJson(res, 503, { ok: false, error: 'Real-money purchases aren\'t switched on for this server yet.' });
+      const a = await sessionAccount(m.token), it = PRODUCTS.find(x => x.id === m.item);
+      if (!a) return sendJson(res, 401, { ok: false, error: 'Log in again to buy.' });
+      if (!it) return sendJson(res, 400, { ok: false, error: 'No such item.' });
+      if (it.pass && paidOf(a).prem) return sendJson(res, 400, { ok: false, error: 'You already have the Premium Pass.' });
+      if (limited(ip, 'buy', 12, 600000)) return sendJson(res, 429, { ok: false, error: 'Too many tries: wait a few minutes.' });
+      const base = publicUrl(req);
+      const r = await stripeApi('checkout/sessions', {
+        mode: 'payment', client_reference_id: a.key, 'metadata[account]': a.key, 'metadata[item]': it.id,
+        'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': 'usd',
+        'line_items[0][price_data][unit_amount]': String(Math.round(it.usd * 100)),
+        'line_items[0][price_data][product_data][name]': 'Web Rivals: ' + it.name,
+        success_url: base + '/paid?ok=1', cancel_url: base + '/paid?ok=0' });
+      if (!r.json || !r.json.url) { log('stripe: ' + String(r.text).slice(0, 300)); return sendJson(res, 502, { ok: false, error: 'The payment page couldn\'t be opened: try again later.' }); }
+      return sendJson(res, 200, { ok: true, url: r.json.url });
+    }
+  }
+  return sendJson(res, 404, { ok: false, error: 'No such thing.' });
+}
+/** every http request: the api, Stripe, the thank-you page, else the game's files */
+async function handle(req, res) {
+  let p;
+  try { p = new URL(req.url, 'http://x').pathname; } catch (e) { res.writeHead(400); res.end(); return; }
+  try {
+    if (p.startsWith('/api/')) { await api(req, res, p.slice(5)); return; }
+    if (p === '/stripe/webhook' && req.method === 'POST') { await stripeWebhook(req, res); return; }
+    if (p === '/paid') { paidPage(req, res); return; }
+  } catch (e) {
+    log(`${p}: ${e.message}`);
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Server error: try again.' });
+    else res.end();
+    return;
+  }
+  serveFile(req, res);
+}
+
 // ------------------------------------------------------------------ http + upgrade
 const conns = new Set();
-const server = http.createServer(serveFile);
+const server = http.createServer(handle);
 server.on('upgrade', (req, socket) => {
   const key = req.headers['sec-websocket-key'];
   if (new URL(req.url, 'http://x').pathname !== '/ws' || !key || String(req.headers.upgrade).toLowerCase() !== 'websocket') { socket.destroy(); return; }
@@ -494,7 +866,8 @@ server.on('upgrade', (req, socket) => {
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   const conn = new Conn(socket);
   conns.add(conn);
-  const p = { id: nextId++, conn, room: null, match: null, want: 'Guest', name: 'Guest', colors: cleanColors(), wins: 0, kills: 0, w: 0, d: null, rateT: 0, rateN: 0, chatT: 0 };
+  const p = { id: nextId++, conn, room: null, match: null, mm: null, want: 'Guest', name: 'Guest', colors: cleanColors(), wins: 0, kills: 0, w: 0, d: null, rateT: 0, rateN: 0, chatT: 0,
+    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0 };
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
   conn.onclose = () => { conns.delete(conn); leave(p); };
@@ -511,6 +884,7 @@ process.on('SIGTERM', () => {
   stopping = true;
   log(`stopping: ${conns.size} player(s) reconnect to the new server`);
   for (const c of conns) { c.send({ t: 'restart' }); c.close(1012); }
+  Store.flush();
   server.close();
   setTimeout(() => process.exit(0), 800);
 });
@@ -518,6 +892,8 @@ process.on('SIGTERM', () => {
 server.listen(PORT, () => {
   const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => a.address);
   console.log(`Web Rivals server is running. Play: http://localhost:${PORT}`);
+  console.log(Store.on ? `Accounts are kept in ${Store.kind}.` : 'Accounts: no database set (UPSTASH_REDIS_REST_URL), so the games keep them in each browser.');
+  if (payOn()) console.log('Real-money purchases are on (Stripe).');
   if (lan.length) console.log(`Friends on the same Wi-Fi: ${lan.map(a => `http://${a}:${PORT}`).join('  or  ')}`);
   console.log('Close this window (or press Ctrl+C) to stop it.');
   if (process.argv.includes('--open')) {
@@ -526,6 +902,8 @@ server.listen(PORT, () => {
     require('child_process').exec(cmd);
   }
 });
+// closing the window / Ctrl+C: the accounts file is written first
+for (const sig of ['SIGINT', 'SIGHUP']) process.on(sig, () => { Store.flush(); process.exit(0); });
 server.on('error', e => {
   console.log(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use: is the server already running in another window?` : 'Server error: ' + e.message);
   process.exitCode = 1;

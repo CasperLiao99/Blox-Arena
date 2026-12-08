@@ -89,18 +89,30 @@ const Loop = {
   }
 };
 
+/* the start screen: the title's letters pop in, it flashes, and it stays up a moment before the
+   game (or the log in) appears, as Roblox games' start screens do (their ask, 2026-12-08). The
+   game gets ready behind it meanwhile; a slow load keeps it up longer. ?autostart (tests) skips the wait */
+const LOGO_MS = 3400;
+
 const Boot = {
+  /** the bar under the title (0-1) */
+  progress(k, ms) { const b = $('load-bar'); if (b) { b.style.transitionDuration = (ms || 300) + 'ms'; b.style.setProperty('--p', k); } },
   async start() {
+    const t0 = performance.now(), auto = new URLSearchParams(location.search).has('autostart');
     try {
-      $('load-title').textContent = GAME_TITLE;
+      // the title's letters pop up one after another (CSS: #loading .t span)
+      $('load-title').innerHTML = [...GAME_TITLE].map((ch, i) => `<span style="--i:${i}">${ch === ' ' ? '&nbsp;' : escapeHtml(ch)}</span>`).join('');
       if (!window.THREE) throw new Error('Three.js did not load (check your internet connection).');
       if (!THREE.GLTFLoader) throw new Error('GLTFLoader did not load (check your internet connection).');
-      Account.init();
+      this.progress(0.15);
+      await Account.init();               // (online: asks the server whether you're still logged in)
       Settings.load();
       World.init();
       Input.init($('game-canvas'));
       $('load-s').textContent = 'Unpacking models and animations…';
+      this.progress(0.3);
       await Assets.init();
+      this.progress(0.6);
       FX.init();
       DmgNumbers.init();
       VM.init({ skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants });
@@ -109,16 +121,28 @@ const Boot = {
         colors: { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants } });
       $('load-s').textContent = 'Building icons and maps…';
       UI.init();
+      Tasks.init();
+      Progress.init();
+      Menus.init();
       Lobby.enter();
       World.prewarm();
       addEventListener('pointerdown', () => Sfx.init());
       addEventListener('keydown', () => Sfx.init(), { once: true });
       await Loop.measure();
       UI.bindSettings();
-      $('loading').classList.add('hidden');
+      // the game runs behind the title from here (its first frames' hitches stay hidden); nothing
+      // takes your keys until it's gone
+      G.uiOpen = 'boot';
       Loop.start(t => this.frame(t));
       G.last = performance.now();
-      if (Account.user || new URLSearchParams(location.search).has('autostart')) this.welcome();
+      $('load-s').textContent = '';
+      const wait = auto ? 0 : Math.max(0, LOGO_MS - (performance.now() - t0));
+      this.progress(1, Math.max(300, wait));
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      $('loading').classList.add('out');          // fades away (0.45 s), the title grows a little as it goes
+      setTimeout(() => $('loading').classList.add('hidden'), 470);
+      G.uiOpen = null;
+      if (Account.user || auto) this.welcome();
       else this.showAuth();
       window.__ready = true;
     } catch (e) {
@@ -140,7 +164,11 @@ const Boot = {
       const f = $(which === 'login' ? 'li-user' : 'su-user');
       setTimeout(() => f.focus(), 30);
     };
-    show(Object.keys(Account.list()).length ? 'login' : 'signup');
+    show(Account.knownHere() ? 'login' : 'signup');
+    if (!$('li-user').value) $('li-user').value = Account.lastName();
+    $('au-note').textContent = Account.server
+      ? 'Your account is kept on the game server: log in from any computer or browser. Passwords are stored only as a salted hash.'
+      : 'Accounts are saved in this browser on this computer. Passwords are stored only as a salted hash.';
     $('au-to-signup').onclick = e => { e.preventDefault(); show('signup'); };
     $('au-to-login').onclick = e => { e.preventDefault(); show('login'); };
     const busy = on => document.querySelectorAll('#auth .btn').forEach(b => { b.disabled = on; b.style.opacity = on ? 0.6 : 1; });
@@ -181,6 +209,7 @@ const Boot = {
     World.applyQuality();
     UI.bindSettings(); UI.renderAccount();
     Lobby.refreshStats();
+    Tasks.refresh();
     Net.sendMe();
   },
   welcome(isNew) {
@@ -188,8 +217,10 @@ const Boot = {
     UI.renderAccount();
     const who = Account.user ? Account.user.name : Settings.data.name;
     Chat.system(isNew ? `Account created. Welcome, ${who}!` : `Welcome, ${who}!`);
-    Chat.system('Stand on a team pad to queue, or walk into the Shooting Range portal.');
+    Chat.system('Press PLAY or stand on a team pad to queue, or walk into the Shooting Range portal.');
     Net.start();                        // opened from the game server: go online
+    Account.ready();                    // (what you bought with real money; a newer save goes up)
+    Menus.maybeLogin();                 // today's login reward, once a day
   },
 
   // ------------------------------------------------------------ one frame
@@ -214,6 +245,10 @@ const Boot = {
     const showVM = p.alive && G.cam.mode === 'fp' && !p.unarmed && !VM.scoped();
     if (showVM || VM.scoped()) VM.update(dt, p, PlayerCtl.adsHeld ? 1 : 0);
     UI.update(dt);
+    Tasks.update(dt);
+    Progress.update(dt);
+    Menus.update(dt);
+    Armory.update(dt);
     Chat.update();
     World.updateSun(p.alive ? p.pos : World.camera.position, dt);
     World.render(showVM);

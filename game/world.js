@@ -57,7 +57,7 @@ const World = {
     this.vmSun.shadow.radius = 2;
     this.vmScene.add(this.vmSun, this.vmSun.target);
     this.vmLit = 1; this.vmLitT = 0;
-    this.studTex = this.makeStudTexture();
+    this.grainTex = this.makeGrainTexture();
     this.tileTex = this.makePanelTexture();
     this.resScale = 1; this.ftAvg = 1 / 60; this.resT = 0;
     const smooth = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -65,7 +65,7 @@ const World = {
     const neon = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     this.mats = {
       tile,
-      stud: new THREE.MeshLambertMaterial({ vertexColors: true, map: this.studTex }),
+      stud: new THREE.MeshLambertMaterial({ vertexColors: true, map: this.grainTex }),
       smooth,
       ceil: smooth,               // roof slabs: cast no shadow, so the sun still lights the floor (and its shadows) under them
       neon,
@@ -156,18 +156,19 @@ const World = {
     this.vmCamera.updateProjectionMatrix();
   },
 
-  makeStudTexture() {
+  /** the tops of 'stud' boxes and the baseplate: a fine grain, no studs any more (their ask,
+      2026-12-08: "remove the lego dots on the map") */
+  makeGrainTexture() {
     const c = document.createElement('canvas');
     c.width = c.height = 64;
     const g = c.getContext('2d');
-    g.fillStyle = '#ffffff';
+    g.fillStyle = '#f6f6f6';
     g.fillRect(0, 0, 64, 64);
-    for (const cx of [16, 48]) for (const cy of [16, 48]) {
-      g.beginPath(); g.arc(cx + 1.2, cy + 1.6, 9.5, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,0.16)'; g.fill();
-      g.beginPath(); g.arc(cx, cy, 9.5, 0, Math.PI * 2); g.fillStyle = '#f2f2f2'; g.fill();
-      const gr = g.createLinearGradient(cx - 8, cy - 8, cx + 8, cy + 8);
-      gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.12)');
-      g.beginPath(); g.arc(cx, cy, 8, 0, Math.PI * 2); g.fillStyle = gr; g.fill();
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = rnd() < 0.5 ? 'rgba(20,30,50,0.06)' : 'rgba(255,255,255,0.8)';
+      g.fillRect(Math.floor(rnd() * 64), Math.floor(rnd() * 64), 1, 1);
     }
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -305,7 +306,7 @@ const World = {
     ggeo.rotateX(-Math.PI / 2);
     const uv = ggeo.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * gsize, uv.getY(i) * gsize);
-    const gtex = this.studTex.clone();
+    const gtex = this.grainTex.clone();
     gtex.needsUpdate = true;
     // (pushed back in depth: the maps' floors lie only 0.03-0.05 over it, which flickered far off)
     const ground = new THREE.Mesh(ggeo, new THREE.MeshLambertMaterial({ color: new THREE.Color(th.ground || '#7cb368'), map: gtex,

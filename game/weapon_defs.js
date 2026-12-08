@@ -117,7 +117,7 @@ const PART_JOINTS = {
 /** Attach a weapon's parts to a rig. Returns {parts, objects} so it can be removed. */
 function attachWeapon(rig, weaponId) {
   const def = WEAPON_DEFS[weaponId];
-  const out = { id: weaponId, objects: [], parts: {} };
+  const out = { id: weaponId, objects: [], parts: {}, rig };
   if (!def || !def.model) return out;
   const parts = Assets.weaponParts(def.model);
   if (!parts) return out;
@@ -148,6 +148,7 @@ function attachWeapon(rig, weaponId) {
 
 function detachWeapon(att) {
   if (!att) return;
+  if (att.id === 'fists' && att.rig) Wraps.hands(att.rig, null);      // (the Fists' gloves come off)
   for (const o of att.objects) if (o.parent) o.parent.remove(o);
   att.objects.length = 0;
 }

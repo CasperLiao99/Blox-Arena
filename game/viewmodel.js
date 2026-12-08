@@ -32,7 +32,11 @@ const VM = {
     this.flash.renderOrder = 10;
   },
 
-  setColors(colors) { if (this.rig) Assets.colorRig(this.rig, colors); },
+  setColors(colors) {
+    if (!this.rig) return;
+    Assets.colorRig(this.rig, colors);
+    if (this.att && this.att.id === 'fists') Progress.applyWrap(this.att, Progress.wearOf('fists'));    // (the gloves stay on)
+  },
 
   clips() { return WEAPON_CLIPS[this.weaponId]; },
   stopAct() { this.anim.stop('act', 0.08); },
@@ -42,6 +46,7 @@ const VM = {
     detachWeapon(this.att);
     this.weaponId = id;
     this.att = attachWeapon(this.rig, id);
+    Progress.applyWrap(this.att, Progress.wearOf(id));
     for (const o of this.att.objects) o.traverse(m => { if (m.isMesh) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; } });
     const def = WEAPON_DEFS[id];
     if (this.flash.parent) this.flash.parent.remove(this.flash);

@@ -1,0 +1,429 @@
+/* =====================================================================
+   progress.js — what you own and how far along you are (their ask,
+   2026-12-08, from their Rivals video, in our own words and look):
+   weapons to unlock with cubes, wraps (a weapon's colours) and name
+   colours, XP and your level, your win streak, the Pass, the login
+   rewards and contracts. All of it is saved with your account
+   (Settings.data). Cubes are shown and handed out by tasks.js
+   (Tasks.give); they're spent here. The screens are menus.js's.
+   ===================================================================== */
+'use strict';
+
+// ---- settings --------------------------------------------------------------------------------
+// everyone has these from the start (their list: assault rifle, handgun, fists, grenade); the rest
+// are unlocked with cubes in the Weapons menu
+const FREE_WEAPONS = ['ak', 'g17', 'fists', 'grenade'];
+const WEAPON_PRICES = { shotgun: 20, mp: 20, flash: 15, knife: 25, revolver: 25, sniper: 35 };
+
+// (their colours: green, the cube's cyan, pink; gold on top)
+const RARITIES = [
+  { name: 'Common', color: '#55ff7f' },
+  { name: 'Rare', color: '#4fe6ff' },
+  { name: 'Epic', color: '#ff557f' },
+  { name: 'Legendary', color: '#ffc23d' },
+  { name: 'Mythic', color: '#b45cff' }
+];
+/* name colours: your name in the lobby (over your head, in the player list) and in the chat */
+const NAME_PAINTS = [
+  { id: 'mint', name: 'Mint', r: 0, price: 15, color: '#7dffc1' },
+  { id: 'sky', name: 'Sky', r: 0, price: 15, color: '#7cc8ff' },
+  { id: 'peach', name: 'Peach', r: 0, price: 15, color: '#ffb48a' },
+  { id: 'lilac', name: 'Lilac', r: 1, price: 25, color: '#c9a6ff' },
+  { id: 'sun', name: 'Sunshine', r: 1, price: 25, color: '#ffe066' },
+  { id: 'cubecyan', name: 'Cube Cyan', r: 2, price: 40, color: '#4fe6ff' },
+  { id: 'ruby', name: 'Ruby', r: 2, color: '#ff4f6d', shop: false },
+  { id: 'golden', name: 'Golden', r: 3, color: '#ffc23d', shop: false }
+];
+const PAINT_BY_ID = Object.fromEntries(NAME_PAINTS.map(n => [n.id, n]));
+
+// XP: what a match gives, and what each level needs (level n -> n + 1)
+const XP_GAIN = { play: 40, win: 60, elim: 12, assist: 6, round: 8 };
+const xpNeed = lv => 100 + 25 * (lv - 1);
+const LEVEL_CUBES = 2;                 // cubes for each level up
+
+/* the Pass: 30 tiers, each 250 XP (the XP from matches fills it too). Every tier has a free reward
+   and a Premium one (the Premium Pass, bought with real money: server.js). c = cubes, w = a wrap,
+   n = a name colour */
+const PASS_XP = 250;
+const PASS_REWARDS = [
+  [{ c: 3 }, { w: 'sniper_circuit' }], [{ c: 2 }, { c: 6 }], [{ w: 'ak_mustard' }, { c: 6 }], [{ c: 3 }, { n: 'ruby' }], [{ c: 2 }, { c: 8 }],
+  [{ n: 'mint' }, { c: 8 }], [{ c: 3 }, { w: 'g17_starlight' }], [{ c: 2 }, { c: 8 }], [{ c: 4 }, { c: 10 }], [{ w: 'shotgun_desert' }, { w: 'flash_prism' }],
+  [{ c: 3 }, { c: 10 }], [{ c: 3 }, { c: 10 }], [{ n: 'sky' }, { w: 'grenade_citrus' }], [{ c: 3 }, { c: 10 }], [{ c: 5 }, { c: 12 }],
+  [{ c: 3 }, { c: 12 }], [{ w: 'mp_checker' }, { n: 'sun' }], [{ c: 3 }, { c: 12 }], [{ c: 4 }, { c: 12 }], [{ c: 5 }, { w: 'shotgun_magma' }],
+  [{ c: 3 }, { c: 14 }], [{ n: 'peach' }, { c: 14 }], [{ c: 4 }, { w: 'revolver_crystal' }], [{ c: 4 }, { c: 14 }], [{ w: 'knife_carbon' }, { n: 'golden' }],
+  [{ c: 4 }, { c: 16 }], [{ c: 5 }, { w: 'knife_circuit' }], [{ c: 5 }, { c: 18 }], [{ c: 6 }, { w: 'mp_galaxy' }], [{ c: 10 }, { w: 'ak_galaxy' }]
+];
+const PASS_TIERS = PASS_REWARDS.length;
+
+// login rewards: cubes on day 1 to 7 (7: the grand prize), one a day you play, then it starts over
+// (a missed day doesn't reset it)
+const LOGIN_REWARDS = [3, 4, 5, 6, 8, 10, 20];
+
+/* weapon contracts (their ask, 2026-12-08, after Rivals': every weapon has its own): two ladders a
+   weapon, in matches: eliminations with it (the Flashbang: enemies it blinds) and minutes with it in
+   your loadout. A step reached is claimed for its reward. A weapon you don't own counts up too, but
+   pays only once it's yours (Rivals' rule). c = cubes; box = a wrap for it you don't have yet (1: up
+   to Rare, 2: up to Epic); look = that contract-only wrap (wraps.js, con) for it */
+const CON_TRACKS = {
+  e: { steps: [[3, { c: 5 }], [10, { c: 8 }], [25, { box: 1 }], [60, { c: 15 }], [125, { box: 2 }], [250, { look: 'gilded' }], [500, { c: 30 }], [1000, { look: 'frostcut' }], [2500, { look: 'void' }]] },
+  t: { steps: [[5, { c: 5 }], [20, { box: 1 }], [60, { c: 10 }], [180, { box: 2 }], [480, { c: 20 }], [1440, { look: 'aurora' }]] }
+};
+const CON_HALF = ['knife', 'fists', 'grenade', 'flash'];     // (eliminations come slower: half the goals, as Rivals' knife)
+const CON_BOX_PATH = 'M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zm9-2.3L5.6 8.4 12 11.6l6.4-3.2zM5 10v5.3l6 3v-5.3zm14 0-6 3v5.3l6-3z';
+
+const Progress = {
+  icons: {}, bots: new Map(), rolled: {},
+
+  init() {
+    this.fix();
+  },
+
+  /** the save's fields (new or old saves: whatever is missing gets its start value) */
+  fix() {
+    const d = Settings.data;
+    if (!Array.isArray(d.owned)) d.owned = [];
+    for (const id of FREE_WEAPONS) if (!d.owned.includes(id)) d.owned.push(id);
+    d.owned = d.owned.filter(id => WEAPON_DEFS[id]);
+    if (!Array.isArray(d.wraps)) d.wraps = [];
+    d.wraps = d.wraps.filter(id => WRAP_BY_ID[id]);
+    if (!d.wrapOn || typeof d.wrapOn !== 'object') d.wrapOn = {};
+    // (a wrap only goes on the weapon it's yours for; '*' = Random: one of yours each round)
+    for (const k in d.wrapOn) { const v = d.wrapOn[k]; if (!WEAPON_DEFS[k] || !(v === '*' || (d.wraps.includes(v) && WRAP_BY_ID[v].w === k))) delete d.wrapOn[k]; }
+    if (!d.wrapInv || typeof d.wrapInv !== 'object') d.wrapInv = {};          // weapon -> true: Inverted
+    for (const k in d.wrapInv) if (!WEAPON_DEFS[k] || d.wrapInv[k] !== true) delete d.wrapInv[k];
+    if (!Array.isArray(d.wrapFav)) d.wrapFav = [];                            // your favourite wraps (Random picks from them)
+    d.wrapFav = d.wrapFav.filter(id => d.wraps.includes(id));
+    if (!Array.isArray(d.paints)) d.paints = [];
+    d.paints = d.paints.filter(id => PAINT_BY_ID[id]);
+    if (d.paint && !d.paints.includes(d.paint)) d.paint = null;
+    if (!(d.xp >= 0)) d.xp = 0;
+    if (!(d.streak >= 0)) d.streak = 0;
+    if (!(d.bestStreak >= 0)) d.bestStreak = 0;
+    if (!d.pass || typeof d.pass !== 'object') d.pass = {};
+    d.pass = { xp: +d.pass.xp >= 0 ? +d.pass.xp : 0, prem: !!d.pass.prem, got: Array.isArray(d.pass.got) ? d.pass.got.filter(s => typeof s === 'string') : [] };
+    if (!d.login || typeof d.login !== 'object') d.login = { last: '', n: 0 };
+    // (the old three-at-a-time contracts: any done and not claimed are paid, then they're gone)
+    if (Array.isArray(d.contracts)) { d.cubes = (d.cubes || 0) + d.contracts.filter(c => c && c.p >= c.goal).reduce((a, c) => a + (c.pay | 0), 0); delete d.contracts; }
+    if (!d.wcon || typeof d.wcon !== 'object') d.wcon = {};              // weapon -> { e, t }: steps claimed
+    // a loadout can only hold weapons you own
+    for (let s = 0; s < 4; s++) if (!d.owned.includes(d.loadout[s])) d.loadout[s] = DEFAULT_LOADOUT[s];
+  },
+
+  // ------------------------------------------------------------ cubes
+  cubes() { return Settings.data.cubes || 0; },
+  /** pay n cubes; false (nothing happens) if you haven't got them */
+  spend(n) {
+    const d = Settings.data;
+    if (!(n > 0) || (d.cubes || 0) < n) return false;
+    d.cubes -= n;
+    Settings.save();
+    Tasks.countTo(d.cubes);
+    return true;
+  },
+  /** a reward: { c } cubes, { w } a wrap, { n } a name colour (owned already: its worth in cubes) */
+  grant(r, title) {
+    if (r.c) { Tasks.give(r.c, title || 'Reward'); return; }
+    const d = Settings.data;
+    if (r.w) {
+      if (d.wraps.includes(r.w)) { Tasks.give(Math.max(5, (WRAP_BY_ID[r.w].price || 30) >> 1), title || 'Reward'); return; }
+      d.wraps.push(r.w); Settings.save();
+      Tasks.toast(title || 'New Wrap', `<b>${escapeHtml(WRAP_BY_ID[r.w].name)}</b> wrap for the ${escapeHtml(WEAPON_DEFS[WRAP_BY_ID[r.w].w].name)} is in your Backpack!`, this.wrapSwatch(r.w));
+    } else if (r.n) {
+      if (d.paints.includes(r.n)) { Tasks.give(10, title || 'Reward'); return; }
+      d.paints.push(r.n); Settings.save();
+      Tasks.toast(title || 'New Name Color', `<b>${escapeHtml(PAINT_BY_ID[r.n].name)}</b> is in your Backpack!`, this.paintSwatch(r.n));
+    }
+  },
+
+  // ------------------------------------------------------------ weapons
+  owns(id) { return Settings.data.owned.includes(id); },
+  price(id) { return WEAPON_PRICES[id] || 0; },
+  buyWeapon(id) {
+    if (this.owns(id) || !WEAPON_DEFS[id] || !this.spend(this.price(id))) return false;
+    Settings.data.owned.push(id); Settings.save();
+    Tasks.toast('Weapon Unlocked', `<b>${escapeHtml(WEAPON_DEFS[id].name)}</b> is yours!`, `<img class="ti" src="${UI.icons[id]}" alt="">`);
+    return true;
+  },
+  /** put a weapon in its slot of your loadout */
+  equip(id) {
+    const def = WEAPON_DEFS[id];
+    if (!def || !this.owns(id)) return;
+    Settings.data.loadout[def.slot] = id; Settings.save();
+    G.player.loadout = Settings.data.loadout.slice();
+    Net.sendMe();
+  },
+
+  // ------------------------------------------------------------ wraps + name colours
+  hasWrap(id) { return Settings.data.wraps.includes(id); },
+  buyWrap(id) {
+    const w = WRAP_BY_ID[id];
+    if (!w || w.shop === false || this.hasWrap(id) || !this.spend(w.price)) return false;
+    Settings.data.wraps.push(id); Settings.save();
+    Tasks.toast('Wrap Bought', `<b>${escapeHtml(w.name)}</b> for the ${escapeHtml(WEAPON_DEFS[w.w].name)} is in your Backpack!`, this.wrapSwatch(id));
+    return true;
+  },
+  wrapOf(weaponId) { return Settings.data.wrapOn[weaponId] || null; },
+  /** your wrap on a weapon: a wrap you own for it, '*' (Random) or null (its own colours); what
+      you're holding changes at once */
+  setWrap(weaponId, wrapId) {
+    const d = Settings.data;
+    if (wrapId === '*') { if (!d.wraps.some(id => WRAP_BY_ID[id].w === weaponId)) return; this.rollWrap(weaponId); }
+    else if (wrapId && (!this.hasWrap(wrapId) || WRAP_BY_ID[wrapId].w !== weaponId)) return;
+    if (wrapId) d.wrapOn[weaponId] = wrapId; else delete d.wrapOn[weaponId];
+    Settings.save();
+    this.rewrap(weaponId);
+  },
+  /** Inverted (their ask): the wrap's two colours the other way round on that weapon */
+  setInv(weaponId, on) {
+    const d = Settings.data;
+    if (on) d.wrapInv[weaponId] = true; else delete d.wrapInv[weaponId];
+    Settings.save();
+    this.rewrap(weaponId);
+  },
+  isInv(weaponId) { return !!Settings.data.wrapInv[weaponId]; },
+  isFav(id) { return Settings.data.wrapFav.includes(id); },
+  toggleFav(id) {
+    const f = Settings.data.wrapFav, i = f.indexOf(id);
+    if (i >= 0) f.splice(i, 1); else if (this.hasWrap(id)) f.push(id);
+    Settings.save();
+  },
+  /** Random: one of your wraps for it (your favourites, if any of them are), either way round */
+  rollWrap(weaponId) {
+    const d = Settings.data, mine = d.wraps.filter(id => WRAP_BY_ID[id].w === weaponId), fav = mine.filter(id => d.wrapFav.includes(id)), list = fav.length ? fav : mine;
+    this.rolled[weaponId] = list.length ? Wraps.spec(WRAP_BY_ID[pick(list)].look, Math.random() < 0.5) : null;
+  },
+  /** a new round: the Random ones pick again */
+  rollWraps() {
+    for (const k in Settings.data.wrapOn) if (Settings.data.wrapOn[k] === '*') { this.rollWrap(k); this.rewrap(k, true); }
+    Net.sendMe();
+  },
+  /** what you wear on a weapon, as the game says it (Wraps.parse): 'glitch', 'glitch_i', or null */
+  wearOf(weaponId) {
+    const d = Settings.data, on = d.wrapOn[weaponId];
+    if (!on) return null;
+    if (on === '*') { if (this.rolled[weaponId] === undefined) this.rollWrap(weaponId); return this.rolled[weaponId]; }
+    const w = WRAP_BY_ID[on];
+    return w ? Wraps.spec(w.look, !!d.wrapInv[weaponId]) : null;
+  },
+  /** all of them (what the others are told) */
+  wearAll() { const o = {}; for (const k in Settings.data.wrapOn) { const s = this.wearOf(k); if (s) o[k] = s; } return o; },
+  /** your weapon looks as it should now: in your hand, in first person, on the hotbar, to the others */
+  rewrap(weaponId, quiet) {
+    const p = G.player, spec = this.wearOf(weaponId);
+    if (p && p.weaponAtt && p.weaponAtt.id === weaponId) this.applyWrap(p.weaponAtt, spec);
+    if (VM.att && VM.att.id === weaponId) this.applyWrap(VM.att, spec);
+    if (UI.renderHotbar && p) UI.renderHotbar();
+    if (!quiet) Net.sendMe();
+  },
+  hasPaint(id) { return Settings.data.paints.includes(id); },
+  buyPaint(id) {
+    const n = PAINT_BY_ID[id];
+    if (!n || n.shop === false || this.hasPaint(id) || !this.spend(n.price)) return false;
+    Settings.data.paints.push(id); Settings.save();
+    Tasks.toast('Name Color Bought', `<b>${escapeHtml(n.name)}</b> is in your Backpack!`, this.paintSwatch(id));
+    return true;
+  },
+  setPaint(id) {
+    if (id && !this.hasPaint(id)) return;
+    Settings.data.paint = id || null; Settings.save();
+    if (G.player.tagEl) { G.player.tagEl.remove(); G.player.tagEl = null; }
+    Net.sendMe();
+  },
+  /** the colour of a name in the lobby: its owner's name colour, else the usual one */
+  nameColorOf(a) {
+    const id = a.isPlayer ? Settings.data.paint : a.paint;
+    return (id && PAINT_BY_ID[id] && PAINT_BY_ID[id].color) || nameColor(a.name);
+  },
+  wrapSwatch(id) { const p = Wraps.parse(id); return p ? `<img class="ti sq" src="${Wraps.roll(p.w)}" alt="">` : ''; },
+  paintSwatch(id) { return `<span class="sw nm" style="--c:${PAINT_BY_ID[id].color}">Aa</span>`; },
+
+  /** dress an attached weapon in a wrap, or back in its own colours (wraps.js) */
+  applyWrap(att, wrapId) { Wraps.apply(att, wrapId); },
+  /** whose wrap goes on an agent's weapon */
+  wrapFor(a, weaponId) {
+    if (a.isPlayer) return this.wearOf(weaponId);
+    return (a.wraps && a.wraps[weaponId]) || null;
+  },
+  /** the moving wraps (rainbow, breathing glow) */
+  update() { Wraps.update(); },
+  /** a picture of a weapon in a wrap (cached): 'side' (side on, 256 x 128), 'big' (side on, 512 x
+      256, wrapped or not) or 'hot' (the hotbar's angle, 256 x 256). The Fists have no model to wrap:
+      their usual picture */
+  wrapIcon(weaponId, spec, kind) {
+    const def = WEAPON_DEFS[weaponId], p = Wraps.parse(spec), wear = p ? Wraps.spec(p.w.look, p.inv) : null;
+    if (!def || (!p && (kind !== 'big' || !def.model))) return (kind === 'hot' ? UI.hotIcons : UI.icons)[weaponId];
+    const key = weaponId + ':' + (wear || '-') + ':' + (kind || 'side');
+    if (this.icons[key]) return this.icons[key];
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.1));
+    const dl = new THREE.DirectionalLight(0xffffff, 1.0); dl.position.set(2, 3, 4); scene.add(dl);
+    if (!def.model) {             // the Fists: the arms' picture (ui.js addFists) in gloves
+      const grp = new THREE.Group(), fit = UI.addFists(grp);
+      Wraps.apply({ id: weaponId, objects: [], rig: fit.rig }, wear);
+      scene.add(grp);
+      if (kind === 'hot') { const rim = new THREE.DirectionalLight(0xdfe8ff, 0.9); rim.position.set(-3, 2.5, -3); scene.add(rim); }
+      return (this.icons[key] = UI.shoot(scene, grp, kind === 'big' ? 512 : 256, kind === 'hot' ? 256 : kind === 'big' ? 256 : 128, 0, fit));
+    }
+    const grp = new THREE.Group(), nade = def.cls === 'grenade', parts = Assets.weaponParts(def.model);
+    for (const k in parts) grp.add(parts[k]);
+    if (p) Wraps.apply({ id: weaponId, objects: grp.children }, wear);
+    scene.add(grp);
+    let src;
+    if (kind === 'hot') {
+      const rim = new THREE.DirectionalLight(0xdfe8ff, 0.9); rim.position.set(-3, 2.5, -3); scene.add(rim);
+      const tilt = def.cls === 'knife' ? 0.75 : def.slot === 0 ? 0.62 : 0.2;
+      grp.rotation.set(nade ? 0.2 : 0.15, nade ? 0.5 : Math.PI / 2 - 0.35, nade ? -0.1 : -tilt, 'XZY');
+      src = UI.shoot(scene, grp, 256, 256, nade ? 1.2 : 1.04);
+    } else {
+      grp.rotation.set(0, nade ? 0.4 : -Math.PI / 2, def.cls === 'knife' ? 0.5 : 0);
+      src = kind === 'big' ? UI.shoot(scene, grp, 512, 256, 0) : UI.shoot(scene, grp, 256, 128, 0);
+    }
+    return (this.icons[key] = src);
+  },
+
+  // ------------------------------------------------------------ XP, level, streak
+  /** your level from all your XP: { lv, into (XP into this level), need (XP this level takes) } */
+  level(xp) {
+    let lv = 1, left = xp === undefined ? Settings.data.xp : xp;
+    while (left >= xpNeed(lv) && lv < 9999) { left -= xpNeed(lv); lv++; }
+    return { lv, into: left, need: xpNeed(lv) };
+  },
+  /** XP in: levels up (cubes for each) and the Pass fills too */
+  addXP(n) {
+    const d = Settings.data, before = this.level().lv;
+    d.xp += n;
+    d.pass.xp += n;
+    const after = this.level().lv;
+    Settings.save();
+    if (after > before) setTimeout(() => {
+      Tasks.give(LEVEL_CUBES * (after - before), 'Level Up! Level ' + after);
+      Net.sendMe();
+    }, 900);
+    return { before, after };
+  },
+  /** a match you played to the end: XP, your streak. What it gave, for the end screen */
+  onMatch(m, won) {
+    const p = G.player, d = Settings.data;
+    const rounds = (m.scores && m.scores[p.team]) || 0;
+    const parts = [['Match played', XP_GAIN.play]];
+    if (won) parts.push(['Victory', XP_GAIN.win]);
+    if (p.kills) parts.push([p.kills + ' elimination' + (p.kills === 1 ? '' : 's'), p.kills * XP_GAIN.elim]);
+    if (p.assists) parts.push([p.assists + ' assist' + (p.assists === 1 ? '' : 's'), p.assists * XP_GAIN.assist]);
+    if (rounds) parts.push([rounds + ' round' + (rounds === 1 ? '' : 's') + ' won', rounds * XP_GAIN.round]);
+    const total = parts.reduce((s, x) => s + x[1], 0);
+    const from = this.level();
+    d.streak = won ? d.streak + 1 : 0;
+    d.bestStreak = Math.max(d.bestStreak, d.streak);
+    this.addXP(total);
+    return { xp: total, parts, from, to: this.level(), streak: d.streak };
+  },
+
+  // ------------------------------------------------------------ the Pass
+  passTier() { return Math.min(PASS_TIERS, Math.floor(Settings.data.pass.xp / PASS_XP)); },
+  /** XP into the next tier (0-1) */
+  passFrac() { return this.passTier() >= PASS_TIERS ? 1 : (Settings.data.pass.xp % PASS_XP) / PASS_XP; },
+  /** tier i (0-based), track 0 free / 1 premium: 'got', 'ready', 'locked' (not there yet) or 'prem' (no Premium) */
+  passState(i, track) {
+    const ps = Settings.data.pass;
+    if (ps.got.includes(i + ':' + track)) return 'got';
+    if (i >= this.passTier()) return 'locked';
+    if (track === 1 && !ps.prem) return 'prem';
+    return 'ready';
+  },
+  claimPass(i, track) {
+    if (this.passState(i, track) !== 'ready') return false;
+    Settings.data.pass.got.push(i + ':' + track);
+    Settings.save();
+    this.grant(PASS_REWARDS[i][track], 'Pass Tier ' + (i + 1));
+    return true;
+  },
+  /** every reward you can take now, at once */
+  claimAllPass() {
+    let n = 0;
+    for (let i = 0; i < PASS_TIERS; i++) for (const t of [0, 1]) if (this.passState(i, t) === 'ready') { this.claimPass(i, t); n++; }
+    return n;
+  },
+
+  // ------------------------------------------------------------ login rewards
+  loginReady() { return Settings.data.login.last !== Tasks.today(); },
+  /** which day (0-6) is next to claim */
+  loginDay() { return (Settings.data.login.n || 0) % LOGIN_REWARDS.length; },
+  claimLogin() {
+    if (!this.loginReady()) return false;
+    const L = Settings.data.login, day = this.loginDay();
+    L.last = Tasks.today(); L.n = day + 1 >= LOGIN_REWARDS.length ? 0 : day + 1;
+    Settings.save();
+    Tasks.give(LOGIN_REWARDS[day], day === LOGIN_REWARDS.length - 1 ? 'Grand Prize!' : 'Login Reward: Day ' + (day + 1));
+    return true;
+  },
+
+  // ------------------------------------------------------------ weapon contracts
+  /** a weapon's count on a ladder: eliminations (the Flashbang: enemies blinded) or minutes in your loadout */
+  conCount(id, tr) { const w = Settings.data.wstats[id] || {}; return tr === 'e' ? w.k || 0 : Math.floor((w.lt || 0) / 60); },
+  conGoal(id, tr, i) { const st = CON_TRACKS[tr].steps[i]; return !st ? 0 : tr === 'e' && CON_HALF.includes(id) ? Math.ceil(st[0] / 2) : st[0]; },
+  conName(id, tr) { return tr === 't' ? 'Playtime' : id === 'flash' ? 'Enemies blinded' : 'Eliminations'; },
+  /** "12 / 25", in minutes as "1h 20m" for the playtime */
+  conFmt(tr, n) { if (tr !== 't') return n.toLocaleString(); const h = Math.floor(n / 60); return h ? h + 'h' + (n % 60 ? ' ' + (n % 60) + 'm' : '') : n + 'm'; },
+  /** where a weapon is on a ladder: { i: the step to claim next, n, goal, r: its reward, reached, ready (reached and the weapon's yours), done } */
+  conState(id, tr) {
+    const got = (Settings.data.wcon[id] || {})[tr] | 0, steps = CON_TRACKS[tr].steps, n = this.conCount(id, tr);
+    if (got >= steps.length) return { i: got, n, done: true };
+    const goal = this.conGoal(id, tr, got);
+    return { i: got, n, goal, r: steps[got][1], reached: n >= goal, ready: n >= goal && this.owns(id) };
+  },
+  /** steps waiting to be claimed (the menu bar's dots) */
+  conReady() { let n = 0; for (const id of WRAP_WEAPONS) for (const tr in CON_TRACKS) if (this.conState(id, tr).ready) n++; return n; },
+  /** a count just went up: the step it reached says so */
+  conTick(id, tr) {
+    const s = this.conState(id, tr);
+    if (s.done || s.n !== s.goal) return;
+    Tasks.toast('Contract Complete', `${escapeHtml(WEAPON_DEFS[id].name)}: ${this.conFmt(tr, s.goal)} ${this.conName(id, tr).toLowerCase()}. ${this.owns(id) ? 'Claim it in Weapons!' : 'Unlock the weapon to claim it!'}`, this.conIcon(id, s.r));
+  },
+  conClaim(id, tr) {
+    const s = this.conState(id, tr), d = Settings.data;
+    if (!s.ready) return false;
+    (d.wcon[id] || (d.wcon[id] = {}))[tr] = s.i + 1;
+    Settings.save();
+    const title = WEAPON_DEFS[id].name + ' Contract', r = s.r;
+    if (r.c) Tasks.give(r.c, title);
+    else if (r.look) this.grant({ w: id + '_' + r.look }, title);
+    else {           // a wrap box: one of its wraps you don't have yet (all of them yours: cubes)
+      const list = WRAPS.filter(w => w.w === id && w.shop && w.r <= r.box && !d.wraps.includes(w.id));
+      if (list.length) this.grant({ w: pick(list).id }, title); else Tasks.give(r.box * 10, title);
+    }
+    return true;
+  },
+  /** a reward's picture: cubes, a wrap box, or the wrap */
+  conIcon(id, r) {
+    if (r.c) return CUBE_ICON;
+    if (r.look) return `<img class="ti sq" src="${Wraps.roll(WRAP_BY_ID[id + '_' + r.look])}" alt="">`;
+    return `<svg class="ti box" viewBox="0 0 24 24"><path d="${CON_BOX_PATH}"/></svg>`;
+  },
+  conRewardText(id, r) { return r.c ? '×' + r.c : r.look ? WRAP_LOOKS[r.look].name + ' wrap' : r.box > 1 ? 'Wrap Box (Epic)' : 'Wrap Box'; },
+
+  // ------------------------------------------------------------ the others
+  /** a bot's look at the game (kept for the session, by name): its level, streak, wraps, ping */
+  botProfile(name) {
+    let b = this.bots.get(name);
+    if (!b) {
+      const wraps = {};
+      for (const id of WRAP_WEAPONS) if (Math.random() < 0.3) wraps[id] = Wraps.spec(pick(Object.keys(WRAP_LOOKS)), Math.random() < 0.3);
+      b = { level: Math.max(1, Math.round(Math.pow(Math.random(), 1.6) * 90)), streak: Math.random() < 0.25 ? randInt(2, 6) : 0,
+        wraps, paint: Math.random() < 0.2 ? pick(NAME_PAINTS).id : null, ping: randInt(18, 110) };
+      this.bots.set(name, b);
+    }
+    return b;
+  },
+  /** what the HUD shows of anyone: { lv, sk } */
+  badgeOf(a) {
+    if (a.isPlayer) return { lv: this.level().lv, sk: Settings.data.streak };
+    return { lv: a.level || 1, sk: a.streak || 0 };
+  },
+  /** a name with its badges, as HTML: the level in front, the win streak (2 or more in a row) behind */
+  badgeHtml(lv, sk, nameHtml) {
+    const tier = lv >= 100 ? 4 : lv >= 50 ? 3 : lv >= 25 ? 2 : lv >= 10 ? 1 : 0;
+    return `<span class="lvb t${tier}">${lv}</span>` + (nameHtml || '')
+      + (sk >= 2 ? `<span class="skb"><svg viewBox="0 0 24 24"><path d="${FLAME_PATH}"/></svg>${sk}</span>` : '');
+  }
+};
+const FLAME_PATH = 'M12.5 2c.6 3-1.2 4.6-2.6 6.2C8.4 9.9 7 11.6 7 14.2A5 5 0 0 0 12 19.5a5 5 0 0 0 5-5.1c0-1.9-.8-3.3-1.7-4.4-.2 1.3-.9 2.3-2 2.8.6-3.3-.2-7.2-.8-10.8zM12 22a7.4 7.4 0 0 1-7.5-7.5c0-3.4 1.8-5.6 3.4-7.4C9.6 5.2 11 3.6 10.8.6c3.3 1.7 5.9 5.1 6.5 8.1 1.4 1.4 2.2 3.4 2.2 5.6A7.4 7.4 0 0 1 12 22z';

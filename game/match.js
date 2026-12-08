@@ -8,10 +8,14 @@
 
 /* The map vote works as in their video of Rivals (2026-12-08): every map plus Random, 10 s on
    the clock (in tenths); click a card to vote, click another to change it; each card shows who
-   voted for it and its share; then only the winner stays, comes to the middle and shrinks away
-   as its map loads (VOTE_REVEAL_MS). Choice 0 is Random, 1.. are MAPS.arenas in order. */
-const VOTE_SECONDS = 10, VOTE_REVEAL_MS = 1500;
+   voted for it and its share; then only the winner stays, comes to the middle and shrinks away,
+   and the match starts under a dark curtain (VOTE_REVEAL_MS: their video's 2 s or so; the
+   server's pick phase counts it, server.js PHASE_MS). Choice 0 is Random, 1.. are MAPS.arenas. */
+const VOTE_SECONDS = 10, VOTE_REVEAL_MS = 2000;
 /** someone matched in to fill a place (a bot offline): a name and a look */
+const _rcT = new THREE.Vector3(), _rcD = new THREE.Vector3();
+/** a match's ID: six letters and digits */
+function matchCode() { return Math.floor(Math.random() * 0x1000000).toString(16).toUpperCase().padStart(6, '0'); }
 function botEntry() { return { name: Bots.name(), skin: pick(SKINS), shirt: pick(NPC_SHIRTS), pants: pick(PANTS) }; }
 
 const Match = {
@@ -29,6 +33,7 @@ const Match = {
       roster: per-team arrays of the others ({name, skin, shirt, pants}; botEntry) */
   queue(station, myTeam, roster) {
     this.mode = station;
+    this.code = matchCode();             // (the Tab board shows it; online it's the server's)
     this.myTeam = myTeam || 0;
     this.roster = roster;
     const S = Settings.data, people = [{ key: 'me', name: G.player.name, side: 0, colors: { skin: S.skin, shirt: S.shirt, pants: S.pants } }];
@@ -69,9 +74,11 @@ const Match = {
     const map = win >= 1 && maps[win - 1] ? maps[win - 1] : maps[(rs >>> 0) % maps.length];
     this.vote = null;
     UI.closeVote(v, win >= 1 && maps[win - 1] ? win : 0, map);
+    // the reveal ends under the curtain, which also hides the map loading
+    const still = () => (net ? Net.match === net && G.state === 'lobby' : G.state === 'lobby');
     setTimeout(() => {
-      if (net ? Net.match === net && G.state === 'lobby' : G.state === 'lobby') this.start(map, net);
-    }, VOTE_REVEAL_MS);
+      if (still()) UI.curtain(() => { UI.hideVote(); if (still()) this.start(map, net); });
+    }, VOTE_REVEAL_MS - UI.CURTAIN_MS);
   },
 
   // ------------------------------------------------------------ online (the server's word)
@@ -80,9 +87,8 @@ const Match = {
     const st = QUEUE_STATIONS.find(s => s.id === m.st), roster = Array.isArray(m.roster) ? m.roster : [];
     const me = roster.find(r => r.id === Net.id);
     if (!st || !me || G.state !== 'lobby' || this.vote || Net.match) { Net.send({ t: 'mleave' }); return; }
-    if (G.uiOpen === 'avatar') UI.closeAvatar();
-    else if (G.uiOpen === 'servers') UI.closeServers();
-    else if (G.uiOpen === 'menu') UI.toggleMenu(false);
+    Menus.clearUi();
+    this.code = String(m.code || '').replace(/[^\w]/g, '').slice(0, 8) || matchCode();
     const n = Net.match = { id: m.id, st, roster, team: me.team, ids: new Set(roster.filter(r => r.id !== Net.id).map(r => r.id)), sp: {}, off: 0 };
     // where everyone stands while picking: their place in their team (the server says it again every round)
     const per = {};
@@ -139,7 +145,8 @@ const Match = {
     if (!v) return;
     v.hp = clamp(+m.hp || 0, 0, v.maxHp);
     v.lastHitBy = a;
-    if (a && a !== v) a.damage += n;
+    v.taken += n;
+    if (a && a !== v) { a.damage += n; v.hitters.add(a); }
     if (v === G.player) { UI.hurt(n, a); Sfx.play('hurt', 0.5); }
   },
   netKill(m) {
@@ -201,7 +208,7 @@ const Match = {
     VM.setColors(p.colors);
     p.unarmed = false;
     p.setLoadout(Settings.data.loadout);
-    p.kills = p.deaths = p.damage = 0;
+    p.kills = p.deaths = p.damage = p.assists = p.taken = 0;
     G.agents = [p];
     this.bots = [];
     const ffaColors = ['#e84d4d', '#44c26b', '#f2b134', '#9b59b6', '#1fb5c9', '#ec6fb4'];
@@ -218,6 +225,8 @@ const Match = {
     }
     this.round = 1;
     this.spectate = null;
+    this.showcase = null;
+    this.pointShown = false;
     this.matchWinner = null;
     this.ready = false;
     G.cam.mode = 'fp';
@@ -281,13 +290,20 @@ const Match = {
     const p = G.player;
     p.loadout = Settings.data.loadout.slice();   // picks made between rounds apply now
     if (this.net) Net.send({ t: 'load', l: p.loadout.slice() });   // so the others see what you hold
+    Progress.rollWraps();                        // (a weapon on Random wrap: a new one each round)
     this.placeAll();
     this.phase = 'countdown';
     this.phaseT = 3;
     this.roundTime = 100;
     this.spectate = null;
     UI.spectating(null);
-    UI.banner(`ROUND ${this.round}`, this.scoreLine());
+    UI.killerCard(null);
+    // under the match bar (their video): "ROUND 3" through the countdown, and MATCH POINT if a
+    // side can win the match this round
+    UI.roundBox('', 'ROUND ' + this.round);
+    const point = this.teams.some(t => this.scores[t] === ROUNDS_TO_WIN - 1);
+    if (point !== !!this.pointShown || point) UI.matchPoint(point);
+    this.pointShown = point;
     UI.updateScore(this);
     UI.renderHotbar(); UI.onWeaponChanged();
     Sfx.play('count', 0.7);
@@ -316,7 +332,7 @@ const Match = {
     UI.killfeed(killer, victim, weaponId, head, tag);
     if (victim.isPlayer) {
       this.spectate = killer && killer.alive ? killer : null;
-      UI.onPlayerDied(killer);
+      UI.onPlayerDied(killer, weaponId);
       if (killer && killer.kind === 'bot' && Math.random() < 0.3) setTimeout(() => Chat.botLine(killer, 'kill'), rand(600, 1800));
     } else if (killer && killer.isPlayer && victim.kind === 'bot' && Math.random() < 0.25) {
       setTimeout(() => Chat.botLine(victim, 'died'), rand(700, 2000));
@@ -345,15 +361,24 @@ const Match = {
     if (matchWinner) this.matchWinner = matchWinner;
     const mine = winner === G.player.team;
     Sfx.play(mine ? 'roundWin' : 'roundLose', 0.9);
-    const wname = !winner ? 'DRAW' : Combat.ffa ? ((G.agents.find(a => a.team === winner) || {}).name || '') + ' WINS THE ROUND' : (mine ? 'ROUND WON' : 'ROUND LOST');
-    UI.banner(wname, this.scoreLine(), mine ? 'win' : 'lose');
+    // "ROUND / WON" green, "ROUND / LOST" pink, a draw dark (FFA: who took it); it stays until the
+    // next round's countdown (their video)
+    const who = Combat.ffa && winner && !mine ? (G.agents.find(a => a.team === winner) || {}).name || '' : '';
+    if (!winner) UI.roundBox('ROUND', 'DRAW');
+    else if (who) UI.roundBox(who.toUpperCase(), 'TOOK THE ROUND', 'lost');
+    else UI.roundBox('ROUND', mine ? 'WON' : 'LOST', mine ? 'won' : 'lost');
+    UI.matchPoint(false); this.pointShown = false;
     UI.updateScore(this);
   },
   beginFight() {
     // a picker opened before the fight stays open (as in Rivals): what you pick still counts
     // when you close it, as long as it has stayed open since the countdown
     if (G.uiOpen === 'picker') { this.latePick = true; UI.pickerLate(); }
-    this.phase = 'fight'; Sfx.play('go', 0.8); UI.banner('FIGHT!', '', 'go'); UI.phasePill(null);
+    // no "FIGHT!" (their video): the round box goes, the clock pulses and runs; MATCH POINT stays a
+    // moment longer
+    this.phase = 'fight'; Sfx.play('go', 0.8); UI.phasePill(null);
+    UI.roundBox(null); UI.clockGo();
+    if (this.pointShown) setTimeout(() => { if (this.phase === 'fight' && G.state === 'match') UI.matchPoint(false); }, 1800);
   },
 
   update(dt) {
@@ -377,7 +402,6 @@ const Match = {
       if (this.roundTime <= 0) this.checkRoundEnd(true);
     } else if (this.phase === 'roundEnd') {
       this.phaseT -= dt;
-      UI.phasePill(this.matchWinner ? 'Match over' : `Next round in ${Math.max(1, Math.ceil(this.phaseT))}`);
       if (!this.matchWinner) UI.pickerTimer(this.phaseT + 3);      // picking goes on through the 3 s countdown
       if (this.phaseT <= 0 && !this.net) {
         UI.phasePill(null);
@@ -393,7 +417,7 @@ const Match = {
     if (G.state !== 'match') return;
     // M: change weapons between rounds (applies at the next spawn; right away during the countdown)
     const canPick = this.canRepick();
-    UI.prompt(canPick && !G.uiOpen ? '<b>M</b> Change weapons' : null);
+    UI.swapBtn(canPick && !G.uiOpen);
     if (canPick && !G.uiOpen && !Chat.isTyping() && Input.pressed('KeyM')) UI.openPicker({ mode: 'repick', key: 'KeyM' });
     const frozen = this.phase === 'countdown' || this.phase === 'pick' || this.phase === 'results';
     p.frozen = frozen || G.uiOpen === 'picker';      // set before the controls read Space this frame (jump() checks it)
@@ -407,8 +431,11 @@ const Match = {
     }
     UI.spectating(p.alive ? null : this.spectate);      // every frame, so it goes once you're back in
     // your body: only in third person (emote); someone online who isn't in the arena yet: not at all
-    for (const a of G.agents) a.animate(dt, a === p ? p.alive && PlayerCtl.showBody() : !a.netHidden);
-    if (p.alive) PlayerCtl.placeCamera(dt);
+    const results = this.phase === 'results';
+    if (results && this.showcase) this.showcase.bodyYaw = this.rcYaw;      // (a bot's aim would turn it)
+    for (const a of G.agents) a.animate(dt, a === p ? p.alive && (PlayerCtl.showBody() || results) : !a.netHidden);
+    if (results) this.resultsCamera(dt);
+    else if (p.alive) PlayerCtl.placeCamera(dt);
     else this.spectateCamera(dt);
     UI.updateScoreTimer(this);
   },
@@ -460,8 +487,39 @@ const Match = {
     st.kills += p.kills; st.deaths += p.deaths;
     Settings.save();
     Input.unlock();
+    UI.swapBtn(false); UI.roundBox(null); UI.matchPoint(false); UI.killerCard(null);
+    // the end screen (their video): the camera goes round the winner, who stops where they are
+    // (still moving, the walk would cancel the dance) and dances, facing the way they were
+    this.showcase = this.pickShowcase();
+    this.rcT = 0;
+    for (const a of G.agents) if (a.kind !== 'remote') { a.vel.x = 0; a.vel.z = 0; }
+    if (this.showcase) {
+      this.rcYaw = this.showcase.bodyYaw;
+      if (this.showcase.isPlayer || this.showcase.kind === 'bot') this.showcase.emote = 'dance';
+    }
+    this.reward = Progress.onMatch(this, won);      // XP, your level, your streak, contracts (the end screen shows it)
+    Tasks.onMatch(won);
     UI.showResults(this, won);
     for (const b of this.bots) if (Math.random() < 0.5) setTimeout(() => Chat.botLine(b, 'end'), rand(300, 3000));
+  },
+
+  /** who the end screen shows: the winning side's best who's still standing */
+  pickShowcase() {
+    const list = G.agents.filter(a => a.team === this.matchWinner && a.alive && !a.netHidden).sort((a, b) => b.kills - a.kills || b.damage - a.damage);
+    return list[0] || null;
+  },
+  /** in front of the winner, a little to the side and going slowly round, looking at their chest */
+  resultsCamera(dt) {
+    const a = this.showcase, cam = World.camera;
+    if (!a || !a.alive) { this.spectateCamera(dt); return; }
+    this.rcT += dt;
+    const ang = this.rcYaw + 0.5 + this.rcT * 0.1, h = a.height || STAND_HEIGHT;
+    const target = _rcT.set(a.pos.x, a.pos.y + h * 0.62, a.pos.z);
+    const dir = _rcD.set(-Math.sin(ang), 0.16, -Math.cos(ang)).normalize();
+    const d = Math.min(h * 1.75, World.raycast(target, dir, h * 1.9, true) - 0.3);
+    cam.position.copy(target).addScaledVector(dir, Math.max(1.2, d));
+    cam.lookAt(target);
+    cam.updateMatrixWorld();
   },
 
   leave() { this.backToLobby(); },
@@ -486,6 +544,9 @@ const Match = {
     this.bots = [];
     this.phase = 'none';
     this.matchWinner = null;
+    this.showcase = null;
+    G.player.emote = null;
+    UI.cover();                         // (dark at once, lifting as the lobby comes in)
     UI.closePicker(true);
     UI.hideResults();
     UI.phasePill(null);

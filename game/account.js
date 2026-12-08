@@ -1,19 +1,49 @@
 /* =====================================================================
    account.js — Blox Arena's own accounts (sign up / log in).
 
-   Accounts live in this browser (localStorage). Passwords are never
-   stored: only a salted PBKDF2-SHA256 hash (120k rounds). Each account
-   keeps its own loadout, avatar, settings and stats.
-   This is a local account system: the same account works in this
-   browser on this computer. Accounts shared between computers would
-   need an online server.
+   Played from the game server (Play Online.bat, or the online game on
+   Render) accounts are the server's (server.js): the same account and
+   save on any computer or browser, and "Keep me logged in" keeps a login
+   token in this browser (never the password), so the game opens logged
+   in. The save is kept in this browser too and sent to the server a few
+   seconds after it changes; if the server can't be reached you play on,
+   and it goes up later (the newer copy wins).
+   Opened as a file, or from a server that keeps no accounts (Render with
+   no database set up), accounts live in this browser only, as before:
+   the same account works in this browser on this computer.
+   Passwords are never stored: only a salted PBKDF2-SHA256 hash.
    ===================================================================== */
 'use strict';
 
-const Account = {
-  user: null,   // { name }
+const API_TIMEOUT = 9000;           // ms before a request to the server counts as unanswered
+const SYNC_DELAY = 4000;            // a changed save goes up this long after the last change...
+const SYNC_MIN = 20000;             // ...and at most this often (a purchase or a claim: at once)
 
-  init() {
+const Account = {
+  user: null,     // { name }
+  server: false,  // accounts are the game server's (else this browser's)
+  token: null,    // your login there
+  store: null,    // the real-money shop as the server has it: { on, items } (menus.js)
+  paid: null,     // what you bought with real money, as the server has it: { cubes, prem }
+
+  async init() {
+    if (/^https?:$/.test(location.protocol)) {
+      const h = await api('GET', 'hello');
+      // (no answer: as it was last time)
+      this.server = h ? !!h.accounts : lsGet('bloxarena.srv') === '1';
+      if (h) { this.store = h.store || null; lsSet('bloxarena.srv', this.server ? '1' : '0'); }
+    }
+    if (!this.server) { this.initLocal(); return; }
+    this.token = readToken();
+    if (!this.token) return;
+    const r = await api('POST', 'session', { token: this.token });
+    if (r && r.ok) { this.begin(r); return; }
+    if (r) { dropToken(); this.token = null; return; }        // logged out (elsewhere, or it ran out)
+    // the server didn't answer: still you, on this browser's copy of your save (it goes up later)
+    const last = lsGet('bloxarena.last');
+    if (last) this.user = { name: last };
+  },
+  initLocal() {
     try {
       const s = JSON.parse(localStorage.getItem('bloxarena.session') || 'null');
       const list = this.list();
@@ -25,6 +55,9 @@ const Account = {
   },
   saveList(l) { localStorage.setItem('bloxarena.accounts', JSON.stringify(l)); },
   storageKey() { return this.user ? 'bloxarena.settings.u.' + this.user.name.toLowerCase() : 'bloxarena.settings'; },
+  /** has anyone logged in here before? (the form opens on Log In, not Sign Up) */
+  knownHere() { return !!lsGet('bloxarena.last') || Object.keys(this.list()).length > 0; },
+  lastName() { return lsGet('bloxarena.last') || ''; },
 
   /** Roblox-style username rules: 3-20 letters/digits/underscore, at most one
       underscore, not at the start or end. Returns an error string or null. */
@@ -46,11 +79,18 @@ const Account = {
     name = (name || '').trim();
     const e1 = this.checkName(name);
     if (e1) return e1;
-    const list = this.list();
-    if (list[name.toLowerCase()]) return 'That username is already taken on this computer.';
+    if (!this.server && this.list()[name.toLowerCase()]) return 'That username is already taken on this computer.';
     const e2 = this.checkPassword(pass, name);
     if (e2) return e2;
     if (pass !== pass2) return 'The passwords don\'t match.';
+    if (this.server) {
+      const r = await api('POST', 'signup', { name, pass });
+      if (!r) return 'Couldn\'t reach the game server: try again in a moment.';
+      if (!r.ok) return r.error || 'Couldn\'t make the account.';
+      this.begin(r, remember);
+      return null;
+    }
+    const list = this.list();
     const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
     const hash = await derive(pass, salt);
     list[name.toLowerCase()] = { name, salt, hash, created: Date.now() };
@@ -61,6 +101,20 @@ const Account = {
 
   async logIn(name, pass, remember) {
     name = (name || '').trim();
+    if (this.server) {
+      const r = await api('POST', 'login', { name, pass: pass || '' });
+      if (!r) return 'Couldn\'t reach the game server: try again in a moment.';
+      if (r.ok) { this.begin(r, remember); return null; }
+      // an account made in this browser before accounts were kept on the server: moved up now
+      // (its save comes along: begin keeps this browser's copy when the server has none)
+      const acc = r.code === 'nouser' && this.list()[name.toLowerCase()];
+      if (acc && await derive(pass || '', acc.salt, acc.hash.split(':')[0]) === acc.hash) {
+        const s = await api('POST', 'signup', { name: acc.name, pass });
+        if (s && s.ok) { this.begin(s, remember); return null; }
+        if (s && s.error) return s.error;
+      }
+      return r.error || 'Incorrect username or password.';
+    }
     const acc = this.list()[name.toLowerCase()];
     if (!acc) return 'Incorrect username or password.';
     const hash = await derive(pass || '', acc.salt, acc.hash.split(':')[0]);
@@ -69,20 +123,153 @@ const Account = {
     return null;
   },
 
+  /** this browser's own accounts: you're in */
   start(name, remember) {
     this.user = { name };
+    lsSet('bloxarena.last', name);
     try {
       if (remember) localStorage.setItem('bloxarena.session', JSON.stringify({ name }));
       else localStorage.removeItem('bloxarena.session');
     } catch (e) { /* ignore */ }
   },
+  /** the server's accounts: you're in. r = { name, token?, data, paid }. The newer of the server's
+      save and this browser's copy is the one used (an older server one: this one goes up) */
+  begin(r, remember) {
+    this.user = { name: r.name };
+    if (r.token) { this.token = r.token; writeToken(r.token, remember !== false); }
+    lsSet('bloxarena.last', r.name);
+    this.paid = r.paid || null;
+    const key = this.storageKey();
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { local = null; }
+    const remote = r.data && typeof r.data === 'object' ? r.data : null;
+    if (remote && (!local || (+remote.savedAt || 0) >= (+local.savedAt || 0))) lsSet(key, JSON.stringify(remote));
+    else if (local) this.push = true;
+  },
+  /** in the lobby with your save loaded (main.js welcome): what you paid for that isn't in it yet,
+      and a save that's newer here than on the server goes up */
+  ready() {
+    if (!this.server || !this.token) return;
+    this.applyPaid(this.paid);
+    if (this.push) { this.push = false; this.sync(); }
+    if (/[?&]paid=/.test(location.search)) this.waitPaid();      // (back from paying in this tab)
+  },
 
   logOut() {
+    if (this.server && this.token) {
+      this.flush();
+      api('POST', 'logout', { token: this.token });
+      dropToken();
+    }
     this.user = null;
     try { localStorage.removeItem('bloxarena.session'); } catch (e) { /* ignore */ }
-    location.reload();
+    setTimeout(() => location.reload(), this.server ? 300 : 0);
+  },
+
+  // ------------------------------------------------------------ the save, to the server
+  /** the save changed (Settings.save) */
+  saved() {
+    if (!this.server || !this.token) return;
+    clearTimeout(this.syncT);
+    this.syncT = setTimeout(() => this.sync(), Math.max(SYNC_DELAY, SYNC_MIN - (Date.now() - (this.syncAt || 0))));
+  },
+  /** now (a purchase, a claim) */
+  saveNow() { if (this.server && this.token) { clearTimeout(this.syncT); this.sync(); } },
+  async sync() {
+    clearTimeout(this.syncT); this.syncT = null;
+    if (!this.server || !this.token || !Settings.data) return;
+    this.syncAt = Date.now();
+    const r = await api('POST', 'save', { token: this.token, data: Settings.data });
+    if (!r) this.syncT = setTimeout(() => this.sync(), 30000);              // no answer: again later
+    else if (r.ok) this.applyPaid(r.paid);
+  },
+  /** leaving the page: a save still waiting goes now */
+  flush() {
+    if (!this.syncT || !this.server || !this.token || !Settings.data) return;
+    clearTimeout(this.syncT); this.syncT = null;
+    try { navigator.sendBeacon('/api/save', new Blob([JSON.stringify({ token: this.token, data: Settings.data })], { type: 'application/json' })); } catch (e) { /* ignore */ }
+  },
+
+  // ------------------------------------------------------------ real money (server.js: Stripe)
+  async fetchStore() {
+    if (!/^https?:$/.test(location.protocol) || Date.now() - (this.storeAt || 0) < 30000) return;
+    this.storeAt = Date.now();
+    const r = await api('GET', 'store');
+    if (r && r.ok) { this.store = r.store || null; if (Menus.screen === 'shop' || Menus.screen === 'pass') Menus.render(); }
+  },
+  /** one of the shop's real-money items: Stripe's payment page opens in a new tab; what you buy
+      arrives here by itself once it's paid */
+  async buy(id) {
+    const s = this.store;
+    if (!s || !s.on) {
+      UI.toast(/^https?:$/.test(location.protocol) ? 'Buying with real money isn\'t switched on for this server yet.' : 'Buying with real money only works in the online game.');
+      return;
+    }
+    if (!this.server || !this.user || !this.token) { UI.toast('Log in to your account to buy: guests can\'t.'); return; }
+    const win = window.open('', '_blank');        // (opened by the click itself, so it isn't blocked)
+    if (win) try { win.document.write('<p style="font:600 18px system-ui;padding:24px">Opening the checkout…</p>'); } catch (e) { /* ignore */ }
+    const r = await api('POST', 'buy', { token: this.token, item: id });
+    if (r && r.ok && r.url) {
+      if (win) win.location.href = r.url; else location.href = r.url;
+      UI.toast('Finish paying in the new tab: what you bought arrives here by itself.');
+      this.waitPaid();
+    } else {
+      if (win) win.close();
+      UI.toast((r && r.error) || 'The payment page couldn\'t be opened: try again in a moment.');
+    }
+  },
+  /** asks the server every few seconds whether the payment came in (20 minutes at most) */
+  waitPaid() {
+    clearInterval(this.paidI);
+    const until = Date.now() + 20 * 60000;
+    this.paidI = setInterval(async () => {
+      if (Date.now() > until || !this.token) { clearInterval(this.paidI); return; }
+      const r = await api('POST', 'paid', { token: this.token });
+      if (r && r.ok && this.applyPaid(r.paid)) clearInterval(this.paidI);
+    }, 4000);
+  },
+  /** what you bought that this save doesn't have yet goes in (once: the save keeps how much of it
+      it has, so another computer or a reload never adds it twice) */
+  applyPaid(paid) {
+    const d = Settings.data;
+    if (!paid || !d) return false;
+    this.paid = paid;
+    if (!d.paidSeen || typeof d.paidSeen !== 'object') d.paidSeen = { cubes: 0 };
+    let got = false;
+    const add = (paid.cubes | 0) - (d.paidSeen.cubes | 0);
+    if (add > 0) { d.paidSeen.cubes = paid.cubes | 0; Tasks.give(add, 'Purchase complete!'); got = true; }
+    if (paid.prem && !d.pass.prem) {
+      d.pass.prem = true; Settings.save();
+      Tasks.toast('Premium Pass', 'Unlocked: your Premium rewards are waiting in the Pass!');
+      got = true;
+    }
+    if (got) { this.saveNow(); if (Menus.screen) Menus.render(); }
+    return got;
   }
 };
+addEventListener('pagehide', () => Account.flush());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Account.flush(); });
+
+// ---------------------------------------------------------------- the server, and this browser's storage
+/** a request to server.js's /api: its answer, or null if it didn't answer */
+async function api(method, name, body) {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const t = ctl && setTimeout(() => ctl.abort(), API_TIMEOUT);
+  try {
+    const r = await fetch('/api/' + name, { method, cache: 'no-store', signal: ctl ? ctl.signal : undefined,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => null);
+    return j && typeof j === 'object' ? j : null;
+  } catch (e) { return null; } finally { if (t) clearTimeout(t); }
+}
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+/** the login token: kept (Keep me logged in) or for this tab only */
+function readToken() { try { return localStorage.getItem('bloxarena.token') || sessionStorage.getItem('bloxarena.token'); } catch (e) { return null; } }
+function writeToken(t, keep) {
+  try { localStorage.removeItem('bloxarena.token'); sessionStorage.removeItem('bloxarena.token'); (keep ? localStorage : sessionStorage).setItem('bloxarena.token', t); } catch (e) { /* ignore */ }
+}
+function dropToken() { try { localStorage.removeItem('bloxarena.token'); sessionStorage.removeItem('bloxarena.token'); } catch (e) { /* ignore */ } }
 
 // ---------------------------------------------------------------- hashing
 function hex(bytes) { return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''); }

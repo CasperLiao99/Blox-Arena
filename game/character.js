@@ -64,9 +64,11 @@ class Agent {
     this.quickReturn = 0; this.quickBackT = 0;
     this.inspecting = 0; this.ads = 0; this.flashT = 0; this.recoilKick = 0; this.muzzleT = 0;
     this.kills = 0; this.deaths = 0; this.damage = 0; this.roundKills = 0;
+    this.assists = 0; this.taken = 0; this.hitters = new Set();     // (who hurt this life: their assist if someone else finishes)
     this.wish = new THREE.Vector3();
     this.emote = null; this.speedMul = 1;
     this.unarmed = !!o.unarmed;
+    this.wraps = o.wraps || null;           // a bot's or another player's wraps by weapon (yours: Settings.data.wrapOn)
     this.weaponAtt = null; this.flash = makeFlashSprite(0.55); this.muzzle = null;
     this.ai = {};
     this.invulnerable = o.invulnerable || false;
@@ -122,6 +124,7 @@ class Agent {
     this.grounded = true; this.hasAirJump = true; this.snapDY = 0;
     this.reloadT = 0; this.rl = null; this.fireCd = 0; this.meleeT = 0; this.stabWin = 0; this.stabCd = 0; this.inspecting = 0; this.flashT = 0;
     this.nadeState = null; this.quickBackT = 0;
+    this.hitters.clear();
     this.refill();
     this.rig.root.visible = true;
     this.rig.root.position.copy(this.pos);
@@ -150,6 +153,7 @@ class Agent {
     this.equipT = instant ? 0 : (def.equip || 0.32);
     detachWeapon(this.weaponAtt);
     this.weaponAtt = attachWeapon(this.rig, id);
+    Progress.applyWrap(this.weaponAtt, Progress.wrapFor(this, id));
     this.muzzle = null;
     if (this.weaponAtt.parts.body && def.mag) {
       const pts = Assets.points(def.model);
@@ -656,27 +660,18 @@ class Agent {
       if (this.isPlayer) Sfx.play('jump', 0.6);
       return;
     }
-    // blasted by an explosion: one free double jump that keeps (and adds to) the launch speed
-    if (fresh && this.blastJump) {
-      this.blastJump = false;
-      this.vel.y = Math.max(this.vel.y, 0) * 0.3 + AIR_JUMP_VEL;
-      const hs = Math.hypot(this.vel.x, this.vel.z);
-      const dir = this.wish.lengthSq() > 0.01 ? this.wish : (hs > 0.1 ? _v1.set(this.vel.x / hs, 0, this.vel.z / hs) : null);
-      if (dir) {
-        const b = Math.max(hs, RUN_SPEED) * 1.25;
-        this.vel.x = dir.x * b; this.vel.z = dir.z * b;
-      }
-      FX.ring(this.pos, 0xffd27a, 0.4, 4.4);
-      Sfx.play('airjump', this.isPlayer ? 0.95 : 0.35, this.isPlayer ? null : this.pos);
-      return;
-    }
+    // the double jump: the Fists only, no other weapon jumps in the air, not even after a grenade
+    // blast (their rule, 2026-12-08). It throws you where you look, faster than you were going and
+    // never slower, as a grenade launch does: 1.3x your speed (at least a run's), up to 2x a run;
+    // already past that (a big blast), it keeps your speed and only turns you. Rising faster than a
+    // jump (a blast) keeps the climb. A blast gives the Fists their double jump back (Combat.detonate)
     if (fresh && !this.unarmed && this.weapon.airJump && this.hasAirJump) {
       this.hasAirJump = false;
-      this.vel.y = AIR_JUMP_VEL;
-      if (this.wish.lengthSq() > 0.01) {
-        const b = RUN_SPEED * 1.15;
-        this.vel.x = this.wish.x * b; this.vel.z = this.wish.z * b;
-      }
+      this.vel.y = Math.max(this.vel.y, AIR_JUMP_VEL);
+      const hs = Math.hypot(this.vel.x, this.vel.z), run = RUN_SPEED * this.speedMul;
+      const b = Math.max(hs, Math.min(Math.max(hs, run) * AIR_JUMP_BOOST, run * AIR_JUMP_MAX));
+      const yaw = this.isPlayer ? G.cam.yaw : this.yaw;
+      this.vel.x = -Math.sin(yaw) * b; this.vel.z = -Math.cos(yaw) * b;
       FX.ring(this.pos, 0xffffff, 0.36, 3.8);
       Sfx.play('airjump', this.isPlayer ? 0.9 : 0.35, this.isPlayer ? null : this.pos);
     }
@@ -789,7 +784,7 @@ class Agent {
     this.landSpeed = 0;
     const wasGrounded = this.grounded;
     World.stepCharacter(this, dt);
-    if (this.grounded) { this.hasAirJump = true; this.airTime = 0; if (this.blastT <= 0) this.blastJump = false; } else this.airTime += dt;
+    if (this.grounded) { this.hasAirJump = true; this.airTime = 0; } else this.airTime += dt;
     if (!wasGrounded && this.grounded && !this.sliding) {
       // landing loses most of the speed above a run, so hopping doesn't keep a slide jump's
       // speed going; sliding straight away carries it on (trySlide reads landHs)
@@ -844,6 +839,9 @@ class Agent {
     const def = this.weapon;
     const up = a.current('upper');
     const armed = !(this.kind === 'npc' || this.unarmed || this.emote);
+    // dancing puts the gun away (it would stick out of a waving hand); it's back when the dance stops
+    const stow = !!this.emote;
+    if (this.weaponAtt && this.weaponAtt.stowed !== stow) { this.weaponAtt.stowed = stow; for (const o of this.weaponAtt.objects) o.visible = !stow; }
     if (!armed) { if (up) a.stop('upper', 0.25); }
     else if (!up) a.play('upper', WEAPON_CLIPS[def.id].tp, { fade: 0.2 });
     a.update(dt);
@@ -948,17 +946,18 @@ const Combat = {
       if (attacker === G.player && victim.kind === 'remote') {
         Net.hit(victim, amount, head, weaponId, tag);
         UI.hitmarker(head || tag === 'backstab', false);
-        Sfx.play(head ? 'headshot' : 'hit', 0.9);
+        Sfx.play(head || tag === 'backstab' ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
         if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
       }
       return;
     }
     victim.hp = Math.max(0, victim.hp - amount);
     victim.lastHitBy = attacker;
-    if (attacker && attacker !== victim) attacker.damage += amount;
+    victim.taken += amount;
+    if (attacker && attacker !== victim) { attacker.damage += amount; victim.hitters.add(attacker); }
     if (attacker && attacker.isPlayer && attacker !== victim) {
       UI.hitmarker(head || tag === 'backstab', victim.hp <= 0);
-      Sfx.play(head ? 'headshot' : 'hit', 0.9);
+      Sfx.play(head || tag === 'backstab' ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
       if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
     }
     if (victim.isPlayer) { UI.hurt(amount, attacker); Sfx.play('hurt', 0.5); }
@@ -976,6 +975,8 @@ const Combat = {
     victim.rig.root.visible = false;
     Sfx.play('die', victim.isPlayer ? 0.9 : 0.5, victim.isPlayer ? null : victim.pos);
     if (killer && killer !== victim) { killer.kills++; killer.roundKills++; if (killer.isPlayer) Sfx.play('kill', 0.8); }
+    for (const h of victim.hitters) if (h !== killer && h !== victim) h.assists++;
+    victim.hitters.clear();
     for (const f of this.onKill) f(victim, killer, weaponId, head, tag);
   },
   detonate(g) {
@@ -995,6 +996,8 @@ const Combat = {
         const facing = a.isPlayer ? lookDir(G.cam.yaw, G.cam.pitch, _v3).dot(to) : lookDir(a.yaw, a.pitch, _v3).dot(to);
         const amt = clamp((facing + 0.3) / 1.3, 0.15, 1) * clamp(1.2 - d / def.radius, 0.2, 1);
         a.flashT = Math.max(a.flashT, def.flash * amt);
+        // (yours blinding an enemy in a match: the Flashbang's contract)
+        if (g.owner && g.owner.isPlayer && G.state === 'match' && amt >= 0.35 && a.kind !== 'dummy' && this.canHurt(g.owner, a)) { UI.wst(g.id).k++; Progress.conTick(g.id, 'e'); }
         if (a.isPlayer) { UI.flashbang(def.flash * amt); Sfx.play('ring', clamp(amt, 0.3, 1)); }   // your ears ring
       }
       return;
@@ -1023,7 +1026,7 @@ const Combat = {
         a.vel.x += to.x * 22 * k; a.vel.z += to.z * 22 * k;
         a.vel.y = Math.max(a.vel.y, 0) + 8 + 24 * k;
         a.grounded = false; a.airTime = 0.2;
-        a.blastJump = true;
+        a.hasAirJump = true;           // (only the Fists can use it: Agent.jump)
         if (a.sliding) { a.sliding = false; a.height = STAND_HEIGHT; }
       }
       a.blastImpulse = (a.blastImpulse || new THREE.Vector3()).set(to.x * 16, 10 + 8 * k, to.z * 16);

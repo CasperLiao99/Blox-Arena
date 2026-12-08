@@ -28,13 +28,15 @@ const SOUND_TABLE = {
   'mp:magout': 'Uzi/Uzi Mag Out',
   'mp:magin': 'Uzi/Uzi Mag In',
   'mp:rack': null,
-  // their one sniper file, cut into four WAVs next to it at its quiet points, 0.592 / 0.768 /
-  // 0.955 s (measured, 2026-12-08): shot, bolt pull, bolt release, bullet drop. The case drops as
-  // long after the bolt goes forward as in their file. Without the pieces the shot plays the
-  // whole file (the name finds it by its start).
+  // their one sniper file, cut into WAVs next to it at its quiet points (shot 0-0.592 s, bullet
+  // drop from 0.955 s). Their own bolt pull and release (2026-12-08 18:31) replaced my cuts: the
+  // release starts 0.719 s into the whole file (measured), so the case drops 0.236 s after it,
+  // as in their file. The drop is their own "Bullet Drop" (2026-12-08 20:27, top of Sounds/): its
+  // sound starts 0.03 s in, so it goes 0.206 s after the release to land at the same moment.
+  // Without the pieces the shot plays the whole file (found by its start).
   sniper: 'Sniper/Sniper Shoot',
   'sniper:bolt': 'Sniper/Sniper Bolt Pull',
-  'sniper:boltin': { seq: [['Sniper/Sniper Bolt Release', 0], ['Sniper/Sniper Bullet Drop', 0.187]] },
+  'sniper:boltin': { seq: [['Sniper/Sniper Bolt Release', 0], ['Bullet Drop', 0.206]] },
   'sniper:boltin:reload': 'Sniper/Sniper Bolt Release',
   'sniper:magout': 'Sniper/Sniper Mag Out',
   'sniper:magin': 'Sniper/Sniper Mag In',
@@ -66,7 +68,10 @@ const SOUND_TABLE = {
   jump: 'Jump',
   airjump: { pick: ['Double Jump', 'Double Jump(1)', 'Double Jump(2)'] },
   land: 'Land',
-  slide: 'Slide'
+  slide: 'Slide',
+  // your hit on someone: their "Hit", and "Critical Hit" for a headshot or a backstab
+  hit: 'Hit',
+  headshot: 'Critical Hit'
 };
 
 /* Their files' own levels differ a lot (measured: Land peaks 25 dB under a shot, the aim sounds
