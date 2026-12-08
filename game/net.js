@@ -14,6 +14,12 @@
 const NET_SEND = 1 / 15;     // your state goes out 15 times a second
 const NET_DELAY = 0.12;      // others are drawn this far in the past, between two of their updates
 const isWeaponId = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(WEAPON_DEFS, id);
+// what you play on, for the player list's icon (server.js DEVICES): a phone, a tablet or a computer
+const NET_DEV = (() => {
+  const u = navigator.userAgent || '';
+  if (/iPad|Tablet/i.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) || (/Android/i.test(u) && !/Mobile/i.test(u))) return 'pad';
+  return /Mobi|iPhone|iPod|Android/i.test(u) ? 'phone' : 'pc';
+})();
 
 // leaving the page (tab closed, reload, navigating away): say goodbye at once, so the others
 // see you go straight away
@@ -27,6 +33,8 @@ const Net = {
   pads: null,                // the lobby's pads as the server has them: { '1v1': { p: [[ids], [ids]], s: seconds to start }, ... }
   match: null,               // your online match: { id, st, roster: [{id, name, team, colors}], ids: the others' ids, team, sp, off }
   hits: new Map(),           // your hits this frame, one message per victim (a shotgun's pellets add up)
+  ps: null,                  // the private server you're in: { owner, name, mine } (null: a public one)
+  psWant: null, psAsk: null, // what brings you back into it if the link drops ({ code } or { own }); what you last asked for
 
   /** after log in / guest: connect (and keep trying if the link drops) */
   start() { if (this.enabled) { this.wanted = true; this.connect(); } },
@@ -36,24 +44,58 @@ const Net = {
     try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); } catch (e) { return; }
     this.ws = ws;
     this.info('Connecting…');
-    ws.onopen = () => this.send(Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0 }, this.me()));
+    // (who you are: your login, so your friends see you; and where to go first: see where())
+    ws.onopen = () => this.send(Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0, tok: Account.token || null }, this.where(), this.me()));
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (m && typeof m.t === 'string') this.onMessage(m); };
     ws.onclose = () => this.onClose();
   },
   send(m) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); },
+  /** where this game asks to go first: a private server (its link, ?ps=, or the one you were in
+      before the link dropped or the page reloaded into an update), or a friend (?join=name: their
+      profile's Join on the website). The link is used once (a reload goes to a public server) */
+  where() {
+    const out = {};
+    let ps = this.psWant;
+    if (!this.urlUsed) {
+      this.urlUsed = true;
+      try { const k = JSON.parse(sessionStorage.getItem('wr-ps') || 'null'); sessionStorage.removeItem('wr-ps'); if (!ps && k && typeof k === 'object') ps = k; } catch (e) { /* ignore */ }
+      const q = new URLSearchParams(location.search), code = q.get('ps'), fj = q.get('join');
+      if (code && /^[0-9a-f]{32}$/i.test(code)) ps = { code: code.toLowerCase() };
+      else if (fj && /^\w{1,20}$/.test(fj)) { out.fj = fj; ps = null; }
+      if (code || fj) {
+        q.delete('ps'); q.delete('join');
+        try { history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); } catch (e) { /* ignore */ }
+      }
+    }
+    if (ps) { out.ps = ps; this.psAsk = ps; }
+    return out;
+  },
   me() {
     const s = Settings.data;
     // (and what the others show of you: level, win streak, name colour, your wraps)
-    return { name: Account.user ? Account.user.name : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants },
+    return { name: Account.user ? Account.user.name : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
       wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll() };
   },
   /** your name, look or totals changed */
   sendMe() { if (this.online) this.send(Object.assign({ t: 'me' }, this.me())); },
+  /** logged in (or out) since connecting: the server ties this game to the account (friends see you) */
+  auth() { if (this.online) this.send({ t: 'auth', tok: Account.token || null }); },
+  /** join a friend where they are (the Servers list) */
+  joinFriend(name) { if (this.canMove()) this.send({ t: 'fjoin', u: String(name) }); },
+  /** a private server: { own: its owner's username } or { code: its link's } */
+  joinPs(q) { if (this.canMove()) { this.psAsk = q; this.send(Object.assign({ t: 'psjoin' }, q)); } },
+  /** out of the private server, into a public one */
+  leavePs() { if (this.canMove() && this.ps) { this.psWant = null; this.send({ t: 'pub' }); } },
+  canMove() {
+    if (!this.online) return false;
+    if (G.state !== 'lobby') { Chat.system('Go back to the lobby first.'); return false; }
+    return true;
+  },
   chat(text) { this.send({ t: 'chat', text }); },
   list() { this.send({ t: 'list' }); },
   joinRoom(id) { if (this.online && id !== this.room && G.state === 'lobby') this.send({ t: 'join', room: id }); },
   info(text) { const el = $('tr-server'); if (el && el.textContent !== text) el.textContent = text; },
-  showCount() { this.info(`Server ${this.room} · ${this.players.size + 1}/${this.max}`); },
+  showCount() { this.info(`${this.ps ? 'Private server' : 'Server ' + this.room} · ${this.players.size + 1}/${this.max}`); },
 
   onMessage(m) {
     switch (m.t) {
@@ -64,11 +106,19 @@ const Net = {
         this.clear();
         this.online = true; this.tries = 0;
         this.id = m.id; this.room = m.room; this.max = m.max || 12;
+        // a private server: its owner's, its name. What brings you back if the link drops: the link
+        // you came by, else its owner's name (members and friends get in by it)
+        const ps = m.ps && typeof m.ps === 'object' ? m.ps : null, ask = this.psAsk;
+        this.ps = ps ? { owner: String(ps.owner || ''), name: String(ps.name || 'Private server').slice(0, 50), mine: !!ps.mine } : null;
+        this.psWant = !this.ps ? null : ask && (ask.code || String(ask.own || '').toLowerCase() === this.ps.owner.toLowerCase()) ? ask : { own: this.ps.owner };
+        this.psAsk = null;
         for (const d of m.players || []) if (d.id !== this.id) this.add(d);
         if (m.name) G.player.name = m.name;             // the server keeps names unique in a server
         // online, the lobby is real people only; the pad you stand on is said again to this server
         if (G.state === 'lobby') { Lobby.dropNpcs(); Lobby.myPad = null; }
-        Chat.system(`${moved ? 'Moved to' : 'Joined'} server ${m.room} · ${this.players.size + 1}/${this.max} players`);
+        const where = !this.ps ? 'server ' + m.room : this.ps.mine ? 'your private server' : this.ps.owner + '\'s private server';
+        Chat.system(`${moved ? 'Moved to' : 'Joined'} ${where} · ${this.players.size + 1}/${this.max} players`);
+        if (this.ps) Chat.system('Private server: every weapon is yours to use here, and nothing counts toward your stats, level, tasks or contracts.');
         this.showCount();
         break;
       }
@@ -105,11 +155,13 @@ const Net = {
       case 'fx': this.onFx(m); break;
       case 'ping': this.send({ t: 'pong', k: m.k }); this.onPings(m.l); break;
       case 'mm': Menus.onSearch(m); break;          // the PLAY queue
+      case 'soc': Social.onPush(m); break;         // friends, requests, gifts, private servers (social.js)
     }
   },
   onClose() {
     const was = this.online;
     this.ws = null; this.online = false; this.rooms = null; this.pads = null; this.hits.clear(); this.ping = 0;
+    this.ps = null;                                // (psWant stays: reconnecting goes back in)
     Menus.onSearch({ st: null });                 // (a search can't go on without the server)
     if (this.match) Match.netLost();              // a match can't go on without the server
     this.clear();
@@ -131,6 +183,7 @@ const Net = {
       sessionStorage.setItem('wr-update-reload', String(Date.now()));
     } catch (e) { return false; }
     this.updating = true; this.wanted = false;
+    try { if (this.psWant) sessionStorage.setItem('wr-ps', JSON.stringify(this.psWant)); } catch (e) { /* ignore */ }   // (back into your private server)
     if (this.ws) this.ws.close();
     Chat.system('The game was updated: loading the new version…');
     setTimeout(() => location.reload(), 1200);
@@ -146,6 +199,9 @@ const Net = {
   setInfo(p, d) {
     const name = String(d.name || 'Player');
     p.wins = d.wins | 0; p.kills = d.kills | 0; p.colors = d.colors || p.colors;
+    // their username (logged in; null: a guest) and what they play on (the player list's icon)
+    p.u = typeof d.u === 'string' && /^\w{1,20}$/.test(d.u) ? d.u : null;
+    p.dev = d.dev === 'phone' || d.dev === 'pad' ? d.dev : 'pc';
     const badge = [p.lv, p.sk, p.paint].join();
     p.lv = Math.max(1, d.lv | 0); p.sk = d.sk | 0;
     p.paint = typeof d.paint === 'string' && PAINT_BY_ID[d.paint] ? d.paint : null;
@@ -160,6 +216,7 @@ const Net = {
       if (wrapsChanged && a.weaponAtt) Progress.applyWrap(a.weaponAtt, Progress.wrapFor(a, a.weaponAtt.id));
     }
     p.name = name;
+    if (Social.card && Social.card.id === p.id) { Social.card.u = p.u; Social.card.name = name; Social.renderCard(); }
   },
   /** everyone's ping in this server ([[id, ms]...]): yours, and the others' for the Tab board */
   onPings(l) {
@@ -335,6 +392,7 @@ const Net = {
     const mine = m.id === this.id;
     // (yours in a match: your team's colour; else the name colour they chose, or the usual one)
     const p = mine ? null : this.players.get(m.id), paint = mine ? Settings.data.paint : p && p.paint;
+    if (p && p.u && Social.isBlocked(p.u)) return;       // someone you blocked: not their chat, nor their bubbles
     const col = mine && G.state === 'match' && TEAMS[G.player.team] ? TEAMS[G.player.team].ui
       : paint && PAINT_BY_ID[paint] ? PAINT_BY_ID[paint].color : nameColor(name);
     Chat.add(name, text, col);

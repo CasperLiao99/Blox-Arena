@@ -217,7 +217,7 @@ const Armory = {
   // ------------------------------------------------------------ the panels
   render(fresh) {
     if (!this.on) return;
-    const d = Settings.data, sel = this.sel, def = WEAPON_DEFS[sel], own = Progress.owns(sel), eq = d.loadout[def.slot] === sel;
+    const d = Settings.data, sel = this.sel, def = WEAPON_DEFS[sel], own = Progress.owns(sel);
     this.el.classList.toggle('fresh', !!fresh);
     this.el.querySelector('.ar-cubes span').textContent = Progress.cubes().toLocaleString();
     // left: you, the slot filter, the list
@@ -231,9 +231,10 @@ const Armory = {
       const o = Progress.owns(w.id), on = w.id === sel;
       const claim = Progress.conState(w.id, 'e').ready || Progress.conState(w.id, 't').ready;
       return `<button class="alw pop${on ? ' on' : ''}${o ? '' : ' locked'}" data-act="pick" data-id="${w.id}" style="--i:${i++}"><img src="${Progress.wrapIcon(w.id, o ? Progress.wearOf(w.id) : null)}" alt=""><span class="aln">${w.name}</span>${claim ? '<i class="ald"></i>' : ''}`
-        + (o ? (d.loadout[s] === w.id ? '<span class="ale">Equipped</span>' : '') : `<span class="alp">${svgI('lock', 'lk')}${Progress.price(w.id)}</span>`) + '</button>';
+        + (o ? '' : `<span class="alp">${svgI('lock', 'lk')}${Progress.price(w.id)}</span>`) + '</button>';
     }).join('')).join('');
-    // right: its card, what it does, what you've done with it, contracts, wraps; unlock / equip
+    // right: its card, what it does, what you've done with it, contracts, wraps; unlock. (No Equip:
+    // every match starts with picking your four, so a weapon is never 'equipped' here)
     const ws = (d.wstats || {})[sel] || {}, dmg = def.damage * (def.pellets || 1), rate = def.cooldown ? 1 / def.cooldown : 0;
     const stat = (n, v, max, txt) => `<div class="st"><span>${n}</span><span class="st-b"><i style="width:${clamp(v / max, 0.04, 1) * 100}%"></i></span><b>${txt}</b></div>`;
     const mine = Wraps.forWeapon(sel).filter(w => d.wraps.includes(w.id)).length, all = Wraps.forWeapon(sel).length;
@@ -249,8 +250,7 @@ const Armory = {
       + `<div class="ar-box ac pop" style="--i:2"><div class="ac-h">Statistics</div><div class="am-st"><span>${Progress.conName(sel, 'e')}<b>${(ws.k || 0).toLocaleString()}</b></span><span>Playtime<b>${Progress.conFmt('t', Math.floor((ws.lt || 0) / 60))}</b></span></div></div>`
       + `<div class="ar-box ar-rows pop" style="--i:3"><div class="arr">${armI('contracts')}<div><b>Contracts</b><span>${Progress.conState(sel, 'e').ready || Progress.conState(sel, 't').ready ? '<em>A reward to claim!</em>' : 'Earn free rewards'}</span></div><button class="arg" data-act="contracts">${armI('arrow')}</button></div>`
       + `<div class="arr">${svgI('wrap')}<div><b>Wrap: ${escapeHtml(wrapNow)}</b><span>${mine} of ${all} yours</span></div><button class="arg" data-act="wraps">${armI('arrow')}</button></div></div>`
-      + `<div class="ar-act pop" style="--i:4">${!own ? `<button class="btn big" data-act="unlock">Unlock ${CUBE_ICON}<b>${Progress.price(sel)}</b></button>`
-        : eq ? '<span class="own big">Equipped</span>' : '<button class="btn big" data-act="equip">Equip</button>'}</div>`;
+      + (own ? '' : `<div class="ar-act pop" style="--i:4"><button class="btn big" data-act="unlock">Unlock ${CUBE_ICON}<b>${Progress.price(sel)}</b></button></div>`);
     // the bar: the Wrap button shows the wrap on it
     const wb = this.el.querySelector('.arb.wrap'), img = wb.querySelector('img'), p = Wraps.parse(Progress.wearOf(sel));
     wb.classList.toggle('has', !!p && own);
@@ -379,7 +379,6 @@ const Armory = {
       case 'contracts': this.panel = 'contracts'; Sfx.play('click', 0.6); this.popRight(); return;
       case 'con-back': this.panel = null; Sfx.play('click', 0.5); this.popRight(); return;
       case 'claim-con': if (Progress.conClaim(this.sel, d.tr)) this.render(); return;
-      case 'equip': Progress.equip(this.sel); Sfx.play('equip', 0.7); this.render(); return;
       case 'unlock': { const def = WEAPON_DEFS[this.sel]; this.confirm(`Unlock the ${def.name}?`, 'It\'s yours to use in matches, for good.', Progress.price(this.sel), () => { Progress.buyWeapon(this.sel); this.dress(); }); return; }
       case 'buy': { const w = WRAP_BY_ID[d.id]; this.confirm(`Buy the ${w.name} wrap?`, `It's for the ${WEAPON_DEFS[w.w].name}.`, w.price, () => { if (Progress.buyWrap(w.id) && Progress.owns(w.w)) { Progress.setWrap(w.w, w.id); this.pv = undefined; } }); return; }
       case 'tile': this.tile(d.id); return;

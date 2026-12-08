@@ -15,6 +15,8 @@ const PITCH_LIMIT = 1.396;                 // 80 degrees, like Roblox
 const PlayerCtl = {
   eyeHeight: STAND_EYE, stepOff: 0, SLIDE_ROLL: 0.12,
   recoilPitch: 0, recoilYaw: 0, shakeAmt: 0, fovNow: 70, adsHeld: false,
+  recoilBack: 0, shotT: 9, shP: 0, shY: 0,
+  watchA: null,                              // the lobby player you're watching (social.js), or null
   aimPoint: new THREE.Vector3(),
   _dir: new THREE.Vector3(), _o: new THREE.Vector3(), _r: new THREE.Vector3(), _f: new THREE.Vector3(), _b: new THREE.Vector3(),
   ray: new THREE.Raycaster(),
@@ -31,6 +33,7 @@ const PlayerCtl = {
     const steady = 1 - G.player.ads * 0.7;        // aiming down sights keeps the gun on target
     this.recoilPitch += k * (0.8 + Math.random() * 0.4) * steady;
     this.recoilYaw += (Math.random() - 0.5) * k * 0.6 * steady;
+    this.shotT = 0;
   },
   shake(a) { if (Settings.data.cameraShake) this.shakeAmt = Math.max(this.shakeAmt, a); },
   /** camera impact: a springy look-only kick (aim is not moved). pitch up +, roll +;
@@ -66,10 +69,22 @@ const PlayerCtl = {
       const sens = S.sens * ROBLOX_RAD_PER_PX * adsK;
       c.yaw -= Input.mouse.dx * sens;
       c.pitch = clamp(c.pitch - Input.mouse.dy * sens * 0.77, -PITCH_LIMIT, PITCH_LIMIT);
+      if (Input.mouse.dy > 0) this.recoilBack = Math.max(0, this.recoilBack - Input.mouse.dy * sens * 0.77);   // (you pulled it down yourself)
     }
+    // recoil: each shot lifts the view (and the aim with it). Once you stop shooting it comes back
+    // down by what the shots lifted it, less what you pulled down yourself: you end up back on what
+    // you were aiming at, as in Rivals
     const rp = this.recoilPitch * Math.min(1, dt * 18), ry = this.recoilYaw * Math.min(1, dt * 18);
+    const was = c.pitch;
     c.pitch = clamp(c.pitch + rp, -PITCH_LIMIT, PITCH_LIMIT); c.yaw += ry;
+    this.recoilBack += c.pitch - was;
     this.recoilPitch -= rp; this.recoilYaw -= ry;
+    this.shotT += dt;
+    if (!p.alive) this.recoilBack = this.recoilPitch = this.recoilYaw = 0;
+    else if (this.shotT > 0.15 && this.recoilBack > 0) {
+      const back = Math.min(this.recoilBack, this.recoilBack * Math.min(1, dt * 9) + dt * 0.01);
+      c.pitch = clamp(c.pitch - back, -PITCH_LIMIT, PITCH_LIMIT); this.recoilBack -= back;
+    }
     // ---- wheel: zoom in the lobby, weapon cycle in first person
     if (!typing && Input.mouse.wheel !== 0) {
       if (mode === 'tp') {
@@ -91,6 +106,8 @@ const PlayerCtl = {
       if (p.wish.lengthSq() > 0) p.wish.normalize();
       if (Input.pressed('Space')) p.jump(true);
       else if (Input.down('Space')) p.jump(false);          // hold Space: hop again on every landing
+      // watching someone in the lobby (the player card's Spectate): moving or jumping ends it
+      if (this.watchA) Social.watchCheck(p.wish.lengthSq() > 0 || Input.down('Space'));
       // Shift: standing still too, toward where you face (first person the camera, third person the body)
       if (Input.pressed('ShiftLeft') || Input.pressed('ShiftRight')) p.trySlide(mode === 'fp' ? c.yaw : p.bodyYaw);
       const S = Settings.data;
@@ -149,9 +166,12 @@ const PlayerCtl = {
     }
   },
 
+  /** a shot goes exactly where the screen's middle (the crosshair, the sights) is looking: with the
+      shot's own kick of the view in it, and any shake. (Without them a spray landed under the
+      crosshair, by as much as the view was kicked up.) */
   fire(held) {
     const p = G.player;
-    const d = lookDir(G.cam.yaw, G.cam.pitch, this._dir);
+    const d = lookDir(G.cam.yaw + this.shY, G.cam.pitch + this.imP + this.shP, this._dir);
     const eye = this._o.set(p.pos.x, p.pos.y + this.eyeHeight, p.pos.z);
     p.tryFire(eye, d, held);
   },
@@ -173,6 +193,7 @@ const PlayerCtl = {
     const shake = this.shakeAmt;
     this.shakeAmt = Math.max(0, this.shakeAmt - dt * 1.8);
     const sy = (Math.random() - 0.5) * shake * 0.05, sp = (Math.random() - 0.5) * shake * 0.05;
+    this.shY = c.mode === 'fp' ? sy : 0; this.shP = c.mode === 'fp' ? sp : 0;     // (fire() aims with them)
     cam.rotation.order = 'YXZ';
     if (c.mode === 'fp') {
       cam.position.set(p.pos.x, p.pos.y + this.eyeHeight + this.stepOff, p.pos.z);
@@ -182,7 +203,9 @@ const PlayerCtl = {
       // Roblox-style follow camera: orbit the head, pull in instantly when a wall is in
       // the way, ease back out once it is clear (no popping)
       c.dist = damp(c.dist, c.targetDist, 12, dt);
-      const focus = this._b.set(p.pos.x, p.pos.y + 2.25 + this.stepOff, p.pos.z);
+      // (watching someone in the lobby: the camera goes round them instead, as you'd go round yourself)
+      if (this.watchA) Social.watchCheck(false);
+      const wa = this.watchA, focus = wa ? this._b.set(wa.pos.x, wa.pos.y + 2.25, wa.pos.z) : this._b.set(p.pos.x, p.pos.y + 2.25 + this.stepOff, p.pos.z);
       const back = lookDir(c.yaw, c.pitch, this._dir).negate();
       const hit = World.raycast(focus, back, c.dist + 0.3, true);
       const want = Math.max(0.6, Math.min(c.dist, hit - 0.3));
@@ -204,5 +227,5 @@ const PlayerCtl = {
   },
 
   /** the local body hides when the camera is inside it (first person, or zoomed right in) */
-  showBody() { return G.cam.mode === 'tp' && G.cam.colDist > 1.1; }
+  showBody() { return !!this.watchA || (G.cam.mode === 'tp' && G.cam.colDist > 1.1); }
 };

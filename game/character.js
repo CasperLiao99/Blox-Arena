@@ -168,7 +168,8 @@ class Agent {
     // swing, a reload, a pump, a bolt, its equip sound. Switching slots, a quick melee and a quick
     // utility all come through here (their rule, 2026-12-08); for everyone, not just you
     if (!keepSounds) Sfx.stop('wpn' + this.id);
-    if (this.isPlayer) { VM.setWeapon(id, instant); UI.onWeaponChanged(); if (!instant) Sfx.playTag('wpn' + this.id, 'equip', 0.7); }
+    if (VM.of(this)) VM.setWeapon(id, instant);       // (yours, or the one you watch once you're out)
+    if (this.isPlayer) { UI.onWeaponChanged(); if (!instant) Sfx.playTag('wpn' + this.id, 'equip', 0.7); }
   }
 
   quickSwitch() { this.equip(this.lastSlot); }
@@ -200,13 +201,13 @@ class Agent {
       this.rl = { kind: 'shells', stage: 'start', t: 0, done: false };
       this.reloadT = 1;
       this.anim.play('upper', c.tpShell, { fade: 0.12, restart: true });
-      if (this.isPlayer) VM.play('reloadStart');
+      if (VM.of(this)) VM.play('reloadStart');
     } else {
       this.rl = { kind: 'mag', t: 0, dur: def.reload, magAt: def.reload * magInFraction(def.id), loaded: false };
       this.reloadT = def.reload;
       const clip = AnimLib.get(c.tpReload);
       this.anim.play('upper', c.tpReload, { fade: 0.12, restart: true, speed: clip.dur / def.reload });
-      if (this.isPlayer) VM.play('reload', def.reload);
+      if (VM.of(this)) VM.play('reload', def.reload);
     }
     if (this.isPlayer) { UI.onAmmo(); Net.fx({ k: 'rl' }); }
   }
@@ -226,7 +227,9 @@ class Agent {
     const def = WEAPON_DEFS[id];
     if (!isWeaponId(id) || !def.mag || !Array.isArray(ends)) return;
     this.remoteHold(id);                     // (drawn even if their weapons aren't known here yet)
-    const from = this.muzzleWorld(_fm), sn = id === 'sniper';
+    const watched = VM.of(this);
+    if (watched) VM.play('fire');
+    const from = watched ? VM.muzzleWorld(_fm) : this.muzzleWorld(_fm), sn = id === 'sniper';
     for (const e of ends) {
       if (!Array.isArray(e)) continue;
       FX.tracer(from, _fe.set(+e[0] || 0, +e[1] || 0, +e[2] || 0), sn ? 0xcdebff : 0xfff1a8, sn ? 0.06 : 0.035, sn ? 5 : 2.6);
@@ -248,12 +251,14 @@ class Agent {
       this.anim.play('upper', WEAPON_CLIPS.grenade.tpRelease, { fade: 0.04, restart: true,
         onEnd: () => { if (this.weapon) this.anim.play('upper', WEAPON_CLIPS[this.weapon.id].tp, { fade: 0.15 }); } });
       Sfx.play('throw', 0.4, this.pos);
+      if (VM.of(this)) VM.play('release');
     }
     FX.throwNade(this, id, _tp.set(+o[0] || 0, +o[1] || 0, +o[2] || 0), _tv.set(+v[0] || 0, +v[1] || 0, +v[2] || 0), clamp(+fuse || 0.05, 0.05, 10));
   }
   remoteReload() {
     const def = this.weapon, c = WEAPON_CLIPS[def.id];
     if (!def.mag || def.shells || !c || !c.tpReload) return;
+    if (VM.of(this)) VM.play('reload', def.reload);
     const dur = AnimLib.get(c.tpReload).dur;
     this.anim.play('upper', c.tpReload, { fade: 0.12, restart: true, speed: dur / def.reload,
       onEnd: () => { if (this.weapon === def) this.anim.play('upper', c.tp, { fade: 0.15 }); } });
@@ -274,7 +279,7 @@ class Agent {
     }
     const S = def.shells;
     if (rl.stage === 'start') {
-      if (rl.t >= S.start) { rl.stage = 'shell'; rl.t = 0; rl.done = false; if (this.isPlayer) VM.play('reloadShell'); }
+      if (rl.t >= S.start) { rl.stage = 'shell'; rl.t = 0; rl.done = false; if (VM.of(this)) VM.play('reloadShell'); }
     } else if (rl.stage === 'shell') {
       if (!rl.done && rl.t >= S.at) {
         rl.done = true;
@@ -282,11 +287,11 @@ class Agent {
         if (this.isPlayer) UI.onAmmo();        // (its sound: the insert clip's "shell" marker, viewmodel.js)
       }
       if (rl.t >= S.each) {
-        if (this.ammo[def.id] < def.mag && this.spareAmmo(def) > 0) { rl.t = 0; rl.done = false; if (this.isPlayer) VM.play('reloadShell'); }
+        if (this.ammo[def.id] < def.mag && this.spareAmmo(def) > 0) { rl.t = 0; rl.done = false; if (VM.of(this)) VM.play('reloadShell'); }
         else {
           rl.stage = 'end'; rl.t = 0;
           this.anim.play('upper', WEAPON_CLIPS[def.id].tpPump, { fade: 0.1, restart: true });
-          if (this.isPlayer) VM.play('reloadEnd');
+          if (VM.of(this)) VM.play('reloadEnd');
         }
       }
     } else if (rl.t >= S.end) this.endReload();
@@ -303,7 +308,7 @@ class Agent {
     const rl = this.rl;
     if (!rl || rl.kind !== 'shells' || rl.stage === 'end' || this.ammo[this.weapon.id] <= 0) return false;
     this.endReload();
-    if (this.isPlayer) VM.stopAct();
+    if (VM.of(this)) VM.stopAct();
     return true;
   }
 
@@ -325,7 +330,7 @@ class Agent {
     const def = this.weapon;
     if (!this.alive || this.unarmed || this.rl || this.equipT > 0 || this.nadeState || !WEAPON_CLIPS[def.id].inspect) return;
     this.inspecting = AnimLib.get(WEAPON_CLIPS[def.id].inspect).dur;
-    if (this.isPlayer) VM.play('inspect');
+    if (VM.of(this)) VM.play('inspect');
   }
 
   /** origin: eye position, dir: normalised aim direction, held: button was already down */
@@ -340,7 +345,14 @@ class Agent {
     if (def.melee) return (held && !def.auto) ? false : this.startMelee(dir, false);
     if (this.rl && !this.interruptReload()) return false;
     if (held && !def.auto) return false;
-    if (this.ammo[def.id] <= 0) { this.reload(); if (this.isPlayer) Sfx.play('empty', 0.6); return false; }
+    // empty: the trigger's click, at most once per the gun's own fire cooldown (their ask, 2026-12-09:
+    // held down, a full-auto clicked every frame). With no spare rounds reload() would click too: once
+    if (this.ammo[def.id] <= 0) {
+      if (this.spareAmmo(def) > 0) this.reload();
+      if (this.isPlayer) Sfx.play('empty', 0.6);
+      this.fireCd = def.cooldown;
+      return false;
+    }
     this.ammo[def.id]--;
     this.fireCd = def.cooldown;
     this.inspecting = 0;
@@ -354,7 +366,7 @@ class Agent {
     if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
     right.normalize();
     const up = _fu.crossVectors(right, aim).normalize();
-    const muzzlePos = this.isPlayer && G.cam.mode === 'fp' ? VM.muzzleWorld(_fm) : this.muzzleWorld(_fm);
+    const muzzlePos = (this.isPlayer ? G.cam.mode === 'fp' : VM.of(this)) ? VM.muzzleWorld(_fm) : this.muzzleWorld(_fm);
     const relay = this.isPlayer && Net.match ? [] : null;      // online: where your tracers went, for the others
     for (let p = 0; p < pellets; p++) {
       const d = _fd.copy(aim);
@@ -388,8 +400,11 @@ class Agent {
     this.muzzleT = 0.05;
     this.recoilKick = Math.min(1, this.recoilKick + 0.6);
     Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);   // (cut if it's put away)
-    if (this.isPlayer) { VM.play('fire'); PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.id === 'shotgun' || def.id === 'sniper' ? 14 : 5); }
-    if (this.ammo[def.id] <= 0) setTimeout(() => { if (this.alive && this.weapon === def) this.reload(); }, 160);
+    if (VM.of(this)) VM.play('fire');
+    if (this.isPlayer) { PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.id === 'shotgun' || def.id === 'sniper' ? 14 : 5); }
+    // (the last round: it reloads by itself, if there's anything to reload. Nothing left: the trigger
+    // clicks only when it's pulled again)
+    if (this.ammo[def.id] <= 0 && this.spareAmmo(def) > 0) setTimeout(() => { if (this.alive && this.weapon === def) this.reload(); }, 160);
     return true;
   }
 
@@ -412,7 +427,8 @@ class Agent {
     this.meleeDir = (this.meleeDir || new THREE.Vector3()).copy(dir);
     // the knife's stab (right-click / F) has its own swing sound: "Knife Backstab Swing"
     Sfx.playTag('wpn' + this.id, heavy ? 'backstabSwing' : def.sound, this.isPlayer ? 0.9 : 0.4, this.isPlayer ? null : this.pos);
-    if (this.isPlayer) { VM.play(heavy ? 'heavy' : 'attack', this.punchSide); Net.fx({ k: 'melee', w: def.id, h: heavy ? 1 : 0 }); }
+    if (VM.of(this)) VM.play(heavy ? 'heavy' : 'attack', this.punchSide);
+    if (this.isPlayer) Net.fx({ k: 'melee', w: def.id, h: heavy ? 1 : 0 });
     return true;
   }
 
@@ -446,7 +462,7 @@ class Agent {
     this.equip(slot, true, true);
     this.equipT = 0;
     this.fireCd = 0;
-    if (this.isPlayer) VM.play('raise');
+    if (VM.of(this)) VM.play('raise');
   }
 
   /** returns true when it hit somebody */
@@ -497,7 +513,7 @@ class Agent {
     this.cookT = def.fuse; this.cooking = false;
     this.inspecting = 0; this.fireCd = 0.2;
     this.anim.play('upper', WEAPON_CLIPS.grenade.tpPull, { fade: 0.06, restart: true });
-    if (this.isPlayer) VM.play('pull');
+    if (VM.of(this)) VM.play('pull');
     return true;
   }
 
@@ -531,7 +547,7 @@ class Agent {
       if (this.nadeState === 'pull' && this.nadeT >= 0.32) {
         this.nadeState = 'cocked';
         this.anim.play('upper', WEAPON_CLIPS.grenade.tpCocked, { fade: 0.08 });
-        if (this.isPlayer) VM.play('cocked');
+        if (VM.of(this)) VM.play('cocked');
       }
       if (this.nadeState === 'cocked' && !this.nadeHeld) this.releaseThrow();
     } else if (this.nadeState === 'release') {
@@ -572,7 +588,8 @@ class Agent {
     this.nadeState = 'release'; this.nadeT = 0;
     this.anim.play('upper', WEAPON_CLIPS.grenade.tpRelease, { fade: 0.04, restart: true });
     Sfx.play('throw', this.isPlayer ? 1 : 0.4, this.isPlayer ? null : this.pos);
-    if (this.isPlayer) { VM.play('release'); UI.onAmmo(); }
+    if (VM.of(this)) VM.play('release');
+    if (this.isPlayer) UI.onAmmo();
   }
 
   consumeUtil(def) {
@@ -661,17 +678,23 @@ class Agent {
       return;
     }
     // the double jump: the Fists only, no other weapon jumps in the air, not even after a grenade
-    // blast (their rule, 2026-12-08). It throws you where you look, faster than you were going and
-    // never slower, as a grenade launch does: 1.3x your speed (at least a run's), up to 2x a run;
-    // already past that (a big blast), it keeps your speed and only turns you. Rising faster than a
-    // jump (a blast) keeps the climb. A blast gives the Fists their double jump back (Combat.detonate)
+    // blast (their rule, 2026-12-08). It keeps your speed, as in Rivals (their ask, 2026-12-09): you
+    // go on faster than you were going and never slower, 1.3x your speed (at least a run's), up to
+    // 2x a run; already past that (a big blast) it keeps your speed. The way: the keys you hold,
+    // else the way you were already going; standing still, straight up. Rising faster than a jump
+    // (a blast) keeps the climb. A blast gives the Fists their double jump back (Combat.detonate).
+    // The air (update) keeps the speed too, and landing from it doesn't cut it
     if (fresh && !this.unarmed && this.weapon.airJump && this.hasAirJump) {
       this.hasAirJump = false;
+      this.djAir = true;
       this.vel.y = Math.max(this.vel.y, AIR_JUMP_VEL);
-      const hs = Math.hypot(this.vel.x, this.vel.z), run = RUN_SPEED * this.speedMul;
-      const b = Math.max(hs, Math.min(Math.max(hs, run) * AIR_JUMP_BOOST, run * AIR_JUMP_MAX));
-      const yaw = this.isPlayer ? G.cam.yaw : this.yaw;
-      this.vel.x = -Math.sin(yaw) * b; this.vel.z = -Math.cos(yaw) * b;
+      const hs = Math.hypot(this.vel.x, this.vel.z), run = RUN_SPEED * this.speedMul, keys = this.wish.lengthSq() > 0.01;
+      if (keys || hs > 0.5) {
+        const b = Math.max(hs, Math.min(Math.max(hs, run) * AIR_JUMP_BOOST, run * AIR_JUMP_MAX));
+        const dx = keys ? this.wish.x : this.vel.x, dz = keys ? this.wish.z : this.vel.z, dl = Math.hypot(dx, dz) || 1;
+        this.vel.x = dx / dl * b; this.vel.z = dz / dl * b;
+        this.airSpeed = b;
+      }
       FX.ring(this.pos, 0xffffff, 0.36, 3.8);
       Sfx.play('airjump', this.isPlayer ? 0.9 : 0.35, this.isPlayer ? null : this.pos);
     }
@@ -769,29 +792,32 @@ class Agent {
         const k = Math.min(1, (hs > sp + 0.5 ? 5 : 16) * dt);
         this.vel.x += (this.wish.x * sp - this.vel.x) * k;
         this.vel.z += (this.wish.z * sp - this.vel.z) * k;
-      } else if (this.wish.lengthSq() > 0.01) {
-        // air: steer freely toward the keys without losing momentum above run speed
-        const m = Math.max(sp, hs * (1 - 0.18 * dt));
-        const k = Math.min(1, 6 * dt);
-        this.vel.x += (this.wish.x * m - this.vel.x) * k;
-        this.vel.z += (this.wish.z * m - this.vel.z) * k;
       } else {
-        const k = Math.min(1, 0.6 * dt);          // no keys: drift, slight drag
-        this.vel.x -= this.vel.x * k; this.vel.z -= this.vel.z * k;
+        // air: you keep your speed (Rivals' momentum; their ask, 2026-12-09). The keys steer it the
+        // way they point at the fastest you've gone since leaving the ground (a turn that dips it
+        // comes back up), a run's at least; with none held you fly on as you were going
+        this.airSpeed = this.hitWall ? hs : Math.max(this.airSpeed || 0, hs);     // (a wall you hit takes it)
+        if (this.wish.lengthSq() > 0.01) {
+          const m = Math.max(sp, this.airSpeed), k = Math.min(1, 6 * dt);
+          this.vel.x += (this.wish.x * m - this.vel.x) * k;
+          this.vel.z += (this.wish.z * m - this.vel.z) * k;
+        }
       }
     }
     this.hitWall = false;
     this.landSpeed = 0;
     const wasGrounded = this.grounded;
     World.stepCharacter(this, dt);
-    if (this.grounded) { this.hasAirJump = true; this.airTime = 0; } else this.airTime += dt;
+    if (this.grounded) { this.hasAirJump = true; this.airTime = 0; this.airSpeed = 0; } else this.airTime += dt;
     if (!wasGrounded && this.grounded && !this.sliding) {
       // landing loses most of the speed above a run, so hopping doesn't keep a slide jump's
-      // speed going; sliding straight away carries it on (trySlide reads landHs)
+      // speed going; sliding straight away carries it on (trySlide reads landHs). Down from a double
+      // jump it isn't cut: the ground bleeds it off over a moment (update), so it carries on
       const hs = Math.hypot(this.vel.x, this.vel.z), sp = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);
       this.landHs = hs; this.landT = 0.15;
-      if (hs > sp) { const k = (sp + (hs - sp) * 0.35) / hs; this.vel.x *= k; this.vel.z *= k; }
+      if (hs > sp && !this.djAir) { const k = (sp + (hs - sp) * 0.35) / hs; this.vel.x *= k; this.vel.z *= k; }
     }
+    if (this.grounded) this.djAir = false;
     if (!wasGrounded && this.grounded && this.landSpeed > 13) Sfx.play('land', this.isPlayer ? 0.7 : 0.25, this.isPlayer ? null : this.pos);
   }
 
@@ -993,11 +1019,15 @@ const Combat = {
         if (d > def.radius) continue;
         to.normalize();
         if (d > 0.5 && World.raycast(eye, to, d) < d - 0.3) continue;
+        // as in Rivals (their ask, 2026-12-09: a longer flash; it was 2.6 s at most, less unless you
+        // looked right at it): in view it blinds you the full 3 s, out of view a quarter of that
+        // (Rivals took 75% off the off-screen blind); far off, a little less. Then it clears (UI)
         const facing = a.isPlayer ? lookDir(G.cam.yaw, G.cam.pitch, _v3).dot(to) : lookDir(a.yaw, a.pitch, _v3).dot(to);
-        const amt = clamp((facing + 0.3) / 1.3, 0.15, 1) * clamp(1.2 - d / def.radius, 0.2, 1);
-        a.flashT = Math.max(a.flashT, def.flash * amt);
+        const inView = clamp((facing - 0.2) / 0.4, 0, 1);       // in view within ~53 degrees, out past ~78
+        const amt = (0.25 + 0.75 * inView) * clamp(1.25 - d / def.radius * 0.5, 0.75, 1);
+        a.flashT = Math.max(a.flashT, def.flash * amt + FLASH_FADE * 0.5);     // (a bot sees again halfway through the fade)
         // (yours blinding an enemy in a match: the Flashbang's contract)
-        if (g.owner && g.owner.isPlayer && G.state === 'match' && amt >= 0.35 && a.kind !== 'dummy' && this.canHurt(g.owner, a)) { UI.wst(g.id).k++; Progress.conTick(g.id, 'e'); }
+        if (g.owner && g.owner.isPlayer && G.state === 'match' && !Net.ps && amt >= 0.35 && a.kind !== 'dummy' && this.canHurt(g.owner, a)) { UI.wst(g.id).k++; Progress.conTick(g.id, 'e'); }
         if (a.isPlayer) { UI.flashbang(def.flash * amt); Sfx.play('ring', clamp(amt, 0.3, 1)); }   // your ears ring
       }
       return;
@@ -1031,10 +1061,9 @@ const Combat = {
       }
       a.blastImpulse = (a.blastImpulse || new THREE.Vector3()).set(to.x * 16, 10 + 8 * k, to.z * 16);
       a.blastT = 0.3;
-      if (a !== g.owner && this.canHurt(g.owner, a)) {
-        const dmg = def.damage * (0.25 + 0.75 * k);
-        this.damage(a, dmg, g.owner, false, c.clone(), g.id, to.clone());
-      }
+      // the same 75 anywhere in the blast (their ask, 2026-12-09; it went from 75 at the middle down
+      // to 19 at the edge). The throw above still gets weaker further out
+      if (a !== g.owner && this.canHurt(g.owner, a)) this.damage(a, def.damage, g.owner, false, c.clone(), g.id, to.clone());
     }
   }
 };

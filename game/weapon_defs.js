@@ -16,7 +16,10 @@ const WEAPON_DEFS = {
   ak: {
     id: 'ak', name: 'AK-47', slot: 0, cls: 'rifle', model: 'ak', auto: true,
     cooldown: 0.1, damage: 12, head: 1.25, falloff: [25, 100, 0.45], mag: 20, reserve: 100, reload: 1.56, equip: 0.5,
-    spread: 1.0, adsSpread: 0.1, range: 200, recoil: 0.012, adsFov: 0.78, speedMul: 1.0, sound: 'ak',
+    // their ask (2026-12-09): the AK must hit what you aim at. recoil (ours, not the wiki's: how far
+    // each shot lifts the view, in radians, which comes back down once you stop, player.js) 0.012 ->
+    // 0.004, and the hip-fire spread 1.0 -> 0.6 degrees (the wiki's 1.0 scattered a spray off a head)
+    spread: 0.6, adsSpread: 0.1, range: 200, recoil: 0.004, adsFov: 0.78, speedMul: 1.0, sound: 'ak',
     blurb: 'Full-auto. Steady at range.'
   },
   shotgun: {
@@ -71,12 +74,13 @@ const WEAPON_DEFS = {
   },
   flash: {
     id: 'flash', name: 'Flashbang', slot: 3, cls: 'grenade', model: 'flash', throwable: true, equip: 0.3,
-    perRound: 2, fuse: 1.6, radius: 30, damage: 0, flash: 2.6, throwSpeed: 22, speedMul: 1.0, sound: 'throw',
+    perRound: 2, fuse: 1.6, radius: 30, damage: 0, flash: 3.0, throwSpeed: 22, speedMul: 1.0, sound: 'throw',
     blurb: 'Blinds anyone looking at it. Two per round.'
   }
 };
 
 const WEAPONS_BY_SLOT = [0, 1, 2, 3].map(s => Object.values(WEAPON_DEFS).filter(w => w.slot === s));
+const FLASH_FADE = 1.2;          // after a flashbang's blind, the white clears over this long (s)
 const DEFAULT_LOADOUT = ['ak', 'g17', 'fists', 'grenade'];
 
 /** clip names per weapon (Blender actions) */

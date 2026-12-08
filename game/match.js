@@ -18,6 +18,9 @@ const _rcT = new THREE.Vector3(), _rcD = new THREE.Vector3();
 function matchCode() { return Math.floor(Math.random() * 0x1000000).toString(16).toUpperCase().padStart(6, '0'); }
 function botEntry() { return { name: Bots.name(), skin: pick(SKINS), shirt: pick(NPC_SHIRTS), pants: pick(PANTS) }; }
 
+/** your four for a match: in a private server its own (any weapon there), else your loadout */
+const matchLoadout = () => Net.ps ? Settings.data.psLoadout : Settings.data.loadout;
+
 const Match = {
   mode: null, map: null, teams: [], scores: {}, round: 1, phase: 'none', phaseT: 0, roundTime: 0,
   bots: [], spectate: null, vote: null, results: null, roster: null, myTeam: 0,
@@ -207,7 +210,7 @@ const Match = {
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
     p.unarmed = false;
-    p.setLoadout(Settings.data.loadout);
+    p.setLoadout(matchLoadout());
     p.kills = p.deaths = p.damage = p.assists = p.taken = 0;
     G.agents = [p];
     this.bots = [];
@@ -241,7 +244,7 @@ const Match = {
     // picked: the round starts (online: once everyone has, or the server's clock runs out)
     UI.openPicker({ mode: 'match', timer: 15, onDone: () => {
       if (this.phase !== 'pick') return;
-      if (this.net) { this.ready = true; Net.send({ t: 'ready', l: Settings.data.loadout.slice() }); }
+      if (this.net) { this.ready = true; Net.send({ t: 'ready', l: matchLoadout().slice() }); }
       else this.startRound();
     } });
   },
@@ -288,7 +291,7 @@ const Match = {
     if (UI.picker) UI.picker.closable = true;
     this.latePick = false;
     const p = G.player;
-    p.loadout = Settings.data.loadout.slice();   // picks made between rounds apply now
+    p.loadout = matchLoadout().slice();          // picks made between rounds apply now
     if (this.net) Net.send({ t: 'load', l: p.loadout.slice() });   // so the others see what you hold
     Progress.rollWraps();                        // (a weapon on Random wrap: a new one each round)
     this.placeAll();
@@ -331,7 +334,9 @@ const Match = {
     if (G.state !== 'match') return;
     UI.killfeed(killer, victim, weaponId, head, tag);
     if (victim.isPlayer) {
+      // from behind whoever got you, until you switch (then through the eyes of who you pick)
       this.spectate = killer && killer.alive ? killer : null;
+      this.spectateFp = false;
       UI.onPlayerDied(killer, weaponId);
       if (killer && killer.kind === 'bot' && Math.random() < 0.3) setTimeout(() => Chat.botLine(killer, 'kill'), rand(600, 1800));
     } else if (killer && killer.isPlayer && victim.kind === 'bot' && Math.random() < 0.25) {
@@ -425,15 +430,16 @@ const Match = {
     p.update(dt, p.frozen);
     for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen);
     if (!p.alive) {
-      if (!this.spectate || !this.spectate.alive) this.spectate = this.nextSpectate(0);
-      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('KeyE'))) this.spectate = this.nextSpectate(1);
-      if (!G.uiOpen && Input.pressed('KeyQ')) this.spectate = this.nextSpectate(-1);
-    }
+      if (!this.spectate || !this.spectate.alive || this.spectate.netHidden) this.spectate = this.nextSpectate(0);
+      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('KeyE'))) { this.spectate = this.nextSpectate(1); this.spectateFp = true; }
+      if (!G.uiOpen && Input.pressed('KeyQ')) { this.spectate = this.nextSpectate(-1); this.spectateFp = true; }
+    } else if (VM.watching) VM.watch(null);
     UI.spectating(p.alive ? null : this.spectate);      // every frame, so it goes once you're back in
     // your body: only in third person (emote); someone online who isn't in the arena yet: not at all
     const results = this.phase === 'results';
     if (results && this.showcase) this.showcase.bodyYaw = this.rcYaw;      // (a bot's aim would turn it)
-    for (const a of G.agents) a.animate(dt, a === p ? p.alive && (PlayerCtl.showBody() || results) : !a.netHidden);
+    // (the one you watch through their eyes: not their body, you're inside it)
+    for (const a of G.agents) a.animate(dt, a === p ? p.alive && (PlayerCtl.showBody() || results) : !a.netHidden && !VM.of(a));
     if (results) this.resultsCamera(dt);
     else if (p.alive) PlayerCtl.placeCamera(dt);
     else this.spectateCamera(dt);
@@ -446,7 +452,7 @@ const Match = {
     this.latePick = false;
     if (this.phase === 'countdown' || this.phase === 'pick' || late) {
       const p = G.player;
-      p.setLoadout(Settings.data.loadout);
+      p.setLoadout(matchLoadout());
       UI.renderHotbar(); UI.onWeaponChanged();
       if (this.net) Net.send({ t: 'load', l: p.loadout.slice() });
     }
@@ -461,8 +467,17 @@ const Match = {
     return pool[((i < 0 ? 0 : i + step) + pool.length) % pool.length];
   },
 
+  /** out of the round: you watch a teammate through their own eyes, as in Rivals (their ask,
+      2026-12-09): their arms and gun in front of you (main.js draws them; VM.watch), looking where
+      they look, eased a little (a bot turns in steps; online the pitch comes in steps). Until you
+      switch who you watch (click, E, Q), and with nobody to watch, the camera looks on from behind */
   spectateCamera(dt) {
     const s = this.spectate, cam = World.camera, c = G.cam;
+    const fp = this.spectateFp && !!s && s.alive && !s.netHidden && this.phase !== 'results';
+    VM.watch(fp ? s : null);
+    if (fp) { this.watchCamera(s, dt); return; }
+    this.watchA = null;
+    if (Math.abs(cam.fov - Settings.data.fov) > 0.01) { cam.fov = Settings.data.fov; cam.updateProjectionMatrix(); }
     if (Input.locked && !G.uiOpen) {
       c.yaw -= Input.mouse.dx * ROBLOX_RAD_PER_PX * Settings.data.sens;
       c.pitch = clamp(c.pitch - Input.mouse.dy * ROBLOX_RAD_PER_PX * 0.77 * Settings.data.sens, -1.2, 1.2);
@@ -477,15 +492,45 @@ const Match = {
     cam.updateMatrixWorld();
   },
 
+  watchCamera(s, dt) {
+    const cam = World.camera, yaw = s.kind === 'remote' ? s.bodyYaw : s.yaw, pitch = clamp(s.pitch || 0, -1.4, 1.4);
+    const eye = s.sliding ? SLIDE_EYE : s.crouching ? CROUCH_EYE : STAND_EYE;
+    if (this.watchA !== s) {
+      this.watchA = s; this.wYaw = yaw; this.wPitch = pitch; this.wEye = eye; this.wRoll = 0; this.wAds = 0;
+    }
+    const k = 1 - Math.exp(-dt * 22);
+    const ny = lerpAngle(this.wYaw, yaw, k), np = this.wPitch + (pitch - this.wPitch) * k;
+    // the arms sway with the turn, as yours do with the mouse (VM.update reads it in pixels)
+    const L = this.watchLook || (this.watchLook = { dx: 0, dy: 0 });
+    L.dx = -Math.atan2(Math.sin(ny - this.wYaw), Math.cos(ny - this.wYaw)) / ROBLOX_RAD_PER_PX;
+    L.dy = -(np - this.wPitch) / (ROBLOX_RAD_PER_PX * 0.77);
+    this.wYaw = ny; this.wPitch = np;
+    this.wEye = damp(this.wEye, eye, 9, dt);
+    this.wRoll = damp(this.wRoll, s.sliding ? PlayerCtl.SLIDE_ROLL : 0, 7, dt);
+    PlayerCtl.stepImpact(dt);                 // (their shots kick the view: VM.play)
+    cam.rotation.order = 'YXZ';
+    cam.position.set(s.pos.x, s.pos.y + this.wEye, s.pos.z);
+    cam.rotation.set(np + PlayerCtl.imP, ny, this.wRoll + PlayerCtl.imR);
+    // their zoom when they aim (your field of view)
+    const def = s.weapon, base = Settings.data.fov;
+    this.wAds = damp(this.wAds, s.ads > 0.5 ? 1 : 0, 18, dt);
+    const fov = lerp(base, def && def.adsFov ? base * def.adsFov : base, this.wAds);
+    if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+    cam.updateMatrixWorld();
+  },
+
   finish() {
     const p = G.player;
     const won = this.matchWinner === p.team;
     this.phase = 'results';
     this.results = { t: 14, won };
-    const st = Settings.data.stats;
-    st.matches++; if (won) st.wins++;
-    st.kills += p.kills; st.deaths += p.deaths;
-    Settings.save();
+    // a private server's matches count for nothing: stats, XP, your streak, tasks, contracts
+    const counts = !Net.ps, st = Settings.data.stats;
+    if (counts) {
+      st.matches++; if (won) st.wins++;
+      st.kills += p.kills; st.deaths += p.deaths;
+      Settings.save();
+    }
     Input.unlock();
     UI.swapBtn(false); UI.roundBox(null); UI.matchPoint(false); UI.killerCard(null);
     // the end screen (their video): the camera goes round the winner, who stops where they are
@@ -497,8 +542,8 @@ const Match = {
       this.rcYaw = this.showcase.bodyYaw;
       if (this.showcase.isPlayer || this.showcase.kind === 'bot') this.showcase.emote = 'dance';
     }
-    this.reward = Progress.onMatch(this, won);      // XP, your level, your streak, contracts (the end screen shows it)
-    Tasks.onMatch(won);
+    this.reward = counts ? Progress.onMatch(this, won) : null;      // XP, your level, your streak, contracts (the end screen shows it)
+    if (counts) Tasks.onMatch(won);
     UI.showResults(this, won);
     for (const b of this.bots) if (Math.random() < 0.5) setTimeout(() => Chat.botLine(b, 'end'), rand(300, 3000));
   },

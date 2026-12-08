@@ -12,8 +12,9 @@ const SKULL_PATH = 'M12 2C6.9 2 3 5.6 3 10.3c0 2.7 1.3 4.6 3 5.8V19a1 1 0 0 0 1 
 const DMG_ARC_SVG = '<svg viewBox="0 0 128 44"><path d="M5.3 10.1A176 176 0 0 1 122.7 10.1" fill="none" stroke="rgb(255,59,59)" stroke-width="7" stroke-linecap="round"/>'
   + '<path d="M54 -2 64 -14 74 -2z" fill="rgb(255,59,59)"/></svg>';
 
+const UI_REF_W = 1366, UI_REF_H = 768;          // the screen the UI is laid out for (it scales to yours)
 const UI = {
-  icons: {}, mapThumbs: {}, el: {}, last: {}, fpsAcc: 0, fpsN: 0, hurtT: 0, flashT: 0, flashMax: 1, hmT: 0, spread: 0,
+  icons: {}, mapThumbs: {}, el: {}, last: {}, scale: 1, fpsAcc: 0, fpsN: 0, hurtT: 0, flashT: 0, flashMax: 1, hmT: 0, spread: 0,
   promptHtml: null, losT: 0, toastT: 0, picker: null, hotT: 0,
 
   init() {
@@ -23,10 +24,15 @@ const UI = {
       'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub',
       'menu', 'results', 'r-title', 'r-sub', 'r-score', 'r-card', 'r-t', 'nametags', 'bubbles', 'cook', 'toast',
       'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body',
-      'lowhp', 'dmgdir', 'roundbox', 'mpoint', 'killer', 'swap', 'curtain', 'boardbg', 'pkblur'];
+      'lowhp', 'dmgdir', 'roundbox', 'mpoint', 'killer', 'swap', 'curtain', 'boardbg', 'pkblur', 'spec-keys'];
     for (const id of ids) this.el[id] = $(id);
-    // Roblox-style UI scale for what's sized for 1920x1080 (the match bar): follows the window
-    const uiScale = () => document.documentElement.style.setProperty('--ui', clamp(Math.min(innerWidth / 1920, innerHeight / 1080), 0.6, 1.4).toFixed(3));
+    // the whole UI scales with the window, keeping its shape, like Roblox's Scale (their ask,
+    // 2026-12-09): laid out for 1366 x 768, the page's zoom (--ui, index.html) fits it to yours.
+    // Anything placed by screen coordinates on the zoomed page divides them by this.scale
+    const uiScale = () => {
+      this.scale = clamp(Math.min(innerWidth / UI_REF_W, innerHeight / UI_REF_H), 0.5, 3);
+      document.documentElement.style.setProperty('--ui', this.scale.toFixed(3));
+    };
     uiScale(); addEventListener('resize', uiScale);
     this.makeIcons();
     this.makeMapThumbs();
@@ -38,12 +44,18 @@ const UI = {
     $('btn-servers').onclick = () => { if (G.uiOpen === 'servers') this.closeServers(); else this.openServers(); };
     $('sv-close').onclick = () => this.closeServers();
     $('servers').addEventListener('mousedown', e => { if (e.target.id === 'servers') this.closeServers(); });
+    // the player list: a row clicked opens that player's card beside it (social.js). The list is drawn
+    // again twice a second, so the click is caught on the list, not on the rows
+    $('plist').addEventListener('mousedown', e => {
+      const r = e.target.closest('.pr[data-id]');
+      if (r && G.state === 'lobby' && !G.uiOpen && e.button === 0) { e.preventDefault(); Social.openCard(r); this.plistT = 0; }
+    });
     this.el.picker.addEventListener('mousedown', e => { if (e.target === this.el.picker && this.picker && this.picker.closable) this.closePicker(false); });
     $('btn-gear').onclick = () => this.toggleMenu(true);
     $('btn-leave').onclick = () => { if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); };
     // weapon stats count in matches only (range dummies don't count)
     Combat.onKill.push((v, k, w) => {
-      if (k && k.isPlayer && v !== k && G.state === 'match' && WEAPON_DEFS[w]) { this.wst(w).k++; Settings.save(); Progress.conTick(w, 'e'); }
+      if (k && k.isPlayer && v !== k && G.state === 'match' && !Net.ps && WEAPON_DEFS[w]) { this.wst(w).k++; Settings.save(); Progress.conTick(w, 'e'); }   // (not in a private server)
     });
     $('m-resume').onclick = () => this.toggleMenu(false);
     $('m-leave').onclick = () => { this.toggleMenu(false); if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); };
@@ -328,12 +340,12 @@ const UI = {
       loadout in matches), each against its contract's next step */
   updateWeaponStats(dt) {
     const p = G.player, id = p.loadout[p.slot];
-    if (G.state === 'match' && p.alive && !p.unarmed && WEAPON_DEFS[id]) {
+    if (G.state === 'match' && !Net.ps && p.alive && !p.unarmed && WEAPON_DEFS[id]) {
       this.wst(id).t += dt;
       if ((this.wsSave = (this.wsSave || 0) + dt) > 15) { this.wsSave = 0; Settings.save(); }
     }
     // (the contracts' playtime: every weapon in your loadout, while you're alive in a match)
-    if (G.state === 'match' && p.alive) for (const lid of new Set(p.loadout)) {
+    if (G.state === 'match' && !Net.ps && p.alive) for (const lid of new Set(p.loadout)) {
       if (!WEAPON_DEFS[lid]) continue;
       const w = this.wst(lid), m0 = Math.floor((w.lt || 0) / 60);
       w.lt = (w.lt || 0) + dt;
@@ -442,7 +454,8 @@ const UI = {
       d.el.style.opacity = Math.min(1, d.t / 0.5).toFixed(2);
     }
   },
-  flashbang(t) { this.flashT = Math.max(this.flashT, t); this.flashMax = Math.max(1.2, this.flashT); },
+  /** a flashbang: all white for t s, then it clears over FLASH_FADE */
+  flashbang(t) { this.flashT = Math.max(this.flashT, t + FLASH_FADE); },
   toast(text) {
     const t = this.el.toast;
     t.textContent = text;
@@ -537,16 +550,34 @@ const UI = {
       place nobody has taken yet, and the 3-2-1 over them (or "waiting for players") */
   vsBar(info) {
     const el = this.el.vsbar;
-    if (!info) { if (this.last.vs !== null) { this.last.vs = null; this.last.vsCount = null; el.classList.add('hidden'); } return; }
-    const key = info.ffa + JSON.stringify(info.sides.map(s => s.map(p => p ? p.name + JSON.stringify(p.colors || {}) : 0)));
+    if (!info) { if (this.last.vs !== null) { this.last.vs = null; this.last.vsCount = null; this.last.vsU = null; el.classList.add('hidden'); } return; }
+    const key = info.ffa + JSON.stringify(info.sides.map(s => s.map(p => p ? p.name + JSON.stringify(p.colors || {}) + (p.bd ? p.bd.lv + '/' + p.bd.sk : '') : 0)));
     if (key !== this.last.vs) {
       if (this.last.vs === null || this.last.vs === undefined) el.classList.remove('hidden');
       this.last.vs = key;
-      const slot = p => p ? `<div class="vs-slot"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}"></div>` : '<div class="vs-slot open"><i></i><i></i><i></i></div>';
+      // (each picture: their level and win streak, as on the match bar)
+      const slot = p => p ? `<div class="vs-slot"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}">${p.bd ? Progress.badgeHtml(p.bd.lv, p.bd.sk) : ''}</div>` : '<div class="vs-slot open"><i></i><i></i><i></i></div>';
       const side = s => `<div class="vs-side">${s.map(slot).join('')}</div>`;
       this.el['vs-row'].innerHTML = info.ffa ? side(info.sides[0]) : side(info.sides[0]) + '<div class="vs-mid">VS</div>' + side(info.sides[1]);
     }
-    const c = info.count ? String(info.count) : 'waiting for players';
+    // unfair teams (their ask, 2026-12-09, Rivals' Image #14): "Unfair Teams" over a big READY for
+    // the short side (CANCEL once you've said it); the full side sees how many have
+    const uf = info.unfair, ukey = uf ? [uf.mine, uf.ready, uf.n, uf.of].join() : '';
+    if (ukey !== this.last.vsU) {
+      this.last.vsU = ukey;
+      $('vs-unfair').classList.toggle('hidden', !uf);
+      if (uf) {
+        const b = $('vs-ready');
+        if (!b.onclick) b.onclick = () => Lobby.toggleReady();
+        b.classList.toggle('hidden', !uf.mine);
+        b.classList.toggle('on', uf.ready);
+        b.textContent = uf.ready ? 'CANCEL' : 'READY';
+        $('vs-unfair-s').textContent = uf.mine
+          ? (uf.ready ? `${uf.n}/${uf.of} READY on your side` : 'Your side is short. Start anyway?' + (uf.of > 1 ? ` (${uf.n}/${uf.of} READY)` : ''))
+          : `Their side is short: starts when they're all READY (${uf.n}/${uf.of})`;
+      }
+    }
+    const c = info.count ? String(info.count) : uf ? '' : 'waiting for players';
     if (c !== this.last.vsCount) {
       this.last.vsCount = c;
       const ce = this.el['vs-count'];
@@ -560,14 +591,16 @@ const UI = {
   // ------------------------------------------------------------ score + feed
   teamColor(a) { return TEAMS[a.team] ? TEAMS[a.team].ui : (a.colors && a.colors.shirt) || '#fff'; },
   /** the match bar on top (Rivals' layout, your colours): a card per side with everyone's
-      picture (their health bar over it, grey once they're out) and the side's score, and the
-      round timer between (red with tenths in the last 10 s) */
+      picture (their health bar over it, their level on its corner; grey with a white skull once
+      they're out) and the side's score, and the round timer between (red with tenths in the last
+      10 s). In a match the level is here, not on the name tags (their ask, 2026-12-09) */
   updateScore(m) {
     if (G.state !== 'match') return;
     const order = Combat.ffa ? m.teams : [G.player.team, G.player.team === 'blue' ? 'red' : 'blue'];
     const cards = order.map((t, i) => {
       const av = `<div class="sc-av">${G.agents.filter(a => a.team === t).map(a =>
-        `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}"><i class="hp"><b></b></i><img src="${this.headshot(a)}" alt=""></div>`).join('')}</div>`;
+        `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}"><i class="hp"><b></b></i><img src="${this.headshot(a)}" alt="">`
+        + `<svg class="sk" viewBox="0 0 24 24"><path fill-rule="evenodd" d="${SKULL_PATH}"/></svg>${Progress.badgeHtml(Progress.badgeOf(a).lv, 0)}</div>`).join('')}</div>`;
       // a score that just went up pops
       const up = this.last.scores && m.scores[t] > (this.last.scores[t] || 0);
       const num = `<div class="sc-num${up ? ' bump' : ''}">${m.scores[t]}</div>`;
@@ -636,11 +669,13 @@ const UI = {
     setTimeout(() => { row.classList.add('gone'); setTimeout(() => row.remove(), 300); }, 5500);
   },
   onPlayerDied(killer, wid) { if (killer && killer !== G.player) this.killerCard(killer, wid); },
+  /** the SPECTATING bar: out of a match round (dead), or watching someone in the lobby (social.js) */
   spectating(a) {
-    const show = !!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results';
+    const lobby = !!a && G.state === 'lobby' && PlayerCtl.watchA === a;
+    const show = lobby || (!!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results');
     this.el.spec.classList.toggle('hidden', !show);
     this.el.prompt.classList.toggle('over-spec', show);      // the two share the bottom-centre spot
-    if (show) this.setText('spec-who', a.name);
+    if (show) { this.setText('spec-who', a.name); this.setText('spec-keys', lobby ? 'Move or Esc to stop' : 'Click / E next · Q previous'); }
   },
 
   // ------------------------------------------------------------ results
@@ -676,7 +711,7 @@ const UI = {
   },
   /** the end screen's XP: what it was for, your level bar filling (past the end and round again on a level up) */
   xpHtml(rw) {
-    if (!rw) return '';
+    if (!rw) return Net.ps ? '<div class="rc-xp"><div class="xl">Private server: this match doesn\'t count toward your stats, level, tasks or contracts.</div></div>' : '';
     const up = rw.to.lv > rw.from.lv;
     return `<div class="rc-xp"><div class="xh"><span>Level ${rw.from.lv}${up ? ' → ' + rw.to.lv : ''}</span><b>+${rw.xp} XP</b></div><div class="xb"><i></i></div>`
       + `<div class="xl">${rw.parts.map(x => escapeHtml(x[0]) + ' +' + x[1]).join(' · ')}${rw.streak >= 2 ? ' · win streak ' + rw.streak : ''}</div></div>`;
@@ -776,16 +811,16 @@ const UI = {
   closeVote(v, win, map) {
     const el = this.el.vote, c = this.voteCards[win] || this.voteCards[0], card = c.b;
     if (this.voteTimer) this.voteTimer.textContent = '0.0';
-    const r = card.getBoundingClientRect();
+    const r = card.getBoundingClientRect(), z = this.scale;      // (screen pixels; the page is zoomed by z)
     el.classList.add('done');
     card.classList.add('win');
     const fly = this.voteFly = document.createElement('div');
     fly.className = 'vfly';
     fly.innerHTML = `<div class="mapcard"><img class="pic" src="${this.mapThumbs[map.id]}" alt=""><div class="info"><span class="nm">${escapeHtml(map.name)}</span></div></div>`;
-    Object.assign(fly.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    Object.assign(fly.style, { left: r.left / z + 'px', top: r.top / z + 'px', width: r.width / z + 'px', height: r.height / z + 'px' });
     document.body.appendChild(fly);
     const inner = fly.firstChild, T = VOTE_REVEAL_MS;
-    const dx = innerWidth / 2 - (r.left + r.width / 2), dy = innerHeight / 2 - (r.top + r.height / 2);
+    const dx = (innerWidth / 2 - (r.left + r.width / 2)) / z, dy = (innerHeight / 2 - (r.top + r.height / 2)) / z;
     const s = clamp(innerWidth * 0.3 / r.width, 0.8, 1.9);
     fly.animate([{ transform: 'translate(0px, 0px)' }, { transform: `translate(${dx}px, ${dy}px)` }],
       { duration: 400, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
@@ -876,8 +911,8 @@ const UI = {
     this.el.pkblur.classList.toggle('hidden', !pe.classList.contains('below-bar'));
     $('chat').classList.toggle('pk-under', pe.classList.contains('below-bar'));
     // opening: the header drops in, the slots pop in turn (CSS #picker.opening); a closing one comes back
-    clearTimeout(pe._t); clearTimeout(pe._o);
-    pe.classList.remove('hidden', 'closing', 'opening');
+    clearTimeout(pe._t); clearTimeout(pe._o); clearTimeout(pe._x);
+    pe.classList.remove('hidden', 'closing', 'opening', 'pk-done', 'pk-down');
     void pe.offsetWidth;
     pe.classList.add('opening');
     pe._o = setTimeout(() => pe.classList.remove('opening'), 700);
@@ -899,7 +934,7 @@ const UI = {
   },
   pickSlot(s) { if (!this.picker || this.picker.done) return; this.picker.slot = s; this.renderPicker(); Sfx.play('click', 0.5); },
   /** the four the picker fills: the range's own, or your match loadout */
-  pickLoadout(pk) { return pk && pk.range ? Settings.data.rangeLoadout : Settings.data.loadout; },
+  pickLoadout(pk) { return pk && pk.range ? Settings.data.rangeLoadout : matchLoadout(); },
   pickIcon(id) { return Progress.wrapIcon(id, Progress.wearOf(id)) || this.icons[id]; },
   renderPicker() {
     const pk = this.picker, lo = this.pickLoadout(pk);
@@ -907,8 +942,9 @@ const UI = {
     this.el['pk-slots'].querySelectorAll('.pk-slot').forEach(b => b.onclick = () => this.pickSlot(+b.dataset.s));
     this.el['pk-slotname'].textContent = pk.done ? 'Ready!' : 'Choose your ' + SLOT_NAMES[pk.slot].toLowerCase();
     this.el['pk-slotname'].classList.toggle('ready', !!pk.done);
-    // (a match: weapons you haven't unlocked aren't here at all; the lobby's Weapons menu sells them)
-    const list = WEAPONS_BY_SLOT[pk.slot].filter(d => pk.range || Progress.owns(d.id));
+    // (a match: weapons you haven't unlocked aren't here at all; the lobby's Weapons menu sells them.
+    // A private server lends you every one, like the range)
+    const list = WEAPONS_BY_SLOT[pk.slot].filter(d => pk.range || Net.ps || Progress.owns(d.id));
     const tiles = [`<button class="pk-tile rnd" data-id="random" style="--i:0"><span class="ic">${SHUFFLE_SVG}</span><span class="nm">Random</span></button>`]
       .concat(list.map((d, i) => `<button class="pk-tile ${pk.filled[pk.slot] && lo[pk.slot] === d.id ? 'on' : ''}" data-id="${d.id}" style="--i:${i + 1}" title="${escapeHtml(d.blurb)}"><img src="${this.pickIcon(d.id)}" alt=""><span class="nm">${d.name}</span></button>`));
     // a new slot's weapons pop in one after another (only when the slot changed: not on a re-draw)
@@ -924,15 +960,23 @@ const UI = {
       Settings.save();
       Sfx.play('equip', 0.8);
       if (pk.fresh) {
-        // go to the next empty slot. Once all four are chosen: the last one flies into its slot,
-        // the picker says Ready, and the moment that weapon has landed (its pop done) it fades out
-        // (their ask, 2026-12-08). The mouse is taken now, while this click still counts as one
+        // go to the next empty slot. Once all four are chosen: the last one flies into its slot and
+        // the picker says Ready (their ask, 2026-12-08), the weapons on offer fading out as it goes;
+        // once it has landed (its pop done) the four you chose go down and fade, and the picker
+        // closes (their ask, 2026-12-09). The mouse is taken now, while this click still counts as one
         const next = [1, 2, 3, 4].map(k => (s + k) % 4).find(x => !pk.filled[x]);
         if (next === undefined) {
           pk.done = true;
           this.renderPicker();
+          const pe = this.el.picker;
+          pe.classList.add('pk-done');
           if (G.state !== 'lobby') Input.lock();
-          this.flyToSlot(id, from, s, () => { if (this.picker === pk) this.closePicker(true); });
+          this.flyToSlot(id, from, s, () => {
+            if (this.picker !== pk) return;
+            pe.classList.add('pk-down');
+            clearTimeout(pe._x);
+            pe._x = setTimeout(() => { if (this.picker === pk) this.closePicker(true); }, 380);
+          });
           return;
         }
         pk.slot = next;
@@ -946,14 +990,14 @@ const UI = {
   flyToSlot(id, from, s, landed) {
     const dst = this.el['pk-slots'].children[s], img = dst && dst.querySelector('img'), src = this.pickIcon(id);
     if (!img || !src) { if (landed) landed(); return; }
-    const to = img.getBoundingClientRect(), w = from.width * 1.1, h = w / 2;
+    const to = img.getBoundingClientRect(), z = this.scale, w = from.width * 1.1 / z, h = w / 2;     // (rects: screen pixels; the page: zoomed by z)
     const f = document.createElement('img');
     f.className = 'pkfly'; f.src = src; f.alt = '';
-    Object.assign(f.style, { left: (from.left + from.width / 2 - w / 2) + 'px', top: (from.top + from.height * 0.36 - h / 2) + 'px', width: w + 'px', height: h + 'px' });
+    Object.assign(f.style, { left: ((from.left + from.width / 2) / z - w / 2) + 'px', top: ((from.top + from.height * 0.36) / z - h / 2) + 'px', width: w + 'px', height: h + 'px' });
     document.body.appendChild(f);
     img.style.opacity = 0;
-    const dx = to.left + to.width / 2 - (from.left + from.width / 2), dy = to.top + to.height / 2 - (from.top + from.height * 0.36);
-    const k = Math.min(to.width / w, to.height / h);
+    const dx = (to.left + to.width / 2 - (from.left + from.width / 2)) / z, dy = (to.top + to.height / 2 - (from.top + from.height * 0.36)) / z;
+    const k = Math.min(to.width / z / w, to.height / z / h);
     f.animate([{ transform: 'translate(0px, 0px) scale(1) rotate(-8deg)' }, { transform: `translate(${dx}px, ${dy}px) scale(${k}) rotate(0deg)` }],
       { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }).onfinish = () => {
       f.remove();
@@ -969,7 +1013,8 @@ const UI = {
     clearTimeout(pe._t);
     pe.classList.add('closing');
     this.el.pkblur.classList.add('closing');
-    pe._t = setTimeout(() => { pe.classList.add('hidden'); pe.classList.remove('closing', 'opening'); this.el.pkblur.classList.add('hidden'); this.el.pkblur.classList.remove('closing'); $('chat').classList.remove('pk-under'); }, 300);
+    clearTimeout(pe._x);
+    pe._t = setTimeout(() => { pe.classList.add('hidden'); pe.classList.remove('closing', 'opening', 'pk-done', 'pk-down'); this.el.pkblur.classList.add('hidden'); this.el.pkblur.classList.remove('closing'); $('chat').classList.remove('pk-under'); }, 300);
     G.uiOpen = null;
     this.picker = null;
     const p = G.player;
@@ -994,7 +1039,9 @@ const UI = {
     Input.unlock();
     $('servers').classList.remove('hidden');
     $('sv-list').innerHTML = '<div class="sub">Loading…</div>';
+    $('sv-social').innerHTML = '';
     Net.list();
+    Social.loadServers();                                // (private servers, friends online: social.js)
     clearInterval(this.svT);
     this.svT = setInterval(() => Net.list(), 2000);     // counts stay current while it's open
     Sfx.play('click', 0.7);
@@ -1168,12 +1215,14 @@ const UI = {
       const onScreen = p.z < 1 && Math.abs(p.x) < 1.2 && Math.abs(p.y) < 1.2;
       const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
       if (!a.isPlayer) {
-        const maxD = a.kind === 'dummy' ? 140 : enemy ? 45 : 70;
-        const show = a.alive && !a.netHidden && onScreen && dist < maxD && a.tagVisible && !(G.state === 'match' && Match.phase === 'results');
+        // in a match you see your teammates' tags only, never an enemy's (their ask, 2026-12-09)
+        const maxD = a.kind === 'dummy' ? 140 : 70;
+        const show = a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < maxD && a.tagVisible && !(G.state === 'match' && Match.phase === 'results');
         if (!a.tagEl) {
           a.tagEl = document.createElement('div'); a.tagEl.className = 'tag' + (a.kind === 'dummy' ? ' dummy' : '');
           const col = a.kind === 'dummy' ? '#ffffff' : (G.state === 'lobby' ? Progress.nameColorOf(a) : this.teamColor(a));
-          const nm = a.kind === 'dummy' ? escapeHtml(a.name) : (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
+          // (in a match the level is on the top bar instead: updateScore)
+          const nm = a.kind === 'dummy' || G.state === 'match' ? escapeHtml(a.name) : (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
           a.tagEl.innerHTML = `<div class="n" style="color:${col}">${nm}</div>` + (a.kind === 'npc' || (a.kind === 'remote' && a.ctx === 'lobby') ? '' : '<div class="hp"><i></i></div>');
           this.el.nametags.appendChild(a.tagEl);
           a.tagHp = a.tagEl.querySelector('.hp i');
@@ -1228,8 +1277,11 @@ const UI = {
       this.last.hud = showHud;
       // (the health, ammo, hotbar and key strip fade: CSS transitions opacity, then visibility)
       for (const el of [this.el.hpbox, this.el.ammo, this.el.hotbar, $('keystrip')]) { el.style.visibility = showHud ? 'visible' : 'hidden'; el.style.opacity = showHud ? 1 : 0; }
-      this.el.crosshair.style.visibility = showHud ? 'visible' : 'hidden';
     }
+    // watching someone through their eyes (you're out): their crosshair
+    const wch = VM.owner() !== p ? VM.owner() : null;
+    const chVis = showHud || (!!wch && !G.uiOpen && Match.phase !== 'results');
+    if (this.last.chVis !== chVis) { this.last.chVis = chVis; this.el.crosshair.style.visibility = chVis ? 'visible' : 'hidden'; }
     // the screen's edge goes red as your health goes down, and beats when it's low
     const miss = this.hudMode === 'combat' && p.alive ? 1 - p.hp / p.maxHp : 0;
     const lv = Math.round(clamp(miss * 1.25 - 0.2, 0, 0.9) * 20) / 20, crit = p.alive && miss >= 0.75;
@@ -1247,10 +1299,11 @@ const UI = {
     // crosshair
     const S = Settings.data;
     this.spread = Math.max(0, this.spread - dt * 60);
-    const move = Math.min(8, Math.hypot(p.vel.x, p.vel.z) * 0.5);
-    const gap = S.staticCrosshair ? S.chGap : Math.round((S.chGap + this.spread + move + (p.grounded ? 0 : 6)) * (1 - p.ads * 0.7));
+    const cw = wch || p;
+    const move = Math.min(8, Math.hypot(cw.vel.x, cw.vel.z) * 0.5);
+    const gap = S.staticCrosshair ? S.chGap : Math.round((S.chGap + this.spread + move + (cw.grounded ? 0 : 6)) * (1 - cw.ads * 0.7));
     // no crosshair while emoting; the Uzi aims over its sights, so it keeps the crosshair
-    const hideCh = VM.scoped() || (p.ads > 0.5 && !S.crosshairWhileAiming && !p.weapon.adsCross) || G.cam.mode !== 'fp';
+    const hideCh = VM.scoped() || (cw.ads > 0.5 && !S.crosshairWhileAiming && !cw.weapon.adsCross) || (!wch && G.cam.mode !== 'fp');
     const key = gap + ':' + (hideCh ? 1 : 0);
     if (key !== this.last.ch) {
       this.last.ch = key;
@@ -1291,10 +1344,10 @@ const UI = {
       if (p.weapon.throwable) this.onAmmo();
     }
     // scope, hurt, flash
-    const sc = VM.scoped() && p.alive;
+    const sc = VM.scoped() && (p.alive || !!wch);
     if (this.last.scope !== sc) { this.last.scope = sc; this.el.scope.classList.toggle('hidden', !sc); }
     if (this.hurtT > 0) { this.hurtT = Math.max(0, this.hurtT - dt); this.el.hurt.style.opacity = Math.min(1, this.hurtT * 2.5).toFixed(2); }
-    if (this.flashT > 0) { this.flashT = Math.max(0, this.flashT - dt); this.el.flash.style.opacity = Math.min(1, this.flashT / Math.min(1, this.flashMax * 0.6)).toFixed(2); this.last.flash = 1; }
+    if (this.flashT > 0) { this.flashT = Math.max(0, this.flashT - dt); this.el.flash.style.opacity = Math.min(1, this.flashT / FLASH_FADE).toFixed(2); this.last.flash = 1; }
     else if (this.last.flash !== 0) { this.el.flash.style.opacity = 0; this.last.flash = 0; }
     const hint = G.cam.mode === 'fp' && G.state !== 'lobby' && !Input.locked && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results';
     if (this.last.lock !== hint) { this.last.lock = hint; this.el.lockhint.classList.toggle('hidden', !hint); }
@@ -1330,12 +1383,18 @@ const UI = {
     const s = Settings.data.stats;
     // you: your saved totals; online: everyone in the server (lobby or not) with their totals;
     // offline, lobby NPCs: only what they really did this session
-    const you = { name: Account.user ? Account.user.name : G.player.name, wins: s.wins, kills: s.kills, me: true, bd: Progress.badgeOf(G.player) };
-    const rows = Net.online ? [you].concat([...Net.players.values()].map(p => ({ name: p.name, wins: p.wins, kills: p.kills, bd: { lv: p.lv || 1, sk: p.sk || 0 } })))
+    const you = { id: 0, name: Account.user ? Account.user.name : G.player.name, wins: s.wins, kills: s.kills, me: true, bd: Progress.badgeOf(G.player), dev: Net.online ? NET_DEV : null };
+    const rows = Net.online ? [you].concat([...Net.players.values()].map(p => ({ id: p.id, name: p.name, wins: p.wins, kills: p.kills, bd: { lv: p.lv || 1, sk: p.sk || 0 },
+      dev: p.dev, fr: Social.isFriend(p.u) })))
       : G.agents.filter(a => a.isPlayer || a.kind === 'npc').map(a => a.isPlayer ? you : { name: a.name, wins: a.wins || 0, kills: a.kills || 0, bd: Progress.badgeOf(a) });
     rows.sort((a, b) => b.wins - a.wins || b.kills - a.kills);
-    el.innerHTML = `<div class="ph"><span>PLAYERS · ${rows.length}</span><span class="v" style="font:inherit">WINS</span><span class="v" style="font:inherit">ELIMS</span></div>` +
-      rows.map(r => `<div class="pr ${r.me ? 'me' : ''}"><span class="n">${Progress.badgeHtml(r.bd.lv, r.bd.sk, escapeHtml(r.name))}</span><span class="v">${r.wins}</span><span class="v">${r.kills}</span></div>`).join('');
+    // (click a row: their card. Online every row has one, offline only yours: the lobby's people aren't players)
+    const sel = Social.card ? Social.card.id : -1;
+    const html = `<div class="ph"><span>PLAYERS · ${rows.length}</span><span class="v" style="font:inherit">WINS</span><span class="v" style="font:inherit">ELIMS</span></div>` +
+      rows.map(r => `<div class="pr${r.me ? ' me' : ''}${r.id === sel ? ' sel' : ''}"${r.id !== undefined ? ` data-id="${r.id}"` : ''}>`
+        + `<span class="n">${r.dev ? socSvg(r.dev, 'dv') : ''}${Progress.badgeHtml(r.bd.lv, r.bd.sk, escapeHtml(r.name))}${r.fr ? socSvg('friend', 'fi') : ''}</span>`
+        + `<span class="v">${r.wins}</span><span class="v">${r.kills}</span></div>`).join('');
+    if (el._h !== html) { el._h = html; el.innerHTML = html; }
   },
   /** Tab (their video's board, our colours): a block per side, yours green and theirs pink (FFA:
       one block, your row green), each row a picture, the name, damage and elims / deaths / assists;

@@ -2,7 +2,7 @@
    main.js — boot, the log in / sign up screen and the frame loop.
 
    FPS cap: VSync follows the monitor; 60-240 run the loop at that rate
-   (240 by default). Browsers only show as many frames as the monitor
+   (60 by default). Browsers only show as many frames as the monitor
    refreshes, but a higher loop rate still cuts input delay.
    ===================================================================== */
 'use strict';
@@ -124,6 +124,7 @@ const Boot = {
       Tasks.init();
       Progress.init();
       Menus.init();
+      Social.init();
       Lobby.enter();
       World.prewarm();
       addEventListener('pointerdown', () => Sfx.init());
@@ -219,6 +220,8 @@ const Boot = {
     Chat.system(isNew ? `Account created. Welcome, ${who}!` : `Welcome, ${who}!`);
     Chat.system('Press PLAY or stand on a team pad to queue, or walk into the Shooting Range portal.');
     Net.start();                        // opened from the game server: go online
+    Net.auth();                         // (logged in since you connected: your friends see you now)
+    Social.start();                     // your friends, gifts waiting, your pictures for the website
     Account.ready();                    // (what you bought with real money; a newer save goes up)
     Menus.maybeLogin();                 // today's login reward, once a day
   },
@@ -242,8 +245,10 @@ const Boot = {
     Net.flush();                        // online: this frame's hits (shots above, grenades in FX) go out
     DmgNumbers.update(dt);
     const p = G.player;
-    const showVM = p.alive && G.cam.mode === 'fp' && !p.unarmed && !VM.scoped();
-    if (showVM || VM.scoped()) VM.update(dt, p, PlayerCtl.adsHeld ? 1 : 0);
+    // (out of the round, watching someone through their eyes: their arms; Match.spectateCamera)
+    const w = VM.owner() !== p ? VM.owner() : null;
+    const showVM = w ? !w.unarmed && !VM.scoped() : p.alive && G.cam.mode === 'fp' && !p.unarmed && !VM.scoped();
+    if (showVM || VM.scoped()) VM.update(dt, w || p, w ? (w.ads > 0.5 ? 1 : 0) : (PlayerCtl.adsHeld ? 1 : 0), w ? Match.watchLook : null);
     UI.update(dt);
     Tasks.update(dt);
     Progress.update(dt);

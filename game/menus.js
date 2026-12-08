@@ -25,10 +25,11 @@ const MB_ICONS = {
 };
 const svgI = (k, cls) => `<svg class="${cls || 'i'}" viewBox="0 0 24 24"><path d="${MB_ICONS[k]}"/></svg>`;
 /* cube packs and the Premium Pass: real money (their ask: dollars where Rivals has Robux). Shown
-   from these until the server says its own prices (server.js PRODUCTS: keep both the same) */
+   from these until the server says its own prices (server.js PRODUCTS: keep both the same). Cubes
+   cost what Rivals' keys do, about 16-18 a dollar (their ask, 2026-12-09: "more expensive") */
 const STORE_DEFAULT = { on: false, items: [
-  { id: 'cubes40', cubes: 40, usd: 0.99 }, { id: 'cubes220', cubes: 220, usd: 4.99, tag: '+10%' },
-  { id: 'cubes480', cubes: 480, usd: 9.99, tag: '+20%' }, { id: 'cubes1000', cubes: 1000, usd: 19.99, tag: 'Best value' },
+  { id: 'cubes15', cubes: 15, usd: 0.99 }, { id: 'cubes80', cubes: 80, usd: 4.99, tag: '+5%' },
+  { id: 'cubes170', cubes: 170, usd: 9.99, tag: '+12%' }, { id: 'cubes360', cubes: 360, usd: 19.99, tag: 'Best value' },
   { id: 'pass', pass: true, usd: 4.99 }] };
 const SCREENS = {
   shop: { title: 'Shop', tabs: [['featured', 'Featured'], ['wraps', 'Wraps'], ['paints', 'Name Colors'], ['cubes', 'Cubes'], ['daily', 'Daily']] },

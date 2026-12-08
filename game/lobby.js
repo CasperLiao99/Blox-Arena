@@ -178,11 +178,11 @@ const Lobby = {
   // online the pads are the server's (Net.pads: player ids per pad); offline you plus made-up players
   netIds(pad) { const q = Net.pads && Net.pads[pad.st.id]; return (q && Array.isArray(q.p) && q.p[pad.def.team]) || []; },
   count(pad) { return Net.online ? this.netIds(pad).length : pad.members.length + (this.myPad === pad ? 1 : 0); },
-  /** who is on a pad: [{name, colors}] */
+  /** who is on a pad: [{name, colors, bd: their level and win streak (null: a made-up name)}] */
   people(pad) {
-    const me = { name: G.player.name, colors: G.player.colors };
-    if (Net.online) return this.netIds(pad).map(id => id === Net.id ? me : { name: (Net.players.get(id) || {}).name || 'Player', colors: (Net.players.get(id) || {}).colors });
-    return (this.myPad === pad ? [me] : []).concat(pad.members.map(m => ({ name: m.name, colors: m.npc ? m.npc.colors : m.look })));
+    const me = { name: G.player.name, colors: G.player.colors, bd: Progress.badgeOf(G.player) };
+    if (Net.online) return this.netIds(pad).map(id => { if (id === Net.id) return me; const p = Net.players.get(id) || {}; return { name: p.name || 'Player', colors: p.colors, bd: { lv: p.lv || 1, sk: p.sk || 0 } }; });
+    return (this.myPad === pad ? [me] : []).concat(pad.members.map(m => ({ name: m.name, colors: m.npc ? m.npc.colors : m.look, bd: m.npc ? Progress.badgeOf(m.npc) : null })));
   },
   names(pad) { return this.people(pad).map(p => p.name); },
   /** a head picture (UI.headshot) as an Image the pad screens can draw; null until it has loaded
@@ -201,7 +201,21 @@ const Lobby = {
     if (!pad || (Net.online && this.onIt(pad) < 0)) return null;
     const st = pad.st, order = [pad].concat(this.pads.filter(x => x.st === st && x !== pad));
     const sides = order.map(x => { const ppl = this.people(x); return Array.from({ length: x.def.size }, (_, i) => ppl[i] || null); });
-    return { sides, ffa: !!st.ffa, count: st.startT > 0 ? Math.ceil(st.startT) : 0 };
+    // unfair teams (online): one side full, the other short. mine: you're on the short side (your
+    // READY counts); n of: how many on it said READY
+    let unfair = null;
+    if (Net.online && st.unfair >= 0) {
+      const short = this.pads.find(x => x.st === st && x.def.team === st.unfair), ids = short ? this.netIds(short) : [];
+      unfair = { mine: pad.def.team === st.unfair, ready: st.ready.includes(Net.id), n: ids.filter(id => st.ready.includes(id)).length, of: ids.length };
+    }
+    return { sides, ffa: !!st.ffa, count: st.startT > 0 ? Math.ceil(st.startT) : 0, unfair };
+  },
+  /** the READY button (unfair teams): you're ready to start short-handed, or not any more */
+  toggleReady() {
+    const pad = this.myPad, st = pad && pad.st;
+    if (!st || !Net.online || !(st.unfair >= 0) || pad.def.team !== st.unfair || this.onIt(pad) < 0) return;
+    Net.send({ t: 'pready', on: st.ready.includes(Net.id) ? 0 : 1 });
+    Sfx.play('click', 0.7);
   },
   /** your line on the pad's screen (-1: you're not on it) */
   onIt(pad) { return Net.online ? this.netIds(pad).indexOf(Net.id) : this.myPad === pad ? 0 : -1; },
@@ -210,6 +224,8 @@ const Lobby = {
     for (const st of QUEUE_STATIONS) {
       const q = Net.pads && Net.pads[st.id], was = st.startT;
       st.startT = q && q.s > 0 ? q.s : 0;
+      st.unfair = q && Number.isInteger(q.u) ? q.u : -1;          // (unfair teams: the short side's pad, who's READY)
+      st.ready = q && Array.isArray(q.r) ? q.r : [];
       if (st.startT > 0 && !(was > 0) && this.myPad && this.myPad.st === st) Sfx.play('count', 0.7);
     }
   },

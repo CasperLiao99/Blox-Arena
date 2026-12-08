@@ -4,10 +4,19 @@
    ===================================================================== */
 'use strict';
 
+// aiming, these line their two sights up on the crosshair: the front post on it, and the rear notch's
+// middle on the line from your eye to the post (their asks, 2026-12-09: Image #12, the rear sight had
+// sat 0.016 below the line in their aim pose, blender/anim_build.py ads_place; Image #13, sideways).
+// rx / fx: where the rear notch's and the front post's middles really are, sideways, in the gun's
+// own units (measured from the model: the sight points, Assets.points, are on its middle line, x 0,
+// but the AK's notch is centred 0.004 left of it and its post 0.00135 left)
+const VM_SIGHTS_LEVEL = { ak: { rx: -0.004, fx: -0.00135 } };
+const _vfq = new THREE.Quaternion(), _vfo = new THREE.Vector3(), _vft = new THREE.Vector3(), _vfi = new THREE.Quaternion();
+
 const VM = {
   rig: null, anim: null, holder: null, att: null, weaponId: null, flash: null, flashT: 0,
   bobT: 0, swayX: 0, swayY: 0, kick: 0, kickRot: 0, land: 0, crouchK: 0, ads: 0, adsClip: null,
-  dropK: 0, upT: 0,
+  dropK: 0, upT: 0, watching: null, attFor: null,
   _q: new THREE.Quaternion(),
 
   init(colors) {
@@ -25,7 +34,7 @@ const VM = {
       if (name === 'magout' || name === 'magin' || name === 'rack' || name === 'bolt' || name === 'boltin' || name === 'pump' || name === 'shell') {
         let key = this.weaponId + ':' + name;
         if (e && e.clip && /_reload/.test(e.clip.name) && SOUND_TABLE[key + ':reload'] !== undefined) key += ':reload';
-        Sfx.playTag('wpn' + G.player.id, key, SOUND_TABLE[key] !== undefined ? 0.85 : 0.55);   // stops if it's put away
+        Sfx.playTag('wpn' + this.owner().id, key, SOUND_TABLE[key] !== undefined ? 0.85 : 0.55);   // stops if it's put away
       }
     };
     this.flash = makeFlashSprite(0.42);
@@ -33,9 +42,26 @@ const VM = {
   },
 
   setColors(colors) {
-    if (!this.rig) return;
+    if (!this.rig || this.owner() !== G.player) return;     // (watching someone: theirs; watch(null) puts yours back)
     Assets.colorRig(this.rig, colors);
     if (this.att && this.att.id === 'fists') Progress.applyWrap(this.att, Progress.wearOf('fists'));    // (the gloves stay on)
+  },
+
+  /** whose arms these are: the one you watch in first person while you're out (Match), else yours */
+  owner() { return this.watching && G.player && !G.player.alive ? this.watching : G.player; },
+  of(a) { return a === this.owner(); },
+  /** watch someone through their eyes (null: back to you): their colours, their gun in their wrap,
+      rising in from below */
+  watch(a) {
+    a = a || null;
+    if (a === this.watching) return;
+    this.watching = a;
+    const o = this.owner();
+    if (!this.rig || !o) return;
+    Assets.colorRig(this.rig, o.colors);
+    if (o.weapon && (this.attFor !== o || this.weaponId !== o.weapon.id)) this.setWeapon(o.weapon.id, true);
+    else if (this.att && this.att.id === 'fists') Progress.applyWrap(this.att, Progress.wrapFor(o, 'fists'));
+    this.ads = 0;
   },
 
   clips() { return WEAPON_CLIPS[this.weaponId]; },
@@ -46,7 +72,8 @@ const VM = {
     detachWeapon(this.att);
     this.weaponId = id;
     this.att = attachWeapon(this.rig, id);
-    Progress.applyWrap(this.att, Progress.wearOf(id));
+    this.attFor = this.owner();
+    Progress.applyWrap(this.att, Progress.wrapFor(this.attFor, id));
     for (const o of this.att.objects) o.traverse(m => { if (m.isMesh) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; } });
     const def = WEAPON_DEFS[id];
     if (this.flash.parent) this.flash.parent.remove(this.flash);
@@ -61,13 +88,14 @@ const VM = {
     const L = this.anim.layer('ads');
     L.entries.length = 0;
     if (this.adsClip) this.anim.play('ads', this.adsClip, { fade: 0 });
-    L.weight = 0;
     this.anim.layer('act').entries.length = 0;
+    this.sightFix = this.adsClip && VM_SIGHTS_LEVEL[id] ? this.measureSights(def, VM_SIGHTS_LEVEL[id]) : null;
+    L.weight = 0;
     if (!instant && c.equip) this.play('equip');
     // instant swaps (quick melee / quick utility and back) rise in from below instead of popping
     if (instant) this.swapK = 1;
     // back on an empty utility slot: start with the arms already down
-    this.emptyK = G.player && G.player.utilEmpty() ? 1 : 0;
+    this.emptyK = this.attFor && this.attFor.utilEmpty() ? 1 : 0;
   },
 
   play(kind, arg) {
@@ -111,6 +139,27 @@ const VM = {
     }
   },
 
+  /** in the aim pose: the turn (about the front post, in the arms' own space) that brings the rear
+      notch onto the line from the eye through the post, and the shift that puts the post on the
+      crosshair. o: the two sights' real middles sideways (VM_SIGHTS_LEVEL) */
+  measureSights(def, o) {
+    const pts = Assets.points(def.model), body = this.att.parts.body;
+    if (!pts.sight || !pts.fsight || !body) return null;
+    // (with the arms held still, as aiming holds them: no sway, bob or swap)
+    const h = this.holder, hp = h.position.clone(), hq = h.quaternion.clone();
+    h.position.set(0, 0, 0); h.quaternion.identity();
+    this.anim.layer('ads').weight = 1;
+    this.anim.apply();
+    h.updateMatrixWorld(true);
+    const F = h.worldToLocal(pts.fsight.clone().add(new THREE.Vector3(o.fx || 0, 0, 0)).applyMatrix4(body.matrixWorld));
+    const R = h.worldToLocal(pts.sight.clone().add(new THREE.Vector3(o.rx || 0, 0, 0)).applyMatrix4(body.matrixWorld));
+    const O = h.worldToLocal(World.vmCamera.getWorldPosition(new THREE.Vector3()));   // the eye (it looks along -z)
+    h.position.copy(hp); h.quaternion.copy(hq);
+    const t = new THREE.Vector3(O.x - F.x, O.y - F.y, 0);                            // the post onto the eye's line
+    const q = new THREE.Quaternion().setFromUnitVectors(R.clone().sub(F).normalize(), O.clone().sub(F).sub(t).normalize());
+    return 2 * Math.acos(Math.min(1, Math.abs(q.w))) < 0.2 ? { at: F, q, t } : null;
+  },
+
   muzzleWorld(out) {
     // muzzle in arms-space -> same screen spot in the world camera, a little way out
     if (!this.flash.parent) return out.copy(World.camera.position);
@@ -123,7 +172,8 @@ const VM = {
     return out.sub(cp).normalize().multiplyScalar(1.1).add(cp);
   },
 
-  update(dt, agent, adsTarget) {
+  /** look: how the view turned this frame, in mouse pixels (default: your mouse) */
+  update(dt, agent, adsTarget, look) {
     if (!this.rig) return;
     const a = this.anim;
     const busy = a.current('act');
@@ -138,7 +188,7 @@ const VM = {
     this.bobT += dt * (walking ? sp * 0.95 : 1.2);
     const amp = (walking ? clamp(sp / 10, 0.3, 1) * 0.028 : 0.004) * (1 - this.ads * 0.85);
     const bx = Math.sin(this.bobT) * amp, by = -Math.abs(Math.cos(this.bobT)) * amp * 0.9;
-    const m = Input.mouse;
+    const m = look || Input.mouse;
     this.swayX = damp(this.swayX, clamp(-m.dx * 0.0006, -0.05, 0.05) * (1 - this.ads * 0.8), 10, dt);
     this.swayY = damp(this.swayY, clamp(m.dy * 0.0006, -0.05, 0.05) * (1 - this.ads * 0.8), 10, dt);
     this.kick = damp(this.kick, 0, 14, dt);
@@ -172,6 +222,14 @@ const VM = {
     h.rotation.set((this.kickRot * 0.6 + this.swayY * 1.5 - dk * 0.22) * off - sw * 0.7, this.swayX * 2.2 * off,
       // sliding: the arms roll clockwise (to the right), the same way the view and crosshair turn
       (bx * 1.2 - this.slideK * 0.18 + this.swayX * 1.4 - dk * 0.2) * off + sw * 0.25);
+    // the sights lined up (VM_SIGHTS_LEVEL), as much as it's aimed: turned about the front post, and
+    // the post moved onto the crosshair
+    if (this.sightFix && this.ads > 0.001) {
+      const fx = this.sightFix, q = _vfq.copy(_vfi).slerp(fx.q, this.ads);
+      const shift = _vfo.copy(fx.at).sub(_vft.copy(fx.at).applyQuaternion(q)).addScaledVector(fx.t, this.ads).applyQuaternion(h.quaternion);
+      h.quaternion.multiply(q);
+      h.position.add(shift);
+    }
     if (this.flashT > 0) { this.flashT -= dt; if (this.flashT <= 0) this.flash.visible = false; }
     this._q.copy(World.camera.quaternion).invert();
     World.aimVmSun(this._q);

@@ -11,9 +11,11 @@
 
 // ---- settings --------------------------------------------------------------------------------
 // everyone has these from the start (their list: assault rifle, handgun, fists, grenade); the rest
-// are unlocked with cubes in the Weapons menu
+// are unlocked with cubes in the Weapons menu, at Rivals' own prices in keys, one cube a key (their
+// ask, 2026-12-09; bloxodes.com/wiki/rivals/weapons: Shotgun 20, Uzi 20, Flashbang 15, Knife 20,
+// Revolver 25, Sniper 75)
 const FREE_WEAPONS = ['ak', 'g17', 'fists', 'grenade'];
-const WEAPON_PRICES = { shotgun: 20, mp: 20, flash: 15, knife: 25, revolver: 25, sniper: 35 };
+const WEAPON_PRICES = { shotgun: 20, mp: 20, flash: 15, knife: 20, revolver: 25, sniper: 75 };
 
 // (their colours: green, the cube's cyan, pink; gold on top)
 const RARITIES = [
@@ -143,14 +145,6 @@ const Progress = {
     Settings.data.owned.push(id); Settings.save();
     Tasks.toast('Weapon Unlocked', `<b>${escapeHtml(WEAPON_DEFS[id].name)}</b> is yours!`, `<img class="ti" src="${UI.icons[id]}" alt="">`);
     return true;
-  },
-  /** put a weapon in its slot of your loadout */
-  equip(id) {
-    const def = WEAPON_DEFS[id];
-    if (!def || !this.owns(id)) return;
-    Settings.data.loadout[def.slot] = id; Settings.save();
-    G.player.loadout = Settings.data.loadout.slice();
-    Net.sendMe();
   },
 
   // ------------------------------------------------------------ wraps + name colours

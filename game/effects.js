@@ -450,7 +450,7 @@ const DmgNumbers = {
   },
   hide(n, i) { n.el.style.opacity = 0; n.who = null; this.live.splice(i, 1); },
   update(dt) {
-    const S = clamp(Math.min(innerWidth / 1920, innerHeight / 1080), 0.6, 1.4);   // as the HUD's --ui
+    const S = UI.scale || 1;                                       // the UI's scale (--ui), as their font
     for (let i = this.live.length - 1; i >= 0; i--) {
       const n = this.live[i];
       if (!Settings.data.damageNumbers) { this.hide(n, i); continue; }

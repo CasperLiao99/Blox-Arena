@@ -4,6 +4,8 @@
    one that has space, or a new one opens). Players in a server see each
    other in the lobby and share one chat. The queue pads and the matches
    they start are run here too: online, a match is real players only.
+   Also kept here: friends and private servers (Roblox's, below), and the website's pages (/home,
+   /profile/<name>, /friends, /private-server, /account: game/site.js).
    Plain Node, nothing to install.
 
      node server.js [port] [--open]     (port: 8080, or PORT as cloud hosts set it)
@@ -145,16 +147,22 @@ class Conn {
 
 // ------------------------------------------------------------------ servers (rooms) and players
 const rooms = new Map();
+const psRooms = new Map();            // a private server's owner (account key) -> its server while it runs
 let nextRoom = 1, nextId = 1;
 
-/** the one asked for if it has space, else the fullest with space (as Roblox fills servers), else a new one */
+/** the one asked for if it has space, else the fullest with space (as Roblox fills servers), else a
+    new one. Never a private server: those are joined only as their owner allows (psRoom) */
 function pickRoom(want) {
   const w = rooms.get(want);
-  if (w && w.players.size < MAX_PLAYERS) return w;
+  if (w && !w.ps && w.players.size < MAX_PLAYERS) return w;
   let best = null;
-  for (const r of rooms.values()) if (r.players.size < MAX_PLAYERS && (!best || r.players.size > best.players.size)) best = r;
-  if (best) return best;
+  for (const r of rooms.values()) if (!r.ps && r.players.size < MAX_PLAYERS && (!best || r.players.size > best.players.size)) best = r;
+  return best || newRoom();
+}
+/** a new server: public, or a private server (ps: its owner's account key; their name, its name) */
+function newRoom(ps, psName, psOwner) {
   const r = { id: nextRoom++, players: new Map() };
+  if (ps) { r.ps = ps; r.psName = psName; r.psOwner = psOwner; psRooms.set(ps, r); }
   rooms.set(r.id, r);
   return r;
 }
@@ -172,7 +180,8 @@ function uniqueName(room, want, self) {
   for (let k = 2; taken(name); k++) name = want.slice(0, 17) + ' ' + k;
   return name;
 }
-const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps });
+const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps,
+  u: p.uname || null, dev: p.dev });
 const ID = /^\w{1,16}$/;
 /** level, win streak, name colour and wraps (weapon -> wrap) as a game says them: only in their shapes */
 function cleanBadges(p, m) {
@@ -194,9 +203,11 @@ function enter(p, room) {
   p.room = room;
   p.name = uniqueName(room, p.want, p);
   room.players.set(p.id, p);
-  p.conn.send({ t: 'welcome', id: p.id, name: p.name, room: room.id, max: MAX_PLAYERS, v: VERSION, players: [...room.players.values()].map(info) });
+  p.conn.send({ t: 'welcome', id: p.id, name: p.name, room: room.id, max: MAX_PLAYERS, v: VERSION, players: [...room.players.values()].map(info),
+    ps: room.ps ? { owner: room.psOwner, name: room.psName, mine: room.ps === p.acct } : null });
   p.conn.send(padsMsg(room));
   toRoom(room, { t: 'join', p: info(p) }, p);
+  tellFriends(p.acct);
   log(`${p.name} joined server ${room.id} (${room.players.size}/${MAX_PLAYERS})`);
 }
 function leave(p) {
@@ -210,24 +221,38 @@ function leave(p) {
   toRoom(room, { t: 'leave', id: p.id });
   if (padded) checkPads(room);
   log(`${p.name} left server ${room.id} (${room.players.size}/${MAX_PLAYERS})`);
-  if (!room.players.size) rooms.delete(room.id);
+  tellFriends(p.acct);
+  if (!room.players.size) { rooms.delete(room.id); if (room.ps && psRooms.get(room.ps) === room) psRooms.delete(room.ps); }
 }
 
 // ------------------------------------------------------------------ queue pads
 /* Standing on a pad, a game says so ('pad'); everyone in the server sees the same pads. When
-   every pad of a station is full it starts 3 s later (someone stepping off stops it). */
+   every pad of a station is full it starts 3 s later (someone stepping off stops it).
+   Unfair teams (their ask, 2026-12-09, as Rivals): one side full and the other short but not empty,
+   the short side's players can all say READY ('pready'): then it starts the same way, uneven.
+   Anyone stepping on or off takes the READYs back (they were for those players). */
 const STATIONS = { '1v1': [1, 1], '2v2': [2, 2], '3v3': [3, 3], ffa: [5] };   // as QUEUE_STATIONS in game/maps.js
 const START_MS = 3000;
 const isStation = k => typeof k === 'string' && Object.prototype.hasOwnProperty.call(STATIONS, k);
 function queueOf(room) {
-  if (!room.queue) { room.queue = {}; for (const k in STATIONS) room.queue[k] = { pads: STATIONS[k].map(() => []), startAt: 0 }; }
+  if (!room.queue) { room.queue = {}; for (const k in STATIONS) room.queue[k] = { pads: STATIONS[k].map(() => []), startAt: 0, ready: new Set(), sig: '' }; }
   return room.queue;
 }
-/** every station's pads (player ids per pad) and seconds until it starts (0: not starting) */
+/** every station's pads (player ids per pad), seconds until it starts (0: not starting), and unfair
+    teams: u, the short side's pad (-1: none), r, who on it said READY */
 function padsMsg(room) {
   const q = queueOf(room), now = Date.now(), out = {};
-  for (const k in q) out[k] = { p: q[k].pads, s: q[k].startAt ? Math.max(0.01, (q[k].startAt - now) / 1000) : 0 };
+  for (const k in q) out[k] = { p: q[k].pads, s: q[k].startAt ? Math.max(0.01, (q[k].startAt - now) / 1000) : 0, u: unfairSide(k, q[k]), r: [...q[k].ready] };
   return { t: 'pads', q: out };
+}
+/** a two-sided station with one side full and the other short but not empty: the short side's pad
+    (its players can start it anyway, all READY), else -1 */
+function unfairSide(k, st) {
+  const cap = STATIONS[k], [a, b] = st.pads;
+  if (cap.length !== 2) return -1;
+  if (a.length >= cap[0] && b.length > 0 && b.length < cap[1]) return 1;
+  if (b.length >= cap[1] && a.length > 0 && a.length < cap[0]) return 0;
+  return -1;
 }
 /** off every pad; true if they were on one */
 function unpad(p) {
@@ -243,9 +268,12 @@ function unpad(p) {
 function checkPads(room) {
   const q = queueOf(room);
   for (const k in q) {
-    const full = q[k].pads.every((pad, i) => pad.length >= STATIONS[k][i]);
-    if (full && !q[k].startAt) q[k].startAt = Date.now() + START_MS;
-    else if (!full) q[k].startAt = 0;
+    const st = q[k], sig = JSON.stringify(st.pads);
+    if (sig !== st.sig) { st.sig = sig; st.ready.clear(); }       // someone stepped on or off: READYs go
+    const full = st.pads.every((pad, i) => pad.length >= STATIONS[k][i]);
+    const u = unfairSide(k, st), go = full || (u >= 0 && st.pads[u].every(id => st.ready.has(id)));
+    if (go && !st.startAt) st.startAt = Date.now() + START_MS;
+    else if (!go) st.startAt = 0;
   }
   toRoom(room, padsMsg(room));
 }
@@ -272,9 +300,10 @@ function launch(room, k) {
     const p = room.players.get(id);
     if (p && !p.match) roster.push({ p, team: ffa ? 'ffa' + roster.length : ti ? 'red' : 'blue' });
   }));
-  q.pads = STATIONS[k].map(() => []); q.startAt = 0;
+  q.pads = STATIONS[k].map(() => []); q.startAt = 0; q.ready.clear(); q.sig = '';
   toRoom(room, padsMsg(room));
-  if (roster.length < 2) return;
+  // (two sides at least: with unfair teams one side can be a single player, gone at the last moment)
+  if (roster.length < 2 || (!ffa && new Set(roster.map(r => r.team)).size < 2)) return;
   startMatch(room, k, roster);
 }
 /** a match for these players ([{ p, team }], all in this room). Its ID (shown on the Tab board)
@@ -289,6 +318,7 @@ function startMatch(room, k, roster) {
     mt.scores[r.team] = 0;
   }
   (room.matches || (room.matches = new Set())).add(mt);
+  for (const r of roster) tellFriends(r.p.acct);
   toMatch(mt, { t: 'mstart', id: mt.id, code, st: k,
     roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors })) });
   log(`match ${mt.id} [${code}] (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
@@ -300,46 +330,54 @@ function startMatch(room, k, roster) {
    Once there are enough for a match it starts; players from other rooms are moved to one room
    first (as Roblox moves you to a match's server): the one most of them are in that has space for
    the rest, else a new one. The pads stay for playing with the people in your own room. */
-const MM = {};
-for (const k in STATIONS) MM[k] = [];                         // mode -> who is searching, longest first
+// (a queue: 'ffa', or a private server's own '<its server>:ffa' -> who is searching, longest first)
+const MM = new Map();
+const mmList = key => MM.get(key) || MM.set(key, []).get(key);
+const mmKey = (p, k) => (p.room && p.room.ps ? p.room.id + ':' + k : k);
 const mmNeed = k => STATIONS[k].reduce((a, b) => a + b, 0);
-/** everyone searching for k: how many are */
-function mmTell(k) {
-  const s = JSON.stringify({ t: 'mm', st: k, n: MM[k].length, need: mmNeed(k) });
-  for (const o of MM[k]) o.conn.send(s);
+/** everyone searching in that queue: how many are */
+function mmTell(key) {
+  const k = key.split(':').pop(), list = mmList(key);
+  const s = JSON.stringify({ t: 'mm', st: k, n: list.length, need: mmNeed(k) });
+  for (const o of list) o.conn.send(s);
+  if (!list.length && key !== k) MM.delete(key);
 }
 /** off the queue (quiet: their game needn't be told, a match is starting) */
 function unqueue(p, quiet) {
-  const k = p.mm;
-  if (!k) return false;
+  const key = p.mm;
+  if (!key) return false;
   p.mm = null;
-  const i = MM[k].indexOf(p);
-  if (i >= 0) MM[k].splice(i, 1);
+  const list = mmList(key), i = list.indexOf(p);
+  if (i >= 0) list.splice(i, 1);
   if (!quiet) p.conn.send({ t: 'mm', st: null });
-  mmTell(k);
+  mmTell(key);
   return true;
 }
 function mmJoin(p, k) {
   if (p.mm) unqueue(p, true);
   if (!isStation(k) || !p.room || p.match || p.w !== 0) { p.conn.send({ t: 'mm', st: null }); return; }
   if (unpad(p)) checkPads(p.room);
-  p.mm = k;
-  MM[k].push(p);
-  mmTell(k);
+  const key = mmKey(p, k), list = mmList(key);
+  p.mm = key;
+  list.push(p);
+  mmTell(key);
   const need = mmNeed(k);
-  while (MM[k].length >= need) {
-    const group = MM[k].splice(0, need);
+  while (list.length >= need) {
+    const group = list.splice(0, need);
     for (const o of group) o.mm = null;
-    const n = new Map();
-    for (const o of group) n.set(o.room, (n.get(o.room) || 0) + 1);
     let room = null;
-    for (const [r, c] of [...n].sort((a, b) => b[1] - a[1])) if (r.players.size + need - c <= MAX_PLAYERS) { room = r; break; }
-    if (!room) { room = { id: nextRoom++, players: new Map() }; rooms.set(room.id, room); }
-    for (const o of group) if (o.room !== room) { leave(o); enter(o, room); }
+    if (p.room.ps) room = p.room;                // (a private server's queue: they're all in it)
+    else {
+      const n = new Map();
+      for (const o of group) n.set(o.room, (n.get(o.room) || 0) + 1);
+      for (const [r, c] of [...n].sort((a, b) => b[1] - a[1])) if (!r.ps && r.players.size + need - c <= MAX_PLAYERS) { room = r; break; }
+      if (!room) room = newRoom();
+      for (const o of group) if (o.room !== room) { leave(o); enter(o, room); }
+    }
     const order = shuffle(group.slice());
     startMatch(room, k, order.map((o, i) => ({ p: o, team: k === 'ffa' ? 'ffa' + i : i < STATIONS[k][0] ? 'blue' : 'red' })));
   }
-  mmTell(k);
+  mmTell(key);
 }
 function setPhase(mt, phase, ms, extra) {
   mt.phase = phase; mt.endsAt = Date.now() + ms;
@@ -370,7 +408,7 @@ function roundOver(mt, timeout) {
 }
 function endMatch(mt, why) {
   toMatch(mt, { t: 'mend', why: why || '' });
-  for (const m of mt.players.values()) if (m.p.match === mt) m.p.match = null;
+  for (const m of mt.players.values()) if (m.p.match === mt) { m.p.match = null; tellFriends(m.p.acct); }
   if (mt.room.matches) mt.room.matches.delete(mt);
   log(`match ${mt.id} over${why ? ' (' + why + ')' : ''}`);
 }
@@ -404,6 +442,7 @@ function leaveMatch(p) {
   const mt = p.match;
   if (!mt) return;
   p.match = null;
+  tellFriends(p.acct);
   const me = mt.players.get(p.id);
   if (!me || me.gone) return;
   const wasAlive = me.alive;
@@ -441,21 +480,25 @@ function onMessage(p, text) {
   if (!m || typeof m !== 'object') return;
   switch (m.t) {
     case 'hello':
-      if (p.room) return;
-      p.want = cleanName(m.name); p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
-      cleanBadges(p, m);
-      enter(p, pickRoom(+m.room));
+      if (p.room || p.hello) return;
+      p.hello = true;
+      hello(p, m).catch(e => { log('hello: ' + e.message); if (!p.room && !p.conn.dead) enter(p, pickRoom(0)); });
+      break;
+    case 'auth':     // logged in / out since: the account this game is now
+      link(p, m.tok).then(() => { if (p.room) toRoom(p.room, Object.assign({ t: 'me' }, info(p))); }).catch(() => {});
       break;
     case 'me':       // new name, look or totals
       if (!p.room) return;
       p.want = cleanName(m.name); p.name = uniqueName(p.room, p.want, p);
       p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
+      if (DEVICES.includes(m.dev)) p.dev = m.dev;
       cleanBadges(p, m);
       toRoom(p.room, Object.assign({ t: 'me' }, info(p)));
       break;
     case 's':        // where you are: [x, y, z, vx, vy, vz, yaw, pitch, flags, slot], w = 0 lobby / 1 range / 2 match
       if (!p.room || !Array.isArray(m.d) || (m.d.length !== 9 && m.d.length !== 10) || !m.d.every(v => typeof v === 'number' && Math.abs(v) < 1e5)) return;
-      p.d = m.d; p.w = m.w === 1 || m.w === 2 ? m.w : 0;
+      p.d = m.d;
+      { const w = m.w === 1 || m.w === 2 ? m.w : 0; if (w !== p.w) tellFriends(p.acct); p.w = w; }      // (lobby, range, match: friends see it)
       if (p.w !== 0 && unpad(p)) checkPads(p.room);      // left the lobby: off the pads
       if (p.w !== 0 && p.mm && !p.match) unqueue(p);      // (and off the PLAY queue)
       break;
@@ -469,6 +512,21 @@ function onMessage(p, text) {
       }
       if (changed) checkPads(p.room);
       else p.conn.send(padsMsg(p.room));       // that side is full: your game still gets the pads as they are
+      break;
+    }
+    case 'pready': { // unfair teams: READY ({on: 1}) or not ({on: 0}), on the short side's pad
+      if (!p.room || p.match) return;
+      const now = Date.now();
+      if (now - (p.preadyAt || 0) < 150) return;          // (each one goes to the whole server: no faster than a tap)
+      p.preadyAt = now;
+      const q = queueOf(p.room);
+      for (const k in q) {
+        const u = unfairSide(k, q[k]);
+        if (u < 0 || !q[k].pads[u].includes(p.id)) continue;
+        if (m.on) q[k].ready.add(p.id); else q[k].ready.delete(p.id);
+        checkPads(p.room);
+        break;
+      }
       break;
     }
     case 'vote': {   // map vote: 0 = Random, 1.. = the maps in game/maps.js's order (MAPS.arenas)
@@ -528,11 +586,26 @@ function onMessage(p, text) {
       break;
     }
     case 'list':
-      p.conn.send({ t: 'list', max: MAX_PLAYERS, rooms: [...rooms.values()].map(r => ({ id: r.id, n: r.players.size })) });
+      p.conn.send({ t: 'list', max: MAX_PLAYERS, rooms: [...rooms.values()].filter(r => !r.ps).map(r => ({ id: r.id, n: r.players.size })) });
+      break;
+    case 'fjoin':    // join a friend ({u}: their name) where they are
+    case 'psjoin': { // a private server ({code}: its link, {own}: its owner's name)
+      if (!p.room || p.match || p.moving) return;
+      p.moving = true;
+      (m.t === 'fjoin' ? friendRoom(p, m.u) : psRoom(p, m)).then(r => {
+        if (!r || p.conn.dead || p.match) return;
+        if (r === p.room) sys(p, 'You\'re already in that server.');
+        else { leave(p); enter(p, r); }
+      }).catch(e => log('move: ' + e.message)).then(() => { p.moving = false; });
+      break;
+    }
+    case 'pub':      // out of the private server, into a public one
+      if (!p.room || !p.room.ps || p.match) return;
+      leave(p); enter(p, pickRoom(0));
       break;
     case 'join': {  // move to another server from the list
       const r = rooms.get(+m.room);
-      if (!p.room || !r || r === p.room) return;
+      if (!p.room || !r || r === p.room || r.ps || p.match) return;
       if (r.players.size >= MAX_PLAYERS) { p.conn.send({ t: 'sys', text: `Server ${r.id} is full.` }); return; }
       leave(p); enter(p, r);
       break;
@@ -688,16 +761,24 @@ const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').
    STRIPE_WEBHOOK_SECRET (and keeps accounts): see the reply that came with this. A payment is
    added to the account when Stripe calls /stripe/webhook (signed with the webhook secret, so
    nobody else can), never on the game's word. The games pick it up by themselves (account.js).
-   Keep in step with game/menus.js STORE_DEFAULT. */
+   Keep in step with game/menus.js STORE_DEFAULT.
+   Cubes cost what Rivals' keys do (their ask, 2026-12-09; 1 cube = 1 key): 10 keys for 49 Robux up to
+   1,100 for 4,999, about 16-18 a dollar at Roblox's ~1.25 cents a Robux. The packs before that (old:
+   40-50 cubes a dollar) aren't sold any more, but a payment for one that's already under way still
+   gets its cubes (the webhook finds it here) */
 const PRODUCTS = [
-  { id: 'cubes40', name: '40 Cubes', cubes: 40, usd: 0.99 },
-  { id: 'cubes220', name: '220 Cubes', cubes: 220, usd: 4.99, tag: '+10%' },
-  { id: 'cubes480', name: '480 Cubes', cubes: 480, usd: 9.99, tag: '+20%' },
-  { id: 'cubes1000', name: '1,000 Cubes', cubes: 1000, usd: 19.99, tag: 'Best value' },
-  { id: 'pass', name: 'Premium Pass (Season 1)', pass: true, usd: 4.99 }
+  { id: 'cubes15', name: '15 Cubes', cubes: 15, usd: 0.99 },
+  { id: 'cubes80', name: '80 Cubes', cubes: 80, usd: 4.99, tag: '+5%' },
+  { id: 'cubes170', name: '170 Cubes', cubes: 170, usd: 9.99, tag: '+12%' },
+  { id: 'cubes360', name: '360 Cubes', cubes: 360, usd: 19.99, tag: 'Best value' },
+  { id: 'pass', name: 'Premium Pass (Season 1)', pass: true, usd: 4.99 },
+  { id: 'cubes40', name: '40 Cubes', cubes: 40, usd: 0.99, old: true },
+  { id: 'cubes220', name: '220 Cubes', cubes: 220, usd: 4.99, old: true },
+  { id: 'cubes480', name: '480 Cubes', cubes: 480, usd: 9.99, old: true },
+  { id: 'cubes1000', name: '1,000 Cubes', cubes: 1000, usd: 19.99, old: true }
 ];
 const payOn = () => !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET && Store.on);
-const storeInfo = () => ({ on: payOn(), items: PRODUCTS.map(p => ({ id: p.id, cubes: p.cubes || 0, pass: !!p.pass, usd: p.usd, tag: p.tag || '' })) });
+const storeInfo = () => ({ on: payOn(), items: PRODUCTS.filter(p => !p.old).map(p => ({ id: p.id, cubes: p.cubes || 0, pass: !!p.pass, usd: p.usd, tag: p.tag || '' })) });
 const publicUrl = req => String(process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL
   || ((String(req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https' ? 'https' : 'http') + '://' + req.headers.host)).replace(/\/+$/, '');
 function stripeApi(pathname, form) {
@@ -767,12 +848,18 @@ async function api(req, res, name) {
   if (limited(ip, 'api', 240, 60000)) return sendJson(res, 429, { ok: false, error: 'Too many requests: wait a moment.' });
   if (name === 'hello' || name === 'store') return sendJson(res, 200, { ok: true, accounts: Store.on, store: storeInfo() });
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only.' });
-  const raw = await readBody(req, MAX_SAVE + 4096);
+  const raw = await readBody(req, name === 'pic' ? 320 * 1024 : MAX_SAVE + 4096);
   if (!raw) return sendJson(res, 413, { ok: false, error: 'Too big.' });
   let m = null;
   try { m = JSON.parse(raw.toString('utf8')); } catch (e) { /* bad body */ }
   if (!m || typeof m !== 'object') return sendJson(res, 400, { ok: false, error: 'Bad request.' });
   if (!Store.on) return sendJson(res, 503, { ok: false, error: 'This server doesn\'t keep accounts.' });
+  if (Object.prototype.hasOwnProperty.call(SOCIAL, name)) {
+    const me = await sessionAccount(m.token);
+    if (!me && name !== 'profile') return sendJson(res, 401, { ok: false, error: 'Log in first.' });
+    const r = await SOCIAL[name](me, m, req, ip);
+    return sendJson(res, r.ok === false ? r.code || 400 : 200, r);
+  }
   switch (name) {
     case 'signup': {
       const nm = String(m.name || '').trim(), pass = String(m.pass || ''), e = badName(nm) || badPass(pass, nm);
@@ -820,7 +907,7 @@ async function api(req, res, name) {
     }
     case 'buy': {          // Stripe's payment page for one of PRODUCTS
       if (!payOn()) return sendJson(res, 503, { ok: false, error: 'Real-money purchases aren\'t switched on for this server yet.' });
-      const a = await sessionAccount(m.token), it = PRODUCTS.find(x => x.id === m.item);
+      const a = await sessionAccount(m.token), it = PRODUCTS.find(x => x.id === m.item && !x.old);
       if (!a) return sendJson(res, 401, { ok: false, error: 'Log in again to buy.' });
       if (!it) return sendJson(res, 400, { ok: false, error: 'No such item.' });
       if (it.pass && paidOf(a).prem) return sendJson(res, 400, { ok: false, error: 'You already have the Premium Pass.' });
@@ -846,6 +933,9 @@ async function handle(req, res) {
     if (p.startsWith('/api/')) { await api(req, res, p.slice(5)); return; }
     if (p === '/stripe/webhook' && req.method === 'POST') { await stripeWebhook(req, res); return; }
     if (p === '/paid') { paidPage(req, res); return; }
+    if ((req.method === 'GET' || req.method === 'HEAD') && SITE.test(p)) { sitePage(req, res); return; }
+    const pm = /^\/pic\/(\w{1,20})\/(head|body)\.png$/.exec(p);
+    if (pm && (req.method === 'GET' || req.method === 'HEAD')) { await picFile(req, res, pm[1].toLowerCase(), pm[2]); return; }
   } catch (e) {
     log(`${p}: ${e.message}`);
     if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Server error: try again.' });
@@ -853,6 +943,469 @@ async function handle(req, res) {
     return;
   }
   serveFile(req, res);
+}
+
+// ------------------------------------------------------------------ friends and private servers
+/* Friends (their ask, 2026-12-09: "a new friend system like Roblox"): a request, then accepted or
+   declined; at most 200 friends (Roblox's number); unfriend; block (no requests or gifts from them,
+   and they can't join your private server; the games hide a blocked player's chat). Friends see
+   where each other are playing and can join them there. Kept on the accounts (a.soc), so only for
+   players logged in to one.
+   Private servers, as Roblox's "Configure Private Server" page has them: one per account, free; a
+   name; Allow Joining (off: nobody gets in, and its link stops working); Friends Allowed (the
+   owner's friends get in); Server Members (up to 50 people let in by name); and a link (Generate:
+   a new one, the old one stops working). Anyone with the link gets in, guests too. In one, any
+   weapon can be picked and nothing is counted (the games' rule: net.js Net.ps). */
+const MAX_FRIENDS = 200, MAX_REQS = 100, MAX_BLOCKS = 300, MAX_MEMBERS = 50, MAX_GIFTS = 50;
+const DEVICES = ['pc', 'phone', 'pad'];
+const WID = /^\w{1,40}$/;             // a wrap's id (weapon_look) or a spec
+const online = new Map();             // account key -> its games online now (a Set of players)
+const sys = (p, text) => p.conn.send({ t: 'sys', text });
+const no = (error, code) => ({ ok: false, error, code: code || 400 });
+
+/** an account's friends, requests (i: to you, o: from you), blocked and privacy, set up */
+function soc(a) {
+  const s = a.soc && typeof a.soc === 'object' ? a.soc : (a.soc = {});
+  for (const k of ['f', 'i', 'o']) if (!Array.isArray(s[k])) s[k] = [];
+  if (!Array.isArray(s.b)) s.b = [];
+  if (!s.pr || typeof s.pr !== 'object') s.pr = { req: 1, join: 1 };
+  return s;
+}
+const inList = (l, k) => l.some(e => e.k === k);
+function outList(l, k) { const i = l.findIndex(e => e.k === k); if (i >= 0) l.splice(i, 1); return i >= 0; }
+async function byName(name) {
+  const n = String(name || '').trim();
+  return n && n.length <= 20 && /^\w+$/.test(n) ? getAccount(n.toLowerCase()) : null;
+}
+/** the level the save's XP makes (game/progress.js level()) */
+function levelOf(xp) {
+  let lv = 1, left = Math.max(0, Math.min(1e9, +xp || 0));
+  while (lv < 9999 && left >= 100 + 25 * (lv - 1)) { left -= 100 + 25 * (lv - 1); lv++; }
+  return lv;
+}
+/** what anyone may see of an account: small (lists) or full (its profile page) */
+function cardOf(a, full) {
+  const d = a.data && typeof a.data === 'object' ? a.data : {}, st = d.stats && typeof d.stats === 'object' ? d.stats : {};
+  const c = { n: a.name, c: cleanColors({ skin: d.skin, shirt: d.shirt, pants: d.pants }), lv: levelOf(d.xp), pic: a.pic ? a.pic.at : 0 };
+  if (!full) return c;
+  const wo = {}, on = d.wrapOn && typeof d.wrapOn === 'object' ? d.wrapOn : {};
+  for (const k of Object.keys(on).slice(0, 16)) if (ID.test(k) && typeof on[k] === 'string' && WID.test(on[k] === '*' ? 'x' : on[k])) wo[k] = on[k];
+  const wi = d.wrapInv && typeof d.wrapInv === 'object' ? Object.keys(d.wrapInv).filter(k => ID.test(k) && d.wrapInv[k]).slice(0, 16) : [];
+  return Object.assign(c, { at: a.created || 0, ab: typeof a.about === 'string' ? a.about : '', sk: count(d.streak), bs: count(d.bestStreak),
+    w: count(st.wins), k: count(st.kills), m: count(st.matches), ow: Array.isArray(d.owned) ? d.owned.filter(x => typeof x === 'string' && ID.test(x)).slice(0, 32) : [],
+    wn: Array.isArray(d.wraps) ? d.wraps.length : 0, wo, wi, paint: typeof d.paint === 'string' && ID.test(d.paint) ? d.paint : null,
+    prem: !!(a.paid && a.paid.prem) || !!(d.pass && d.pass.prem), seen: a.seen || 0 });
+}
+/** these accounts' small cards ([{k}]), plus whatever extra() adds to each */
+async function cards(list, extra) {
+  const out = await Promise.all(list.map(async e => {
+    const a = await getAccount(e.k).catch(() => null);
+    return a ? Object.assign(cardOf(a), extra ? extra(e, a) : {}) : null;
+  }));
+  return out.filter(Boolean);
+}
+/** me and them: 'self', 'friend', 'out' (I asked them), 'in' (they asked me), 'blocked' (I blocked them) or 'none' */
+function relOf(me, t) {
+  if (!me) return 'none';
+  if (me.key === t.key) return 'self';
+  const s = soc(me);
+  if (s.b.includes(t.key)) return 'blocked';
+  if (inList(s.f, t.key)) return 'friend';
+  if (inList(s.o, t.key)) return 'out';
+  if (inList(s.i, t.key)) return 'in';
+  return 'none';
+}
+
+/** where an account is playing now, for its friends (null: offline). st: lobby, range or match */
+function whereIs(key) {
+  const set = online.get(key);
+  if (!set) return null;
+  for (const o of set) if (o.room) return { r: o.room.id, ps: o.room.ps ? 1 : 0, psn: o.room.ps ? o.room.psName : '', st: o.match ? 'match' : o.w === 1 ? 'range' : 'lobby', n: o.room.players.size };
+  return { r: 0, ps: 0, psn: '', st: 'lobby', n: 0 };
+}
+/** an account's games: something of theirs changed (they ask for it again). note: a toast for
+    them (req: a friend request, acc: accepted, gift, ps: you're a member of their server); on: a
+    friend came, went or moved */
+function poke(key, extra) {
+  const set = online.get(key);
+  if (!set) return;
+  const msg = JSON.stringify(Object.assign({ t: 'soc' }, extra || {}));
+  for (const o of set) o.conn.send(msg);
+}
+/** an account came online, went, moved server or started / ended a match: its friends hear (once,
+    a second later: moving server is a leave and a join) */
+const tellT = new Map();
+function tellFriends(key) {
+  if (!key || tellT.has(key)) return;
+  tellT.set(key, setTimeout(async () => {
+    tellT.delete(key);
+    try { const a = await getAccount(key); if (a) for (const e of soc(a).f) poke(e.k, { on: 1 }); } catch (e) { /* the database: next time */ }
+  }, 1000));
+}
+/** the account a game is logged in to (from its login token; none: a guest) */
+async function link(p, tok) {
+  const a = Store.on && isToken(tok) ? await sessionAccount(tok).catch(() => null) : null;
+  if (!p.conn.dead) setAcct(p, a);
+}
+function setAcct(p, a) {
+  const key = a ? a.key : null;
+  if (p.acct === key) return;
+  if (p.acct) {
+    const set = online.get(p.acct);
+    if (set) { set.delete(p); if (!set.size) { online.delete(p.acct); lastSeen(p.acct); } }
+    tellFriends(p.acct);
+  }
+  p.acct = key; p.uname = a ? a.name : null;
+  if (key) { if (!online.has(key)) online.set(key, new Set()); online.get(key).add(p); tellFriends(key); }
+}
+/** when they were last online (their profile says) */
+async function lastSeen(key) { try { const a = await getAccount(key); if (a) { a.seen = Date.now(); await putAccount(a); } } catch (e) { /* ignore */ } }
+
+/** a game connecting: who it is (logged in, or a guest), then its server: the private server or
+    the friend it came for (a link, ?join=), else the one it was in, else the fullest */
+async function hello(p, m) {
+  p.want = cleanName(m.name); p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
+  p.dev = DEVICES.includes(m.dev) ? m.dev : 'pc';
+  cleanBadges(p, m);
+  await link(p, m.tok);
+  let room = null;
+  if (!p.conn.dead && m.ps && typeof m.ps === 'object') room = await psRoom(p, m.ps);
+  else if (!p.conn.dead && typeof m.fj === 'string') room = await friendRoom(p, m.fj);
+  if (p.conn.dead || p.room) return;
+  enter(p, room || pickRoom(+m.room));
+}
+/** why this player can't get into that private server (null: they can). byLink: they have its link */
+function psDenied(owner, p, byLink) {
+  const ps = owner.ps;
+  if (!ps || !ps.on) return 'That private server is closed: its owner turned Allow Joining off.';
+  if (p.acct && soc(owner).b.includes(p.acct)) return 'You can\'t join that private server.';
+  if (byLink || p.acct === owner.key) return null;
+  if (p.acct && ps.mem.includes(p.acct)) return null;
+  if (p.acct && ps.fr && inList(soc(owner).f, p.acct)) return null;
+  return p.acct ? 'You don\'t have access to that private server.' : 'Log in to join private servers (or ask for its link).';
+}
+/** the private server asked for ({code}: its link, {own}: its owner's name), or null (told why) */
+async function psRoom(p, q) {
+  let owner = null, byLink = false;
+  if (typeof q.code === 'string' && /^[0-9a-f]{32}$/.test(q.code)) {
+    const c = await Store.get('pscode:' + q.code);
+    owner = c && c.k ? await getAccount(c.k) : null;
+    if (!owner || !owner.ps || owner.ps.code !== q.code) { sys(p, 'That private server link doesn\'t work any more: ask for a new one.'); return null; }
+    byLink = true;
+  } else if (typeof q.own === 'string') {
+    owner = await byName(q.own);
+    if (!owner || !owner.ps) { sys(p, 'That private server doesn\'t exist.'); return null; }
+  } else return null;
+  const why = psDenied(owner, p, byLink);
+  if (why) { sys(p, why); return null; }
+  const room = psRooms.get(owner.key) || newRoom(owner.key, owner.ps.name, owner.name);
+  if (room !== p.room && room.players.size >= MAX_PLAYERS) { sys(p, 'That private server is full.'); return null; }
+  return room;
+}
+/** a friend's server, to join them in it, or null (told why) */
+async function friendRoom(p, name) {
+  if (!p.acct) { sys(p, 'Log in to join your friends.'); return null; }
+  const t = await byName(name);
+  if (!t) { sys(p, 'No player has that username.'); return null; }
+  const ts = soc(t);
+  if (!inList(ts.f, p.acct)) { sys(p, 'You can only join your friends.'); return null; }
+  if (!ts.pr.join) { sys(p, t.name + ' isn\'t letting anyone join them.'); return null; }
+  let room = null;
+  for (const o of online.get(t.key) || []) if (o.room) { room = o.room; break; }
+  if (!room) { sys(p, t.name + ' isn\'t online.'); return null; }
+  if (room.ps) {
+    const owner = await getAccount(room.ps).catch(() => null), why = owner ? psDenied(owner, p, false) : 'That private server is closed.';
+    if (why) { sys(p, `${t.name} is in a private server you can't join.`); return null; }
+  }
+  if (room !== p.room && room.players.size >= MAX_PLAYERS) { sys(p, `${t.name}'s server is full.`); return null; }
+  return room;
+}
+const psName = n => String(n || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 50);
+/** your private server as its page shows it */
+async function psInfo(me, req) {
+  const ps = me.ps, r = psRooms.get(me.key);
+  return { name: ps.name, on: !!ps.on, fr: !!ps.fr, mem: await cards(ps.mem.map(k => ({ k }))), link: ps.code ? publicUrl(req) + '/?ps=' + ps.code : '',
+    n: r ? r.players.size : 0, at: ps.at || 0, max: MAX_MEMBERS };
+}
+/** you and them friends now (the request either way goes) */
+async function befriend(me, t) {
+  const sm = soc(me), st = soc(t);
+  if (!inList(sm.f, t.key)) {
+    if (sm.f.length >= MAX_FRIENDS) return no('You have 200 friends: the most anyone can have.');
+    if (st.f.length >= MAX_FRIENDS) return no(t.name + ' has the most friends anyone can have.');
+  }
+  outList(sm.i, t.key); outList(sm.o, t.key); outList(st.i, me.key); outList(st.o, me.key);
+  const at = Date.now();
+  if (!inList(sm.f, t.key)) sm.f.push({ k: t.key, at });
+  if (!inList(st.f, me.key)) st.f.push({ k: me.key, at });
+  await putAccount(me); await putAccount(t);
+  poke(t.key, { note: 'acc', from: me.name }); poke(me.key);
+  return { ok: true, rel: 'friend' };
+}
+
+/** /api/<name> for friends, profiles, private servers and gifts: (me: the logged-in account, m: the
+    request) -> the answer. Only 'profile' works logged out */
+const SOCIAL = {
+  /** your friends (and where they are), friend requests both ways, who you blocked, your privacy */
+  async friends(me) {
+    const s = soc(me);
+    const [f, i, o, b] = await Promise.all([cards(s.f, e => ({ at: e.at, on: whereIs(e.k) })), cards(s.i, e => ({ at: e.at })),
+      cards(s.o, e => ({ at: e.at })), cards(s.b.map(k => ({ k })))]);
+    return { ok: true, me: cardOf(me), f, i, o, b, pr: s.pr, max: MAX_FRIENDS, ps: me.ps ? { name: me.ps.name, on: !!me.ps.on } : null,
+      gifts: Array.isArray(me.gifts) ? me.gifts.length : 0 };
+  },
+  /** a profile page ({name}): anyone's; where they are only to their friends and themselves */
+  async profile(me, m) {
+    const t = await byName(m.name);
+    if (!t) return no('No player has that username.', 404);
+    const rel = relOf(me, t), ts = soc(t);
+    return { ok: true, card: cardOf(t, true), rel, nf: ts.f.length, fr: await cards(ts.f.slice(-9).reverse()),
+      on: rel === 'self' || rel === 'friend' ? whereIs(t.key) : undefined, me: me ? me.name : null };
+  },
+  /** a friend request ({name}); they had asked you: friends now */
+  async freq(me, m) {
+    const t = await byName(m.name);
+    if (!t) return no('No player has that username.', 404);
+    if (t.key === me.key) return no('That\'s you!');
+    const sm = soc(me), st = soc(t);
+    if (inList(sm.f, t.key)) return { ok: true, rel: 'friend' };
+    if (sm.b.includes(t.key)) return no('You blocked ' + t.name + ': unblock them first.');
+    if (inList(sm.i, t.key)) return befriend(me, t);
+    if (inList(sm.o, t.key)) return { ok: true, rel: 'out' };
+    if (st.b.includes(me.key) || !st.pr.req) return no('You can\'t send ' + t.name + ' a friend request.');
+    if (sm.f.length >= MAX_FRIENDS) return no('You have 200 friends: the most anyone can have.');
+    if (st.f.length >= MAX_FRIENDS) return no(t.name + ' has the most friends anyone can have.');
+    if (sm.o.length >= MAX_REQS) return no('You have too many friend requests waiting for an answer.');
+    if (st.i.length >= MAX_REQS) return no(t.name + ' has too many friend requests waiting.');
+    if (limited('acct:' + me.key, 'freq', 60, 3600000)) return no('That\'s a lot of friend requests: try again later.', 429);
+    const at = Date.now();
+    sm.o.push({ k: t.key, at }); st.i.push({ k: me.key, at });
+    await putAccount(me); await putAccount(t);
+    poke(t.key, { note: 'req', from: me.name }); poke(me.key);
+    return { ok: true, rel: 'out' };
+  },
+  async facc(me, m) {
+    const t = await byName(m.name);
+    if (!t || !inList(soc(me).i, t.key)) return no('That friend request isn\'t there any more.');
+    return befriend(me, t);
+  },
+  /** decline a request ({name}), or every one ({all: 1}) */
+  async fdec(me, m) {
+    const s = soc(me), keys = m.all ? s.i.map(e => e.k) : [String(m.name || '').toLowerCase()];
+    for (const k of keys) {
+      if (!outList(s.i, k)) continue;
+      const t = await getAccount(k).catch(() => null);
+      if (t && outList(soc(t).o, me.key)) { await putAccount(t); poke(t.key); }
+    }
+    await putAccount(me); poke(me.key);
+    return { ok: true, rel: 'none' };
+  },
+  /** unfriend them, or take back your request ({name}) */
+  async fdel(me, m) {
+    const t = await byName(m.name);
+    if (!t) return no('No player has that username.', 404);
+    const sm = soc(me), st = soc(t);
+    let gone = false;
+    for (const [l, k] of [[sm.f, t.key], [st.f, me.key], [sm.o, t.key], [st.i, me.key]]) if (outList(l, k)) gone = true;
+    if (gone) { await putAccount(me); await putAccount(t); poke(t.key); poke(me.key); }
+    return { ok: true, rel: 'none' };
+  },
+  /** block ({name, on: 1}: ends a friendship and its requests) or unblock ({on: 0}) */
+  async block(me, m) {
+    const t = await byName(m.name);
+    if (!t) return no('No player has that username.', 404);
+    if (t.key === me.key) return no('That\'s you!');
+    const sm = soc(me), st = soc(t), i = sm.b.indexOf(t.key);
+    if (m.on) {
+      if (i < 0) { if (sm.b.length >= MAX_BLOCKS) return no('You\'ve blocked as many players as you can.'); sm.b.push(t.key); }
+      for (const [l, k] of [[sm.f, t.key], [st.f, me.key], [sm.o, t.key], [st.i, me.key], [sm.i, t.key], [st.o, me.key]]) outList(l, k);
+      if (me.ps) me.ps.mem = me.ps.mem.filter(k => k !== t.key);
+      if (Array.isArray(t.psIn)) t.psIn = t.psIn.filter(k => k !== me.key);
+      await putAccount(t); poke(t.key);
+    } else if (i >= 0) sm.b.splice(i, 1);
+    await putAccount(me); poke(me.key);
+    return { ok: true, rel: m.on ? 'blocked' : 'none' };
+  },
+  /** your profile's About ({text}) */
+  async about(me, m) {
+    me.about = String(m.text || '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim().slice(0, 300);
+    await putAccount(me);
+    return { ok: true, ab: me.about };
+  },
+  /** who may send you friend requests (req: 1 anyone, 0 nobody) and join you (join: 1 your friends, 0 nobody) */
+  async priv(me, m) {
+    const pr = soc(me).pr;
+    if (m.req !== undefined) pr.req = m.req ? 1 : 0;
+    if (m.join !== undefined) pr.join = m.join ? 1 : 0;
+    await putAccount(me);
+    return { ok: true, pr };
+  },
+  /** the website's account page */
+  async acct(me) {
+    const d = me.data && typeof me.data === 'object' ? me.data : {};
+    return { ok: true, card: cardOf(me, true), cubes: count(d.cubes), paid: paidOf(me), pr: soc(me).pr };
+  },
+  /** a new password ({old, pass}) */
+  async pass(me, m, req, ip) {
+    if (limited(ip, 'login', 15, 300000)) return no('Too many tries: wait a few minutes.', 429);
+    const h = Buffer.from(await hashPass(String(m.old || '').slice(0, 200), me.salt), 'hex'), want = Buffer.from(me.hash, 'hex');
+    if (h.length !== want.length || !crypto.timingSafeEqual(h, want)) return no('Your current password isn\'t right.', 401);
+    const e = badPass(String(m.pass || ''), me.name);
+    if (e) return no(e);
+    me.salt = crypto.randomBytes(16).toString('hex'); me.hash = await hashPass(String(m.pass), me.salt);
+    await putAccount(me);
+    log(`${me.name} changed their password`);
+    return { ok: true };
+  },
+  /** your private server (or none) and the ones you can join: those you're a member of, and your
+      friends' that let their friends in */
+  async ps(me, m, req) {
+    const can = [], had = new Set([me.key]);
+    const add = (a, why) => {
+      if (!a || !a.ps || !a.ps.on || had.has(a.key) || soc(a).b.includes(me.key) || (why === 'friend' && !a.ps.fr)) return;
+      had.add(a.key);
+      const r = psRooms.get(a.key);
+      can.push({ owner: a.name, name: a.ps.name, n: r ? r.players.size : 0, why, c: cardOf(a).c, pic: a.pic ? a.pic.at : 0 });
+    };
+    const mem = await Promise.all((Array.isArray(me.psIn) ? me.psIn : []).slice(-100).map(k => getAccount(k).catch(() => null)));
+    for (const a of mem) if (a && a.ps && a.ps.mem.includes(me.key)) add(a, 'member');
+    const fr = await Promise.all(soc(me).f.map(e => getAccount(e.k).catch(() => null)));
+    for (const a of fr) add(a, 'friend');
+    can.sort((x, y) => y.n - x.n || x.owner.localeCompare(y.owner));
+    return { ok: true, mine: me.ps ? await psInfo(me, req) : null, can };
+  },
+  /** make your private server ({name}) */
+  async psmake(me, m, req) {
+    if (!me.ps) { me.ps = { name: psName(m.name) || me.name + '\'s server', on: true, fr: true, mem: [], code: null, at: Date.now() }; await putAccount(me); log(`${me.name} made a private server`); }
+    return SOCIAL.ps(me, m, req);
+  },
+  /** change it: {name}, {on} (Allow Joining; off: its link stops working), {fr} (Friends Allowed) */
+  async psset(me, m, req) {
+    const ps = me.ps;
+    if (!ps) return no('You don\'t have a private server yet.');
+    if (m.name !== undefined) { const n = psName(m.name); if (!n) return no('Give it a name.'); ps.name = n; const r = psRooms.get(me.key); if (r) r.psName = n; }
+    if (m.on !== undefined) { ps.on = !!m.on; if (!ps.on && ps.code) { await Store.del('pscode:' + ps.code); ps.code = null; } }
+    if (m.fr !== undefined) ps.fr = !!m.fr;
+    await putAccount(me);
+    return SOCIAL.ps(me, m, req);
+  },
+  /** let someone in ({name}) */
+  async psadd(me, m, req) {
+    const ps = me.ps;
+    if (!ps) return no('You don\'t have a private server yet.');
+    const t = await byName(m.name);
+    if (!t) return no('No player has that username.', 404);
+    if (t.key === me.key) return no('It\'s your server: you can always join it.');
+    if (soc(me).b.includes(t.key) || soc(t).b.includes(me.key)) return no('You can\'t add ' + t.name + '.');
+    if (!ps.mem.includes(t.key)) {
+      if (ps.mem.length >= MAX_MEMBERS) return no('A private server can have 50 members at most.');
+      ps.mem.push(t.key);
+      if (!Array.isArray(t.psIn)) t.psIn = [];
+      if (!t.psIn.includes(me.key)) { t.psIn.push(me.key); if (t.psIn.length > 200) t.psIn.shift(); }
+      await putAccount(t); await putAccount(me);
+      poke(t.key, { note: 'ps', from: me.name });
+    }
+    return SOCIAL.ps(me, m, req);
+  },
+  /** take someone off the members ({name}) */
+  async psdel(me, m, req) {
+    const ps = me.ps;
+    if (!ps) return no('You don\'t have a private server yet.');
+    const k = String(m.name || '').toLowerCase(), i = ps.mem.indexOf(k);
+    if (i >= 0) {
+      ps.mem.splice(i, 1);
+      const t = await getAccount(k).catch(() => null);
+      if (t && Array.isArray(t.psIn)) { t.psIn = t.psIn.filter(x => x !== me.key); await putAccount(t); poke(t.key); }
+      await putAccount(me);
+    }
+    return SOCIAL.ps(me, m, req);
+  },
+  /** Generate: a new link (the old one stops working) */
+  async pslink(me, m, req) {
+    const ps = me.ps;
+    if (!ps) return no('You don\'t have a private server yet.');
+    if (!ps.on) return no('Turn Allow Joining on first.');
+    if (limited('acct:' + me.key, 'pslink', 30, 3600000)) return no('That\'s a lot of new links: try again later.', 429);
+    if (ps.code) await Store.del('pscode:' + ps.code);
+    ps.code = crypto.randomBytes(16).toString('hex');
+    await Store.set('pscode:' + ps.code, { k: me.key });
+    await putAccount(me);
+    return SOCIAL.ps(me, m, req);
+  },
+  /** what a friend has already ({name}): those can't be given to them */
+  async giftinfo(me, m) {
+    const t = await byName(m.name);
+    if (!t) return no('No player has that username.', 404);
+    if (!inList(soc(me).f, t.key)) return no('You can only send gifts to your friends.');
+    const d = t.data && typeof t.data === 'object' ? t.data : {};
+    const own = (Array.isArray(d.wraps) ? d.wraps : []).concat((Array.isArray(t.gifts) ? t.gifts : []).map(g => g.item)).filter(x => typeof x === 'string').slice(0, 3000);
+    return { ok: true, own };
+  },
+  /** send a friend a wrap ({name, item: its id}). Your game takes its cubes once this says ok; it
+      goes into theirs when they're next in the game (gifts, giftok) */
+  async gift(me, m) {
+    const t = await byName(m.name), item = String(m.item || '');
+    if (!t) return no('No player has that username.', 404);
+    if (!/^[a-z0-9]{1,16}_[a-z0-9]{1,24}$/.test(item)) return no('That isn\'t something you can give.');
+    if (!inList(soc(me).f, t.key)) return no('You can only send gifts to your friends.');
+    if (soc(t).b.includes(me.key)) return no('You can\'t send ' + t.name + ' a gift.');
+    const d = t.data && typeof t.data === 'object' ? t.data : {};
+    if (!Array.isArray(t.gifts)) t.gifts = [];
+    if ((Array.isArray(d.wraps) && d.wraps.includes(item)) || t.gifts.some(g => g.item === item)) return no(t.name + ' already has that.');
+    if (t.gifts.length >= MAX_GIFTS) return no(t.name + ' has too many gifts waiting to be opened.');
+    if (limited('acct:' + me.key, 'gift', 20, 86400000)) return no('That\'s enough gifts for today: try again tomorrow.', 429);
+    t.gifts.push({ id: crypto.randomBytes(6).toString('hex'), from: me.name, item, at: Date.now() });
+    await putAccount(t);
+    poke(t.key, { note: 'gift', from: me.name });
+    log(`gift: ${me.name} -> ${t.name}: ${item}`);
+    return { ok: true };
+  },
+  /** gifts waiting for you */
+  async gifts(me) { return { ok: true, gifts: Array.isArray(me.gifts) ? me.gifts : [] }; },
+  /** your game has put them in your save ({ids}): they go */
+  async giftok(me, m) {
+    const ids = Array.isArray(m.ids) ? m.ids.slice(0, 100).map(String) : [];
+    if (Array.isArray(me.gifts) && ids.length) { me.gifts = me.gifts.filter(g => !ids.includes(g.id)); await putAccount(me); }
+    return { ok: true };
+  },
+  /** your avatar's pictures for the website ({head, body}: PNG data URLs that the game drew) */
+  async pic(me, m) {
+    const good = v => typeof v === 'string' && v.length < 160000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v);
+    if (!good(m.head) || !good(m.body)) return no('Bad picture.');
+    if (limited('acct:' + me.key, 'pic', 30, 3600000)) return no('Too many pictures: try again later.', 429);
+    const at = Date.now();
+    await Store.set('pic:' + me.key, { h: m.head, b: m.body, at });
+    picCache.delete(me.key);
+    me.pic = { at }; await putAccount(me);
+    return { ok: true, at };
+  }
+};
+
+// ------------------------------------------------------------------ the website (game/site.js)
+/* Roblox's website, for this game (their ask, 2026-12-09): your profile, your friends, your
+   private server's page and your account. These paths get one small page that runs game/site.js
+   (Publish.bat only uploads index.html and game/*.js, so the site lives in game/). */
+const SITE = /^\/(home|friends(\/(requests|blocked))?|private-server|account|login|profile\/\w{1,20})\/?$/;
+function sitePage(req, res) {
+  const body = Buffer.from(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blox Arena</title><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet"></head>
+<body><div id="site"></div><script src="/game/site.js?v=${VERSION}"></script></body></html>`);
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+/** an avatar's picture (/pic/<account>/head.png or body.png; ?v=: the upload's time, kept a week) */
+const picCache = new Map();
+async function picFile(req, res, key, which) {
+  let e = picCache.get(key);
+  if (!e) {
+    e = await Store.get('pic:' + key).catch(() => null);
+    if (e) { picCache.set(key, e); if (picCache.size > 200) picCache.delete(picCache.keys().next().value); }
+  }
+  if (!e) { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end(); return; }
+  const buf = Buffer.from(String(which === 'head' ? e.h : e.b).split(',')[1] || '', 'base64');
+  const v = new URL(req.url, 'http://x').searchParams.get('v');
+  res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': buf.length, 'Cache-Control': v ? 'public, max-age=604800, immutable' : 'no-cache' });
+  res.end(req.method === 'HEAD' ? undefined : buf);
 }
 
 // ------------------------------------------------------------------ http + upgrade
@@ -867,10 +1420,10 @@ server.on('upgrade', (req, socket) => {
   const conn = new Conn(socket);
   conns.add(conn);
   const p = { id: nextId++, conn, room: null, match: null, mm: null, want: 'Guest', name: 'Guest', colors: cleanColors(), wins: 0, kills: 0, w: 0, d: null, rateT: 0, rateN: 0, chatT: 0,
-    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0 };
+    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, dev: 'pc', hello: false, moving: false };
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
-  conn.onclose = () => { conns.delete(conn); leave(p); };
+  conn.onclose = () => { conns.delete(conn); leave(p); setAcct(p, null); };
 });
 
 function log(s) { console.log(new Date().toTimeString().slice(0, 8) + '  ' + s); }

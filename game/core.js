@@ -90,7 +90,7 @@ const Settings = {
     return {
       name: 'Guest' + Math.floor(1000 + Math.random() * 8999),
       sens: 1.0, scopedSens: 1.0, fov: 70, quality: 'medium', showFps: true, volume: 0.8,
-      fpsCap: 240,
+      fpsCap: 60,         // (their call, 2026-12-09: 60 to start with; Settings has VSync and 120-240)
       cameraShake: true, fovEffects: true, toggleAim: false, toggleCrouch: false, easySlide: false,
       damageNumbers: true, hideMuzzleFlash: false, staticCrosshair: false, crosshairWhileAiming: false,
       chColor: '#ffffff', chSize: 9, chGap: 5, chThick: 2, chDot: true, chOutline: true, dynRes: true,
@@ -112,7 +112,10 @@ const Settings = {
       }
     } catch (e) { /* private mode: keep defaults */ }
     if (Account.user) this.data.name = Account.user.name;
-    if (!FPS_CAPS.includes(this.data.fpsCap)) this.data.fpsCap = 240;
+    if (!FPS_CAPS.includes(this.data.fpsCap)) this.data.fpsCap = 60;
+    // the default went from 240 to 60 (2026-12-09): every save starts on 60 once (a 240 kept from
+    // before can't be told apart from one picked), then whatever you pick stays
+    if (!(this.data.fpsV >= 1)) { this.data.fpsCap = 60; this.data.fpsV = 1; }
     this.data.sens = clamp(+this.data.sens || 1, 0.1, 4);
     const lo = this.data.loadout;
     for (let s = 0; s < 4; s++) {
@@ -122,6 +125,9 @@ const Settings = {
     // the range's own four, apart from your match loadout: any weapon (the range lends them all to try)
     const rl = this.data.rangeLoadout;
     if (!Array.isArray(rl) || rl.length !== 4 || rl.some((id, s) => !WEAPON_DEFS[id] || WEAPON_DEFS[id].slot !== s)) this.data.rangeLoadout = lo.slice();
+    // and the private servers' (any weapon there: their ask, 2026-12-09), apart from both
+    const pl = this.data.psLoadout;
+    if (!Array.isArray(pl) || pl.length !== 4 || pl.some((id, s) => !WEAPON_DEFS[id] || WEAPON_DEFS[id].slot !== s)) this.data.psLoadout = lo.slice();
   },
   save() {
     this.data.savedAt = Date.now();         // (the newer of two copies wins: account.js)

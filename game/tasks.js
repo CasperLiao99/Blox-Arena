@@ -86,7 +86,7 @@ const Tasks = {
     $('tasks').querySelector('.th').onclick = () => { this.open(!!Settings.data.tasksShut); Sfx.play('click', 0.5); };
     $('tasks').classList.toggle('shut', !!d.tasksShut);
     // your eliminations in a match count (online too)
-    Combat.onKill.push((v, k) => { if (k && k.isPlayer && v !== k && G.state === 'match') this.add('elims', 1); });
+    Combat.onKill.push((v, k) => { if (k && k.isPlayer && v !== k && G.state === 'match' && !Net.ps) this.add('elims', 1); });   // (not in a private server)
     this.refresh();
   },
   /** someone logged in or out: their save's cubes and tasks */
