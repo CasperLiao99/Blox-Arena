@@ -12,6 +12,9 @@
    and the match starts under a dark curtain (VOTE_REVEAL_MS: their video's 2 s or so; the
    server's pick phase counts it, server.js PHASE_MS). Choice 0 is Random, 1.. are MAPS.arenas. */
 const VOTE_SECONDS = 10, VOTE_REVEAL_MS = 2000;
+/** online: when a phase the server just said ends, here (Date.now() time; ms: its length; the
+    message took about half your ping to come). 0: it didn't say (the clock then counts frames) */
+const netEnd = ms => (typeof ms === 'number' && ms >= 0 ? Date.now() + ms - (Net.ping || 0) / 2 : 0);
 /** someone matched in to fill a place (a bot offline): a name and a look */
 const _rcT = new THREE.Vector3(), _rcD = new THREE.Vector3();
 /** a match's ID: six letters and digits */
@@ -25,6 +28,7 @@ const Match = {
   mode: null, map: null, teams: [], scores: {}, round: 1, phase: 'none', phaseT: 0, roundTime: 0,
   bots: [], spectate: null, vote: null, results: null, roster: null, myTeam: 0,
   net: null, ready: false,       // online: your match (Net.match) / your weapons are picked
+  endsAt: 0,                     // online: when this phase ends (Date.now() time, from the server's word): its clock runs to it
 
   // ------------------------------------------------------------ queue + vote
   /** a new vote. people: [{key, name, side (0 / 1; FFA: 0), colors}], you first */
@@ -60,7 +64,7 @@ const Match = {
   },
   updateVote(dt) {
     const v = this.vote;
-    v.t -= dt;
+    v.t = v.end ? (v.end - Date.now()) / 1000 : v.t - dt;        // (online: to the server's end of it)
     if (v.net) { UI.updateVote(v); return; }       // online the server picks the map (netVote)
     for (const b of v.bots) if (!b.done && VOTE_SECONDS - v.t >= b.at) { b.done = true; v.who.set(b.key, randInt(0, v.opts.length - 1)); Sfx.play('hover', 0.6); }
     UI.updateVote(v);
@@ -103,6 +107,7 @@ const Match = {
     const people = roster.map(r => ({ key: r.id, name: r.name, side: st.ffa || r.team === me.team ? 0 : 1, colors: look(r.colors) }))
       .sort((a, b) => (b.key === Net.id) - (a.key === Net.id) || a.side - b.side);
     this.vote = this.newVote(people, true);
+    this.vote.end = netEnd(m.ms);
     G.uiOpen = 'vote';
     Input.unlock();
     Sfx.play('go', 0.7);
@@ -117,29 +122,57 @@ const Match = {
       v.who = new Map(m.v.filter(e => Array.isArray(e) && v.people.some(p => p.key === e[0])).map(e => [e[0], clamp(e[1] | 0, 0, v.opts.length - 1)]));
       UI.updateVote(v);
     }
-    if (m.win !== undefined) this.endVote(m.win | 0, m.rs | 0, Net.match);
+    if (m.win !== undefined) {
+      if (Net.match) Net.match.ph = { p: 'pick', r: 1, end: netEnd(m.ms) };
+      this.endVote(m.win | 0, m.rs | 0, Net.match);
+    }
   },
+  /** the server's next phase. Kept (n.ph) even before the match is up here (the map still being
+      revealed, maybe slowly in a hidden tab: start catches up to it then) */
   netPhase(m) {
-    const n = this.net;
-    if (!n || G.state !== 'match') return;
-    if (m.sc && typeof m.sc === 'object') for (const t of this.teams) this.scores[t] = m.sc[t] | 0;
-    if (m.r) this.round = m.r | 0;
-    switch (m.p) {
-      case 'countdown':
-        if (m.sp && typeof m.sp === 'object') n.sp = m.sp;
-        n.off = m.off | 0;
-        this.ready = false;
-        this.startRound();
+    const n = Net.match;
+    if (!n || !['countdown', 'fight', 'roundEnd', 'results'].includes(m.p)) return;
+    if (m.p === 'countdown') { if (m.sp && typeof m.sp === 'object') n.sp = m.sp; n.off = m.off | 0; }
+    n.ph = { p: m.p, r: m.r | 0 || 1, end: netEnd(m.ms), sc: m.sc && typeof m.sc === 'object' ? m.sc : null, win: m.win || null, mw: m.mw || null, ff: !!m.ff };
+    this.netSync();
+  },
+  /** this game catches up to the server's phase (n.ph): the next one as it comes, or the ones it
+      missed (a match that came up late). The clock runs to the server's end of the phase, frames
+      or none (a minimized window draws none), so it's the same on everyone's screen */
+  netSync() {
+    const n = this.net, s = n && n.ph;
+    if (!s || n !== Net.match || G.state !== 'match') return;
+    this.endsAt = s.end;
+    if (s.sc) for (const t of this.teams) this.scores[t] = s.sc[t] | 0;
+    if (s.p === this.phase && s.r === this.round) { UI.updateScore(this); return; }
+    const was = this.phase, sameRound = s.r === this.round;
+    this.round = s.r;
+    switch (s.p) {
+      case 'countdown': this.ready = false; this.startRound(); break;
+      case 'fight':
+        if (!(was === 'countdown' && sameRound)) { this.ready = false; this.startRound(); }      // (its countdown was missed)
+        this.beginFight();
         break;
-      case 'fight': this.beginFight(); break;
-      case 'roundEnd': this.endRound(m.win || null, m.mw || null); break;
+      case 'roundEnd': this.endRound(s.win, s.mw); break;
       case 'results':
-        this.matchWinner = m.mw || null;
-        if (m.ff) Chat.system(Combat.ffa ? 'Everyone else left the match.' : 'The other team left the match.');
+        this.matchWinner = s.mw;
+        if (s.ff) Chat.system(Combat.ffa ? 'Everyone else left the match.' : 'The other team left the match.');
         UI.closePicker(true); UI.phasePill(null);
         this.finish();
         break;
     }
+  },
+  /** the server's clock for this phase, as asked (Net: back from being hidden, when what it said
+      may have waited, so the end kept here could be late) */
+  netClock(m) {
+    const n = Net.match;
+    if (!n || typeof m.ms !== 'number') return;
+    const end = netEnd(m.ms);
+    if (m.p === 'vote') { if (this.vote && this.vote.net) this.vote.end = end; return; }
+    const s = n.ph;
+    if (!s || s.p !== m.p || s.r !== (m.r | 0 || 1)) return;      // (that phase's message is still on its way)
+    s.end = end;
+    if (this.net === n) this.endsAt = end;
   },
   /** someone in the match was hit (the health is the server's) */
   netDamage(m) {
@@ -181,9 +214,9 @@ const Match = {
     if (G.uiOpen === 'vote') { UI.hideVote(); G.uiOpen = null; }       // (also between the vote and the match)
     Net.match = null;
   },
-  /** the connection dropped */
-  netLost() {
-    if (G.state === 'match' && this.net) { Chat.system('Lost the connection: the match is over.'); this.backToLobby(); }
+  /** the connection dropped (quiet: kicked, which says it all itself) */
+  netLost(quiet) {
+    if (G.state === 'match' && this.net) { if (!quiet) Chat.system('Lost the connection: the match is over.'); this.backToLobby(); }
     else this.netEnd(null);
   },
 
@@ -241,12 +274,14 @@ const Match = {
     World.prewarm();
     this.phase = 'pick';
     this.phaseT = 15;
+    this.endsAt = 0;
     // picked: the round starts (online: once everyone has, or the server's clock runs out)
     UI.openPicker({ mode: 'match', timer: 15, onDone: () => {
       if (this.phase !== 'pick') return;
       if (this.net) { this.ready = true; Net.send({ t: 'ready', l: matchLoadout().slice() }); }
       else this.startRound();
     } });
+    if (net) this.netSync();
   },
 
   spawnsFor(team) {
@@ -388,25 +423,29 @@ const Match = {
 
   update(dt) {
     const p = G.player;
+    // online every clock runs to the server's end of its phase (the same on everyone's screen, even
+    // after the window was minimized a while); with bots, frame by frame
+    const left = this.net && this.endsAt ? (this.endsAt - Date.now()) / 1000 : null;
+    const tick = t => (left !== null ? left : t - dt);
     // (the pick and the countdown run on the clock at the top, as in their video)
     if (this.phase === 'pick') {
-      this.phaseT -= dt;
+      this.phaseT = tick(this.phaseT);
       UI.pickerTimer(this.phaseT);
       UI.phasePill(this.ready ? 'Waiting for the other players' : null);
       if (this.phaseT <= 0 && !this.net) this.startRound();      // (online: the server starts the round)
     } else if (this.phase === 'countdown') {
       const before = Math.ceil(this.phaseT);
-      this.phaseT -= dt;
+      this.phaseT = tick(this.phaseT);
       const after = Math.ceil(this.phaseT);
       if (after !== before && after > 0) Sfx.play('count', 0.7);
       UI.phasePill(null);
       UI.pickerTimer(this.phaseT);
       if (this.phaseT <= 0 && !this.net) this.beginFight();
     } else if (this.phase === 'fight') {
-      this.roundTime -= dt;
+      this.roundTime = tick(this.roundTime);
       if (this.roundTime <= 0) this.checkRoundEnd(true);
     } else if (this.phase === 'roundEnd') {
-      this.phaseT -= dt;
+      this.phaseT = tick(this.phaseT);
       if (!this.matchWinner) UI.pickerTimer(this.phaseT + 3);      // picking goes on through the 3 s countdown
       if (this.phaseT <= 0 && !this.net) {
         UI.phasePill(null);
@@ -415,7 +454,7 @@ const Match = {
         this.startRound();
       }
     } else if (this.phase === 'results') {
-      this.results.t -= dt;
+      this.results.t = tick(this.results.t);
       UI.resultsTimer(Math.ceil(this.results.t));
       if (this.results.t <= (this.net ? -3 : 0)) this.backToLobby();   // online the server ends it (this is in case it can't)
     }

@@ -130,6 +130,7 @@ const Settings = {
     if (!Array.isArray(pl) || pl.length !== 4 || pl.some((id, s) => !WEAPON_DEFS[id] || WEAPON_DEFS[id].slot !== s)) this.data.psLoadout = lo.slice();
   },
   save() {
+    if (Account.kicked) return;              // (the account is another game's now: this one's copy would win over its save)
     this.data.savedAt = Date.now();         // (the newer of two copies wins: account.js)
     try { localStorage.setItem(Account.storageKey(), JSON.stringify(this.data)); } catch (e) { /* ignore */ }
     Account.saved();                         // an account on the game server: sent there a moment later

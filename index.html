@@ -1013,6 +1013,19 @@
   #loginpop .lp-box { position: relative; width: min(880px, calc(94vw / var(--ui, 1))); padding: 18px 24px 22px; border-radius: 16px; background: rgba(0,0,0,.6); box-shadow: var(--glow); color: #fff; animation: pop .3s var(--back); }
   #loginpop .lp-box .pop { animation: cardIn .32s var(--back) backwards; animation-delay: calc(80ms + var(--i, 0) * 40ms); }
   #loginpop.out .lp-bg { animation: fadeOut .17s var(--sine) forwards; } #loginpop.out .lp-box { animation: popOut .17s var(--sine) forwards; }
+  /* "Disconnected" (net.js kick): the account joined from another device or tab, as Roblox's
+     (Error Code: 273). Over everything; the game behind it stops taking input */
+  #kick { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgba(0,0,0,.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: fadeIn .18s var(--sine); }
+  #kick .kk { width: min(420px, calc(100vw - 32px)); padding: 16px 22px 22px; border-radius: 10px; background: #393b3d; color: #fff; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.5); animation: pop .3s var(--back); }
+  #kick-t { font: 700 22px Montserrat, Inter, sans-serif; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,.22); }
+  #kick-m { font: 500 16px/1.45 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.9); padding: 18px 2px 22px; }
+  #kick .kk-b { display: flex; gap: 12px; }
+  #kick .kk-b button { flex: 1; height: 46px; border-radius: 8px; font: 700 17px Montserrat, Inter, sans-serif; }
+  #kick-leave { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.75); }
+  #kick-leave:hover:not(:disabled) { background: rgba(255,255,255,.1); }
+  #kick-again { background: #fff; color: #393b3d; border: 0; }
+  #kick-again:hover:not(:disabled) { background: #e4e4e4; }
+  #kick .kk-b button:disabled { opacity: .6; cursor: default; }
   /* level badge (colour by level: grey, green 10+, blue 25+, purple 50+, gold 100+) and the win streak */
   .lvb { display: inline-block; min-width: 22px; margin-right: 5px; padding: 0 5px; border-radius: 6px; border: 2px solid; font: 800 11px/15px Montserrat, Inter, sans-serif;
     text-align: center; color: #fff; text-shadow: 0 1px 1px #000; vertical-align: 1px; background: rgba(0,0,0,.55); }
@@ -1265,6 +1278,12 @@
 <div id="mscreen" class="hidden"></div>
 <div id="armory" class="hidden"></div>
 <div id="loginpop" class="hidden"><div class="lp-bg"></div><div class="lp-box"></div></div>
+<!-- "Disconnected" (net.js kick): your account joined from another device or tab (Roblox's Error Code 273) -->
+<div id="kick" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="kick-t" aria-describedby="kick-m"><div class="kk">
+  <div id="kick-t">Disconnected</div>
+  <div id="kick-m"></div>
+  <div class="kk-b"><button id="kick-leave" type="button">Leave</button><button id="kick-again" type="button">Reconnect</button></div>
+</div></div>
 <canvas id="speedlines"></canvas>
 
 <!-- map vote (as in their video of Rivals): the two sides + clock on top, a card for Random and each map -->

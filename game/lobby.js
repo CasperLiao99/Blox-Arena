@@ -296,6 +296,7 @@ const Lobby = {
   },
 
   updateQueue(dt, p) {
+    if (Net.kicked) return;              // (the account is another game's now: no match starts behind its message)
     // which pad is the player standing on?
     let on = null;
     for (const pad of this.pads) {

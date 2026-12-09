@@ -24,6 +24,15 @@ const NET_DEV = (() => {
 // leaving the page (tab closed, reload, navigating away): say goodbye at once, so the others
 // see you go straight away
 addEventListener('pagehide', () => { if (Net.ws) Net.ws.close(); });
+// back from being hidden (minimized, another tab, a phone's other app): the game drew no frames
+// meanwhile, and what the server said may have waited, so the match's clock is asked again
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Net.match) Net.send({ t: 'mclock' }); });
+// kicked (Net.kick): only its two buttons take keys; nothing reaches the game behind it
+addEventListener('keydown', e => {
+  if (!Net.kicked) return;
+  e.stopPropagation();
+  if (e.code !== 'Tab' && !(e.target && e.target.closest && e.target.closest('#kick'))) e.preventDefault();
+}, true);
 
 const Net = {
   enabled: /^https?:$/.test(location.protocol),
@@ -35,19 +44,20 @@ const Net = {
   hits: new Map(),           // your hits this frame, one message per victim (a shotgun's pellets add up)
   ps: null,                  // the private server you're in: { owner, name, mine } (null: a public one)
   psWant: null, psAsk: null, // what brings you back into it if the link drops ({ code } or { own }); what you last asked for
+  kicked: null,              // your account joined from another game, which has it now: { code, title, text } (onKick)
 
   /** after log in / guest: connect (and keep trying if the link drops) */
   start() { if (this.enabled) { this.wanted = true; this.connect(); } },
   connect() {
-    if (!this.enabled || this.ws) return;
+    if (!this.enabled || this.ws || this.kicked) return;
     let ws;
     try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); } catch (e) { return; }
     this.ws = ws;
     this.info('Connecting…');
     // (who you are: your login, so your friends see you; and where to go first: see where())
-    ws.onopen = () => this.send(Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0, tok: Account.token || null }, this.where(), this.me()));
+    ws.onopen = () => this.send(Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0, tok: Account.token || null, gid: GAME_ID }, this.where(), this.me()));
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (m && typeof m.t === 'string') this.onMessage(m); };
-    ws.onclose = () => this.onClose();
+    ws.onclose = e => this.onClose(e);
   },
   send(m) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); },
   /** where this game asks to go first: a private server (its link, ?ps=, or the one you were in
@@ -156,23 +166,73 @@ const Net = {
       case 'ping': this.send({ t: 'pong', k: m.k }); this.onPings(m.l); break;
       case 'mm': Menus.onSearch(m); break;          // the PLAY queue
       case 'soc': Social.onPush(m); break;         // friends, requests, gifts, private servers (social.js)
+      case 'mclock': Match.netClock(m); break;     // the match's clock, as asked (back from being hidden)
+      case 'kick': this.onKick(m); break;          // your account joined from another game
     }
   },
-  onClose() {
+  onClose(e) {
+    // (closed as kicked, with the message somehow lost on the way: kicked all the same)
+    if (!this.kicked && e && e.code === 4001) this.onKick({});
     const was = this.online;
     this.ws = null; this.online = false; this.rooms = null; this.pads = null; this.hits.clear(); this.ping = 0;
     this.ps = null;                                // (psWant stays: reconnecting goes back in)
     Menus.onSearch({ st: null });                 // (a search can't go on without the server)
-    if (this.match) Match.netLost();              // a match can't go on without the server
+    if (this.match) Match.netLost(!!this.kicked); // a match can't go on without the server
     this.clear();
-    this.info('Singleplayer');
+    this.info(this.kicked ? 'Disconnected' : 'Singleplayer');
     if (G.uiOpen === 'servers') UI.closeServers();
+    if (this.kicked) { this.kickScreen(); return; }   // (back on top of the lobby the match left for)
     if (this.updating) return;                     // reloading into the new build
     if (this.restarting) Chat.system('The server is restarting (maybe for an update). Reconnecting…');
     else if (was) Chat.system('Lost the connection to the server: playing offline. Trying to reconnect…');
     else if (!this.tries) Chat.system("Couldn't reach the game server: playing offline.");
     this.retryT = this.restarting ? 1 : was ? 2 : 5;
     this.restarting = false;
+  },
+  /** your account joined from another game (another device, or another tab): that game has it now
+      (server.js takeOver). As Roblox's: "Disconnected", why, (Error Code: 273), and Leave or
+      Reconnect. This game saves nothing more (Account.kick) and doesn't reconnect by itself */
+  onKick(m) {
+    if (this.kicked) return;
+    this.kicked = {
+      code: m.code | 0 || 273, title: String(m.title || 'Disconnected'),
+      text: String(m.text || 'Same account launched experience from different device. Reconnect if you prefer to use this device.')
+    };
+    this.wanted = false;
+    Account.kick();
+    if (this.ws) this.ws.close();
+    this.kickScreen();
+  },
+  /** the "Disconnected" message, over everything (again after the match goes: onClose) */
+  kickScreen() {
+    const k = this.kicked, el = $('kick');
+    if (!k || !el) return;
+    $('kick-t').textContent = k.title;
+    $('kick-m').textContent = `${k.text} (Error Code: ${k.code})`;
+    $('kick-leave').onclick = () => { location.href = '/left'; };
+    $('kick-again').onclick = () => this.rejoin();
+    el.classList.remove('hidden');
+    G.uiOpen = 'kick';
+    Input.keys = {}; Input.mouse.lmb = Input.mouse.rmb = false;
+    Input.unlock();
+    if (Chat.isTyping()) Chat.blur();
+    const f = document.activeElement;              // (a text box elsewhere: let go of it)
+    if (f && f !== document.body && f.blur && !f.closest('#kick')) f.blur();
+  },
+  /** Reconnect: the game opens again (with your save as it is now, from the game that had it) into
+      the same server, and takes the account back: that other game is the one disconnected then */
+  rejoin() {
+    const b = $('kick-again');
+    if (b.disabled) return;
+    b.disabled = true; $('kick-leave').disabled = true;
+    b.textContent = 'Reconnecting…';
+    try { if (this.psWant) sessionStorage.setItem('wr-ps', JSON.stringify(this.psWant)); } catch (e) { /* ignore */ }
+    try {
+      const q = new URLSearchParams(location.search);
+      if (this.room && !this.psWant) q.set('server', this.room); else q.delete('server');
+      history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+    } catch (e) { /* ignore */ }
+    location.reload();
   },
   /** a newer build is on the server: reload the page into it. Once a minute at most, so a mix-up
       can never turn into reloading over and over (then this page just plays on). */

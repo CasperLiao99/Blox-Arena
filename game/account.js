@@ -24,6 +24,11 @@
 const API_TIMEOUT = 9000;           // ms before a request to the server counts as unanswered
 const SYNC_DELAY = 4000;            // a changed save goes up this long after the last change...
 const SYNC_MIN = 20000;             // ...and at most this often (a purchase or a claim: at once)
+// this game's own id, new every time the page opens: one account plays in one game at a time, and
+// the server tells its games apart by it (server.js takeOver: the newest one keeps the account)
+const GAME_ID = (() => {
+  try { const b = new Uint8Array(12); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); } catch (e) { return ''; }
+})();
 
 const Account = {
   user: null,     // { name: Username, dn: Display Name, id: User ID (null: none yet), dnNext: when dn can change again }
@@ -31,6 +36,7 @@ const Account = {
   token: null,    // your login there
   store: null,    // the real-money shop as the server has it: { on, items } (menus.js)
   paid: null,     // what you bought with real money, as the server has it: { cubes, prem }
+  kicked: false,  // the account was opened in another game (net.js kick): nothing more is saved from this one
 
   async init() {
     if (/^https?:$/.test(location.protocol)) {
@@ -232,27 +238,35 @@ const Account = {
   },
 
   // ------------------------------------------------------------ the save, to the server
+  /** the account was opened in another game, which has it now (net.js kick): this one saves nothing
+      more, here or on the server (its save is older than that game's, and would write over it) */
+  kick() {
+    this.kicked = true;
+    clearTimeout(this.syncT); this.syncT = null;
+    clearInterval(this.paidI);
+  },
   /** the save changed (Settings.save) */
   saved() {
-    if (!this.server || !this.token) return;
+    if (!this.server || !this.token || this.kicked) return;
     clearTimeout(this.syncT);
     this.syncT = setTimeout(() => this.sync(), Math.max(SYNC_DELAY, SYNC_MIN - (Date.now() - (this.syncAt || 0))));
   },
   /** now (a purchase, a claim) */
-  saveNow() { if (this.server && this.token) { clearTimeout(this.syncT); this.sync(); } },
+  saveNow() { if (this.server && this.token && !this.kicked) { clearTimeout(this.syncT); this.sync(); } },
   async sync() {
     clearTimeout(this.syncT); this.syncT = null;
-    if (!this.server || !this.token || !Settings.data) return;
+    if (!this.server || !this.token || !Settings.data || this.kicked) return;
     this.syncAt = Date.now();
-    const r = await api('POST', 'save', { token: this.token, data: Settings.data });
-    if (!r) this.syncT = setTimeout(() => this.sync(), 30000);              // no answer: again later
+    const r = await api('POST', 'save', { token: this.token, data: Settings.data, gid: GAME_ID });
+    if (!r) { if (!this.kicked) this.syncT = setTimeout(() => this.sync(), 30000); }     // no answer: again later
     else if (r.ok) this.applyPaid(r.paid);
+    else if (r.code === 'kicked') Net.onKick(r.kick || {});        // (another game has the account: its link was down when that one joined)
   },
   /** leaving the page: a save still waiting goes now */
   flush() {
-    if (!this.syncT || !this.server || !this.token || !Settings.data) return;
+    if (!this.syncT || !this.server || !this.token || !Settings.data || this.kicked) return;
     clearTimeout(this.syncT); this.syncT = null;
-    try { navigator.sendBeacon('/api/save', new Blob([JSON.stringify({ token: this.token, data: Settings.data })], { type: 'application/json' })); } catch (e) { /* ignore */ }
+    try { navigator.sendBeacon('/api/save', new Blob([JSON.stringify({ token: this.token, data: Settings.data, gid: GAME_ID })], { type: 'application/json' })); } catch (e) { /* ignore */ }
   },
 
   // ------------------------------------------------------------ real money (server.js: Stripe)

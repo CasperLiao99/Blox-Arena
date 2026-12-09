@@ -320,7 +320,7 @@ function startMatch(room, k, roster) {
   }
   (room.matches || (room.matches = new Set())).add(mt);
   for (const r of roster) tellFriends(r.p.acct);
-  toMatch(mt, { t: 'mstart', id: mt.id, code, st: k,
+  toMatch(mt, { t: 'mstart', id: mt.id, code, st: k, ms: PHASE_MS.vote,
     roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors })) });
   log(`match ${mt.id} [${code}] (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
 }
@@ -422,7 +422,7 @@ function stepMatch(mt, now) {
       const n = new Map();
       for (const i of mt.votes.values()) n.set(i, (n.get(i) || 0) + 1);
       const top = Math.max(0, ...n.values()), best = top ? [...n.keys()].filter(i => n.get(i) === top) : [0];
-      toMatch(mt, { t: 'mvote', v: [...mt.votes], win: best[Math.floor(Math.random() * best.length)], rs: Math.floor(Math.random() * 1e9) });
+      toMatch(mt, { t: 'mvote', v: [...mt.votes], win: best[Math.floor(Math.random() * best.length)], rs: Math.floor(Math.random() * 1e9), ms: PHASE_MS.pick });
       mt.phase = 'pick'; mt.endsAt = now + PHASE_MS.pick;
       break;
     }
@@ -476,6 +476,7 @@ function onMessage(p, text) {
   const now = Date.now();
   if (now - p.rateT > 1000) { p.rateT = now; p.rateN = 0; }
   if (++p.rateN > 120) return;
+  if (p.kicked) return;                    // (another game took its account: it's on its way out)
   let m;
   try { m = JSON.parse(text); } catch (e) { return; }
   if (!m || typeof m !== 'object') return;
@@ -483,7 +484,7 @@ function onMessage(p, text) {
     case 'hello':
       if (p.room || p.hello) return;
       p.hello = true;
-      hello(p, m).catch(e => { log('hello: ' + e.message); if (!p.room && !p.conn.dead) enter(p, pickRoom(0)); });
+      hello(p, m).catch(e => { log('hello: ' + e.message); if (!p.room && !p.conn.dead && !p.kicked) enter(p, pickRoom(0)); });
       break;
     case 'auth':     // logged in / out since: the account this game is now
       link(p, m.tok).then(() => { if (p.room) toRoom(p.room, Object.assign({ t: 'me' }, info(p))); }).catch(() => {});
@@ -535,6 +536,11 @@ function onMessage(p, text) {
       if (!mt || mt.phase !== 'vote' || i < 0 || i > 31) return;
       mt.votes.set(p.id, i);
       toMatch(mt, { t: 'mvote', v: [...mt.votes] });      // who voted for what: [[id, choice], ...]
+      break;
+    }
+    case 'mclock': { // a game back from being hidden (minimized, another tab): its match's phase and the time it has left
+      const mt = p.match;
+      if (mt) p.conn.send({ t: 'mclock', p: mt.phase, r: mt.round, ms: Math.max(0, mt.endsAt - Date.now()) });
       break;
     }
     case 'ready':    // weapons picked (the round can start once everyone has)
@@ -594,7 +600,7 @@ function onMessage(p, text) {
       if (!p.room || p.match || p.moving) return;
       p.moving = true;
       (m.t === 'fjoin' ? friendRoom(p, m.u) : psRoom(p, m)).then(r => {
-        if (!r || p.conn.dead || p.match) return;
+        if (!r || p.conn.dead || p.match || p.kicked) return;
         if (r === p.room) sys(p, 'You\'re already in that server.');
         else { leave(p); enter(p, r); }
       }).catch(e => log('move: ' + e.message)).then(() => { p.moving = false; });
@@ -939,6 +945,18 @@ function paidPage(req, res) {
   res.end(body);
 }
 
+/** where Leave goes, from the "Disconnected" message (the account was launched on another device) */
+function leftPage(req, res) {
+  const body = Buffer.from(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blox Arena</title>
+<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#12151d;color:#fff;font:600 17px system-ui,sans-serif;text-align:center">
+<div style="padding:24px"><div style="font-size:30px;font-weight:800;margin-bottom:10px">You left the game</div>
+<div>Your account is playing on another device.</div>
+<p style="margin-top:22px"><a style="color:#4fe6ff" href="/">Play on this device</a></p>
+<div style="color:#8a93a6;font-size:14px">(the game on the other device is disconnected then)</div></div></body>`);
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 // ------------------------------------------------------------------ /api: what account.js asks
 function sendJson(res, code, obj) {
   const b = Buffer.from(JSON.stringify(obj));
@@ -1010,6 +1028,8 @@ async function api(req, res, name) {
       return sendJson(res, 200, Object.assign({ ok: true }, whoOf(a), { data: a.data, paid: paidOf(a) }));
     }
     case 'save': {
+      // (from a game that was kicked: refused, so it can't write over the save of the game playing now)
+      if (typeof m.gid === 'string' && kicked.has(m.gid)) return sendJson(res, 409, { ok: false, code: 'kicked', error: KICK_273.text, kick: KICK_273 });
       const a = await sessionAccount(m.token), d = m.data;
       if (!a) return sendJson(res, 401, { ok: false, error: 'Logged out.' });
       if (!d || typeof d !== 'object' || Array.isArray(d)) return sendJson(res, 400, { ok: false, error: 'Bad save.' });
@@ -1054,6 +1074,7 @@ async function handle(req, res) {
     if (p.startsWith('/api/')) { await api(req, res, p.slice(5)); return; }
     if (p === '/stripe/webhook' && req.method === 'POST') { await stripeWebhook(req, res); return; }
     if (p === '/paid') { paidPage(req, res); return; }
+    if (p === '/left') { leftPage(req, res); return; }
     if ((req.method === 'GET' || req.method === 'HEAD') && SITE.test(p)) { sitePage(req, res); return; }
     const um = /^\/users\/(\d{1,12})\/profile\/?$/.exec(p);       // (Roblox's address, by User ID: the profile page)
     if (um && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -1173,7 +1194,36 @@ function tellFriends(key) {
 /** the account a game is logged in to (from its login token; none: a guest) */
 async function link(p, tok) {
   const a = Store.on && isToken(tok) ? await sessionAccount(tok).catch(() => null) : null;
-  if (!p.conn.dead) setAcct(p, a);
+  if (!p.conn.dead && !p.kicked) setAcct(p, a);
+}
+/* One game per account, as Roblox's (their ask, 2026-12-09): an account's game joining while it's
+   already playing somewhere else takes it over. The other game is told why, in Roblox's words
+   (Error Code 273), and disconnected; it doesn't reconnect by itself, and saves nothing more (net.js).
+   gid: each game's own id, new every time the game is opened. The account's game is the last one
+   to join (owner); the one before is kicked (kicked: its gid) even if its link was down just then
+   (it's told when it comes back), and its saves are refused, so an older save can never write over
+   the newer game's. Its Reconnect opens the game again (a new gid), which takes the account back
+   the same way. */
+const KICK_273 = { t: 'kick', code: 273, title: 'Disconnected', text: 'Same account launched experience from different device. Reconnect if you prefer to use this device.' };
+const GID = /^[0-9a-f]{16,40}$/;
+const kicked = new Map();             // gid -> when its game was kicked (forgotten a day later)
+const owner = new Map();              // account key -> the gid of its game now (the last one to join)
+setInterval(() => { const now = Date.now(); for (const [g, t] of kicked) if (now - t > 86400000) kicked.delete(g); }, 3600000);
+function kickOut(o, why) {
+  o.kicked = true;
+  if (o.gid) kicked.set(o.gid, Date.now());
+  o.conn.send(KICK_273);
+  setTimeout(() => o.conn.close(4001), 300);          // (once the message is on its way)
+  if (why) log(why);
+}
+/** p's game is the account's now: its other games go (this same game's old link, still open while
+    it reconnects: only closed, never kicked) */
+function takeOver(o, p) {
+  const same = !!o.gid && o.gid === p.gid;
+  o.kicked = true;
+  leave(o); setAcct(o, null);
+  if (same) { o.conn.close(1000); return; }
+  kickOut(o, `${p.dn || p.uname}'s account joined from another device: the game that was playing (${o.dev}) is disconnected`);
 }
 function setAcct(p, a) {
   const key = a ? a.key : null;
@@ -1184,6 +1234,8 @@ function setAcct(p, a) {
     tellFriends(p.acct);
   }
   p.acct = key; p.uname = a ? a.name : null; p.uid = a ? a.id || null : null; p.dn = a ? shownName(a) : null;
+  if (key && p.gid) { const was = owner.get(key); if (was && was !== p.gid) kicked.set(was, Date.now()); owner.set(key, p.gid); }
+  if (key) for (const o of [...(online.get(key) || [])]) if (o !== p) takeOver(o, p);    // (one game per account: first, so its name is free)
   if (a) { p.want = p.dn; if (p.room) p.name = uniqueName(p.room, p.want, p); }      // (shown as their Display Name)
   if (key) { if (!online.has(key)) online.set(key, new Set()); online.get(key).add(p); tellFriends(key); }
 }
@@ -1197,6 +1249,8 @@ const seenOf = async a => Math.max(a.seen || 0, +(await Store.get('seen:' + a.ke
 /** a game connecting: who it is (logged in, or a guest), then its server: the private server or
     the friend it came for (a link, ?join=), else the one it was in, else the fullest */
 async function hello(p, m) {
+  p.gid = typeof m.gid === 'string' && GID.test(m.gid) ? m.gid : null;
+  if (p.gid && kicked.has(p.gid)) { kickOut(p); return; }      // (kicked, and back by itself: still kicked)
   p.want = cleanName(m.name); p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
   p.dev = DEVICES.includes(m.dev) ? m.dev : 'pc';
   cleanBadges(p, m);
@@ -1204,7 +1258,7 @@ async function hello(p, m) {
   let room = null;
   if (!p.conn.dead && m.ps && typeof m.ps === 'object') room = await psRoom(p, m.ps);
   else if (!p.conn.dead && typeof m.fj === 'string') room = await friendRoom(p, m.fj);
-  if (p.conn.dead || p.room) return;
+  if (p.conn.dead || p.room || p.kicked) return;              // (kicked meanwhile: another game took the account)
   enter(p, room || pickRoom(+m.room));
 }
 /** why this player can't get into that private server (null: they can). byLink: they have its link */
@@ -1573,7 +1627,7 @@ server.on('upgrade', (req, socket) => {
   const conn = new Conn(socket);
   conns.add(conn);
   const p = { id: nextId++, conn, room: null, match: null, mm: null, want: 'Guest', name: 'Guest', colors: cleanColors(), wins: 0, kills: 0, w: 0, d: null, rateT: 0, rateN: 0, chatT: 0,
-    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, uid: null, dn: null, dev: 'pc', hello: false, moving: false };
+    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, uid: null, dn: null, dev: 'pc', hello: false, moving: false, gid: null, kicked: false };
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
   conn.onclose = () => { conns.delete(conn); leave(p); setAcct(p, null); };
