@@ -573,14 +573,37 @@ const World = {
     const over = (px, py, pz, rr, hh, b) => px + rr > b.minX && px - rr < b.maxX && py + hh > b.minY && py < (b.ramp ? this.rampTop(b, px, pz) : b.maxY) && pz + rr > b.minZ && pz - rr < b.maxZ;
     // X then Z with step-up
     for (const axis of ['x', 'z']) {
+      const from = a.pos[axis];
       a.pos[axis] += a.vel[axis] * dt;
+      // how high a step this move can go up onto c: a step, and on a ramp as far up its slope as the
+      // move went along it (fast, at a low frame rate, that's more than a step)
+      const moved = Math.abs(a.pos[axis] - from);
+      const reach = c => maxStep + (c.ramp && c.ramp.z === (axis === 'z') ? c.ramp.k * moved : 0);
       for (const b of list) {
         if (!over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, b)) continue;
-        const top = this.topAt(b, a.pos.x, a.pos.z), stepH = top - a.pos.y;
-        if ((a.grounded || b.ramp) && stepH > 0 && stepH <= maxStep) {
-          let clear = true;
-          for (const c of list) { if (over(a.pos.x, top + 0.01, a.pos.z, r, h, c)) { clear = false; break; } }
-          if (clear) { a.snapDY += top - a.pos.y; a.pos.y = top; continue; }
+        if (a.grounded || b.ramp) {
+          // up onto the highest of what's in the way, if all of it is within a step. (At the top of a
+          // ramp, the ramp and the floor it leads onto are both in the way. Stepping onto the ramp's
+          // slope alone, the floor's edge was in the way of the body, the step was refused, and the
+          // ramp pushed back like a wall from its far end: thrown back down the whole ramp.) A step
+          // off a slope counts from the slope's height here, where this move takes the feet
+          let base = a.pos.y, top = -Infinity;
+          for (const c of list) {
+            if (!c.ramp || !over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, c)) continue;
+            const t = this.rampTop(c, a.pos.x, a.pos.z);
+            if (t - a.pos.y <= reach(c) && t > base) base = t;
+          }
+          for (const c of list) {
+            if (!over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, c)) continue;
+            const t = this.topAt(c, a.pos.x, a.pos.z);
+            if (c.ramp ? t - a.pos.y > reach(c) : t - base > maxStep) { top = -Infinity; break; }
+            if (t > top) top = t;
+          }
+          if (top > a.pos.y) {
+            let clear = true;
+            for (const c of list) { if (over(a.pos.x, top + 0.01, a.pos.z, r, h, c)) { clear = false; break; } }
+            if (clear) { a.snapDY += top - a.pos.y; a.pos.y = top; continue; }
+          }
         }
         const minK = axis === 'x' ? b.minX : b.minZ, maxK = axis === 'x' ? b.maxX : b.maxZ;
         if (a.vel[axis] > 0) a.pos[axis] = minK - r - 0.0005;
@@ -589,6 +612,9 @@ const World = {
           const p = a.pos[axis];
           a.pos[axis] = Math.abs(p + r - minK) < Math.abs(maxK - (p - r)) ? minK - r - 0.0005 : maxK + r + 0.0005;
         }
+        // a ramp's box is its whole length: pushed out of it the way it rises, its far end can be the
+        // whole ramp behind. Stopped where this move began instead (on the slope)
+        if (b.ramp && b.ramp.z === (axis === 'z')) a.pos[axis] = a.vel[axis] > 0 ? Math.max(a.pos[axis], from) : a.vel[axis] < 0 ? Math.min(a.pos[axis], from) : from;
         a.vel[axis] = 0;
         a.hitWall = true;
       }

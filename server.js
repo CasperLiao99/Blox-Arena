@@ -674,17 +674,28 @@ function httpsJson(url, opts) {
   });
 }
 const Store = (() => {
-  const url = process.env.UPSTASH_REDIS_REST_URL, tok = process.env.UPSTASH_REDIS_REST_TOKEN;
+  // (as pasted into Render: quotes or spaces around a value are dropped)
+  const env = k => String(process.env[k] || '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+  const url = env('UPSTASH_REDIS_REST_URL'), tok = env('UPSTASH_REDIS_REST_TOKEN');
   if (url && tok) {
+    // ok: the database's last answer was fine (null: not asked yet). /api/hello says it, and the
+    // log says it once at the start, so a wrong address or token shows straight away
+    const S = { kind: 'Upstash Redis', on: true, ok: null, flush() {} };
     const cmd = async args => {
-      const r = await httpsJson(url, { headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
-      if (!r.json || r.json.error) throw new Error('database: ' + ((r.json && r.json.error) || 'HTTP ' + r.status));
+      let r;
+      try {
+        if (!/^https:\/\//i.test(url)) throw new Error('UPSTASH_REDIS_REST_URL must be the https:// REST URL (not the redis:// one)');
+        r = await httpsJson(url, { headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+      } catch (e) { S.ok = false; throw new Error('database: ' + e.message); }
+      if (!r.json || r.json.error) { S.ok = false; throw new Error('database: ' + ((r.json && r.json.error) || 'HTTP ' + r.status)); }
+      S.ok = true;
       return r.json.result;
     };
-    return { kind: 'Upstash Redis', on: true,
-      get: async k => { const v = await cmd(['GET', k]); return v ? JSON.parse(v) : null; },
-      set: (k, v, sec) => cmd(sec ? ['SET', k, JSON.stringify(v), 'EX', String(sec)] : ['SET', k, JSON.stringify(v)]),
-      del: k => cmd(['DEL', k]), flush() {} };
+    S.get = async k => { const v = await cmd(['GET', k]); return v ? JSON.parse(v) : null; };
+    S.set = (k, v, sec) => cmd(sec ? ['SET', k, JSON.stringify(v), 'EX', String(sec)] : ['SET', k, JSON.stringify(v)]);
+    S.del = k => cmd(['DEL', k]);
+    S.ping = () => cmd(['PING']);
+    return S;
   }
   const file = process.env.ACCOUNTS_FILE || path.join(ROOT, 'data', 'accounts.json');      // (ACCOUNTS_FILE: a test's own)
   let db = {}, timer = null;
@@ -695,7 +706,7 @@ const Store = (() => {
     catch (e) { log('accounts file: ' + e.message); }
   };
   const later = () => { if (!timer) timer = setTimeout(flush, 1000); };
-  return { kind: 'file ' + (process.env.ACCOUNTS_FILE ? file : 'data/accounts.json'), on: !process.env.RENDER,
+  return { kind: 'file ' + (process.env.ACCOUNTS_FILE ? file : 'data/accounts.json'), on: !process.env.RENDER, ok: true,
     get: async k => { const e = db[k]; if (!e) return null; if (e.x && e.x < Date.now()) { delete db[k]; later(); return null; } return JSON.parse(JSON.stringify(e.v)); },
     set: async (k, v, sec) => { db[k] = { v: JSON.parse(JSON.stringify(v)), x: sec ? Date.now() + sec * 1000 : 0 }; later(); },
     del: async k => { delete db[k]; later(); }, flush };
@@ -709,7 +720,13 @@ async function getAccount(key) {
   if (a) remember(accCache, key, a);
   return a;
 }
-async function putAccount(a) { remember(accCache, a.key, a); await Store.set('acct:' + a.key, a); }
+async function putAccount(a) {
+  remember(accCache, a.key, a);
+  // not written (the database didn't answer): this server's copy goes too, so the next read is the
+  // database's. (The handlers change the kept copy itself; kept, a change the player was told had
+  // failed would still be read, and a payment Stripe sends again would be skipped as already in)
+  try { await Store.set('acct:' + a.key, a); } catch (e) { if (accCache.get(a.key) === a) accCache.delete(a.key); throw e; }
+}
 const tokenId = t => crypto.createHash('sha256').update(t).digest('hex');      // (the database keeps no usable token)
 const isToken = t => typeof t === 'string' && /^[0-9a-f]{48}$/.test(t);
 async function sessionAccount(token) {
@@ -752,8 +769,13 @@ function limited(ip, kind, max, ms) {
   return over;
 }
 setInterval(() => { const now = Date.now(); for (const [k, l] of tries) if (!l.length || now - l[l.length - 1] > 3600000) tries.delete(k); }, 600000);
-// (behind Render's proxy the caller is the last address it added)
-const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || '?';
+/* Who is asking, for the limits above. On Render, Cloudflare is in front and puts the caller's own
+   address in CF-Connecting-IP (a caller can't set it: Cloudflare overwrites it). There, X-Forwarded-For
+   is "<caller>, <a Cloudflare server>": its last address is shared by everyone who comes through that
+   Cloudflare server, so limits counted on it would be a whole region's at once (the 9th sign-up in an
+   hour from anyone near you refused). Anywhere else (Play Online.bat): the last address added. */
+const clientIp = req => String((process.env.RENDER && (req.headers['cf-connecting-ip'] || req.headers['true-client-ip']))
+  || String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || '?').trim();
 
 // ------------------------------------------------------------------ real money (Stripe)
 /* The shop's cube packs and the Premium Pass are bought with real dollars through Stripe Checkout
@@ -846,7 +868,8 @@ function readBody(req, max) {
 async function api(req, res, name) {
   const ip = clientIp(req);
   if (limited(ip, 'api', 240, 60000)) return sendJson(res, 429, { ok: false, error: 'Too many requests: wait a moment.' });
-  if (name === 'hello' || name === 'store') return sendJson(res, 200, { ok: true, accounts: Store.on, store: storeInfo() });
+  // (db: the accounts database's last answer was fine; null: not asked yet)
+  if (name === 'hello' || name === 'store') return sendJson(res, 200, { ok: true, accounts: Store.on, db: Store.on ? Store.ok : false, store: storeInfo() });
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only.' });
   const raw = await readBody(req, name === 'pic' ? 320 * 1024 : MAX_SAVE + 4096);
   if (!raw) return sendJson(res, 413, { ok: false, error: 'Too big.' });
@@ -885,7 +908,8 @@ async function api(req, res, name) {
     }
     case 'session': {      // still logged in? (the game opening)
       const a = await sessionAccount(m.token);
-      if (!a) return sendJson(res, 401, { ok: false, error: 'Logged out.' });
+      // (code out: this login really is over. Any other answer, the game keeps it and tries again later)
+      if (!a) return sendJson(res, 401, { ok: false, code: 'out', error: 'Logged out.' });
       return sendJson(res, 200, { ok: true, name: a.name, data: a.data, paid: paidOf(a) });
     }
     case 'save': {
@@ -1058,8 +1082,12 @@ function setAcct(p, a) {
   p.acct = key; p.uname = a ? a.name : null;
   if (key) { if (!online.has(key)) online.set(key, new Set()); online.get(key).add(p); tellFriends(key); }
 }
-/** when they were last online (their profile says) */
-async function lastSeen(key) { try { const a = await getAccount(key); if (a) { a.seen = Date.now(); await putAccount(a); } } catch (e) { /* ignore */ } }
+/** when they were last online (their profile says). Kept apart from the account, so writing it
+    never writes the account back: a save that arrives as they leave (the game sends what's waiting
+    when its tab closes), or one an updated server took while this one stops, stays as it is. Not
+    while stopping: everyone leaves at once then, and is back on the new server a moment later */
+function lastSeen(key) { if (!stopping) Store.set('seen:' + key, Date.now()).catch(() => {}); }
+const seenOf = async a => Math.max(a.seen || 0, +(await Store.get('seen:' + a.key).catch(() => 0)) || 0);
 
 /** a game connecting: who it is (logged in, or a guest), then its server: the private server or
     the friend it came for (a link, ?join=), else the one it was in, else the fullest */
@@ -1158,8 +1186,9 @@ const SOCIAL = {
   async profile(me, m) {
     const t = await byName(m.name);
     if (!t) return no('No player has that username.', 404);
-    const rel = relOf(me, t), ts = soc(t);
-    return { ok: true, card: cardOf(t, true), rel, nf: ts.f.length, fr: await cards(ts.f.slice(-9).reverse()),
+    const rel = relOf(me, t), ts = soc(t), card = cardOf(t, true);
+    card.seen = await seenOf(t);
+    return { ok: true, card, rel, nf: ts.f.length, fr: await cards(ts.f.slice(-9).reverse()),
       on: rel === 'self' || rel === 'friend' ? whereIs(t.key) : undefined, me: me ? me.name : null };
   },
   /** a friend request ({name}); they had asked you: friends now */
@@ -1242,8 +1271,9 @@ const SOCIAL = {
   },
   /** the website's account page */
   async acct(me) {
-    const d = me.data && typeof me.data === 'object' ? me.data : {};
-    return { ok: true, card: cardOf(me, true), cubes: count(d.cubes), paid: paidOf(me), pr: soc(me).pr };
+    const d = me.data && typeof me.data === 'object' ? me.data : {}, card = cardOf(me, true);
+    card.seen = await seenOf(me);
+    return { ok: true, card, cubes: count(d.cubes), paid: paidOf(me), pr: soc(me).pr };
   },
   /** a new password ({old, pass}) */
   async pass(me, m, req, ip) {
@@ -1446,6 +1476,8 @@ server.listen(PORT, () => {
   const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => a.address);
   console.log(`Web Rivals server is running. Play: http://localhost:${PORT}`);
   console.log(Store.on ? `Accounts are kept in ${Store.kind}.` : 'Accounts: no database set (UPSTASH_REDIS_REST_URL), so the games keep them in each browser.');
+  if (Store.ping) Store.ping().then(() => log('Accounts database: connected.'),
+    e => log(`Accounts database: NOT connected (${e.message}). Check UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in Render's Environment settings.`));
   if (payOn()) console.log('Real-money purchases are on (Stripe).');
   if (lan.length) console.log(`Friends on the same Wi-Fi: ${lan.map(a => `http://${a}:${PORT}`).join('  or  ')}`);
   console.log('Close this window (or press Ctrl+C) to stop it.');

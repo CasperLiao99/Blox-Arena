@@ -9,8 +9,10 @@
    seconds after it changes; if the server can't be reached you play on,
    and it goes up later (the newer copy wins).
    Opened as a file, or from a server that keeps no accounts (Render with
-   no database set up), accounts live in this browser only, as before:
-   the same account works in this browser on this computer.
+   no database set up: UPSTASH_REDIS_REST_URL / _TOKEN), accounts live in
+   this browser only: the same account works in this browser on this
+   computer. One made that way moves up to the server the first time it
+   logs in there (logIn), its save with it.
    Passwords are never stored: only a salted PBKDF2-SHA256 hash.
    ===================================================================== */
 'use strict';
@@ -38,8 +40,8 @@ const Account = {
     if (!this.token) return;
     const r = await api('POST', 'session', { token: this.token });
     if (r && r.ok) { this.begin(r); return; }
-    if (r) { dropToken(); this.token = null; return; }        // logged out (elsewhere, or it ran out)
-    // the server didn't answer: still you, on this browser's copy of your save (it goes up later)
+    if (r && r.code === 'out') { dropToken(); this.token = null; return; }      // logged out (elsewhere, or it ran out)
+    // the server didn't answer (or was busy): still you, on this browser's copy of your save (it goes up later)
     const last = lsGet('bloxarena.last');
     if (last) this.user = { name: last };
   },
@@ -110,8 +112,9 @@ const Account = {
       const acc = r.code === 'nouser' && this.list()[name.toLowerCase()];
       if (acc && await derive(pass || '', acc.salt, acc.hash.split(':')[0]) === acc.hash) {
         const s = await api('POST', 'signup', { name: acc.name, pass });
-        if (s && s.ok) { this.begin(s, remember); return null; }
-        if (s && s.error) return s.error;
+        if (!s) return 'Couldn\'t reach the game server: try again in a moment.';
+        if (s.ok) { this.begin(s, remember); return null; }
+        if (s.error) return s.error;
       }
       return r.error || 'Incorrect username or password.';
     }
@@ -251,13 +254,15 @@ addEventListener('pagehide', () => Account.flush());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Account.flush(); });
 
 // ---------------------------------------------------------------- the server, and this browser's storage
-/** a request to server.js's /api: its answer, or null if it didn't answer */
+/** a request to server.js's /api: its answer, or null if it didn't answer (a failure on its side,
+    such as its database not answering, counts as no answer: a save is tried again, a login kept) */
 async function api(method, name, body) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   const t = ctl && setTimeout(() => ctl.abort(), API_TIMEOUT);
   try {
     const r = await fetch('/api/' + name, { method, cache: 'no-store', signal: ctl ? ctl.signal : undefined,
       headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    if (r.status >= 500) return null;
     const j = await r.json().catch(() => null);
     return j && typeof j === 'object' ? j : null;
   } catch (e) { return null; } finally { if (t) clearTimeout(t); }
