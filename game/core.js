@@ -31,6 +31,11 @@ const STAND_EYE = 2.32;
 const CROUCH_EYE = 1.45;         // 2026-12-07: 1.78 was asked to go "more down"
 const SLIDE_EYE = 1.18;
 const ROUNDS_TO_WIN = 5;
+/* Free For All is Rivals' (their ask, 2026-12-09: "a fixed timer and comparing with the most point"):
+   no rounds, one fight of FFA_TIME seconds, everyone back up FFA_RESPAWN s after going down; an
+   elimination is worth FFA_KILL points, an assist FFA_ASSIST, and the most points when the time is
+   up wins (Rivals': 8 minutes, 2 and 1). server.js has the same numbers */
+const FFA_TIME = 480, FFA_RESPAWN = 3, FFA_KILL = 2, FFA_ASSIST = 1;
 const FPS_CAPS = [0, 60, 120, 144, 165, 240];   // 0 = VSync (match the monitor)
 
 const TEAMS = {
@@ -54,6 +59,14 @@ const G = {
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const damp = (a, b, rate, dt) => a + (b - a) * (1 - Math.exp(-rate * dt));
+/** a critically damped spring toward b: starts soft, stops soft, no overshoot, steady at any frame
+    rate; s holds its speed ({ v }). Settles in about 2.5 x time seconds */
+function spring(a, b, s, time, dt) {
+  const w = 2 / time, x = w * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const ch = a - b, tmp = (s.v + w * ch) * dt;
+  s.v = (s.v - w * tmp) * e;
+  return b + (ch + tmp) * e;
+}
 const rand = (a, b) => a + Math.random() * (b - a);
 const randInt = (a, b) => Math.floor(rand(a, b + 1));
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];

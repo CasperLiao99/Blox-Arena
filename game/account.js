@@ -269,16 +269,58 @@ const Account = {
     try { navigator.sendBeacon('/api/save', new Blob([JSON.stringify({ token: this.token, data: Settings.data, gid: GAME_ID })], { type: 'application/json' })); } catch (e) { /* ignore */ }
   },
 
-  // ------------------------------------------------------------ real money (server.js: Stripe)
+  // ------------------------------------------------------------ real money (server.js: Stripe, and Credit)
   async fetchStore() {
     if (!/^https?:$/.test(location.protocol) || Date.now() - (this.storeAt || 0) < 30000) return;
     this.storeAt = Date.now();
+    // (your Credit too: it may have been added on the website meanwhile)
+    if (this.server && this.token) api('POST', 'paid', { token: this.token }).then(x => { if (x && x.ok) this.applyPaid(x.paid); });
     const r = await api('GET', 'store');
     if (r && r.ok) { this.store = r.store || null; if (Menus.screen === 'shop' || Menus.screen === 'pass') Menus.render(); }
   },
-  /** one of the shop's real-money items: Stripe's payment page opens in a new tab; what you buy
-      arrives here by itself once it's paid */
-  async buy(id) {
+  /** your Credit, in cents (server.js: dollars kept on the account, Roblox's Credit) */
+  credit() { return (this.paid && this.paid.cr) | 0; },
+  /** Credit works here: logged in on this server, it has Credit switched on, and it can be added (or you have some) */
+  creditOk() { const s = this.store; return !!(s && s.credit && this.server && this.user && this.token && (s.on || this.credit() > 0)); },
+  /** one of the shop's real-money items: with Credit, Roblox's way (a box, then it's yours at once:
+      Menus.creditBuy); else Stripe's payment page */
+  buy(id) {
+    if (this.creditOk()) { Menus.creditBuy(id); return; }
+    this.card(id);
+  },
+  /** bought with your Credit: no payment page. true: done (what you bought is in: applyPaid) */
+  async spend(id) {
+    const it = Menus.storeItem(id);
+    if (!it || this.spending || !this.token) return false;
+    this.spending = true;
+    const r = await api('POST', 'spend', { token: this.token, item: id, usd: it.usd });
+    this.spending = false;
+    if (!r) { UI.toast('Couldn\'t reach the game server: nothing was bought. Try again in a moment.'); return false; }
+    if (r.store) this.store = r.store;              // (its price changed: the new one)
+    if (r.paid) this.applyPaid(r.paid);
+    if (!r.ok) { UI.toast(r.error || 'That didn\'t work.'); return false; }
+    Sfx.play('roundWin', 0.5);
+    return true;
+  },
+  /** Credit, paid for on Stripe's page (a new tab): it arrives here by itself */
+  async addCredit(n) {
+    if (!this.store || !this.store.on) { UI.toast('Adding Credit isn\'t switched on for this server yet.'); return; }
+    if (!this.server || !this.user || !this.token) { UI.toast('Log in to your account to add Credit.'); return; }
+    const win = window.open('', '_blank');        // (opened by the click itself, so it isn't blocked)
+    if (win) try { win.document.write('<p style="font:600 18px system-ui;padding:24px">Opening the checkout…</p>'); } catch (e) { /* ignore */ }
+    const r = await api('POST', 'addcredit', { token: this.token, n });
+    if (r && r.ok && r.url) {
+      if (win) win.location.href = r.url; else location.href = r.url;
+      UI.toast('Finish paying in the new tab: your Credit arrives here by itself.');
+      this.waitPaid();
+    } else {
+      if (win) win.close();
+      UI.toast((r && r.error) || 'The payment page couldn\'t be opened: try again in a moment.');
+    }
+  },
+  /** one of the shop's real-money items on Stripe's payment page, in a new tab; what you buy arrives
+      here by itself once it's paid */
+  async card(id) {
     const s = this.store;
     if (!s || !s.on) {
       UI.toast(/^https?:$/.test(location.protocol) ? 'Buying with real money isn\'t switched on for this server yet.' : 'Buying with real money only works in the online game.');
@@ -312,9 +354,13 @@ const Account = {
   applyPaid(paid) {
     const d = Settings.data;
     if (!paid || !d) return false;
+    const was = this.paid && typeof this.paid.cr === 'number' ? this.paid.cr : null;
     this.paid = paid;
     if (!d.paidSeen || typeof d.paidSeen !== 'object') d.paidSeen = { cubes: 0 };
     let got = false;
+    // Credit came in (a top-up, here or on the website)
+    if (was !== null && (paid.cr | 0) > was) { Tasks.toast('Credit added', `+${cents((paid.cr | 0) - was)}: you have ${cents(paid.cr | 0)}.`); got = true; }
+    else if (was !== null && (paid.cr | 0) !== was && Menus.screen) Menus.render();
     const add = (paid.cubes | 0) - (d.paidSeen.cubes | 0);
     if (add > 0) { d.paidSeen.cubes = paid.cubes | 0; Tasks.give(add, 'Purchase complete!'); got = true; }
     if (paid.prem && !d.pass.prem) {

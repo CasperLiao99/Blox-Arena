@@ -18,13 +18,13 @@ const WRAP_SCALE = 3.2;                       // pattern tiles per unit of the w
    sheet's back in its picture); neon: 'b' (the other parts glow) or 'a' (the body does); shine =
    glossier; anim: 'hue' (the colours run round the rainbow) or 'pulse' (the glow breathes) */
 const WRAP_LOOKS = {
-  mustard: { name: 'Mustard', r: 0, pat: 'solid', c: ['#d9a43a'], b: '#232323' },
-  sand: { name: 'Sand', r: 0, pat: 'solid', c: ['#dcc89c'], b: '#1c1c1c' },
-  salmon: { name: 'Salmon', r: 0, pat: 'solid', c: ['#f29a86'], b: '#7a3d33' },
-  magenta: { name: 'Magenta', r: 0, pat: 'solid', c: ['#e03ce8'], b: '#1f3470' },
-  olive: { name: 'Olive', r: 0, pat: 'solid', c: ['#7d8a3c'], b: '#2c3018' },
-  sky: { name: 'Sky', r: 0, pat: 'solid', c: ['#7cc8ff'], b: '#f4f8ff' },
-  bubblegum: { name: 'Bubblegum', r: 0, pat: 'solid', c: ['#ff8fcf'], b: '#fff1f8' },
+  mustard: { name: 'Mustard', r: 0, pat: 'solid', c: ['#d9a43a'], b: '#232323', clear: 1 },
+  sand: { name: 'Sand', r: 0, pat: 'solid', c: ['#dcc89c'], b: '#1c1c1c', clear: 1 },
+  salmon: { name: 'Salmon', r: 0, pat: 'solid', c: ['#f29a86'], b: '#7a3d33', clear: 1 },
+  magenta: { name: 'Magenta', r: 0, pat: 'solid', c: ['#e03ce8'], b: '#1f3470', clear: 1 },
+  olive: { name: 'Olive', r: 0, pat: 'solid', c: ['#7d8a3c'], b: '#2c3018', clear: 1 },
+  sky: { name: 'Sky', r: 0, pat: 'solid', c: ['#7cc8ff'], b: '#f4f8ff', clear: 1 },
+  bubblegum: { name: 'Bubblegum', r: 0, pat: 'solid', c: ['#ff8fcf'], b: '#fff1f8', clear: 1 },
   woodland: { name: 'Woodland', r: 0, pat: 'camo', c: ['#556236', '#2f3a1e', '#7d6c45', '#1c1f14'], b: '#1c1f14' },
   desert: { name: 'Desert', r: 0, pat: 'camo', c: ['#dcc591', '#b39563', '#8a6d45', '#efe2c0'], b: '#5e4a2f' },
   arctic: { name: 'Arctic', r: 0, pat: 'camo', c: ['#eef3f7', '#b9c6d3', '#8394a6', '#ffffff'], b: '#5d6b7a' },
@@ -59,20 +59,41 @@ const WRAP_LOOKS = {
   void: { name: 'Void', r: 4, pat: 'galaxy', c: ['#050008', '#3a0a6e', '#b45cff'], b: '#b45cff', neon: 'b', anim: 'pulse', con: true }
 };
 const WRAP_PASS = ['galaxy', 'circuit', 'starlight'];          // the Pass's own: not sold
+/* which parts of a weapon take the pattern, which the second colour, and which keep their own colours
+   (their ask, 2026-12-09: these six were "uneven". Rivals' way, from their inspect video: the pattern
+   on the body, the second colour on the barrel, the magazine and the small parts). Nothing is left
+   out (their ask, the same day: the Sniper's screws and trigger "should also have wrap", like its
+   scope; in their Rivals shots even the shells are wrapped, the pattern on the shell and the second
+   colour on its brass): only the Sniper's lens keeps its own colour. A part ('mag') or one of the
+   model's own colours ([r, g, b], its vertex colour); everything else is the body. tex: the light
+   half of its picture is the body (the Knife: its blade). A weapon not here: each pixel by its own
+   brightness (Wraps.splitOf) */
+const WRAP_FIT = {
+  shotgun: { other: [[0.026, 0.030, 0.037], [0.584, 0.361, 0.068]] },                   // barrel, tube, trigger guard; the shells' brass
+  sniper: { other: ['mag', [0.026, 0.030, 0.037], [0.011, 0.012, 0.014], [0.063, 0.072, 0.089]],   // barrel, scope, bolt, butt pad; screws, trigger
+            keep: [[0.008, 0.016, 0.025]] },                                            // the lens
+  g17: { other: ['mag', [0.035, 0.035, 0.035], [1, 1, 1], [0, 0, 0]] },                 // trigger, levers, sights; their dots
+  revolver: { other: ['mag'] },                                                         // the cylinder
+  grenade: { other: ['spoon', 'pin', [0.084, 0.073, 0.058]] },                          // lever, pin, fuse
+  knife: { tex: 1 }
+};
 const WRAP_WEAPONS = Object.keys(WEAPON_DEFS);
 const WRAPS = [];
 for (const wid of WRAP_WEAPONS) for (const look in WRAP_LOOKS)
   WRAPS.push(Object.assign({}, WRAP_LOOKS[look], { id: wid + '_' + look, look, w: wid, price: WRAP_PRICES[WRAP_LOOKS[look].r], shop: !WRAP_PASS.includes(look) && !WRAP_LOOKS[look].con }));
 const WRAP_BY_ID = Object.fromEntries(WRAPS.map(w => [w.id, w]));
 
-// the shader: the pattern seen from the model's three axes (blended by the surface's facing) on the
-// body, the second colour on the rest, the glow on the neon side. Colours: the canvas is sRGB
+// the shader: on a weapon, the pattern as Wraps.layout laid it on each face (WRAP_UV); on the hands,
+// the pattern seen from the model's three axes (blended by the surface's facing). The body gets the
+// pattern, the other parts the second colour, the neon side its glow. Colours: the canvas is sRGB
 const WRAP_GLSL_HEAD = `uniform sampler2D uWrapMap;
 uniform float uWrapAmt;
 uniform float uWrapScale;
 uniform float uWrapHue;
 uniform float uWrapCut;
 uniform float uWrapFlip;
+uniform float uWrapInv;
+uniform float uWrapClear;
 uniform float uWrapGlowA;
 uniform float uWrapGlowB;
 uniform vec3 uWrapB;
@@ -85,10 +106,14 @@ vec3 wrapHue(vec3 c, float a) {
 }
 `;
 const WRAP_GLSL = `
+#ifdef WRAP_UV
+  vec3 wrapT = texture2D(uWrapMap, vWrapUv * uWrapScale).rgb;
+#else
   vec3 wrapN = pow(abs(normalize(vWrapN)), vec3(4.0));
   wrapN /= max(1e-4, wrapN.x + wrapN.y + wrapN.z);
   vec3 wrapP = vWrapP * uWrapScale;
   vec3 wrapT = texture2D(uWrapMap, wrapP.zy).rgb * wrapN.x + texture2D(uWrapMap, wrapP.xz).rgb * wrapN.y + texture2D(uWrapMap, wrapP.xy).rgb * wrapN.z;
+#endif
   wrapT = pow(wrapT, vec3(2.2));
   vec3 wrapBc = uWrapB;
   if (uWrapHue != 0.0) { wrapT = max(wrapHue(wrapT, uWrapHue), 0.0); wrapBc = max(wrapHue(wrapBc, uWrapHue), 0.0); }
@@ -97,8 +122,16 @@ const WRAP_GLSL = `
   float wrapL = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
   float wrapW = max(uWrapCut * 0.12, 0.0003);
   float wrapA = abs(smoothstep(uWrapCut - wrapW, uWrapCut + wrapW, wrapL) - uWrapFlip);
-  vec3 wrapC = mix(wrapBc, wrapT, wrapA);
   float wrapM = uWrapAmt;
+#ifdef WRAP_UV
+  // (laid out: each face's part was decided when the weapon loaded, WRAP_FIT: 0 the body, 1 the
+  // other parts, 2 its own colours, 3 by its brightness as above)
+  if (vWrapPart < 2.5) wrapA = abs(step(vWrapPart, 0.5) - uWrapInv);
+  wrapM *= 1.0 - step(1.5, vWrapPart) * step(vWrapPart, 2.5);
+#endif
+  // (a see-through one, the one-colour commons: the second colour's parts keep their own colours)
+  wrapM *= 1.0 - uWrapClear * (1.0 - wrapA);
+  vec3 wrapC = mix(wrapBc, wrapT, wrapA);
 #ifdef WRAP_HANDS
   wrapM *= vWrapHand;      // (a body: only its hands wear the Fists' wrap)
 #endif
@@ -111,7 +144,7 @@ const WRAP_GLOW = 0.6;
 const WRAP_ONE = { cut: -1, flip: 0 };        // a one-colour thing (the hands): all of it is the body
 
 const Wraps = {
-  canvases: {}, textures: {}, rolls: {}, looks: {}, splits: {}, px: {}, mats: new Map(), live: [],
+  canvases: {}, textures: {}, rolls: {}, looks: {}, splits: {}, px: {}, mats: new Map(), live: [], laid: {},
 
   /** a weapon's wraps (shop: only the ones sold) */
   forWeapon(weaponId, shop) { return WRAPS.filter(w => w.w === weaponId && (!shop || w.shop)); },
@@ -136,13 +169,17 @@ const Wraps = {
     m = base.clone();
     m.roughness = clamp((base.roughness !== undefined ? base.roughness : 0.55) - (w.shine || 0) * 0.5, 0.06, 1);
     m.metalness = Math.min(1, (base.metalness || 0) + (w.shine || 0) * 0.3);
-    const u = this.uniforms(w, sp, inv);
+    const u = this.uniforms(w, sp, inv), laid = !!this.laid[wid];
+    u.uWrapScale.value = this.scaleOf(wid);
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'varying vec3 vWrapP;\nvarying vec3 vWrapN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvWrapP = position;\n\tvWrapN = normal;');
-      sh.fragmentShader = WRAP_GLSL_HEAD + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + WRAP_GLSL);
+      sh.vertexShader = (laid ? 'attribute vec2 wrapUv;\nattribute float wrapPart;\nvarying vec2 vWrapUv;\nvarying float vWrapPart;\n' : '') +
+        'varying vec3 vWrapP;\nvarying vec3 vWrapN;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n\tvWrapP = position;\n\tvWrapN = normal;' + (laid ? '\n\tvWrapUv = wrapUv;\n\tvWrapPart = wrapPart;' : ''));
+      sh.fragmentShader = (laid ? '#define WRAP_UV\nvarying vec2 vWrapUv;\nvarying float vWrapPart;\n' : '') +
+        WRAP_GLSL_HEAD + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + WRAP_GLSL);
     };
-    m.customProgramCacheKey = () => 'wrap3';
+    m.customProgramCacheKey = () => laid ? 'wrap4uv' : 'wrap4';
     m.userData.wrapU = u;
     m.needsUpdate = true;
     if (w.anim) this.live.push({ u, w });
@@ -152,7 +189,7 @@ const Wraps = {
   uniforms(w, sp, inv) {
     return { uWrapMap: { value: this.texture(w) }, uWrapAmt: { value: 1 }, uWrapScale: { value: WRAP_SCALE }, uWrapHue: { value: 0 },
       uWrapB: { value: new THREE.Color(w.b || wrapShade(w.c[0], 0.6)).convertSRGBToLinear() },
-      uWrapCut: { value: sp.cut }, uWrapFlip: { value: sp.flip ^ (inv ? 1 : 0) },
+      uWrapCut: { value: sp.cut }, uWrapFlip: { value: sp.flip ^ (inv ? 1 : 0) }, uWrapInv: { value: inv ? 1 : 0 }, uWrapClear: { value: w.clear && sp !== WRAP_ONE ? 1 : 0 },
       uWrapGlowA: { value: w.neon === 'a' ? WRAP_GLOW : 0 }, uWrapGlowB: { value: w.neon === 'b' ? WRAP_GLOW : 0 } };
   },
   /** dress an attached weapon (attachWeapon's result, or { id, objects, rig }) in a wrap (a spec,
@@ -193,7 +230,7 @@ const Wraps = {
         '#include <begin_vertex>\n\tvWrapP = position;\n\tvWrapN = normal;\n\tvWrapHand = (abs(skinIndex.x - uHandL) < 0.5 || abs(skinIndex.x - uHandR) < 0.5) ? 1.0 : 0.0;');
       sh.fragmentShader = '#define WRAP_HANDS\nvarying float vWrapHand;\n' + WRAP_GLSL_HEAD + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + WRAP_GLSL);
     };
-    m.customProgramCacheKey = () => 'wrap3h';
+    m.customProgramCacheKey = () => 'wrap4h';
     m.userData.wrapU = u;
     m.needsUpdate = true;
     if (w.anim) this.live.push({ u, w });
@@ -208,6 +245,189 @@ const Wraps = {
       if (l.w.anim === 'hue') l.u.uWrapHue.value = (t * 0.7) % (Math.PI * 2) || 0.0001;
       else { l.u.uWrapGlowA.value = l.w.neon === 'a' ? WRAP_GLOW * k : 0; l.u.uWrapGlowB.value = l.w.neon === 'b' ? WRAP_GLOW * k : 0; }
     }
+  },
+  /** lays the wrap out on a weapon (their ask, 2026-12-09: the wraps were "uneven"; now Rivals' way).
+      Each flat face gets the pattern straight on: no blending, no stretching; upright on the sides,
+      along the barrel on the top and bottom; across a fold it carries on from the face next to it,
+      so it doesn't jump. The same size all over the weapon (scaleOf). Which faces take the
+      pattern, the second colour or keep their own: WRAP_FIT. Leaves on each part's geometry:
+      wrapUv (where on the pattern, in the model's units) and wrapPart (0 the body, 1 the other
+      parts, 2 its own colours, 3 by its brightness, per pixel). parts: { key: mesh }, each at rest
+      in the weapon's frame (Assets.mergeWeapons: +y up, -z along the barrel) */
+  layout(wid, parts) {
+    const list = [];
+    let T = 0;
+    for (const k in parts) {
+      const G = parts[k] && parts[k].geometry;
+      if (!G || !G.attributes.position || G.index) continue;
+      list.push({ mesh: parts[k], k, t0: T, n: G.attributes.position.count / 3 | 0 });
+      T += G.attributes.position.count / 3 | 0;
+    }
+    if (!T) return;
+    // every triangle in the weapon's frame; its normal from its corners, turned to agree with the model's
+    const P = new Float64Array(T * 9), Nn = new Float64Array(T * 3), Ar = new Float64Array(T);
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], v = new THREE.Vector3(), s = new THREE.Vector3();
+    for (const L of list) {
+      L.mesh.updateMatrix();
+      const G = L.mesh.geometry, PA = G.attributes.position, NA = G.attributes.normal, M = L.mesh.matrix;
+      const NM = new THREE.Matrix3().getNormalMatrix(M);
+      for (let t = 0; t < L.n; t++) {
+        const o = (L.t0 + t) * 9;
+        for (let j = 0; j < 3; j++) {
+          v.fromBufferAttribute(PA, t * 3 + j).applyMatrix4(M);
+          P[o + j * 3] = v.x; P[o + j * 3 + 1] = v.y; P[o + j * 3 + 2] = v.z;
+          for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], P[o + j * 3 + a]); hi[a] = Math.max(hi[a], P[o + j * 3 + a]); }
+        }
+        const ax = P[o + 3] - P[o], ay = P[o + 4] - P[o + 1], az = P[o + 5] - P[o + 2];
+        const bx = P[o + 6] - P[o], by = P[o + 7] - P[o + 1], bz = P[o + 8] - P[o + 2];
+        let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+        const len = Math.hypot(nx, ny, nz);
+        Ar[L.t0 + t] = len / 2;
+        if (len > 0) { nx /= len; ny /= len; nz /= len; }
+        if (NA) {
+          s.set(0, 0, 0);
+          for (let j = 0; j < 3; j++) s.add(v.fromBufferAttribute(NA, t * 3 + j));
+          s.applyMatrix3(NM);
+          if (s.x * nx + s.y * ny + s.z * nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+        }
+        const q = (L.t0 + t) * 3;
+        Nn[q] = nx; Nn[q + 1] = ny; Nn[q + 2] = nz;
+      }
+    }
+    const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2, cz = (lo[2] + hi[2]) / 2;
+    // corners welded (the parts were built unwelded), edges -> their triangles
+    const vid = new Map(), V = new Int32Array(T * 3), VP = [];
+    for (let t = 0; t < T; t++) for (let j = 0; j < 3; j++) {
+      const o = t * 9 + j * 3, key = Math.round(P[o] * 1e4) + ',' + Math.round(P[o + 1] * 1e4) + ',' + Math.round(P[o + 2] * 1e4);
+      let id = vid.get(key);
+      if (id === undefined) { id = vid.size; vid.set(key, id); VP.push(P[o], P[o + 1], P[o + 2]); }
+      V[t * 3 + j] = id;
+    }
+    const edges = new Map();
+    for (let t = 0; t < T; t++) for (let j = 0; j < 3; j++) {
+      const a = V[t * 3 + j], b = V[t * 3 + (j + 1) % 3];
+      if (a === b) continue;
+      const key = a < b ? a * 4194304 + b : b * 4194304 + a, e = edges.get(key);
+      if (e) e.push(t); else edges.set(key, [t]);
+    }
+    // flat faces: neighbouring triangles facing the same way (within ~2 degrees)
+    const par = new Int32Array(T);
+    for (let t = 0; t < T; t++) par[t] = t;
+    const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+    const dotN = (a, b) => Nn[a * 3] * Nn[b * 3] + Nn[a * 3 + 1] * Nn[b * 3 + 1] + Nn[a * 3 + 2] * Nn[b * 3 + 2];
+    for (const ts of edges.values()) for (let x = 0; x < ts.length; x++) for (let y = x + 1; y < ts.length; y++)
+      if (dotN(ts[x], ts[y]) > 0.9994) { const ra = find(ts[x]), rb = find(ts[y]); if (ra !== rb) par[ra] = rb; }
+    const isl = [], of = new Int32Array(T), byRoot = new Map();
+    for (let t = 0; t < T; t++) {
+      const r = find(t);
+      let i = byRoot.get(r);
+      if (i === undefined) { i = isl.length; byRoot.set(r, i); isl.push({ n: new THREE.Vector3(), area: 0, u: new THREE.Vector3(), v: new THREE.Vector3(), ou: 0, ov: 0, placed: false, adj: [] }); }
+      of[t] = i;
+      const I = isl[i];
+      I.n.x += Nn[t * 3] * Ar[t]; I.n.y += Nn[t * 3 + 1] * Ar[t]; I.n.z += Nn[t * 3 + 2] * Ar[t]; I.area += Ar[t];
+    }
+    // each face's way of seeing the pattern: the sides upright (v up, u along the face so it reads
+    // the right way round from outside), the top and bottom along the barrel
+    for (const I of isl) {
+      if (I.n.lengthSq() < 1e-24) I.n.set(0, 1, 0);
+      const n = I.n.normalize();
+      if (Math.abs(n.y) < 0.8) { I.v.set(0, 1, 0).addScaledVector(n, -n.y).normalize(); I.u.crossVectors(I.v, n); }
+      else { I.u.set(0, 0, -1).addScaledVector(n, n.z).normalize(); I.v.crossVectors(n, I.u); }
+      I.side = Math.abs(n.x) > 0.966;                // (the weapon's two sides: seen straight on, all lined up)
+    }
+    // the faces' neighbours: the longest edge between each two
+    const best = new Map();
+    for (const [key, ts] of edges) {
+      const a = Math.floor(key / 4194304), b = key % 4194304;
+      const len = Math.hypot(VP[a * 3] - VP[b * 3], VP[a * 3 + 1] - VP[b * 3 + 1], VP[a * 3 + 2] - VP[b * 3 + 2]);
+      for (let x = 0; x < ts.length; x++) for (let y = x + 1; y < ts.length; y++) {
+        const ia = of[ts[x]], ib = of[ts[y]];
+        if (ia === ib) continue;
+        const pk = ia < ib ? ia * 4194304 + ib : ib * 4194304 + ia, cur = best.get(pk);
+        if (!cur || len > cur.len) best.set(pk, { len, ia, ib, m: [(VP[a * 3] + VP[b * 3]) / 2 - cx, (VP[a * 3 + 1] + VP[b * 3 + 1]) / 2 - cy, (VP[a * 3 + 2] + VP[b * 3 + 2]) / 2 - cz] });
+      }
+    }
+    for (const e of best.values()) { isl[e.ia].adj.push({ to: e.ib, len: e.len, m: e.m }); isl[e.ib].adj.push({ to: e.ia, len: e.len, m: e.m }); }
+    // the sides are seen straight on, all lined up; every other face carries on from the face it
+    // shares its longest edge with (a face with no side to start from: its biggest face)
+    const heap = [];
+    const push = x => { heap.push(x); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p].len >= heap[i].len) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = i * 2 + 1, r = l + 1;
+          let m = i;
+          if (l < heap.length && heap[l].len > heap[m].len) m = l;
+          if (r < heap.length && heap[r].len > heap[m].len) m = r;
+          if (m === i) break;
+          [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
+        }
+      }
+      return top;
+    };
+    const place = (i, ou, ov) => {
+      const I = isl[i];
+      I.placed = true; I.ou = ou; I.ov = ov;
+      for (const e of I.adj) if (!isl[e.to].placed) push({ len: e.len, from: i, to: e.to, m: e.m });
+    };
+    const grow = () => {
+      while (heap.length) {
+        const e = pop(), B = isl[e.to];
+        if (B.placed) continue;
+        const A = isl[e.from], m = e.m;
+        const ua = m[0] * A.u.x + m[1] * A.u.y + m[2] * A.u.z + A.ou, va = m[0] * A.v.x + m[1] * A.v.y + m[2] * A.v.z + A.ov;
+        place(e.to, ua - (m[0] * B.u.x + m[1] * B.u.y + m[2] * B.u.z), va - (m[0] * B.v.x + m[1] * B.v.y + m[2] * B.v.z));
+      }
+    };
+    isl.forEach((I, i) => { if (I.side) place(i, 0, 0); });
+    grow();
+    const rest = isl.map((I, i) => i).filter(i => !isl[i].placed).sort((a, b) => isl[b].area - isl[a].area);
+    for (const i of rest) if (!isl[i].placed) { place(i, 0, 0); grow(); }
+    // which part each face is
+    const fit = WRAP_FIT[wid] || null;
+    let sp = null;
+    if (fit && fit.tex) sp = this.splitOf(wid, list.map(L => L.mesh));
+    const near = (c, m) => Math.abs(c[0] - m[0]) < 0.003 && Math.abs(c[1] - m[1]) < 0.003 && Math.abs(c[2] - m[2]) < 0.003;
+    for (const L of list) {
+      const G = L.mesh.geometry, C = G.attributes.color, UV = G.attributes.uv, mat = L.mesh.material;
+      const px = fit && fit.tex && mat && mat.map ? this.pixels(mat.map) : null, mc = (mat && mat.color) || { r: 1, g: 1, b: 1 };
+      const uvs = new Float32Array(L.n * 6), part = new Float32Array(L.n * 3);
+      for (let t = 0; t < L.n; t++) {
+        const g = L.t0 + t, I = isl[of[g]];
+        for (let j = 0; j < 3; j++) {
+          const o = g * 9 + j * 3, dx = P[o] - cx, dy = P[o + 1] - cy, dz = P[o + 2] - cz;
+          uvs[t * 6 + j * 2] = dx * I.u.x + dy * I.u.y + dz * I.u.z + I.ou;
+          uvs[t * 6 + j * 2 + 1] = dx * I.v.x + dy * I.v.y + dz * I.v.z + I.ov;
+        }
+        let k = 3;
+        if (fit) {
+          const col = C ? [C.getX(t * 3), C.getY(t * 3), C.getZ(t * 3)] : [1, 1, 1];
+          const hit = ms => !!ms && ms.some(m => typeof m === 'string' ? m === L.k : near(col, m));
+          if (fit.tex) {
+            let r = mc.r * col[0], gg = mc.g * col[1], b = mc.b * col[2];
+            if (px && UV) {
+              const tx = px((UV.getX(t * 3) + UV.getX(t * 3 + 1) + UV.getX(t * 3 + 2)) / 3, (UV.getY(t * 3) + UV.getY(t * 3 + 1) + UV.getY(t * 3 + 2)) / 3);
+              r *= tx[0]; gg *= tx[1]; b *= tx[2];
+            }
+            k = 0.2126 * r + 0.7152 * gg + 0.0722 * b > sp.cut ? 0 : 1;
+          } else k = hit(fit.keep) ? 2 : hit(fit.other) ? 1 : 0;
+        }
+        part[t * 3] = part[t * 3 + 1] = part[t * 3 + 2] = k;
+      }
+      G.setAttribute('wrapUv', new THREE.Float32BufferAttribute(uvs, 2));
+      G.setAttribute('wrapPart', new THREE.Float32BufferAttribute(part, 1));
+    }
+    this.laid[wid] = { len: Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) };
+  },
+  /** the pattern's size on a weapon: about as many repeats along every weapon (the Weapons menu
+      shows each one as big as the AK), but not all the way: a small one's pattern would get too fine
+      in the hand. -> repeats per unit of the model */
+  scaleOf(wid) {
+    const L = this.laid[wid] && this.laid[wid].len, R = this.laid.ak && this.laid.ak.len;
+    return L && R ? WRAP_SCALE * Math.pow(R / L, 0.85) : WRAP_SCALE;
   },
   /** which of a weapon's parts are its body: its own colours (vertex colours, and its picture's
       where it has one) split into light and dark where they part best (Otsu, by surface area); the
@@ -536,7 +756,7 @@ const Wraps = {
     const lin = hex => new THREE.Color(hex).convertSRGBToLinear();
     // (the front: the body's pattern; the back and the roll: the second colour; Inverted the other
     // way round. A glowing side glows)
-    const back = lin(w.b || wrapShade(w.c[0], 0.62));
+    const back = lin(w.clear ? '#151515' : w.b || wrapShade(w.c[0], 0.62));      // (see-through: black, as Rivals draws it)
     const pat = new THREE.MeshStandardMaterial({ map: tex, roughness: clamp(0.62 - (w.shine || 0) * 0.5, 0.08, 1), metalness: (w.shine || 0) * 0.25 });
     if (w.neon === 'a') { pat.emissive = new THREE.Color(1, 1, 1); pat.emissiveMap = tex; pat.emissiveIntensity = 0.75; }
     const col = new THREE.MeshStandardMaterial({ color: back, roughness: 0.55 });

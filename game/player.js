@@ -180,7 +180,11 @@ const PlayerCtl = {
     const p = G.player, c = G.cam, cam = World.camera;
     let eye = STAND_EYE;
     if (p.sliding) eye = SLIDE_EYE; else if (p.crouching) eye = CROUCH_EYE;
-    this.eyeHeight = damp(this.eyeHeight, eye, 9, dt);
+    // crouching, sliding and standing up: fast and smooth (their ask, 2026-12-09, after a Rivals
+    // clip where each one is over in about 0.1 s with no slow drift at the end; it was an easing
+    // that took a third of a second to settle). Crouch spam carries on from where the eye is going
+    this.eyeSpring = this.eyeSpring || { v: 0 };
+    this.eyeHeight = spring(this.eyeHeight, eye, this.eyeSpring, 0.045, dt);
     // slide tilt (about 7 degrees, like the Rivals clip) eases in and out; the crosshair turns
     // with it (UI reads slideRoll). Strafing leans the view a little into the move.
     this.slideRoll = damp(this.slideRoll || 0, p.sliding ? this.SLIDE_ROLL : 0, 7, dt);

@@ -419,7 +419,10 @@ const FX = {
    pop it again and keep it there; it takes the colour of the latest hit (white body, red
    head). HOLD s after the last hit it is tossed to a random side: up a little, then down,
    turning that way faster and faster, shrinking, fading at the end; gone FLY s later. A hit
-   then starts a new number on the head. Sizes and speeds are for a 1080p screen. ---------- */
+   while it's still dropping adds to it too (their ask, 2026-12-09: it keeps stacking until
+   the drop is over): it's back on the head with the new total, popping, and drops again
+   HOLD s after that. Once it's gone, a hit starts a new one at 0. Sizes and speeds are for
+   a 1080p screen. ---------- */
 const DmgNumbers = {
   pool: [], live: [],
   HOLD: 0.12, FLY: 0.5, POP: 0.15,
@@ -437,12 +440,13 @@ const DmgNumbers = {
   anchor(n, a) { n.pos.set(a.pos.x, a.pos.y + (a.height || 2), a.pos.z); },    // top of the head
   show(victim, worldPos, amount, head) {
     if (!Settings.data.damageNumbers) return;
-    let n = this.live.find(o => o.who === victim && !o.fly);     // one already tossed isn't added to
+    let n = this.live.find(o => o.who === victim);               // (still dropping too: it's caught and added to)
     if (!n) {
       n = this.pool.find(o => !o.who) || this.live.shift();      // all in use: take the oldest
-      n.who = victim; n.total = 0; n.fly = false; n.ft = 0;
+      n.who = victim; n.total = 0;
       this.live.push(n);
     }
+    n.fly = false; n.ft = 0;                                     // (back on the head)
     this.anchor(n, victim);
     n.total += amount; n.hold = 0; n.pop = 0;
     n.txt.textContent = Math.round(n.total);

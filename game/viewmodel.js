@@ -198,7 +198,7 @@ const VM = {
       PlayerCtl.impact(-Math.min(0.03, agent.landSpeed * 0.0012), 0, 0.2);    // landing dip
     }
     this.land = damp(this.land, 0, 10, dt);
-    this.crouchK = damp(this.crouchK, agent.crouching || agent.sliding ? 1 : 0, 12, dt);
+    this.crouchK = damp(this.crouchK, agent.crouching || agent.sliding ? 1 : 0, 22, dt);     // (in step with the eye: player.js)
     // slide tilt eases out when you get up (it used to snap back)
     this.slideK = damp(this.slideK || 0, agent.sliding ? 1 : 0, agent.sliding ? 10 : 13, dt);
     this.swapK = damp(this.swapK || 0, 0, 11, dt);

@@ -163,6 +163,7 @@ const Net = {
       case 'mload': { const p = this.players.get(m.id); if (p) this.setLoad(p, m.l); break; }
       case 'mdmg': if (Spec.on) Spec.netDamage(m); else Match.netDamage(m); break;
       case 'mkill': if (Spec.on) Spec.netKill(m); else Match.netKill(m); break;
+      case 'mspawn': if (Spec.on) Spec.netSpawn(+m.id); else Match.netSpawn(+m.id); break;     // (FFA: back up)
       case 'mgone': if (Spec.on) Spec.netGone(m.id); else Match.netGone(m.id); break;
       case 'mend': if (Spec.on) Spec.netEnd(m); else Match.netEnd(m); break;
       case 'fx': this.onFx(m); break;
@@ -221,7 +222,7 @@ const Net = {
     if (!k || !el) return;
     $('kick-t').textContent = k.title;
     $('kick-m').textContent = `${k.text} (Error Code: ${k.code})`;
-    $('kick-leave').onclick = () => { location.href = '/left'; };
+    $('kick-leave').onclick = () => { location.href = '/home'; };      // (the website's home, as Roblox's app goes home)
     $('kick-again').onclick = () => this.rejoin();
     el.classList.remove('hidden');
     G.uiOpen = 'kick';

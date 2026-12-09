@@ -28,16 +28,14 @@ const SOUND_TABLE = {
   'mp:magout': 'Uzi/Uzi Mag Out',
   'mp:magin': 'Uzi/Uzi Mag In',
   'mp:rack': null,
-  // their one sniper file, cut into WAVs next to it at its quiet points (shot 0-0.592 s, bullet
-  // drop from 0.955 s). Their own bolt pull and release (2026-12-08 18:31) replaced my cuts: the
-  // release starts 0.719 s into the whole file (measured), so the case drops 0.236 s after it,
-  // as in their file. The drop is their own "Bullet Drop" (2026-12-08 20:27, top of Sounds/): its
-  // sound starts 0.03 s in, so it goes 0.206 s after the release to land at the same moment.
-  // Without the pieces the shot plays the whole file (found by its start).
+  // the sniper's bolt: their own Pull, Release and Down (2026-12-09) overlap as they laid them out in
+  // their editor (measured off their screenshot at 60 fps): the Release 0.084 s after the Pull, the
+  // Down 0.283 s, their "Bullet Drop" (top of Sounds/) 0.35 s. They all start from one marker at the
+  // Pull, 0.549 s after the shot (anim_build.py SNIPER_PULL). A reload works the bolt too, but no
+  // case comes out.
   sniper: 'Sniper/Sniper Shoot',
-  'sniper:bolt': 'Sniper/Sniper Bolt Pull',
-  'sniper:boltin': { seq: [['Sniper/Sniper Bolt Release', 0], ['Bullet Drop', 0.206]] },
-  'sniper:boltin:reload': 'Sniper/Sniper Bolt Release',
+  'sniper:bolt': { seq: [['Sniper/Sniper Bolt Pull', 0], ['Sniper/Sniper Bolt Release', 0.084], ['Sniper/Sniper Bolt Down', 0.283], ['Bullet Drop', 0.35]] },
+  'sniper:bolt:reload': { seq: [['Sniper/Sniper Bolt Pull', 0], ['Sniper/Sniper Bolt Release', 0.084], ['Sniper/Sniper Bolt Down', 0.283]] },
   'sniper:magout': 'Sniper/Sniper Mag Out',
   'sniper:magin': 'Sniper/Sniper Mag In',
   // shotgun: the pump after every shot and at the end of a reload, a shell for each one loaded

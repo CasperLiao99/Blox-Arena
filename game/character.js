@@ -1002,9 +1002,10 @@ const Combat = {
     victim.rig.root.visible = false;
     Sfx.play('die', victim.isPlayer ? 0.9 : 0.5, victim.isPlayer ? null : victim.pos);
     if (killer && killer !== victim) { killer.kills++; killer.roundKills++; if (killer.isPlayer) Sfx.play('kill', 0.8); }
-    for (const h of victim.hitters) if (h !== killer && h !== victim) h.assists++;
+    const helped = [...victim.hitters].filter(h => h !== killer && h !== victim);     // (their assists: FFA's points too)
+    for (const h of helped) h.assists++;
     victim.hitters.clear();
-    for (const f of this.onKill) f(victim, killer, weaponId, head, tag);
+    for (const f of this.onKill) f(victim, killer, weaponId, head, tag, helped);
   },
   detonate(g) {
     const def = g.def;

@@ -32,12 +32,23 @@ const ARM_RISE_S = 0.65;        // a newly picked weapon's rise into the middle
 const ARM_HOLD_S = 2.5;         // turned by you: stays like that this long...
 const ARM_BACK_S = 1.2;         // ...then takes this long to turn back
 const armAngle = a => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));      // (the short way round)
+/* Turning it (their ask, 2026-12-09: "like when ur in touch screen ... scroll ur finger, finger
+   leave screen, scrollbar slowly stop", and the mouse wheel zooms, Rivals' way): it follows the drag,
+   and let go while it's moving it keeps turning at that speed and slows to a stop, as a flicked list
+   does on a phone (its speed falls by e every ARM_FLING_TAU s). A finger that stopped before letting
+   go: it stops there. A press catches it. The wheel (or two fingers) zooms between ARM_ZOOM_MIN and
+   ARM_ZOOM_MAX of the usual distance */
+const ARM_TURN = 0.012, ARM_TILT = 0.008;          // radians a pixel dragged: round, up and down
+const ARM_FLING_TAU = 0.45, ARM_FLING_MAX = 26;    // s; rad/s at most
+const ARM_SMOOTH = 0.035;                          // s: what's shown follows the pointer this closely (no stepping)
+const ARM_ZOOM_MIN = 0.55, ARM_ZOOM_MAX = 1.35, ARM_ZOOM_EASE = 0.09;
 
 const Armory = {
   on: false, mode: 'main', panel: null, sel: null, filter: 'all', pv: undefined, search: '', confirmFn: null,
   // the 3D view
   r: null, scene: null, cam: null, holder: null, inner: null, fists: null, camK: 0, camFrom: 0, camTo: 0, camT: 1,
   rise: 1, drag: null, spin: { x: 0, y: 0 }, holdT: 0, back: null, rollQ: [], t: 0,
+  view: { x: 0, y: 0 }, vel: { x: 0, y: 0 }, zoom: 1, zoomTo: 1, ptrs: new Map(), pinch: null,
 
   init() {
     const el = this.el = $('armory');
@@ -64,17 +75,54 @@ const Armory = {
     // (typing here is only for the search: not the chat's keys, not Escape's close)
     q.addEventListener('keydown', e => { e.stopPropagation(); if (e.code === 'Escape') q.blur(); });
     q.addEventListener('keyup', e => e.stopPropagation());
-    // drag the weapon round; it eases back when you let go
+    // drag the weapon round (flicked, it carries on and slows down); the wheel or two fingers zoom
     const cv = el.querySelector('.ar-cv');
-    cv.addEventListener('pointerdown', e => { this.drag = { x: e.clientX, y: e.clientY }; this.back = null; cv.setPointerCapture(e.pointerId); cv.classList.add('drag'); });
-    cv.addEventListener('pointermove', e => {
-      if (!this.drag) return;
-      const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
-      this.drag.x = e.clientX; this.drag.y = e.clientY;
-      this.spin.y += dx * 0.012; this.spin.x = clamp(this.spin.x + dy * 0.008, -0.8, 0.8);
+    const pinchD = () => { const [a, b] = [...this.ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+    cv.addEventListener('pointerdown', e => {
+      this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { cv.setPointerCapture(e.pointerId); } catch (err) { /* (already gone) */ }
+      if (this.ptrs.size === 2) { this.pinch = { d: pinchD(), z: this.zoomTo }; this.drag = null; cv.classList.remove('drag'); return; }
+      if (this.ptrs.size > 2 || this.pinch) return;
+      this.drag = { x: e.clientX, y: e.clientY, id: e.pointerId, s: [{ t: performance.now(), x: e.clientX, y: e.clientY }] };
+      this.vel.x = this.vel.y = 0;                 // (still turning: it stops under your finger)
+      this.back = null;
+      cv.classList.add('drag');
     });
-    const up = () => { if (this.drag) this.holdT = ARM_HOLD_S; this.drag = null; cv.classList.remove('drag'); };
+    cv.addEventListener('pointermove', e => {
+      const p = this.ptrs.get(e.pointerId);
+      if (!p) return;
+      p.x = e.clientX; p.y = e.clientY;
+      if (this.pinch) { if (this.ptrs.size >= 2) this.zoomTo = clamp(this.pinch.z * this.pinch.d / pinchD(), ARM_ZOOM_MIN, ARM_ZOOM_MAX); return; }
+      const d = this.drag;
+      if (!d || d.id !== e.pointerId) return;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y, now = performance.now();
+      d.x = e.clientX; d.y = e.clientY;
+      this.spin.y += dx * ARM_TURN; this.spin.x = clamp(this.spin.x + dy * ARM_TILT, -0.8, 0.8);
+      // (where it was over the last tenth of a second: how fast it's going when you let go)
+      d.s.push({ t: now, x: e.clientX, y: e.clientY });
+      while (d.s.length > 2 && now - d.s[0].t > 100) d.s.shift();
+    });
+    const up = e => {
+      this.ptrs.delete(e.pointerId);
+      if (this.pinch) { if (this.ptrs.size < 2) this.pinch = null; return; }      // (no turning till every finger is up)
+      const d = this.drag;
+      if (!d || d.id !== e.pointerId) return;
+      // the fling: its speed over the last 0.1 s (it had stopped before you let go: none)
+      const now = performance.now(), s = d.s.filter(q => now - q.t <= 100), a = s[0], b = s[s.length - 1];
+      if (e.type === 'pointerup' && s.length >= 2 && now - b.t < 60) {
+        const sec = Math.max(0.016, (b.t - a.t) / 1000);
+        this.vel.y = clamp((b.x - a.x) / sec * ARM_TURN, -ARM_FLING_MAX, ARM_FLING_MAX);
+        this.vel.x = clamp((b.y - a.y) / sec * ARM_TILT, -ARM_FLING_MAX / 3, ARM_FLING_MAX / 3);
+      }
+      this.drag = null; this.holdT = ARM_HOLD_S;
+      cv.classList.remove('drag');
+    };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', e => {
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;      // (lines, pages: in pixels)
+      this.zoomTo = clamp(this.zoomTo * Math.exp(clamp(dy, -300, 300) * 0.0012), ARM_ZOOM_MIN, ARM_ZOOM_MAX);
+    }, { passive: false });
     addEventListener('keydown', e => {
       if (!this.on || e.code !== 'Escape' || Chat.isTyping()) return;
       if (!this.el.querySelector('.mc').classList.contains('hidden')) this.confirmClose();
@@ -86,7 +134,7 @@ const Armory = {
 
   // ------------------------------------------------------------ open / close (through black)
   open(id) {
-    if (this.on || G.state !== 'lobby' || G.uiOpen) return;
+    if (this.on || G.state !== 'lobby' || G.uiOpen || Menus.onPad()) return;
     if (!this.el) this.init();
     this.on = true;
     G.uiOpen = 'armory';
@@ -103,7 +151,7 @@ const Armory = {
       this.ensureGL();
       this.resize();
       this.camK = this.camFrom = this.camTo = 0; this.camT = 1;
-      this.spin.x = this.spin.y = 0;
+      this.zoom = this.zoomTo = 1; this.ptrs.clear(); this.pinch = null; this.drag = null;
       this.show(this.sel, true);
       this.render(true);
       fade.classList.remove('on');
@@ -170,7 +218,7 @@ const Armory = {
     this.holder.add(pivot);
     this.dress();
     this.rise = quick ? 1 : 0;
-    this.spin.x = this.spin.y = 0; this.back = null; this.holdT = 0;
+    this.spin.x = this.spin.y = this.view.x = this.view.y = this.vel.x = this.vel.y = 0; this.back = null; this.holdT = 0;
   },
   /** the wrap on the weapon on show: the one you're looking at in the picker, else yours */
   dress() {
@@ -186,23 +234,45 @@ const Armory = {
     // (the camera: further back with the panels, closer for the wrap picker)
     if (this.camT < 1) { this.camT = Math.min(1, this.camT + dt / 0.32); this.camK = this.camFrom + (this.camTo - this.camFrom) * ARM_EASE_SINE(this.camT); }
     // (the weapon a little above the middle: the bar, then the wrap row, takes the bottom)
-    const k = this.camK, dist = 2.2 - 0.62 * k, tx = 0, ty = -0.065;
+    // (the wheel's zoom, eased)
+    this.zoom += (this.zoomTo - this.zoom) * (1 - Math.exp(-dt / ARM_ZOOM_EASE));
+    const k = this.camK, dist = (2.2 - 0.62 * k) * this.zoom, tx = 0, ty = -0.065;
     this.cam.position.set(tx, ty, dist);
     this.cam.lookAt(tx, ty, 0);
     // a newly picked weapon rises from below the screen into the middle, slowing as it arrives
     if (this.rise < 1) this.rise = Math.min(1, this.rise + dt / ARM_RISE_S);
     const f = Math.pow(1 - this.rise, 3);
+    // flicked: it carries on at the speed you let go at and slows to a stop (the distance it goes in
+    // this frame is exactly what that slowing speed covers, so a slow frame doesn't change it)
+    const vel = this.vel;
+    if (!this.drag && (vel.x || vel.y)) {
+      const kk = Math.exp(-dt / ARM_FLING_TAU), go = ARM_FLING_TAU * (1 - kk);
+      this.spin.y += vel.y * go;
+      const nx = this.spin.x + vel.x * go;
+      this.spin.x = clamp(nx, -0.8, 0.8);
+      vel.x = nx === this.spin.x ? vel.x * kk : 0;              // (tilted as far as it goes: that stops)
+      vel.y *= kk;
+      if (Math.abs(vel.x) < 0.06 && Math.abs(vel.y) < 0.06) vel.x = vel.y = 0;
+      this.holdT = ARM_HOLD_S;                                   // (the moment to look at it starts when it's still)
+    }
     // turned by you and let go: it stays like that a moment, then slowly turns back the short way
-    if (!this.drag && (this.spin.x || this.spin.y) && (this.holdT -= dt) <= 0) {
-      if (!this.back) this.back = { x: this.spin.x, y: armAngle(this.spin.y), t: 0 };
+    if (!this.drag && !vel.x && !vel.y && (this.spin.x || this.spin.y) && (this.holdT -= dt) <= 0) {
+      if (!this.back) {
+        const y = armAngle(this.spin.y);
+        this.view.y += y - this.spin.y;                          // (whole turns off both: nothing moves)
+        this.back = { x: this.spin.x, y, t: 0 };
+      }
       this.back.t = Math.min(1, this.back.t + dt / ARM_BACK_S);
       const k = 1 - ARM_EASE_SINE(this.back.t);
       this.spin.x = this.back.x * k; this.spin.y = this.back.y * k;
       if (this.back.t >= 1) { this.spin.x = this.spin.y = 0; this.back = null; }
     }
+    // what's shown follows a hair behind (the pointer's steps don't show)
+    const sm = 1 - Math.exp(-dt / ARM_SMOOTH);
+    this.view.x += (this.spin.x - this.view.x) * sm; this.view.y += (this.spin.y - this.view.y) * sm;
     const h = this.holder;
     h.position.set(0, -1.05 * f + Math.sin(this.t * 0.9) * 0.012, 0);
-    h.rotation.set(this.spin.x, this.spin.y + Math.sin(this.t * 0.5) * 0.05, 0);
+    h.rotation.set(this.view.x, this.view.y + Math.sin(this.t * 0.5) * 0.05, 0);
     this.r.render(this.scene, this.cam);
     // (Inverted's tile pictures not made yet: two a frame)
     if (this.rollQ.length) {

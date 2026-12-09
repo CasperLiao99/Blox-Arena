@@ -53,7 +53,7 @@ const Assets = {
   mergeWeapons() {
     this.weaponMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.22 });
     for (const id in this.data.weapons) {
-      const parts = this.data.weapons[id].parts;
+      const parts = this.data.weapons[id].parts, laid = {};
       for (const k in parts) {
         const node = this.templates[parts[k]];
         if (!node) continue;
@@ -87,8 +87,9 @@ const Assets = {
         const mesh = new THREE.Mesh(geo, painted || this.weaponMat);
         mesh.name = node.name;
         mesh.position.copy(node.position); mesh.quaternion.copy(node.quaternion); mesh.scale.copy(node.scale);
-        this.templates[parts[k]] = mesh;
+        this.templates[parts[k]] = laid[k] = mesh;
       }
+      Wraps.layout(id, laid);     // (where a wrap's pattern lies on it: wraps.js)
     }
   },
 

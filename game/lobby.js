@@ -308,7 +308,7 @@ const Lobby = {
       if (on !== this.myPad) {
         this.myPad = on; this.padRetry = 1;
         Net.send({ t: 'pad', st: on ? on.st.id : null, i: on ? on.def.team : 0 });
-        if (on) Sfx.play('pad', 0.8);
+        if (on) { Sfx.play('pad', 0.8); Menus.clearUi(true); }       // (the lobby's menus close on a pad)
       } else if (on && this.onIt(on) < 0 && this.count(on) < on.def.size && (this.padRetry = (this.padRetry || 0) - dt) <= 0) {
         this.padRetry = 1;                                   // that side was full and has a spot now
         Net.send({ t: 'pad', st: on.st.id, i: on.def.team });
@@ -331,7 +331,7 @@ const Lobby = {
       this.myPad = on;
       // as in their video: the 3-2-1 starts as soon as you're on; the places still open ("…")
       // are filled by matchmaking when it ends (made-up players: bots in the match)
-      if (on) { Sfx.play('pad', 0.8); on.st.startT = 3.0; Sfx.play('count', 0.7); }
+      if (on) { Sfx.play('pad', 0.8); on.st.startT = 3.0; Sfx.play('count', 0.7); Menus.clearUi(true); }
     }
     for (const st of QUEUE_STATIONS) {
       const pads = this.pads.filter(x => x.st === st);

@@ -611,7 +611,9 @@ const UI = {
   updateScore(m) {
     if (G.state !== 'match' && G.state !== 'spec') return;
     const mine = G.state === 'spec' ? Spec.team : G.player.team;     // (watching a match: the side of the one you watch)
-    const order = Combat.ffa ? m.teams : [mine, mine === 'blue' ? 'red' : 'blue'];
+    // (FFA: everyone still in it by their points, the leader first: the bar is its standings)
+    const order = Combat.ffa ? m.teams.filter(t => G.agents.some(a => a.team === t)).sort((a, b) => (m.scores[b] | 0) - (m.scores[a] | 0))
+      : [mine, mine === 'blue' ? 'red' : 'blue'];
     const cards = order.map((t, i) => {
       const av = `<div class="sc-av">${G.agents.filter(a => a.team === t).map(a =>
         `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}"><i class="hp"><b></b></i><img src="${this.headshot(a)}" alt="">`
@@ -710,7 +712,7 @@ const UI = {
     this.el['r-title'].textContent = won ? 'VICTORY' : 'DEFEAT';
     const winners = G.agents.filter(a => a.team === m.matchWinner).map(a => a.name);
     this.el['r-sub'].textContent = !winners.length ? '' : Combat.ffa ? winners[0] + ' wins the match' : winners.join(' · ');
-    this.el['r-score'].textContent = Combat.ffa ? '' : this.scoreLineFor(m);
+    this.el['r-score'].textContent = Combat.ffa ? this.ffaLine(m) : this.scoreLineFor(m);
     const stat = (n, l) => `<div class="rc-b"><b data-n="${n}">0</b><span>${l}</span></div>`;
     const row = (l, n) => `<div class="rc-r"><span>${l}</span><b data-n="${n}">0</b></div>`;
     this.el['r-card'].innerHTML = `<div class="rc-h"><img src="${this.headshot(p)}" alt=""><div><div class="rc-n">${escapeHtml(p.name)}</div>`
@@ -743,6 +745,12 @@ const UI = {
       { duration: up ? 1300 : 900, delay: 750, easing: 'cubic-bezier(0.61, 1, 0.88, 1)', fill: 'forwards' });
   },
   scoreLineFor(m) { const me = G.player.team, them = me === 'blue' ? 'red' : 'blue'; return `${m.scores[me]} — ${m.scores[them]}`; },
+  /** FFA's end screen: your place and your points ("2nd of 5 · 14 points") */
+  ffaLine(m) {
+    const order = m.ffaOrder ? m.ffaOrder() : [], i = order.indexOf(G.player.team), pts = m.scores[G.player.team] | 0;
+    const nth = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
+    return (i >= 0 ? nth(i + 1) + ' of ' + order.length + ' · ' : '') + pts + ' point' + (pts === 1 ? '' : 's');
+  },
   resultsTimer(t) { this.setText('r-t', Math.max(0, t)); },
   hideResults() { this.el.results.className = 'hidden'; if (G.uiOpen === 'results') G.uiOpen = null; },
 
@@ -1044,6 +1052,7 @@ const UI = {
 
   // ------------------------------------------------------------ avatar
   openAvatar() {
+    if (Menus.onPad()) return;          // (the lobby's: shut on a queue pad)
     G.uiOpen = 'avatar';
     Input.unlock();
     this.el.avatar.classList.remove('hidden');
@@ -1052,7 +1061,7 @@ const UI = {
   },
   // ------------------------------------------------------------ server list (online, in the lobby)
   openServers() {
-    if (!Net.online || G.uiOpen) return;
+    if (!Net.online || G.uiOpen || Menus.onPad()) return;
     G.uiOpen = 'servers';
     Input.unlock();
     $('servers').classList.remove('hidden');
@@ -1470,18 +1479,20 @@ const UI = {
     // (watching a match: as the one you watch sees it)
     const watch = G.state === 'spec', M = watch ? Spec.m : Match, me = G.player, myTeam = watch ? Spec.team : me.team;
     const inMatch = G.state === 'match' || watch, byK = (a, b) => b.kills - a.kills || b.damage - a.damage;
-    const groups = !inMatch || Combat.ffa ? [{ cls: '', list: G.agents.slice().sort(byK) }]
+    // (FFA: its points, the most first, in place of the damage)
+    const ffa = inMatch && Combat.ffa && M, pts = a => (ffa && M.scores ? M.scores[a.team] | 0 : 0);
+    const groups = !inMatch || Combat.ffa ? [{ cls: '', list: G.agents.slice().sort(ffa ? (a, b) => pts(b) - pts(a) || byK(a, b) : byK) }]
       : [{ cls: 'ally', list: G.agents.filter(a => a.team === myTeam).sort(byK) }, { cls: 'enemy', list: G.agents.filter(a => a.team !== myTeam).sort(byK) }];
-    const head = '<div class="bd-h"><span></span><span>PLAYER</span><span class="v">DMG</span><span class="v">E / D / A</span><span class="v">PING</span></div>';
+    const head = `<div class="bd-h"><span></span><span>PLAYER</span><span class="v">${ffa ? 'POINTS' : 'DMG'}</span><span class="v">E / D / A</span><span class="v">PING</span></div>`;
     // ping: yours to the server (offline: none), the others' as their games say; a bot's wobbles a little
     const ping = a => a.isPlayer ? (Net.online ? Net.ping : 0) : a.kind === 'remote' ? (a.netPing || 0) : Math.max(5, (a.ping || 40) + ((G.frame >> 7) + a.name.length) % 5 - 2);
     const bd = a => (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
     const you = a => (watch ? a === Spec.target : a.isPlayer);
     const row = a => `<div class="bd-r${you(a) ? ' you' : ''}${a.alive ? '' : ' dead'}${inMatch && Combat.ffa ? (you(a) ? ' ally' : ' enemy') : ''}">`
-      + `<img src="${this.headshot(a)}" alt=""><span class="n">${a.kind === 'dummy' ? escapeHtml(a.name) : bd(a)}</span><span class="v">${Math.round(a.damage)}</span><span class="v">${a.kills} / ${a.deaths} / ${a.assists || 0}</span>`
+      + `<img src="${this.headshot(a)}" alt=""><span class="n">${a.kind === 'dummy' ? escapeHtml(a.name) : bd(a)}</span><span class="v">${ffa ? pts(a) : Math.round(a.damage)}</span><span class="v">${a.kills} / ${a.deaths} / ${a.assists || 0}</span>`
       + `<span class="png">${a.kind === 'dummy' ? '' : Math.round(ping(a)) + ' ms'}</span></div>`;
     const where = inMatch && M ? [M.mode ? M.mode.label : '', M.map ? M.map.name : ''].filter(Boolean).join(' • ') : 'Shooting Range';
     this.el.board.innerHTML = groups.map(g => `<div class="bd-team ${g.cls}">${head}${g.list.map(row).join('')}</div>`).join('')
-      + `<div class="bd-foot"><span>${escapeHtml(where)}${watch ? ' · Spectating' : ''}</span><span>${inMatch && M ? 'Round ' + M.round + (M.code ? ' · Match ID ' + M.code : '') : ''}</span></div>`;
+      + `<div class="bd-foot"><span>${escapeHtml(where)}${watch ? ' · Spectating' : ''}</span><span>${inMatch && M ? (ffa ? 'Most points wins' : 'Round ' + M.round) + (M.code ? ' · Match ID ' + M.code : '') : ''}</span></div>`;
   }
 };

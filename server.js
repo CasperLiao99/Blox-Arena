@@ -291,6 +291,11 @@ function checkPads(room) {
 // (pick: the games' 2 s map reveal after the vote (match.js VOTE_REVEAL_MS) + their 15 s weapon pick)
 const PHASE_MS = { vote: 10000, pick: 17200, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
 const ROUNDS_TO_WIN = 5, MAX_HP = 150;
+/* FFA is Rivals' (their ask, 2026-12-09): no rounds, one fight on a fixed timer; whoever goes down
+   is back up a few seconds later ('mspawn': their game picks where); an elimination is worth 2
+   points, an assist (they hurt them this life) 1, and the most points when the time is up wins
+   (then more eliminations, then fewer deaths). As game/core.js FFA_TIME, FFA_RESPAWN, FFA_KILL, FFA_ASSIST */
+const FFA_MS = 480000, FFA_RESPAWN_MS = 3000, FFA_KILL = 2, FFA_ASSIST = 1;
 const LATE_HIT_MS = 3000;            // a hit from someone already dead still counts this long (their grenade, a trade)
 let nextMatch = 1;
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -397,8 +402,16 @@ function setPhase(mt, phase, ms, extra) {
 function startRound(mt) {
   const list = members(mt), sp = {}, per = {};
   (mt.ffa ? shuffle(list.slice()) : list).forEach((m, i) => { sp[m.p.id] = mt.ffa ? i : (per[m.team] = (per[m.team] || 0) + 1) - 1; });
-  for (const m of list) { m.hp = MAX_HP; m.alive = true; m.diedAt = 0; }
+  for (const m of list) { m.hp = MAX_HP; m.alive = true; m.diedAt = 0; m.hitBy = new Set(); }
   setPhase(mt, 'countdown', PHASE_MS.countdown, { sp, off: mt.ffa ? Math.floor(Math.random() * 64) : 0 });
+}
+/** FFA's time is up (or only one is left): the most points wins */
+function ffaOver(mt, ff) {
+  if (mt.phase !== 'fight' && mt.phase !== 'countdown') return;
+  const left = members(mt).sort((a, b) => (mt.scores[b.team] | 0) - (mt.scores[a.team] | 0) || (b.k | 0) - (a.k | 0) || (a.d | 0) - (b.d | 0));
+  mt.winner = left.length ? left[0].team : null;
+  if (ff) setPhase(mt, 'results', PHASE_MS.results, { ff: 1 });
+  else setPhase(mt, 'roundEnd', PHASE_MS.lastRound, { win: mt.winner });
 }
 /** one team left standing (or the clock ran out: more alive, then more health, wins) */
 function roundOver(mt, timeout) {
@@ -425,6 +438,11 @@ function endMatch(mt, why) {
   log(`match ${mt.id} over${why ? ' (' + why + ')' : ''}`);
 }
 function stepMatch(mt, now) {
+  // (FFA: back up a few seconds after going down)
+  if (mt.ffa && mt.phase === 'fight') for (const m of members(mt)) if (!m.alive && m.diedAt && now - m.diedAt >= FFA_RESPAWN_MS) {
+    m.alive = true; m.hp = MAX_HP; m.diedAt = 0; m.hitBy = new Set();
+    toMatch(mt, { t: 'mspawn', id: m.p.id });
+  }
   if (now < mt.endsAt) return;
   switch (mt.phase) {
     case 'vote': {
@@ -440,16 +458,23 @@ function stepMatch(mt, now) {
       break;
     }
     case 'pick': startRound(mt); break;
-    case 'countdown': setPhase(mt, 'fight', PHASE_MS.fight); break;
-    case 'fight': roundOver(mt, true); break;
+    case 'countdown': setPhase(mt, 'fight', mt.ffa ? FFA_MS : PHASE_MS.fight); break;
+    case 'fight': if (mt.ffa) ffaOver(mt); else roundOver(mt, true); break;
     case 'roundEnd': if (mt.winner) setPhase(mt, 'results', PHASE_MS.results); else { mt.round++; startRound(mt); } break;
     case 'results': endMatch(mt); break;
   }
 }
 function killed(mt, v, k, w, h, g) {
-  v.alive = false; v.hp = 0; v.diedAt = Date.now();
-  toMatch(mt, { t: 'mkill', v: v.p.id, k: k ? k.p.id : 0, w, h, g });
-  roundOver(mt, false);
+  v.alive = false; v.hp = 0; v.diedAt = Date.now(); v.d = (v.d | 0) + 1;
+  let sc;
+  if (mt.ffa) {                     // (the points: for the elimination, and an assist for each other one who hurt them)
+    if (k && k !== v) { mt.scores[k.team] = (mt.scores[k.team] | 0) + FFA_KILL; k.k = (k.k | 0) + 1; }
+    for (const m of v.hitBy || []) if (m !== k && m !== v && !m.gone) mt.scores[m.team] = (mt.scores[m.team] | 0) + FFA_ASSIST;
+    sc = mt.scores;
+  }
+  v.hitBy = new Set();
+  toMatch(mt, { t: 'mkill', v: v.p.id, k: k ? k.p.id : 0, w, h, g, sc });
+  if (!mt.ffa) roundOver(mt, false);
 }
 /** out of the match (left it, went back to the lobby, or left the server) */
 function leaveMatch(p) {
@@ -469,10 +494,11 @@ function leaveMatch(p) {
   if (new Set(left.map(m => m.team)).size < 2) {
     // nobody left to play against: before the fighting it's off, after it the rest win
     if (mt.phase === 'vote' || mt.phase === 'pick') endMatch(mt, 'Not enough players left: the match was called off.');
-    else { mt.winner = left[0].team; setPhase(mt, 'results', PHASE_MS.results, { ff: 1 }); }
+    else if (mt.ffa && (mt.phase === 'fight' || mt.phase === 'countdown')) ffaOver(mt, true);
+    else if (mt.phase !== 'roundEnd' || !mt.winner) { mt.winner = left[0].team; setPhase(mt, 'results', PHASE_MS.results, { ff: 1 }); }
     return;
   }
-  if (wasAlive) roundOver(mt, false);
+  if (wasAlive && !mt.ffa) roundOver(mt, false);
 }
 const fxNum = v => (typeof v === 'number' && Math.abs(v) < 1e5 ? Math.round(v * 100) / 100 : 0);
 const fxVec = v => (Array.isArray(v) && v.length === 3 ? v.map(fxNum) : [0, 0, 0]);
@@ -672,6 +698,7 @@ function onMessage(p, text) {
       if (!(n > 0)) return;
       const w = weaponId(m.w), h = m.h ? 1 : 0, g = m.g === 'backstab' ? 'backstab' : null;
       v.hp = Math.max(0, Math.round((v.hp - n) * 100) / 100);
+      (v.hitBy || (v.hitBy = new Set())).add(me);        // (FFA: an assist if someone else finishes them)
       toMatch(mt, { t: 'mdmg', v: v.p.id, a: p.id, n, hp: v.hp, h, w, g });
       if (v.hp <= 0) killed(mt, v, me, w, h, g);
       break;
@@ -870,6 +897,20 @@ const Store = (() => {
     S.add = async (k, v) => (await cmd(['SET', k, JSON.stringify(v), 'NX'])) === 'OK';
     S.incr = async k => +(await cmd(['INCR', k]));
     S.del = k => cmd(['DEL', k]);
+    // sorted sets, for the player search (members compared byte by byte; all ASCII here)
+    S.zadd = (k, list) => (list.length ? cmd(['ZADD', k].concat(...list.map(s => ['0', s]))) : null);
+    S.zrem = (k, s) => cmd(['ZREM', k, s]);
+    S.zpre = async (k, pre, n) => (await cmd(['ZRANGEBYLEX', k, '[' + pre, '[' + pre + 'ÿ', 'LIMIT', '0', String(n)])) || [];
+    /** every account (for the search's index, once): fn(account) for each */
+    S.eachAccount = async fn => {
+      let cur = '0';
+      do {
+        const r = await cmd(['SCAN', cur, 'MATCH', 'acct:*', 'COUNT', '300']);
+        cur = String(r[0]);
+        const keys = r[1] || [];
+        if (keys.length) for (const v of (await cmd(['MGET'].concat(keys))) || []) { try { const a = v && JSON.parse(v); if (a && a.key) await fn(a); } catch (e) { /* skip it */ } }
+      } while (cur !== '0');
+    };
     /** can it read and write? (a write: the read-only token reads, but can't save anything) */
     S.check = () => { S.checkedAt = Date.now(); return cmd(['SET', 'check', String(Date.now()), 'EX', '600']); };
     return S;
@@ -888,7 +929,14 @@ const Store = (() => {
     set: async (k, v, sec) => { db[k] = { v: JSON.parse(JSON.stringify(v)), x: sec ? Date.now() + sec * 1000 : 0 }; later(); },
     add: async (k, v) => { const e = db[k]; if (e && !(e.x && e.x < Date.now())) return false; db[k] = { v: JSON.parse(JSON.stringify(v)), x: 0 }; later(); return true; },
     incr: async k => { const n = ((db[k] && +db[k].v) || 0) + 1; db[k] = { v: n, x: 0 }; later(); return n; },
-    del: async k => { delete db[k]; later(); }, flush };
+    del: async k => { delete db[k]; later(); }, flush,
+    // sorted sets (the player search): a sorted list
+    zadd: async (k, list) => { const l = zl(k); for (const s of list) { const i = zpos(l, s); if (l[i] !== s) { l.splice(i, 0, s); later(); } } },
+    zrem: async (k, s) => { const l = zl(k), i = zpos(l, s); if (l[i] === s) { l.splice(i, 1); later(); } },
+    zpre: async (k, pre, n) => { const l = zl(k), out = []; for (let i = zpos(l, pre); i < l.length && out.length < n && l[i].startsWith(pre); i++) out.push(l[i]); return out; },
+    eachAccount: async fn => { for (const k of Object.keys(db)) if (k.startsWith('acct:') && db[k] && db[k].v && db[k].v.key) await fn(db[k].v); } };
+  function zl(k) { const e = db[k]; return e && Array.isArray(e.v) ? e.v : (db[k] = { v: [], x: 0 }).v; }
+  function zpos(l, s) { let lo = 0, hi = l.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid] < s) lo = mid + 1; else hi = mid; } return lo; }
 })();
 // (one server: what was read or written is kept here too, so a save is one database write)
 const accCache = new Map(), sessCache = new Map(), loading = new Map();
@@ -901,6 +949,7 @@ function getAccount(key) {
       const a = await Store.get('acct:' + key);
       if (a && !a.id) await giveId(a);          // (kept here once it has one: giveId)
       else if (a) remember(accCache, key, a);
+      if (a) indexAccount(a);
       return a;
     } finally { loading.delete(key); }
   })());
@@ -921,6 +970,33 @@ function badDisplayName(n) {
   if (/^ | $| {2}/.test(n)) return 'No spaces at the start or end of a display name, or two in a row.';
   if (!/[A-Za-z0-9]/.test(n)) return 'A display name needs a letter or a number.';
   return null;
+}
+/* The player search (their ask, 2026-12-09: Roblox's search bar, for players' names): two sorted
+   indexes, ix:name (usernames, lowercased) and ix:dn (display names, lowercased, then \x01 and the
+   username), searched by how a name starts. Kept as accounts are made, read and renamed; the ones
+   from before are all added once (indexAll: Upstash notes it did that in ix:built) */
+const IX_V = 1, indexed = new Set();
+/** this account in the search (oldDn: its display name before a change, which goes) */
+async function indexAccount(a, oldDn) {
+  if (!a || !a.key || (indexed.has(a.key) && oldDn === undefined)) return;
+  try {
+    const dn = shownName(a).toLowerCase();
+    if (oldDn !== undefined && String(oldDn).toLowerCase() !== dn) await Store.zrem('ix:dn', String(oldDn).toLowerCase() + '\u0001' + a.key);
+    await Store.zadd('ix:name', [a.key]);
+    await Store.zadd('ix:dn', [dn + '\u0001' + a.key]);
+    indexed.add(a.key);
+  } catch (e) { /* the database didn't answer: the next read tries again */ }
+}
+async function indexAll() {
+  if (!Store.on || !Store.eachAccount) return;
+  try {
+    if (Store.kind === 'Upstash Redis' && (await Store.get('ix:built')) === IX_V) return;
+    const names = [], dns = [];
+    await Store.eachAccount(async a => { names.push(a.key); dns.push(shownName(a).toLowerCase() + '\u0001' + a.key); });
+    for (let i = 0; i < names.length; i += 200) { await Store.zadd('ix:name', names.slice(i, i + 200)); await Store.zadd('ix:dn', dns.slice(i, i + 200)); }
+    if (Store.kind === 'Upstash Redis') await Store.set('ix:built', IX_V);
+    log(`player search: ${names.length} accounts in it`);
+  } catch (e) { log('player search index: ' + e.message); }
 }
 /** the next User ID, kept for this account (uid:<id> finds the account from it) */
 async function newUserId(key) {
@@ -983,7 +1059,8 @@ function badPass(p, name) {
   return null;
 }
 const hashPass = (pass, salt) => new Promise((res, rej) => crypto.pbkdf2(String(pass), Buffer.from(salt, 'hex'), ACC_ITER, 32, 'sha256', (e, k) => (e ? rej(e) : res(k.toString('hex')))));
-const paidOf = a => ({ cubes: (a.paid && a.paid.cubes) || 0, prem: !!(a.paid && a.paid.prem) });
+/** what the account bought that its games add to their save (cubes, the Pass), and its Credit (cr, in cents) */
+const paidOf = a => ({ cubes: (a.paid && a.paid.cubes) || 0, prem: !!(a.paid && a.paid.prem), cr: creditOf(a) });
 /** too many tries from one place (sign-ups, wrong passwords): true = no */
 const tries = new Map();
 function limited(ip, kind, max, ms) {
@@ -1003,48 +1080,123 @@ const clientIp = req => String((process.env.RENDER && (req.headers['cf-connectin
   || String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || '?').trim();
 
 // ------------------------------------------------------------------ real money (Stripe)
-/* The shop's cube packs and the Premium Pass are bought with real dollars through Stripe Checkout
-   (Stripe's own payment page). Off until this server has STRIPE_SECRET_KEY and
-   STRIPE_WEBHOOK_SECRET (and keeps accounts): see the reply that came with this. A payment is
-   added to the account when Stripe calls /stripe/webhook (signed with the webhook secret, so
-   nobody else can), never on the game's word. The games pick it up by themselves (account.js).
-   Keep in step with game/menus.js STORE_DEFAULT.
-   Cubes cost what Rivals' keys do (their ask, 2026-12-09; 1 cube = 1 key): 10 keys for 49 Robux up to
-   1,100 for 4,999, about 16-18 a dollar at Roblox's ~1.25 cents a Robux. The packs before that (old:
-   40-50 cubes a dollar) aren't sold any more, but a payment for one that's already under way still
-   gets its cubes (the webhook finds it here) */
+/* The shop's cube packs and the Premium Pass are bought with real dollars: at once with the account's
+   Credit (below), or one at a time on Stripe Checkout (Stripe's own payment page) where Credit is off.
+   Off until this server has STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (and keeps accounts): see
+   the reply that came with this. A payment is added to the account when Stripe calls
+   /stripe/webhook (signed with the webhook secret, so nobody else can), never on the game's word.
+   The games pick it up by themselves (account.js). Keep in step with game/menus.js STORE_DEFAULT.
+   Cubes cost what Rivals' keys do in their video (their ask, 2026-12-09; 1 cube = 1 key, the Robux
+   price in dollars): 10 for $0.59 up to 1,100 for $37.49 (tag: how many more a dollar than the 10).
+   Rivals' 90-key bundle comes once its extras (Wrap Boxes, a charm) are in the game. The packs from
+   before aren't sold any more, but a payment for one that's already under way still gets its cubes
+   (the webhook finds it here: a pack's id is never used again for another number of cubes) */
 const PRODUCTS = [
-  { id: 'cubes15', name: '15 Cubes', cubes: 15, usd: 0.99 },
-  { id: 'cubes80', name: '80 Cubes', cubes: 80, usd: 4.99, tag: '+5%' },
-  { id: 'cubes170', name: '170 Cubes', cubes: 170, usd: 9.99, tag: '+12%' },
-  { id: 'cubes360', name: '360 Cubes', cubes: 360, usd: 19.99, tag: 'Best value' },
+  { id: 'cubes10', name: '10 Cubes', cubes: 10, usd: 0.59 },
+  { id: 'cubes40', name: '40 Cubes', cubes: 40, usd: 1.99, tag: '+19%' },
+  { id: 'cubes450', name: '450 Cubes', cubes: 450, usd: 16.49, tag: '+61%' },
+  { id: 'cubes1100', name: '1,100 Cubes', cubes: 1100, usd: 37.49, tag: 'Best value' },
   { id: 'pass', name: 'Premium Pass (Season 1)', pass: true, usd: 4.99 },
-  { id: 'cubes40', name: '40 Cubes', cubes: 40, usd: 0.99, old: true },
+  { id: 'cubes15', name: '15 Cubes', cubes: 15, usd: 0.99, old: true },
+  { id: 'cubes80', name: '80 Cubes', cubes: 80, usd: 4.99, old: true },
+  { id: 'cubes170', name: '170 Cubes', cubes: 170, usd: 9.99, old: true },
+  { id: 'cubes360', name: '360 Cubes', cubes: 360, usd: 19.99, old: true },
   { id: 'cubes220', name: '220 Cubes', cubes: 220, usd: 4.99, old: true },
   { id: 'cubes480', name: '480 Cubes', cubes: 480, usd: 9.99, old: true },
   { id: 'cubes1000', name: '1,000 Cubes', cubes: 1000, usd: 19.99, old: true }
 ];
+/* Credit (their ask, 2026-12-09: "make the money system work like roblox like u save money in the
+   account and can use it fast in game like when purchase with robux but with money ... use real
+   money to pay"). Roblox keeps Credit on an account (a gift card's dollars) and spends it on Robux or
+   Premium in a click. Here it's dollars on the account (a.wal.c, in cents), added with real money on
+   Stripe's page (CREDIT_ADD amounts; the webhook adds them, never the game's word) and spent at once
+   on PRODUCTS ('spend': no payment page and no card, and no Stripe fee on each small pack). Like
+   Roblox's it stays in the game: it can't be cashed out, sent to another account or turned back
+   into money, and it doesn't run out. At most CREDIT_MAX on an account. A top-up that's refunded or
+   disputed takes its Credit back off (it can go below 0: nothing is bought until it's back up), and
+   a dispute that's won puts it back. Stripe lists credit kept by the seller under "Nonfiat currency
+   and stored value" (allowed after their review, maybe with limits): CREDIT=off in the environment
+   turns it off, and the packs go back to one at a time on Stripe's page */
+const CREDIT_ADD = [500, 1000, 2500, 5000], CREDIT_MAX = 20000, CREDIT_TX = 40, PI_DAYS = 800;
 const payOn = () => !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET && Store.on);
-const storeInfo = () => ({ on: payOn(), items: PRODUCTS.filter(p => !p.old).map(p => ({ id: p.id, cubes: p.cubes || 0, pass: !!p.pass, usd: p.usd, tag: p.tag || '' })) });
+const creditOn = () => Store.on && process.env.CREDIT !== 'off';
+const usd = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toFixed(2);
+const storeInfo = () => ({ on: payOn(), credit: creditOn(), add: CREDIT_ADD, max: CREDIT_MAX,
+  items: PRODUCTS.filter(p => !p.old).map(p => ({ id: p.id, cubes: p.cubes || 0, pass: !!p.pass, usd: p.usd, tag: p.tag || '' })) });
+/** an account's Credit, in cents */
+const creditOf = a => Math.round((a && a.wal && +a.wal.c) || 0);
+function walletOf(a) {
+  if (!a.wal || typeof a.wal !== 'object') a.wal = { c: 0, tx: [] };
+  if (!Array.isArray(a.wal.tx)) a.wal.tx = [];
+  return a.wal;
+}
+/** Credit on (n > 0) or off the account, with a line in its history. what: a PRODUCTS id (bought),
+    'add' (paid for), 'back' (taken back: refunded or disputed), 'undo' (put back: a dispute won) */
+function walletAdd(a, n, what) {
+  const w = walletOf(a);
+  w.c = Math.round((+w.c || 0) + n);
+  w.tx.unshift({ at: Date.now(), n, w: what });
+  if (w.tx.length > CREDIT_TX) w.tx.length = CREDIT_TX;
+}
+/** the website's Account page: the Credit, its last 20 lines, and what can be added */
+const TX_WHAT = { add: 'Added Credit', back: 'Taken back: refunded or disputed', undo: 'Put back: a dispute won' };
+const walletInfo = a => ({ credit: creditOf(a), creditOn: creditOn(), payOn: payOn(), add: CREDIT_ADD, max: CREDIT_MAX,
+  tx: ((a.wal && Array.isArray(a.wal.tx) && a.wal.tx) || []).slice(0, 20).map(t => ({ at: t.at, n: t.n, what: TX_WHAT[t.w] || ((PRODUCTS.find(p => p.id === t.w) || {}).name || 'A purchase') })) });
+/** what one of PRODUCTS gives: its cubes (the games add them: account.js applyPaid), or the Pass */
+function give(a, it) {
+  a.paid = a.paid || { cubes: 0, prem: false, ids: [] };
+  if (it.cubes) a.paid.cubes = (a.paid.cubes || 0) + it.cubes;
+  if (it.pass) a.paid.prem = true;
+}
 const publicUrl = req => String(process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL
   || ((String(req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https' ? 'https' : 'http') + '://' + req.headers.host)).replace(/\/+$/, '');
 function stripeApi(pathname, form) {
   return httpsJson('https://api.stripe.com/v1/' + pathname, { body: new URLSearchParams(form).toString(),
     headers: { Authorization: 'Bearer ' + process.env.STRIPE_SECRET_KEY, 'Content-Type': 'application/x-www-form-urlencoded' } });
 }
-/** a paid checkout: the cubes / the Pass go on its account (once, however often Stripe says it) */
+/** a paid checkout: the cubes / the Pass / the Credit go on its account (once, however often Stripe says it) */
 async function credit(s) {
-  const md = s.metadata || {}, it = PRODUCTS.find(x => x.id === md.item), a = md.account ? await getAccount(String(md.account)) : null;
-  if (!a || !it) { log(`payment ${s.id}: no account or item (${md.account}, ${md.item})`); return; }
+  const md = s.metadata || {}, add = Math.round(+md.add || 0), it = add ? null : PRODUCTS.find(x => x.id === md.item);
+  const a = md.account ? await getAccount(String(md.account)) : null;
+  if (!a || !(it || CREDIT_ADD.includes(add))) { log(`payment ${s.id}: no account or item (${md.account}, ${md.item || md.add})`); return; }
   a.paid = a.paid || { cubes: 0, prem: false, ids: [] };
   if (!Array.isArray(a.paid.ids)) a.paid.ids = [];
   if (a.paid.ids.includes(s.id)) return;
+  // (Credit: what was paid, which is what the page was made for)
+  const c = add ? Math.min(add, s.currency === 'usd' ? Math.round(+s.amount_total || 0) : 0) : 0;
+  if (add && !(c > 0)) { log(`payment ${s.id}: Credit for ${a.name}, but nothing paid in dollars`); return; }
   a.paid.ids.push(s.id);
   if (a.paid.ids.length > 300) a.paid.ids.shift();
-  if (it.cubes) a.paid.cubes = (a.paid.cubes || 0) + it.cubes;
-  if (it.pass) a.paid.prem = true;
+  if (add) walletAdd(a, c, 'add');
+  else give(a, it);
   await putAccount(a);
-  log(`payment: ${a.name} bought ${it.id} (${(s.amount_total || 0) / 100} ${s.currency || ''})`);
+  // (which account a top-up went to, for a refund or a dispute of it later: creditBack)
+  if (add && typeof s.payment_intent === 'string') {
+    await Store.set('pi:' + s.payment_intent, { k: a.key, c, ref: 0, dis: 0 }, PI_DAYS * 86400).catch(e => log(`credit: ${s.payment_intent} not noted (${e.message}): a refund of it won't take its Credit back`));
+  }
+  log(add ? `credit: ${a.name} added ${usd(c)} (${usd(creditOf(a))} now)` : `payment: ${a.name} bought ${it.id} (${(s.amount_total || 0) / 100} ${s.currency || ''})`);
+}
+/** a top-up refunded (from Stripe's dashboard) or disputed (by the card's bank): that much of its
+    Credit comes back off the account (below 0 if it was spent already); a dispute that's won puts it
+    back. o: the Charge (refund) or the Dispute. The account notes how much of each top-up it gave
+    back (wal.bk), so the same news twice changes nothing */
+async function creditBack(o, kind) {
+  const pi = typeof o.payment_intent === 'string' ? o.payment_intent : null;
+  const r = pi ? await Store.get('pi:' + pi) : null;
+  if (!r || !r.k) return;                          // (not a top-up: a pack or the Pass bought on Stripe's page)
+  if (kind === 'refund') r.ref = Math.max(r.ref | 0, Math.round(+o.amount_refunded || 0));
+  else if (r.won || o.status === 'won' || o.status === 'warning_closed') { r.won = true; r.dis = 0; }
+  else r.dis = Math.round(+o.amount || 0);
+  await Store.set('pi:' + pi, r, PI_DAYS * 86400);
+  const a = await getAccount(r.k);
+  if (!a) return;
+  const w = walletOf(a), bk = w.bk && typeof w.bk === 'object' ? w.bk : (w.bk = {});
+  const back = Math.min(r.c, Math.max(r.ref | 0, r.dis | 0)), n = back - (bk[pi] | 0);
+  if (!n) return;
+  walletAdd(a, -n, n > 0 ? 'back' : 'undo');
+  if (back) bk[pi] = back; else delete bk[pi];
+  await putAccount(a);
+  log(`credit: ${a.name}: ${usd(Math.abs(n))} ${n > 0 ? 'taken back (' + (kind === 'refund' ? 'refunded' : 'disputed') + ')' : 'put back (dispute won)'}, ${usd(creditOf(a))} now`);
 }
 async function stripeWebhook(req, res) {
   const raw = await readBody(req, 512 * 1024), secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -1058,31 +1210,21 @@ async function stripeWebhook(req, res) {
   try { ev = JSON.parse(raw.toString('utf8')); } catch (e) { /* bad body */ }
   const s = ev && ev.data && ev.data.object;
   if (s && (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') && s.payment_status === 'paid') await credit(s);
+  else if (s && ev.type === 'charge.refunded') await creditBack(s, 'refund');
+  else if (s && /^charge\.dispute\.(created|updated|closed)$/.test(ev.type)) await creditBack(s, 'dispute');
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('ok');
 }
 /** where Stripe's page sends you back: a thank-you (the game, still open in its own tab, gets it by itself) */
 function paidPage(req, res) {
-  const ok = new URL(req.url, 'http://x').searchParams.get('ok') === '1';
+  const q = new URL(req.url, 'http://x').searchParams, ok = q.get('ok') === '1', cr = q.get('credit') === '1';
   const body = Buffer.from(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web Rivals</title>
 <body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#12151d;color:#fff;font:600 17px system-ui,sans-serif;text-align:center">
 <div style="padding:24px"><div style="font-size:30px;font-weight:800;margin-bottom:10px">${ok ? 'Thank you!' : 'Payment cancelled'}</div>
-<div>${ok ? 'Your purchase is on its way to your account. Go back to the game: it arrives there by itself in a few seconds.' : 'Nothing was charged.'}</div>
+<div>${ok ? `Your ${cr ? 'Credit' : 'purchase'} is on its way to your account. Go back to the game: it arrives there by itself in a few seconds.` : 'Nothing was charged.'}</div>
 <p style="margin-top:22px"><a style="color:#4fe6ff" href="/">Open the game</a></p></div></body>`);
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
   res.end(body);
-}
-
-/** where Leave goes, from the "Disconnected" message (the account was launched on another device) */
-function leftPage(req, res) {
-  const body = Buffer.from(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blox Arena</title>
-<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#12151d;color:#fff;font:600 17px system-ui,sans-serif;text-align:center">
-<div style="padding:24px"><div style="font-size:30px;font-weight:800;margin-bottom:10px">You left the game</div>
-<div>Your account is playing on another device.</div>
-<p style="margin-top:22px"><a style="color:#4fe6ff" href="/">Play on this device</a></p>
-<div style="color:#8a93a6;font-size:14px">(the game on the other device is disconnected then)</div></div></body>`);
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
-  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 // ------------------------------------------------------------------ /api: what account.js asks
@@ -1120,7 +1262,7 @@ async function api(req, res, name) {
   if (!Store.on) return sendJson(res, 503, { ok: false, error: 'This server doesn\'t keep accounts.' });
   if (Object.prototype.hasOwnProperty.call(SOCIAL, name)) {
     const me = await sessionAccount(m.token);
-    if (!me && name !== 'profile') return sendJson(res, 401, { ok: false, error: 'Log in first.' });
+    if (!me && name !== 'profile' && name !== 'search') return sendJson(res, 401, { ok: false, error: 'Log in first.' });
     const r = await SOCIAL[name](me, m, req, ip);
     return sendJson(res, r.ok === false ? r.code || 400 : 200, r);
   }
@@ -1137,6 +1279,7 @@ async function api(req, res, name) {
       // (only if nobody took the name meanwhile: two sign-ups at once, one gets it)
       if (!await Store.add('acct:' + key, a)) return sendJson(res, 409, { ok: false, error: 'That username is already taken.' });
       remember(accCache, key, a);
+      indexAccount(a);
       log(`new account: ${nm} (User ID ${a.id})`);
       return sendJson(res, 200, Object.assign({ ok: true }, whoOf(a), { token: await newSession(a), data: null, paid: paidOf(a) }));
     }
@@ -1147,7 +1290,7 @@ async function api(req, res, name) {
       if (!a) return sendJson(res, 401, { ok: false, code: 'nouser', error: 'Incorrect username or password.' });
       const h = Buffer.from(await hashPass(String(m.pass || '').slice(0, 200), a.salt), 'hex'), want = Buffer.from(a.hash, 'hex');
       if (h.length !== want.length || !crypto.timingSafeEqual(h, want)) return sendJson(res, 401, { ok: false, error: 'Incorrect username or password.' });
-      return sendJson(res, 200, Object.assign({ ok: true }, whoOf(a), { token: await newSession(a), data: a.data, paid: paidOf(a) }));
+      return sendJson(res, 200, Object.assign({ ok: true }, whoOf(a), { token: await newSession(a), data: a.data, paid: paidOf(a), theme: a.theme || null }));
     }
     case 'session': {      // still logged in? (the game opening)
       const a = await sessionAccount(m.token);
@@ -1191,6 +1334,46 @@ async function api(req, res, name) {
       if (!r.json || !r.json.url) { log('stripe: ' + String(r.text).slice(0, 300)); return sendJson(res, 502, { ok: false, error: 'The payment page couldn\'t be opened: try again later.' }); }
       return sendJson(res, 200, { ok: true, url: r.json.url });
     }
+    case 'spend': {        // one of PRODUCTS with the account's Credit ({item, usd: the price the game showed}): at once, no payment page
+      if (!creditOn()) return sendJson(res, 503, { ok: false, error: 'Credit isn\'t switched on for this server.' });
+      const a = await sessionAccount(m.token), it = PRODUCTS.find(x => x.id === m.item && !x.old);
+      if (!a) return sendJson(res, 401, { ok: false, error: 'Log in again to buy.' });
+      if (!it) return sendJson(res, 400, { ok: false, error: 'No such item.' });
+      if (limited(ip, 'spend', 30, 600000)) return sendJson(res, 429, { ok: false, error: 'Too many purchases at once: wait a few minutes.' });
+      const c = Math.round(it.usd * 100);
+      // (its price changed since the game showed it: nothing's bought, and the game shows the new one)
+      if (Math.round(+m.usd * 100) !== c) return sendJson(res, 409, { ok: false, code: 'price', error: `Its price is ${usd(c)} now: have another look.`, store: storeInfo() });
+      if (it.pass && paidOf(a).prem) return sendJson(res, 400, { ok: false, error: 'You already have the Premium Pass.' });
+      if (creditOf(a) < c) return sendJson(res, 402, { ok: false, code: 'short', error: `Not enough Credit: you have ${usd(creditOf(a))}.`, paid: paidOf(a) });
+      // (taken and given in one go, before anything else can run: a second click can't spend it twice)
+      walletAdd(a, -c, it.id);
+      give(a, it);
+      try { await putAccount(a); } catch (e) {
+        // (not written: this server's copy went too, so the account is as it was)
+        log(`credit: ${a.name} buying ${it.id} not saved (${e.message})`);
+        return sendJson(res, 409, { ok: false, code: 'nosave', error: 'The game server couldn\'t save that: nothing was taken. Try again in a moment.' });
+      }
+      log(`credit: ${a.name} bought ${it.id} for ${usd(c)} (${usd(creditOf(a))} left)`);
+      return sendJson(res, 200, { ok: true, paid: paidOf(a) });
+    }
+    case 'addcredit': {    // Stripe's payment page for Credit ({n}: one of CREDIT_ADD, in cents; back: 'account', from the website)
+      if (!creditOn() || !payOn()) return sendJson(res, 503, { ok: false, error: 'Adding Credit isn\'t switched on for this server yet.' });
+      const a = await sessionAccount(m.token), n = Math.round(+m.n || 0);
+      if (!a) return sendJson(res, 401, { ok: false, error: 'Log in again to add Credit.' });
+      if (!CREDIT_ADD.includes(n)) return sendJson(res, 400, { ok: false, error: 'Pick one of the amounts.' });
+      if (creditOf(a) + n > CREDIT_MAX) return sendJson(res, 400, { ok: false, error: `An account holds at most ${usd(CREDIT_MAX)} of Credit, and you have ${usd(creditOf(a))}.` });
+      if (limited(ip, 'buy', 12, 600000)) return sendJson(res, 429, { ok: false, error: 'Too many tries: wait a few minutes.' });
+      const base = publicUrl(req), site = m.back === 'account';
+      const r = await stripeApi('checkout/sessions', {
+        mode: 'payment', client_reference_id: a.key, 'metadata[account]': a.key, 'metadata[add]': String(n),
+        'payment_intent_data[metadata][account]': a.key, 'payment_intent_data[metadata][add]': String(n),
+        'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': 'usd',
+        'line_items[0][price_data][unit_amount]': String(n),
+        'line_items[0][price_data][product_data][name]': 'Web Rivals Credit: ' + usd(n),
+        success_url: base + (site ? '/account?paid=1' : '/paid?ok=1&credit=1'), cancel_url: base + (site ? '/account' : '/paid?ok=0') });
+      if (!r.json || !r.json.url) { log('stripe: ' + String(r.text).slice(0, 300)); return sendJson(res, 502, { ok: false, error: 'The payment page couldn\'t be opened: try again later.' }); }
+      return sendJson(res, 200, { ok: true, url: r.json.url });
+    }
   }
   return sendJson(res, 404, { ok: false, error: 'No such thing.' });
 }
@@ -1202,13 +1385,17 @@ async function handle(req, res) {
     if (p.startsWith('/api/')) { await api(req, res, p.slice(5)); return; }
     if (p === '/stripe/webhook' && req.method === 'POST') { await stripeWebhook(req, res); return; }
     if (p === '/paid') { paidPage(req, res); return; }
-    if (p === '/left') { leftPage(req, res); return; }
+    // Leave (from the "Disconnected" message): the website's home, as Roblox's app goes back to its
+    // home page (their ask, 2026-12-09; it was a black page that said you'd left)
+    if (p === '/left') { res.writeHead(302, { Location: '/home', 'Cache-Control': 'no-store' }); res.end(); return; }
     if ((req.method === 'GET' || req.method === 'HEAD') && SITE.test(p)) { sitePage(req, res); return; }
-    const um = /^\/users\/(\d{1,12})\/profile\/?$/.exec(p);       // (Roblox's address, by User ID: the profile page)
-    if (um && (req.method === 'GET' || req.method === 'HEAD')) {
-      const a = Store.on ? await byId(um[1]) : null;
-      if (a) { res.writeHead(302, { Location: '/profile/' + a.name, 'Cache-Control': 'no-store' }); res.end(); }
-      else { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end('No player has that User ID.'); }
+    // a profile's address is Roblox's, by User ID: /users/<id>/profile (their ask, 2026-12-09). The
+    // one by username (older links) goes there
+    const pn = /^\/profile\/(\w{1,20})\/?$/.exec(p);
+    if (pn && (req.method === 'GET' || req.method === 'HEAD')) {
+      const a = Store.on ? await byName(pn[1]) : null;
+      if (a && a.id) { res.writeHead(302, { Location: '/users/' + a.id + '/profile', 'Cache-Control': 'no-store' }); res.end(); }
+      else sitePage(req, res);
       return;
     }
     const pm = /^\/pic\/(\w{1,20})\/(head|body)\.png$/.exec(p);
@@ -1458,8 +1645,86 @@ async function befriend(me, t) {
   return { ok: true, rel: 'friend' };
 }
 
+// ------------------------------------------------------------------ email (codes)
+/* Like Roblox (their ask, 2026-12-09): an account can have an email, verified with a code this server
+   emails to it (6 digits, good for 15 minutes, 5 tries); the password can only be changed with a
+   verified email, and with a code sent to it right then. The emails go out through an email
+   service's HTTPS API, since Render's free servers can't send mail themselves (ports 25, 465 and
+   587 are blocked there): BREVO_API_KEY (Brevo) or RESEND_API_KEY (Resend), and MAIL_FROM, the
+   address they come from (verified with that service). Neither set: on this computer the code is
+   written in this window instead, to try it; on Render, players are told email isn't set up yet.
+   An address is only shown to its own account, hidden (c*****9@gmail.com), and never written in
+   full to the log. */
+const CODE_MIN = 15, CODE_TRIES = 5, CODE_GAP = 60000;
+const mailOn = () => !!((process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) && process.env.MAIL_FROM);
+const canMail = () => mailOn() || !process.env.RENDER;
+const goodMail = e => typeof e === 'string' && e.length <= 254
+  && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(e);
+function maskMail(e) {
+  const [u, d] = String(e).split('@');
+  return (u.length <= 2 ? u[0] + '*' : u[0] + '*'.repeat(Math.min(6, u.length - 2)) + u[u.length - 1]) + '@' + d;
+}
+async function sendMail(to, subject, text, html) {
+  const from = process.env.MAIL_FROM;
+  if (process.env.BREVO_API_KEY && from) {
+    const r = await httpsJson('https://api.brevo.com/v3/smtp/email', { headers: { 'api-key': process.env.BREVO_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ sender: { email: from, name: 'Blox Arena' }, to: [{ email: to }], subject, textContent: text, htmlContent: html }) });
+    if (r.status >= 300) throw new Error('Brevo said ' + r.status + ': ' + String(r.text).slice(0, 200));
+    return;
+  }
+  if (process.env.RESEND_API_KEY && from) {
+    const r = await httpsJson('https://api.resend.com/emails', { headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'Blox Arena <' + from + '>', to: [to], subject, text, html }) });
+    if (r.status >= 300) throw new Error('Resend said ' + r.status + ': ' + String(r.text).slice(0, 200));
+    return;
+  }
+  if (process.env.RENDER) throw new Error('no email service set up');
+  log(`[email not sent: no email service set up] to ${maskMail(to)}: ${subject}. ${text}`);
+}
+/** a code emailed to addr, for why ('link': to verify the address; 'pass': to change the password).
+    -> null, or why it couldn't be sent */
+async function mailCode(a, why, addr, ip) {
+  if (!canMail()) return 'This server can\'t send emails yet.';
+  if (a.ecode && Date.now() - a.ecode.at < CODE_GAP) return 'Wait a minute before asking for another code.';
+  if (limited(ip, 'mail', 12, 3600000) || limited('acct:' + a.key, 'mail', 6, 3600000)) return 'That\'s a lot of codes: try again later.';
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const what = why === 'pass' ? 'change your password' : 'verify your email';
+  try {
+    await sendMail(addr, `Your Blox Arena code: ${code}`,
+      `Your Blox Arena code to ${what} is ${code}. It works for ${CODE_MIN} minutes. If you didn't ask for it, ignore this email: nothing changes without it.`,
+      `<div style="font:16px/1.5 Arial,sans-serif;color:#1b1f27"><p>Your Blox Arena code to ${what}:</p>`
+      + `<p style="font:800 32px Arial,sans-serif;letter-spacing:6px;margin:12px 0">${code}</p>`
+      + `<p>It works for ${CODE_MIN} minutes. If you didn't ask for it, ignore this email: nothing changes without it.</p></div>`);
+  } catch (e) { log(`email to ${maskMail(addr)} failed: ${e.message}`); return 'The email couldn\'t be sent: check the address, or try again later.'; }
+  a.ecode = { h: codeHash(a, why, code), why, addr, exp: Date.now() + CODE_MIN * 60000, n: 0, at: Date.now() };
+  await putAccount(a);
+  return null;
+}
+const codeHash = (a, why, code) => crypto.createHash('sha256').update(a.key + ':' + why + ':' + String(code)).digest('hex');
+/** is this the code that was sent (for why)? -> null, or what's wrong (a wrong one counts as a try) */
+async function codeWrong(a, why, code) {
+  const c = a.ecode;
+  if (!c || c.why !== why || Date.now() > c.exp) return 'That code has run out: send a new one.';
+  if (c.n >= CODE_TRIES) return 'Too many wrong codes: send a new one.';
+  const h = Buffer.from(codeHash(a, why, String(code || '').trim()), 'hex'), want = Buffer.from(c.h, 'hex');
+  if (h.length === want.length && crypto.timingSafeEqual(h, want)) return null;
+  c.n++;
+  await putAccount(a);
+  return c.n >= CODE_TRIES ? 'Too many wrong codes: send a new one.' : 'That code isn\'t right.';
+}
+async function passRight(a, pass) {
+  const h = Buffer.from(await hashPass(String(pass || '').slice(0, 200), a.salt), 'hex'), want = Buffer.from(a.hash, 'hex');
+  return h.length === want.length && crypto.timingSafeEqual(h, want);
+}
+/** what the account page shows of your email: hidden, verified or not; a code on its way */
+function mailOf(a) {
+  const c = a.ecode && Date.now() < a.ecode.exp && a.ecode.n < CODE_TRIES ? a.ecode : null;
+  return { email: a.email && a.email.addr ? { m: maskMail(a.email.addr), ok: a.email.ok ? 1 : 0 } : null, can: canMail() ? 1 : 0,
+    pend: c ? { why: c.why, to: maskMail(c.addr), again: Math.max(0, c.at + CODE_GAP - Date.now()) } : null };
+}
+
 /** /api/<name> for friends, profiles, private servers and gifts: (me: the logged-in account, m: the
-    request) -> the answer. Only 'profile' works logged out */
+    request) -> the answer. Only 'profile' and 'search' work logged out */
 const SOCIAL = {
   /** your friends (and where they are), friend requests both ways, who you blocked, your privacy */
   async friends(me) {
@@ -1472,8 +1737,8 @@ const SOCIAL = {
   /** a profile page ({name}: their username, or {id}: their User ID): anyone's; where they are only
       to their friends and themselves */
   async profile(me, m) {
-    const t = m.id !== undefined && m.id !== null ? await byId(m.id) : await byName(m.name);
-    if (!t) return no('No player has that username.', 404);
+    const byNum = m.id !== undefined && m.id !== null, t = byNum ? await byId(m.id) : await byName(m.name);
+    if (!t) return no(byNum ? 'No player has that User ID.' : 'No player has that username.', 404);
     const rel = relOf(me, t), ts = soc(t), card = cardOf(t, true);
     card.seen = await seenOf(t);
     return { ok: true, card, rel, nf: ts.f.length, fr: await cards(ts.f.slice(-9).reverse()),
@@ -1557,8 +1822,10 @@ const SOCIAL = {
     if (dn === shownName(me)) return Object.assign({ ok: true }, whoOf(me));
     const next = whoOf(me).dnNext;
     if (next > Date.now()) return Object.assign(no(`You can change your display name once every ${DN_DAYS} days.`), { dnNext: next });
+    const was = shownName(me);
     me.dn = dn; me.dnAt = Date.now();
     await putAccount(me);
+    indexAccount(me, was);
     log(`${me.name} (User ID ${me.id}) is now shown as ${dn}`);
     for (const p of online.get(me.key) || []) {
       p.dn = p.want = dn;
@@ -1578,18 +1845,88 @@ const SOCIAL = {
   async acct(me) {
     const d = me.data && typeof me.data === 'object' ? me.data : {}, card = cardOf(me, true);
     card.seen = await seenOf(me);
-    return { ok: true, card, cubes: count(d.cubes), paid: paidOf(me), pr: soc(me).pr };
+    return Object.assign({ ok: true, card, cubes: count(d.cubes), paid: paidOf(me), pr: soc(me).pr, theme: me.theme || null }, mailOf(me), walletInfo(me));
   },
-  /** a new password ({old, pass}) */
-  async pass(me, m, req, ip) {
+  /** the website's look ({theme}: 'system', the default, 'dark' or 'light'; Roblox's Account Info has it) */
+  async theme(me, m) {
+    me.theme = ['system', 'dark', 'light'].includes(m.theme) ? m.theme : 'system';
+    await putAccount(me);
+    return { ok: true, theme: me.theme };
+  },
+  /** players by how their username or display name starts ({q}; n: how many, 30 at most): the
+      website's search bar (their ask, 2026-12-09, Roblox's). Exact username first, then usernames,
+      then display names, shortest first. Where they are: only your friends' */
+  async search(me, m, req, ip) {
+    const q = String(m.q || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 20);
+    if (!q || !/^[a-z0-9_ ]+$/.test(q)) return { ok: true, q, res: [] };
+    if (limited(ip, 'search', 120, 60000)) return no('Too many searches: wait a moment.', 429);
+    const n = Math.max(1, Math.min(30, m.n | 0 || 30)), keys = [];
+    const add = k => { if (k && !keys.includes(k)) keys.push(k); };
+    const flat = q.replace(/ /g, '');
+    if (/^\w{3,20}$/.test(flat) && await getAccount(flat).catch(() => null)) add(flat);
+    const [byN, byD] = await Promise.all([Store.zpre('ix:name', flat, n * 2).catch(() => []), Store.zpre('ix:dn', q, n * 2).catch(() => [])]);
+    byN.map(String).sort((a, b) => a.length - b.length || (a < b ? -1 : 1)).forEach(add);
+    byD.map(s => String(s).split('\u0001')).sort((a, b) => a[0].length - b[0].length || (a[0] < b[0] ? -1 : 1)).forEach(x => add(x[1]));
+    const res = await cards(keys.slice(0, n).map(k => ({ k })), (e, a) => {
+      const rel = relOf(me, a);
+      return { fr: rel === 'friend' ? 1 : 0, on: rel === 'friend' || rel === 'self' ? whereIs(a.key) : undefined };
+    });
+    return { ok: true, q, res };
+  },
+  /** add your email, or change it ({addr}; a verified one needs your password, {old}): a code goes to it */
+  async email(me, m, req, ip) {
+    const addr = String(m.addr || '').trim().toLowerCase();
+    if (!goodMail(addr)) return no('That doesn\'t look like an email address.');
+    if (me.email && me.email.ok) {
+      if (addr === me.email.addr) return no('That\'s your email already.');
+      if (limited(ip, 'login', 15, 300000)) return no('Too many tries: wait a few minutes.', 429);
+      if (!await passRight(me, m.old)) return no('Your password isn\'t right.', 403);       // (not 401: that's "logged out")
+    }
+    const e = await mailCode(me, 'link', addr, ip);
+    if (e) return no(e);
+    return Object.assign({ ok: true }, mailOf(me));
+  },
+  /** the code from that email ({code}): the email is yours, verified */
+  async emailok(me, m) {
+    const e = await codeWrong(me, 'link', m.code);
+    if (e) return no(e);
+    const old = me.email && me.email.ok ? me.email.addr : null;
+    me.email = { addr: me.ecode.addr, ok: 1, at: Date.now() };
+    delete me.ecode;
+    await putAccount(me);
+    log(`${me.name} verified an email`);
+    if (old && old !== me.email.addr) {       // (the old address hears of it, as Roblox's does)
+      sendMail(old, 'Your Blox Arena email was changed', `The email of your Blox Arena account ${me.name} was just changed to ${maskMail(me.email.addr)}. If that wasn't you, log in and change your password right away.`,
+        `<div style="font:16px/1.5 Arial,sans-serif;color:#1b1f27"><p>The email of your Blox Arena account <b>${me.name}</b> was just changed to ${maskMail(me.email.addr)}.</p><p>If that wasn't you, log in and change your password right away.</p></div>`)
+        .catch(err => log('email: ' + err.message));
+    }
+    return Object.assign({ ok: true }, mailOf(me));
+  },
+  /** a code to change your password ({old}: the password now), sent to your verified email */
+  async passcode(me, m, req, ip) {
+    if (!me.email || !me.email.ok) return no('Add and verify an email first.', 403);
     if (limited(ip, 'login', 15, 300000)) return no('Too many tries: wait a few minutes.', 429);
-    const h = Buffer.from(await hashPass(String(m.old || '').slice(0, 200), me.salt), 'hex'), want = Buffer.from(me.hash, 'hex');
-    if (h.length !== want.length || !crypto.timingSafeEqual(h, want)) return no('Your current password isn\'t right.', 401);
+    if (!await passRight(me, m.old)) return no('Your current password isn\'t right.', 403);
+    const e = await mailCode(me, 'pass', me.email.addr, ip);
+    if (e) return no(e);
+    return Object.assign({ ok: true }, mailOf(me));
+  },
+  /** a new password ({old, pass, code}): only with a verified email, and the code just sent to it */
+  async pass(me, m, req, ip) {
+    if (!me.email || !me.email.ok) return no('Add and verify an email first: then you can change your password.', 403);
+    if (limited(ip, 'login', 15, 300000)) return no('Too many tries: wait a few minutes.', 429);
+    if (!await passRight(me, m.old)) return no('Your current password isn\'t right.', 403);
     const e = badPass(String(m.pass || ''), me.name);
     if (e) return no(e);
+    const ce = await codeWrong(me, 'pass', m.code);
+    if (ce) return no(ce);
+    delete me.ecode;
     me.salt = crypto.randomBytes(16).toString('hex'); me.hash = await hashPass(String(m.pass), me.salt);
     await putAccount(me);
     log(`${me.name} changed their password`);
+    sendMail(me.email.addr, 'Your Blox Arena password was changed', 'The password of your Blox Arena account ' + me.name + ' was just changed. If that wasn\'t you, change it again right away.',
+      `<div style="font:16px/1.5 Arial,sans-serif;color:#1b1f27"><p>The password of your Blox Arena account <b>${me.name}</b> was just changed.</p><p>If that wasn't you, change it again right away.</p></div>`)
+      .catch(err => log('email: ' + err.message));
     return { ok: true };
   },
   /** your private server (or none) and the ones you can join: those you're a member of, and your
@@ -1600,7 +1937,7 @@ const SOCIAL = {
       if (!a || !a.ps || !a.ps.on || had.has(a.key) || soc(a).b.includes(me.key) || (why === 'friend' && !a.ps.fr)) return;
       had.add(a.key);
       const r = psRooms.get(a.key);
-      can.push({ owner: a.name, odn: shownName(a), name: a.ps.name, n: r ? r.players.size : 0, why, c: cardOf(a).c, pic: a.pic ? a.pic.at : 0 });
+      can.push({ owner: a.name, oid: a.id || 0, odn: shownName(a), name: a.ps.name, n: r ? r.players.size : 0, why, c: cardOf(a).c, pic: a.pic ? a.pic.at : 0 });
     };
     const mem = await Promise.all((Array.isArray(me.psIn) ? me.psIn : []).slice(-100).map(k => getAccount(k).catch(() => null)));
     for (const a of mem) if (a && a.ps && a.ps.mem.includes(me.key)) add(a, 'member');
@@ -1720,10 +2057,13 @@ const SOCIAL = {
 /* Roblox's website, for this game (their ask, 2026-12-09): your profile, your friends, your
    private server's page and your account. These paths get one small page that runs game/site.js
    (Publish.bat only uploads index.html and game/*.js, so the site lives in game/). */
-const SITE = /^\/(home|friends(\/(requests|blocked))?|private-server|account|login|profile\/\w{1,20})\/?$/;
+const SITE = /^\/(home|friends(\/(requests|blocked))?|private-server|account|login|search|users\/\d{1,12}\/profile)\/?$/;
 function sitePage(req, res) {
   const body = Buffer.from(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Blox Arena</title><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet"></head>
+<title>Blox Arena</title><meta name="color-scheme" content="dark light">
+<style>html{background:#10131a}html[data-theme=light]{background:#e9edf3}</style>
+<script>try{var t=localStorage.getItem('bloxarena.theme');document.documentElement.dataset.theme=t==='light'||t==='dark'?t:matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}catch(e){}</script>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet"></head>
 <body><div id="site"></div><script src="/game/site.js?v=${VERSION}"></script></body></html>`);
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Length': body.length });
   res.end(req.method === 'HEAD' ? undefined : body);
@@ -1785,6 +2125,9 @@ server.listen(PORT, () => {
   if (Store.check) Store.check().then(() => log('Accounts database: connected.'),
     e => log(`Accounts database: NOT connected (${e.message}). ${DB_WHY[Store.why] || ''} (Render: the service, Environment: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.)`));
   if (payOn()) console.log('Real-money purchases are on (Stripe).');
+  console.log(mailOn() ? 'Emails (account codes) go out through ' + (process.env.BREVO_API_KEY ? 'Brevo' : 'Resend') + '.'
+    : 'Emails: no email service set (BREVO_API_KEY or RESEND_API_KEY, and MAIL_FROM)' + (process.env.RENDER ? ', so players can\'t verify an email or change their password yet.' : ': account codes are written here instead.'));
+  setTimeout(indexAll, 3000);
   if (lan.length) console.log(`Friends on the same Wi-Fi: ${lan.map(a => `http://${a}:${PORT}`).join('  or  ')}`);
   console.log('Close this window (or press Ctrl+C) to stop it.');
   if (process.argv.includes('--open')) {

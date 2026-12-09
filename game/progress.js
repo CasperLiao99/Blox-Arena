@@ -298,7 +298,7 @@ const Progress = {
   /** a match you played to the end: XP, your streak. What it gave, for the end screen */
   onMatch(m, won) {
     const p = G.player, d = Settings.data;
-    const rounds = (m.scores && m.scores[p.team]) || 0;
+    const rounds = Combat.ffa ? 0 : (m.scores && m.scores[p.team]) || 0;     // (FFA's score is points, not rounds)
     const parts = [['Match played', XP_GAIN.play]];
     if (won) parts.push(['Victory', XP_GAIN.win]);
     if (p.kills) parts.push([p.kills + ' elimination' + (p.kills === 1 ? '' : 's'), p.kills * XP_GAIN.elim]);

@@ -14,6 +14,15 @@
     --text: #eef2f8; --muted: #9aa4b5; --accent: #ffd24a; --good: #41d67a; --bad: #ff5a52; --blue: #3d8bff; --red: #ff5a52;
   }
   * { box-sizing: border-box; }
+  /* scrollbars: slim and rounded everywhere, no track or arrows (their ask, 2026-12-09: the default
+     "is ugly"). (Firefox has only the thin one; in Chrome a list that sets scrollbar-width keeps its own) */
+  ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 99px; background: rgba(255,255,255,.28) padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: rgba(255,255,255,.48); }
+  ::-webkit-scrollbar-thumb:active { background-color: rgba(255,255,255,.6); }
+  @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; } }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1016; color: var(--text); font: 600 14px/1.25 Inter, system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
   input { user-select: text; -webkit-user-select: text; }
   #game-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
@@ -923,6 +932,12 @@
   .mt.on { background: rgba(255,255,255,.92); color: #15181f; border-color: #fff; }
   .ms-cubes { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px 0 8px; border-radius: 10px; background: rgba(0,0,0,.5); font: 800 17px Montserrat, Inter, sans-serif; }
   .ms-cubes img.cube { width: 24px; height: 24px; }
+  /* your Credit (Shop, Pass): money kept on the account; a click adds some */
+  .ms-credit { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 5px 0 9px; border-radius: 10px; border: 0; background: rgba(0,0,0,.5); color: #fff;
+    font: 800 17px Montserrat, Inter, sans-serif; transition: scale .1s var(--sine), filter .15s var(--sine); }
+  .ms-credit .i { width: 22px; height: 22px; fill: rgb(85,255,127); }
+  .ms-credit i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--line); background: rgba(85,255,127,.5); font: 800 15px/1 Montserrat, Inter, sans-serif; font-style: normal; text-shadow: var(--outline); }
+  .ms-credit:hover { filter: brightness(1.15); } .ms-credit:active { scale: .94; }
   .ms-x { width: 38px; height: 38px; border-radius: 10px; border: 2px solid var(--line); background: rgba(255,85,127,.75); display: grid; place-items: center;
     transition: scale .1s var(--sine), filter .15s var(--sine); }
   .ms-x .i { width: 22px; height: 22px; fill: #fff; } .ms-x:hover { filter: brightness(1.12); } .ms-x:active { scale: .9; }
@@ -1027,7 +1042,17 @@
   #mscreen .mc:not(.hidden) .mc-box { animation: pop .3s var(--back); } #mscreen .mc.out .mc-box { animation: popOut .15s var(--sine) forwards; }
   .mc-box { min-width: 360px; padding: 22px 26px; border-radius: 16px; background: rgba(20,22,30,.94); border: 2px solid var(--line); box-shadow: var(--glow); text-align: center; }
   .mc-t { font: 800 20px Montserrat, Inter, sans-serif; } .mc-s { margin-top: 6px; font: 700 13px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.8); }
-  .mc-b { display: flex; justify-content: center; gap: 10px; margin-top: 18px; }
+  .mc-b { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; }
+  /* the Credit box (Roblox's purchase box): the item and its price, your Credit before and after */
+  .mc-it { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 14px 0 6px; font: 800 26px Montserrat, Inter, sans-serif; color: #fff; text-shadow: var(--outline); }
+  .mc-it img.cube { width: 42px; height: 42px; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+  .mc-usd { padding: 3px 10px; border-radius: 9px; border: 2px solid var(--line); background: rgba(76,174,255,.5); font-size: 17px; }
+  .mc-pass { padding: 5px 12px; border-radius: 9px; border: 2px solid rgb(255,194,61); background: linear-gradient(120deg, rgba(255,194,61,.55), rgba(180,107,255,.5)); font-size: 15px; letter-spacing: 1px; }
+  .mc-cr { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; font: 700 13px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.8); }
+  .mc-cr .i { width: 18px; height: 18px; fill: rgb(85,255,127); } .mc-cr b { color: #fff; } .mc-short { color: rgb(255,120,150); }
+  .mc-fine { max-width: 380px; margin: 10px auto 0; font: 700 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.62); }
+  .mc-amts { flex-basis: 100%; display: flex; justify-content: center; gap: 8px; }
+  .mc-b .btn[disabled] { opacity: .4; pointer-events: none; }
   /* today's login reward: pops up once a day in the lobby */
   #loginpop { position: fixed; inset: 0; z-index: 47; display: grid; place-items: center; }
   #loginpop .lp-bg { position: absolute; inset: 0; background: rgba(8,10,18,.45); backdrop-filter: blur(6px); animation: fadeIn .18s var(--sine); }

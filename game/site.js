@@ -1,6 +1,10 @@
 /* =====================================================================
-   site.js — the game's website (server.js SITE): /home, /profile/<name>,
-   /friends (/requests, /blocked), /private-server, /account, /login.
+   site.js — the game's website (server.js SITE): /home, /users/<id>/profile
+   (Roblox's address; /profile/<name> goes there), /search?q=, /friends
+   (/requests, /blocked), /private-server, /account, /login. The search
+   bar in the top bar finds players by name; the Account page picks the
+   theme (System, Dark or Light) and adds the email a password change
+   needs.
    Roblox's pages for this game (their ask, 2026-12-09), in the game's
    own look: grey glass panels with the light line, a soft black glow,
    Montserrat, green for doing, pink for taking away, quick pops. The
@@ -37,6 +41,27 @@
   }
   const setWho = r => lsSet('bloxarena.who', JSON.stringify({ name: String(r.name), dn: String(r.dn || r.name), id: +r.id || null, dnNext: +r.dnNext || 0 }));
 
+  // ---------------------------------------------------------------- the theme
+  /* Roblox's (their ask, 2026-12-09): System, the default, follows the computer's light or dark
+     mode, as it changes; Dark; Light. Kept in this browser, and on the account when logged in
+     (another browser takes it at the next login). The page's head sets it before anything shows
+     (server.js sitePage), so there's no flash of the other one */
+  const THEMES = [['system', 'System'], ['dark', 'Dark'], ['light', 'Light']];
+  const themeOf = () => { const t = lsGet('bloxarena.theme'); return t === 'dark' || t === 'light' ? t : 'system'; };
+  const sysLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  function applyTheme() {
+    const t = themeOf();
+    document.documentElement.dataset.theme = t === 'system' ? (sysLight && sysLight.matches ? 'light' : 'dark') : t;
+  }
+  function setTheme(t, save) {
+    lsSet('bloxarena.theme', t);
+    applyTheme();
+    if (save && tok.get()) call('theme', { theme: t });
+  }
+  if (sysLight) { if (sysLight.addEventListener) sysLight.addEventListener('change', applyTheme); else if (sysLight.addListener) sysLight.addListener(applyTheme); }
+  window.addEventListener('storage', e => { if (e.key === 'bloxarena.theme') applyTheme(); });     // (another tab picked one)
+  applyTheme();
+
   /** POST /api/<name> with the login: its answer. out: the login is over (the page asks for it again) */
   async function call(name, body) {
     try {
@@ -55,38 +80,98 @@
   const CSS = `
   :root { --sine: cubic-bezier(0.61, 1, 0.88, 1); --back: cubic-bezier(0.34, 1.56, 0.64, 1); --glow: 0 0 22px 6px rgba(0,0,0,.35);
     --line: rgb(195,195,195); --outline: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 6px rgba(0,0,0,.5);
-    --green: rgba(85,255,127,.5); --pink: rgba(255,85,127,.55); --blue: rgba(76,174,255,.5); --orange: rgba(255,170,60,.55); }
+    --green: rgba(85,255,127,.5); --pink: rgba(255,85,127,.55); --blue: rgba(76,174,255,.5); --orange: rgba(255,170,60,.55);
+    /* the theme (Dark; Light below): the page, its text, the glass, the wells, the fields */
+    --bg: #10131a; --bg-a: #2f3a50; --bg-b: #1d2a2a; --bg-c: #161a23; --bg-d: #0d1016;
+    --fg: #fff; --fg2: rgba(255,255,255,.72); --fg3: rgba(255,255,255,.6); --ts: var(--outline); --ink-green: rgb(85,255,127); --ink-red: rgb(255,120,150);
+    --nav: rgba(30,30,30,.72); --panel: rgba(60,60,60,.5); --well: rgba(0,0,0,.3); --well2: rgba(0,0,0,.45); --field: rgba(0,0,0,.45); --field-on: rgba(0,0,0,.6);
+    --hover: rgba(255,255,255,.1); --sel: rgba(255,255,255,.18); --rule: rgba(255,255,255,.12); --sw-off: rgba(0,0,0,.6);
+    --thumb: rgba(255,255,255,.26); --thumb-on: rgba(255,255,255,.45); color-scheme: dark; }
+  html[data-theme=light] { --bg: #e9edf3; --bg-a: #ffffff; --bg-b: #d9e6ef; --bg-c: #f3f5f9; --bg-d: #dde3eb;
+    --fg: #1b2130; --fg2: rgba(27,33,48,.74); --fg3: rgba(27,33,48,.58); --ts: none; --ink-green: rgb(16,150,70); --ink-red: rgb(205,35,80);
+    --line: rgb(160,168,182); --glow: 0 0 22px 4px rgba(40,50,70,.13);
+    --nav: rgba(255,255,255,.84); --panel: rgba(255,255,255,.74); --well: rgba(20,30,50,.06); --well2: rgba(20,30,50,.09); --field: rgba(255,255,255,.92); --field-on: #fff;
+    --hover: rgba(20,30,50,.07); --sel: rgba(20,30,50,.13); --rule: rgba(20,30,50,.12); --sw-off: rgba(20,30,50,.28);
+    --thumb: rgba(20,30,50,.24); --thumb-on: rgba(20,30,50,.42); color-scheme: light;
+    /* (the see-through greens and pinks are for a dark page: on a light one they're stronger) */
+    --green: rgba(40,205,95,.88); --pink: rgba(245,75,120,.88); --blue: rgba(45,145,245,.88); --orange: rgba(245,150,35,.9); }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; min-height: 100%; }
-  body { font: 600 14px Montserrat, system-ui, sans-serif; color: #fff; background: #10131a; overflow-y: scroll; }
-  body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: radial-gradient(1200px 600px at 50% -10%, #2f3a50, transparent 70%),
-    radial-gradient(900px 500px at 100% 100%, #1d2a2a, transparent 70%), linear-gradient(#161a23, #0d1016); }
+  /* (the page's colour is on html, as the page's head sets it first: body's own would cover the glow below) */
+  html { background: var(--bg); }
+  body { font: 600 14px Montserrat, system-ui, sans-serif; color: var(--fg); background: transparent; overflow-y: scroll; }
+  body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: radial-gradient(1200px 600px at 50% -10%, var(--bg-a), transparent 70%),
+    radial-gradient(900px 500px at 100% 100%, var(--bg-b), transparent 70%), linear-gradient(var(--bg-c), var(--bg-d)); }
   a { color: inherit; }
-  .t { text-shadow: var(--outline); }
+  .t { text-shadow: var(--ts); }
+  /* scrollbars: a slim rounded bar, no track, no arrows (their ask, 2026-12-09: the default "is ugly") */
+  ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 99px; background: var(--thumb) padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--thumb-on); }
+  ::-webkit-scrollbar-thumb:active { background-color: var(--thumb-on); border-width: 2px; }
+  @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; } }
   /* top bar */
-  .nav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 18px; height: 58px; padding: 0 22px; background: rgba(30,30,30,.72);
+  .nav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 18px; height: 58px; padding: 0 22px; background: var(--nav);
     border-bottom: 2px solid var(--line); box-shadow: var(--glow); backdrop-filter: blur(8px); }
-  .logo { font: 800 20px Montserrat, sans-serif; letter-spacing: 1px; text-decoration: none; text-shadow: var(--outline); white-space: nowrap; }
-  .logo b { color: rgb(85,255,127); }
-  .nav nav { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
-  .nav nav a { padding: 8px 12px; border-radius: 6px; text-decoration: none; font-weight: 700; white-space: nowrap; text-shadow: var(--outline);
+  .logo { font: 800 20px Montserrat, sans-serif; letter-spacing: 1px; text-decoration: none; text-shadow: var(--ts); white-space: nowrap; }
+  .logo b { color: var(--ink-green); }
+  .nav nav { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .nav nav::-webkit-scrollbar { display: none; }
+  .nav nav a { padding: 8px 12px; border-radius: 6px; text-decoration: none; font-weight: 700; white-space: nowrap; text-shadow: var(--ts);
     transition: background .15s var(--sine); }
-  .nav nav a:hover { background: rgba(255,255,255,.1); }
-  .nav nav a.on { background: rgba(255,255,255,.18); }
-  .nav-r { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
-  .nav-r .me { display: flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 700; text-shadow: var(--outline); }
+  .nav nav a:hover { background: var(--hover); }
+  .nav nav a.on { background: var(--sel); }
+  .nav-r { display: flex; align-items: center; gap: 10px; white-space: nowrap; margin-left: auto; }
+  .nav-r .me { display: flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 700; text-shadow: var(--ts); }
   .nav-r .me .av { width: 32px; height: 32px; }
+  /* the search bar, in the middle of the top bar (Roblox's): players by name, as you type */
+  .srch { position: relative; flex: 1 1 240px; min-width: 150px; max-width: 440px; margin: 0 auto; }
+  .srch input[type=search] { width: 100%; height: 38px; padding: 0 12px 0 36px; border-radius: 6px; border: 2px solid var(--line); background: var(--field); color: var(--fg);
+    font: 700 14px Montserrat, sans-serif; outline: none; transition: border-color .15s var(--sine), background .15s var(--sine); }
+  .srch input[type=search]::placeholder { color: var(--fg3); }
+  .srch input[type=search]::-webkit-search-cancel-button { display: none; }
+  .srch input[type=search]:focus { border-color: rgb(85,255,127); background: var(--field-on); }
+  .srch svg.mag { position: absolute; left: 11px; top: 50%; translate: 0 -50%; width: 17px; height: 17px; fill: none; stroke: var(--fg2); stroke-width: 2.4; stroke-linecap: round; pointer-events: none; }
+  .sdrop { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 30; display: grid; padding: 6px; border-radius: 6px; border: 2px solid var(--line);
+    background: var(--nav); box-shadow: var(--glow); backdrop-filter: blur(12px); transform-origin: top center; animation: drop .18s var(--back); }
+  .sdrop.hidden { display: none; }
+  @keyframes drop { from { scale: .96; opacity: 0; } to { scale: 1; opacity: 1; } }
+  .sdrop a { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; text-decoration: none; min-width: 0; }
+  .sdrop a.hi, .sdrop a:hover { background: var(--sel); }
+  .sdrop .av { width: 32px; height: 32px; }
+  .sdrop .nm { display: grid; min-width: 0; }
+  .sdrop .nm b, .sdrop .nm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sdrop .nm b { text-shadow: var(--ts); } .sdrop .nm span { font-size: 12px; color: var(--fg2); }
+  .sdrop .all { justify-content: center; font-weight: 800; color: var(--fg2); border-top: 1px solid var(--rule); border-radius: 0 0 6px 6px; margin-top: 4px; padding-top: 9px; }
+  .sdrop .none { padding: 10px; text-align: center; color: var(--fg3); font-weight: 700; }
+  .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .pcard { display: grid; justify-items: center; gap: 4px; padding: 14px 8px 12px; border-radius: 6px; background: var(--well); text-decoration: none; min-width: 0;
+    animation: pop .25s var(--back) backwards; animation-delay: calc(var(--i, 0) * 25ms); transition: background .15s var(--sine), scale .1s var(--sine); }
+  .pcard:hover { background: var(--sel); } .pcard:active { scale: .97; }
+  .pcard .av { width: 96px; height: 96px; margin-bottom: 6px; }
+  .pcard b, .pcard span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pcard b { text-shadow: var(--ts); } .pcard span { font-size: 12px; color: var(--fg2); } .pcard span.on { color: var(--ink-green); }
   main { max-width: 1000px; margin: 0 auto; padding: 26px 20px 60px; display: grid; gap: 16px; }
   /* panels, as the game's */
-  .panel { background: rgba(60,60,60,.5); border: 2px solid var(--line); border-radius: 6px; box-shadow: var(--glow); padding: 16px 18px; backdrop-filter: blur(6px);
+  .panel { background: var(--panel); border: 2px solid var(--line); border-radius: 6px; box-shadow: var(--glow); padding: 16px 18px; backdrop-filter: blur(6px);
     animation: pop .3s var(--back) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
   @keyframes pop { from { scale: .9; opacity: 0; } to { scale: 1; opacity: 1; } }
-  main.calm .panel, main.calm .li { animation: none; }
-  h1 { font: 800 30px/1.15 Montserrat, sans-serif; margin: 0; text-shadow: var(--outline); overflow-wrap: anywhere; }
-  h2 { font: 800 18px Montserrat, sans-serif; margin: 0 0 12px; text-shadow: var(--outline); display: flex; align-items: center; gap: 8px; }
-  h2 .c { font-size: 13px; color: rgba(255,255,255,.7); font-weight: 700; }
-  .sub { color: rgba(255,255,255,.72); font-weight: 600; text-shadow: var(--outline); }
-  .muted { color: rgba(255,255,255,.6); }
+  main.calm .panel, main.calm .li, main.calm .pcard { animation: none; }
+  h1 { font: 800 30px/1.15 Montserrat, sans-serif; margin: 0; text-shadow: var(--ts); overflow-wrap: anywhere; }
+  h2 { font: 800 18px Montserrat, sans-serif; margin: 0 0 12px; text-shadow: var(--ts); display: flex; align-items: center; gap: 8px; }
+  h2 .c { font-size: 13px; color: var(--fg2); font-weight: 700; }
+  .sub { color: var(--fg2); font-weight: 600; text-shadow: var(--ts); }
+  .muted { color: var(--fg3); }
+  /* the theme picker (Account): three choices side by side */
+  .seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 8px; border: 2px solid var(--line); background: var(--well2); }
+  .seg button { border: 0; border-radius: 6px; padding: 8px 16px; background: transparent; color: var(--fg); font: 800 13px Montserrat, sans-serif; cursor: pointer;
+    text-shadow: var(--ts); transition: background .15s var(--sine), scale .1s var(--sine); }
+  .seg button:hover { background: var(--hover); } .seg button:active { scale: .94; }
+  .seg button.on { background: var(--green); color: #fff; text-shadow: var(--outline); }
+  .ok-tag { color: var(--ink-green); font-weight: 800; }
   /* buttons: green, a soft press (shrink and a white flash) */
   .btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 2px solid var(--line);
     border-radius: 6px; padding: 8px 16px; font: 800 13px Montserrat, sans-serif; letter-spacing: .3px; color: #fff; text-shadow: var(--outline);
@@ -103,23 +188,24 @@
   .btn:disabled:active { scale: 1; } .btn:disabled::after { display: none; }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
-  input[type=text], input[type=password] { width: 100%; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--line); background: rgba(0,0,0,.45);
-    color: #fff; font: 700 14px Montserrat, sans-serif; outline: none; transition: border-color .15s var(--sine), background .15s var(--sine); }
-  input:focus { border-color: rgb(85,255,127); background: rgba(0,0,0,.6); }
-  textarea { width: 100%; min-height: 96px; resize: vertical; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--line); background: rgba(0,0,0,.45);
-    color: #fff; font: 600 14px/1.45 Montserrat, sans-serif; outline: none; }
-  label.f { display: grid; gap: 6px; font-weight: 700; text-shadow: var(--outline); }
-  .err { color: rgb(255,120,150); font-weight: 700; text-shadow: var(--outline); min-height: 18px; }
+  input[type=text], input[type=password], input[type=email] { width: 100%; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--line); background: var(--field);
+    color: var(--fg); font: 700 14px Montserrat, sans-serif; outline: none; transition: border-color .15s var(--sine), background .15s var(--sine); }
+  input:focus { border-color: rgb(85,255,127); background: var(--field-on); }
+  input::placeholder, textarea::placeholder { color: var(--fg3); }
+  textarea { width: 100%; min-height: 96px; resize: vertical; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--line); background: var(--field);
+    color: var(--fg); font: 600 14px/1.45 Montserrat, sans-serif; outline: none; }
+  label.f { display: grid; gap: 6px; font-weight: 700; text-shadow: var(--ts); }
+  .err { color: var(--ink-red); font-weight: 700; text-shadow: var(--ts); min-height: 18px; }
   /* a switch (Allow Joining, Friends Allowed) */
-  .sw { position: relative; width: 52px; height: 28px; border-radius: 999px; border: 2px solid var(--line); background: rgba(0,0,0,.6); cursor: pointer; flex: none;
+  .sw { position: relative; width: 52px; height: 28px; border-radius: 999px; border: 2px solid var(--line); background: var(--sw-off); cursor: pointer; flex: none;
     transition: background .2s var(--sine); }
   .sw::before { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.6);
     transition: translate .25s var(--back); }
   .sw.on { background: rgba(85,255,127,.6); } .sw.on::before { translate: 24px 0; }
   .sw:disabled { opacity: .5; cursor: default; }
-  .opt { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,.12); }
+  .opt { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--rule); }
   .opt:first-of-type { border-top: 0; }
-  .opt b { display: block; text-shadow: var(--outline); } .opt span { color: rgba(255,255,255,.65); font-size: 12px; }
+  .opt b { display: block; text-shadow: var(--ts); } .opt span { color: var(--fg2); font-size: 12px; }
   /* avatars */
   .av { width: 46px; height: 46px; border-radius: 6px; background: radial-gradient(circle at 50% 35%, rgba(255,255,255,.18), rgba(0,0,0,.45)); border: 2px solid var(--line);
     flex: none; object-fit: cover; display: block; }
@@ -130,57 +216,63 @@
   .prof { display: flex; gap: 22px; align-items: flex-start; flex-wrap: wrap; }
   .prof .info { flex: 1; min-width: 240px; display: grid; gap: 10px; }
   .tags { display: flex; gap: 6px; flex-wrap: wrap; }
-  .tag { padding: 3px 9px; border-radius: 999px; background: rgba(0,0,0,.5); font: 800 11px Montserrat, sans-serif; letter-spacing: .4px; text-shadow: var(--outline); }
+  .tag { color: #fff; padding: 3px 9px; border-radius: 999px; background: rgba(0,0,0,.5); font: 800 11px Montserrat, sans-serif; letter-spacing: .4px; text-shadow: var(--outline); }
   .tag.lv { background: rgba(110,228,255,.35); } .tag.prem { background: rgba(255,194,61,.45); } .tag.on { background: rgba(85,255,127,.4); }
   .about { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
   .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
-  .stat { background: rgba(0,0,0,.35); border-radius: 6px; padding: 10px 12px; }
-  .stat b { display: block; font: 800 22px Montserrat, sans-serif; text-shadow: var(--outline); }
-  .stat span { color: rgba(255,255,255,.7); font-size: 12px; font-weight: 700; }
+  .stat { background: var(--well); border-radius: 6px; padding: 10px 12px; }
+  .stat b { display: block; font: 800 22px Montserrat, sans-serif; text-shadow: var(--ts); }
+  .stat span { color: var(--fg2); font-size: 12px; font-weight: 700; }
   .fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
   .fcell { display: grid; justify-items: center; gap: 6px; text-decoration: none; padding: 8px 4px; border-radius: 6px; transition: background .15s var(--sine); min-width: 0; }
-  .fcell:hover { background: rgba(255,255,255,.08); }
+  .fcell:hover { background: var(--hover); }
   .fcell .av { width: 72px; height: 72px; }
-  .fcell span { font-weight: 700; font-size: 12px; text-shadow: var(--outline); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fcell span { font-weight: 700; font-size: 12px; text-shadow: var(--ts); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Credit: the money on your account, what adds to it, and its history */
+  .cr-n { font: 800 34px Montserrat, sans-serif; color: var(--ink-green); text-shadow: var(--ts); margin-bottom: 4px; } .cr-n.neg { color: var(--ink-red); }
+  .cr-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } .cr-add .btn[disabled] { opacity: .4; cursor: default; }
+  .cr-h { margin: 18px 0 8px; font: 800 14px Montserrat, sans-serif; text-shadow: var(--ts); }
+  .cr-tx { display: grid; grid-template-columns: auto 1fr auto; gap: 7px 16px; font-weight: 700; padding: 10px 12px; border-radius: 6px; background: var(--well); }
+  .cr-tx .d { color: var(--fg2); } .cr-tx .pos { color: var(--ink-green); } .cr-tx .neg { color: var(--ink-red); } .cr-tx .pos, .cr-tx .neg { text-align: right; }
   .meta { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-weight: 700; }
-  .meta span:nth-child(odd) { color: rgba(255,255,255,.65); }
+  .meta span:nth-child(odd) { color: var(--fg2); }
   /* lists (friends, requests, members) */
   .list { display: grid; gap: 8px; }
-  .li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 6px; background: rgba(0,0,0,.3); animation: pop .25s var(--back) backwards;
+  .li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 6px; background: var(--well); animation: pop .25s var(--back) backwards;
     animation-delay: calc(var(--i, 0) * 25ms); }
   .li .nm { flex: 1; min-width: 0; display: grid; gap: 2px; }
-  .li .nm a { font-weight: 800; text-decoration: none; text-shadow: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .li .nm a { font-weight: 800; text-decoration: none; text-shadow: var(--ts); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .li .nm a:hover { text-decoration: underline; }
-  .li .nm span { font-size: 12px; color: rgba(255,255,255,.68); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .li .nm span.on { color: rgb(85,255,127); }
-  .empty { padding: 18px; text-align: center; color: rgba(255,255,255,.6); font-weight: 700; }
+  .li .nm span { font-size: 12px; color: var(--fg2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .li .nm span.on { color: var(--ink-green); }
+  .empty { padding: 18px; text-align: center; color: var(--fg3); font-weight: 700; }
   .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-  .tabs a { padding: 8px 14px; border-radius: 6px; border: 2px solid transparent; background: rgba(0,0,0,.45); text-decoration: none; font-weight: 800; text-shadow: var(--outline);
+  .tabs a { padding: 8px 14px; border-radius: 6px; border: 2px solid transparent; background: var(--well2); text-decoration: none; font-weight: 800; text-shadow: var(--ts);
     transition: background .15s var(--sine), border-color .15s var(--sine); }
-  .tabs a:hover { background: rgba(0,0,0,.6); }
-  .tabs a.on { border-color: var(--line); background: var(--green); }
+  .tabs a:hover { background: var(--sel); }
+  .tabs a.on { border-color: var(--line); background: var(--green); color: #fff; text-shadow: var(--outline); }
   .dot { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px; border-radius: 999px; background: rgb(255,85,127);
-    font: 800 11px Montserrat, sans-serif; }
+    color: #fff; font: 800 11px Montserrat, sans-serif; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
   .card { display: grid; gap: 6px; text-decoration: none; padding: 16px; transition: filter .15s var(--sine), scale .1s var(--sine); }
   .card:hover { filter: brightness(1.15); } .card:active { scale: .97; }
-  .card b { font: 800 17px Montserrat, sans-serif; text-shadow: var(--outline); }
-  .card span { color: rgba(255,255,255,.72); font-size: 13px; }
+  .card b { font: 800 17px Montserrat, sans-serif; text-shadow: var(--ts); }
+  .card span { color: var(--fg2); font-size: 13px; }
   .card.green { background: rgba(85,255,127,.3); }
   .hero { text-align: center; padding: 40px 20px; display: grid; gap: 12px; justify-items: center; }
   .hero h1 { font-size: 46px; letter-spacing: 2px; }
   .login { max-width: 400px; width: 100%; margin: 30px auto 0; display: grid; gap: 14px; }
-  .chk { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; text-shadow: var(--outline); }
+  .chk { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; text-shadow: var(--ts); }
   .chk input { width: 18px; height: 18px; accent-color: rgb(85,255,127); }
   .link { display: flex; gap: 8px; }
   .link input { font-size: 12px; }
   /* a note that comes and goes (saved, didn't work) */
-  #toast { position: fixed; left: 50%; bottom: 28px; translate: -50% 0; z-index: 20; padding: 10px 18px; border-radius: 6px; background: rgba(0,0,0,.78); border: 2px solid var(--line);
+  #toast { color: #fff; position: fixed; left: 50%; bottom: 28px; translate: -50% 0; z-index: 20; padding: 10px 18px; border-radius: 6px; background: rgba(0,0,0,.78); border: 2px solid var(--line);
     box-shadow: var(--glow); font-weight: 800; text-shadow: var(--outline); pointer-events: none; opacity: 0; scale: .9; transition: opacity .2s var(--sine), scale .3s var(--back); }
   #toast.on { opacity: 1; scale: 1; } #toast.bad { border-color: rgb(255,85,127); }
-  .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; margin: 30px auto; }
+  .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--rule); border-top-color: var(--fg); animation: spin .8s linear infinite; margin: 30px auto; }
   @keyframes spin { to { rotate: 360deg; } }
-  @media (max-width: 720px) { .nav { gap: 10px; padding: 0 10px; } .logo { font-size: 16px; } .nav-r .me span { display: none; } h1 { font-size: 24px; } .body { width: 150px; height: 225px; } }
+  @media (max-width: 720px) { .nav { gap: 10px; padding: 0 10px; } .logo { font-size: 16px; } .srch { flex-basis: 150px; min-width: 120px; } .nav-r .me span { display: none; } h1 { font-size: 24px; } .body { width: 150px; height: 225px; } }
   `;
 
   // ---------------------------------------------------------------- bits
@@ -216,7 +308,8 @@
       };
     });
   }
-  const profUrl = n => '/profile/' + encodeURIComponent(n);
+  /** a player's profile address: Roblox's, by User ID (by username for an account without one yet) */
+  const profUrl = (n, id) => (+id > 0 ? `/users/${+id}/profile` : '/profile/' + encodeURIComponent(n));
   const nameOf = c => c.dn || c.n;
   function date(ms) { return ms ? new Date(ms).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—'; }
   function ago(ms) {
@@ -287,14 +380,59 @@
     const link = (href, label, k) => `<a href="${href}"${k === active ? ' class="on"' : ''}>${label}</a>`;
     // (your picture without ?v: the server doesn't keep that one long, so a new look shows)
     const pic = me ? `<img class="av" alt="" src="/pic/${encodeURIComponent(me.name.toLowerCase())}/head.png" data-fb="0">` : '';
+    const q = active === 'search' ? (new URLSearchParams(location.search).get('q') || '') : '';
     $('#nav').innerHTML = `<a class="logo" href="/home">BLOX <b>ARENA</b></a><nav>`
-      + link('/home', 'Home', 'home') + (me ? link(profUrl(me.name), 'Profile', 'me') : '') + link('/friends', 'Friends', 'friends')
-      + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + `</nav><div class="nav-r">`
-      + `<a class="btn" href="/">PLAY</a>`
-      + (me ? `<a class="me" href="${profUrl(me.name)}">${pic}<span>${esc(me.dn || me.name)}</span></a>`
-        : (active === 'login' ? '' : `<a class="btn dark" href="/login?next=${encodeURIComponent(location.pathname)}">LOG IN</a>`));
+      + link('/home', 'Home', 'home') + (me ? link(profUrl(me.name, me.id), 'Profile', 'me') : '') + link('/friends', 'Friends', 'friends')
+      + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + `</nav>`
+      + `<form class="srch" role="search" action="/search" autocomplete="off"><svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>`
+      + `<input type="search" name="q" maxlength="20" placeholder="Search players" aria-label="Search players" spellcheck="false" value="${esc(q)}"><div class="sdrop hidden" role="listbox"></div></form>`
+      + `<div class="nav-r"><a class="btn" href="/">PLAY</a>`
+      + (me ? `<a class="me" href="${profUrl(me.name, me.id)}">${pic}<span>${esc(me.dn || me.name)}</span></a>`
+        : (active === 'login' ? '' : `<a class="btn dark" href="/login?next=${encodeURIComponent(location.pathname)}">LOG IN</a>`)) + `</div>`;
     fallbacks($('#nav'));
+    searchBar($('.srch', $('#nav')));
   }
+  /** the top bar's search (Roblox's, for players): as you type, the first few players whose username
+      or display name starts with it; Enter or "See all": the search page. Arrow keys pick one */
+  function searchBar(form) {
+    const inp = $('input', form), drop = $('.sdrop', form);
+    let seq = 0, timer = 0, hi = -1, lastQ = null;
+    const clean = () => inp.value.trim().replace(/\s+/g, ' ').slice(0, 20);
+    const all = q => '/search?q=' + encodeURIComponent(q);
+    const close = () => { drop.classList.add('hidden'); hi = -1; mark(); };
+    function mark() { $$('a', drop).forEach((a, i) => a.classList.toggle('hi', i === hi)); }
+    function show(q, res) {
+      hi = -1;
+      drop.innerHTML = (res.length ? res.map(c => `<a href="${profUrl(c.n, c.id)}" role="option">${avatar(c)}<div class="nm"><b>${esc(nameOf(c))}</b><span>@${esc(c.n)}${c.fr ? ' · Friend' : ''}</span></div></a>`).join('')
+        : `<div class="none">No players found for “${esc(q)}”</div>`) + `<a class="all" href="${all(q)}" role="option">See all results for “${esc(q)}”</a>`;
+      fallbacks(drop, res);
+      drop.classList.remove('hidden');
+    }
+    async function ask() {
+      const q = clean();
+      if (!q) { lastQ = null; close(); return; }
+      if (q === lastQ) { drop.classList.remove('hidden'); return; }
+      const n = ++seq;
+      const r = await call('search', { q, n: 6 });
+      if (n !== seq || clean() !== q || document.activeElement !== inp) return;     // (typed on, or left, meanwhile)
+      lastQ = q;
+      show(q, r.ok ? r.res : []);
+    }
+    inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(ask, 140); });
+    inp.addEventListener('focus', () => { if (clean()) ask(); });
+    inp.addEventListener('keydown', e => {
+      const n = $$('a', drop).length;
+      if (e.key === 'Escape') { close(); inp.blur(); return; }
+      if (drop.classList.contains('hidden') || !n) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); hi = hi + 1 >= n ? -1 : hi + 1; mark(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); hi = hi - 1 < -1 ? n - 1 : hi - 1; mark(); }
+      else if (e.key === 'Enter' && hi >= 0) { e.preventDefault(); location.href = $$('a', drop)[hi].getAttribute('href'); }
+    });
+    form.addEventListener('submit', e => { e.preventDefault(); const q = clean(); if (q) location.href = all(q); });
+    form.close = close;
+  }
+  // (a click anywhere else closes the search's list: one listener, as the top bar is drawn again)
+  document.addEventListener('pointerdown', e => { const f = $('#nav .srch'); if (f && f.close && !f.contains(e.target)) f.close(); });
   function frame() {
     $('#site').innerHTML = `<header class="nav" id="nav"></header><main id="page"><div class="spin"></div></main><div id="toast"></div>`;
     nav();
@@ -333,7 +471,7 @@
     page().innerHTML = `<div class="panel"><div class="row"><div class="grow"><h1>Hello, ${esc(me.dn || me.name)}!</h1><div class="sub">@${esc(me.name)}</div></div>`
       + `<a class="btn big" href="/">PLAY</a></div></div>`
       + `<div class="cards">`
-      + `<a class="panel card" style="--i:1" href="${profUrl(me.name)}"><b>Profile</b><span>What everyone sees of you</span></a>`
+      + `<a class="panel card" style="--i:1" href="${profUrl(me.name, me.id)}"><b>Profile</b><span>What everyone sees of you</span></a>`
       + `<a class="panel card" style="--i:2" href="/friends"><b>Friends${reqs ? `<span class="dot">${reqs}</span>` : ''}</b><span>${f.length} friend${f.length === 1 ? '' : 's'} · ${on.length} online</span></a>`
       + `<a class="panel card" style="--i:3" href="/private-server"><b>Private Server</b><span>${r.ok && r.ps ? esc(r.ps.name) + (r.ps.on ? '' : ' (closed)') : 'Free: only who you choose'}</span></a>`
       + `<a class="panel card" style="--i:4" href="/account"><b>Account</b><span>Display name, password, privacy</span></a></div>`
@@ -344,7 +482,7 @@
   /** a friend in a list: their picture, name, where they are; Join */
   function friendRow(c, i, joinOnly) {
     const here = c.on && c.on.r;
-    return `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n)}">${esc(nameOf(c))}</a>`
+    return `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n, c.id)}">${esc(nameOf(c))}</a>`
       + `<span${c.on ? ' class="on"' : ''}>@${esc(c.n)} · ${esc(where(c.on))}</span></div>`
       + (here ? `<a class="btn sm" href="/?join=${encodeURIComponent(c.n)}">JOIN</a>` : '')
       + (joinOnly ? '' : `<button class="btn sm dark" data-unf="${esc(c.n)}">UNFRIEND</button>`) + '</div>';
@@ -369,22 +507,29 @@
       if (!r.ok || !r.token) { $('.err', f).textContent = r.error || 'That didn\'t work.'; return; }
       tok.set(r.token, f.k.checked);
       setWho(r);
+      if (r.theme) setTheme(r.theme);          // (the account's, picked in another browser)
       lsSet('bloxarena.last', r.name);
       location.href = back;
     });
   }
 
-  // ---------------------------------------------------------------- /profile/<name>
-  async function profile(name) {
-    title(name);
-    const r = await call('profile', { name });
+  // ---------------------------------------------------------------- /users/<id>/profile (/profile/<name>)
+  /** a player's profile (q: {id} or {name}) */
+  async function profile(q) {
+    title(q.name || 'Profile');
+    const r = await call('profile', q);
     if (!r.ok) {
       page().innerHTML = `<div class="panel hero"><h1>Not found</h1><div class="sub">${esc(r.error || 'No player has that username.')}</div><a class="btn" href="/home">HOME</a></div>`;
       return;
     }
     const c = r.card, rel = r.rel, self = rel === 'self';
     title(nameOf(c));
-    if (self) setWho({ name: c.n, dn: c.dn, id: c.id, dnNext: (who() || {}).dnNext });
+    // (found by username: the address becomes the User ID one, as Roblox's)
+    if (c.id && location.pathname !== profUrl(c.n, c.id)) history.replaceState(null, '', profUrl(c.n, c.id));
+    if (self) {
+      setWho({ name: c.n, dn: c.dn, id: c.id, dnNext: (who() || {}).dnNext });
+      if (active !== 'me') { active = 'me'; nav(); }
+    }
     const online = r.on !== undefined ? (r.on ? `<span class="tag on">${esc(where(r.on).toUpperCase())}</span>` : `<span class="tag">OFFLINE</span>`) : '';
     page().innerHTML = `<div class="panel prof">${avatar(c, true)}<div class="info">`
       + `<div><h1>${esc(nameOf(c))}</h1><div class="sub">@${esc(c.n)}</div></div>`
@@ -397,7 +542,7 @@
       + [[c.w, 'Wins'], [c.k, 'Eliminations'], [c.m, 'Matches'], [c.sk, 'Win streak'], [c.bs, 'Best streak'], [c.wn, 'Wraps']]
         .map(([v, l]) => `<div class="stat"><b>${num(v)}</b><span>${l}</span></div>`).join('') + `</div></div>`
       + `<div class="panel" style="--i:3"><h2>Friends <span class="c">${num(r.nf)}</span></h2>`
-      + (r.fr.length ? `<div class="fgrid">${r.fr.map(f => `<a class="fcell" href="${profUrl(f.n)}">${avatar(f)}<span>${esc(nameOf(f))}</span></a>`).join('')}</div>`
+      + (r.fr.length ? `<div class="fgrid">${r.fr.map(f => `<a class="fcell" href="${profUrl(f.n, f.id)}">${avatar(f)}<span>${esc(nameOf(f))}</span></a>`).join('')}</div>`
         : `<div class="empty">${self ? 'No friends yet: find people in the game\'s player list.' : 'No friends yet.'}</div>`) + `</div>`;
     fallbacks(page(), [c].concat(r.fr));
     profileAbout(c, self);
@@ -435,7 +580,7 @@
       h += rel === 'blocked' ? B('unblock', 'dark', 'UNBLOCK') : B('block', 'pink', 'BLOCK');
     }
     el.innerHTML = h;
-    const redo = async (res, ok) => { if (said(res, ok)) profile(c.n); };
+    const redo = async (res, ok) => { if (said(res, ok)) profile(c.id ? { id: c.id } : { name: c.n }); };
     const act = {
       add: () => call('freq', { name: c.n }).then(x => redo(x, 'Friend request sent')),
       acc: () => call('facc', { name: c.n }).then(x => redo(x, 'You\'re friends now!')),
@@ -450,6 +595,28 @@
       else if (k === 'block') twice(b, 'BLOCK? CLICK AGAIN', () => call('block', { name: c.n, on: 1 }).then(x => redo(x, 'Blocked')));
       else b.onclick = busy(b, act[k]);
     });
+  }
+
+  // ---------------------------------------------------------------- /search?q=
+  /** the players a search found (Roblox's People results: a grid of cards) */
+  async function search() {
+    const q = (new URLSearchParams(location.search).get('q') || '').trim().replace(/\s+/g, ' ').slice(0, 20);
+    title(q ? `Search: ${q}` : 'Search');
+    if (!q) {
+      page().innerHTML = `<div class="panel hero"><h1>Search</h1><div class="sub">Type a player's username or display name in the search bar at the top.</div></div>`;
+      const inp = $('#nav .srch input');
+      if (inp) inp.focus();
+      return;
+    }
+    const r = await call('search', { q, n: 30 });
+    if (!r.ok) { page().innerHTML = `<div class="panel empty">${esc(r.error || 'The search didn\'t work.')}</div>`; return; }
+    const res = r.res || [];
+    page().innerHTML = `<div class="panel"><h1>Results for “${esc(q)}”</h1><div class="sub" style="margin-top:4px">${res.length ? `${res.length}${res.length >= 30 ? '+' : ''} player${res.length === 1 ? '' : 's'}` : 'No players found'}</div></div>`
+      + `<div class="panel" style="--i:1">` + (res.length
+        ? `<div class="pgrid">${res.map((c, i) => `<a class="pcard" style="--i:${i}" href="${profUrl(c.n, c.id)}">${avatar(c)}<b>${esc(nameOf(c))}</b><span>@${esc(c.n)}</span>`
+          + (c.fr ? `<span class="${c.on && c.on.r ? 'on' : ''}">${esc(c.on ? where(c.on) : 'Friend · Offline')}</span>` : '') + `</a>`).join('')}</div>`
+        : `<div class="empty">No player's username or display name starts with “${esc(q)}”. Check the spelling, or try fewer letters.</div>`) + `</div>`;
+    fallbacks(page(), res);
   }
 
   // ---------------------------------------------------------------- /friends, /friends/requests, /friends/blocked
@@ -468,16 +635,16 @@
     } else if (tab === 'requests') {
       body = `<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Friend Requests <span class="c">${r.i.length}</span></h2>`
         + (r.i.length ? `<button class="btn sm pink" id="dec-all">DECLINE ALL</button>` : '') + `</div>`
-        + (r.i.length ? `<div class="list">${r.i.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n)}">${esc(nameOf(c))}</a>`
+        + (r.i.length ? `<div class="list">${r.i.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n, c.id)}">${esc(nameOf(c))}</a>`
           + `<span>@${esc(c.n)} · ${ago(c.at)}</span></div><button class="btn sm" data-acc="${esc(c.n)}">ACCEPT</button><button class="btn sm pink" data-dec="${esc(c.n)}">DECLINE</button></div>`).join('')}</div>`
           : '<div class="empty">No friend requests.</div>')
         + `<h2 style="margin-top:18px">Sent <span class="c">${r.o.length}</span></h2>`
-        + (r.o.length ? `<div class="list">${r.o.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n)}">${esc(nameOf(c))}</a>`
+        + (r.o.length ? `<div class="list">${r.o.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n, c.id)}">${esc(nameOf(c))}</a>`
           + `<span>@${esc(c.n)} · sent ${ago(c.at)}</span></div><button class="btn sm dark" data-cancel="${esc(c.n)}">CANCEL</button></div>`).join('')}</div>`
           : '<div class="empty">No requests waiting for an answer.</div>');
     } else {
       body = `<h2>Blocked <span class="c">${r.b.length}</span></h2>`
-        + (r.b.length ? `<div class="list">${r.b.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n)}">${esc(nameOf(c))}</a>`
+        + (r.b.length ? `<div class="list">${r.b.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n, c.id)}">${esc(nameOf(c))}</a>`
           + `<span>@${esc(c.n)}</span></div><button class="btn sm dark" data-unb="${esc(c.n)}">UNBLOCK</button></div>`).join('')}</div>`
           : '<div class="empty">You haven\'t blocked anyone.</div>');
     }
@@ -532,11 +699,11 @@
         + `</div></div></div>`
         + `<div class="panel" style="--i:2"><h2>Server Members <span class="c">${s.mem.length}/${s.max}</span></h2><div class="sub" style="margin-bottom:10px">They can join it from their server list.</div>`
         + `<form class="row" id="add" style="margin-bottom:12px"><div class="grow"><input type="text" maxlength="20" placeholder="Add someone by their username"></div><button class="btn" type="submit">ADD</button></form>`
-        + (s.mem.length ? `<div class="list">${s.mem.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n)}">${esc(nameOf(c))}</a><span>@${esc(c.n)}</span></div>`
+        + (s.mem.length ? `<div class="list">${s.mem.map((c, i) => `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n, c.id)}">${esc(nameOf(c))}</a><span>@${esc(c.n)}</span></div>`
           + `<button class="btn sm pink" data-del="${esc(c.n)}">REMOVE</button></div>`).join('')}</div>` : '<div class="empty">No members yet.</div>') + `</div>`;
     }
     h += `<div class="panel" style="--i:3"><h2>Private Servers You Can Join <span class="c">${r.can.length}</span></h2>`
-      + (r.can.length ? `<div class="list">${r.can.map((x, i) => `<div class="li" style="--i:${i}">${avatar({ n: x.owner, c: x.c, pic: x.pic })}<div class="nm"><a href="${profUrl(x.owner)}">${esc(x.name)}</a>`
+      + (r.can.length ? `<div class="list">${r.can.map((x, i) => `<div class="li" style="--i:${i}">${avatar({ n: x.owner, c: x.c, pic: x.pic })}<div class="nm"><a href="${profUrl(x.owner, x.oid)}">${esc(x.name)}</a>`
         + `<span>${esc(x.odn || x.owner)}'s · ${x.why === 'member' ? 'you\'re a member' : 'friends allowed'} · ${x.n ? x.n + ' playing' : 'nobody in it'}</span></div>`
         + `<button class="btn sm" data-own="${esc(x.owner)}">JOIN</button></div>`).join('')}</div>`
         : '<div class="empty">None yet: your friends\' servers show here when they let their friends in.</div>') + `</div>`;
@@ -582,15 +749,14 @@
     page().innerHTML = `<div class="panel"><div class="row"><div class="grow"><h1>Account</h1><div class="sub">@${esc(c.n)}</div></div><button class="btn pink" id="out">LOG OUT</button></div>`
       + `<div class="meta" style="margin-top:14px"><span>Username</span><span>${esc(c.n)}</span><span>Display name</span><span>${esc(c.dn)}</span><span>User ID</span><span>${num(c.id)}</span>`
       + `<span>Joined</span><span>${date(c.at)}</span><span>Cubes</span><span>${num(r.cubes)}</span><span>Premium Pass</span><span>${c.prem || (r.paid && r.paid.prem) ? 'Yes' : 'No'}</span></div></div>`
+      + (r.creditOn ? '<div class="panel" style="--i:1" id="cr"></div>' : '')
       + `<div class="panel" style="--i:1"><h2>Display Name</h2><div class="sub" style="margin-bottom:10px">What everyone sees in the game. You can change it once every 7 days${next ? `: next on ${date(next)}` : ''}.</div>`
       + `<form class="row" id="dn"><div class="grow"><input type="text" maxlength="20" value="${esc(c.dn)}"></div><button class="btn" type="submit">SAVE</button></form><div class="err" id="dn-e"></div></div>`
-      + `<div class="panel" style="--i:2"><h2>Password</h2><form class="login" id="pw" style="margin:0;max-width:420px">`
-      + `<input type="text" name="u" value="${esc(c.n)}" autocomplete="username" hidden>`
-      + `<label class="f">Current password<input type="password" name="o" autocomplete="current-password" maxlength="200"></label>`
-      + `<label class="f">New password<input type="password" name="n" autocomplete="new-password" maxlength="200"></label>`
-      + `<label class="f">New password again<input type="password" name="n2" autocomplete="new-password" maxlength="200"></label>`
-      + `<div class="err" id="pw-e"></div><div><button class="btn" type="submit">CHANGE PASSWORD</button></div></form></div>`
-      + `<div class="panel" style="--i:3"><h2>Privacy</h2>`
+      + `<div class="panel" style="--i:2"><h2>Theme</h2><div class="opt"><div class="grow"><b>How this website looks</b><span>System follows your computer's light or dark mode</span></div>`
+      + `<div class="seg" id="theme" role="radiogroup" aria-label="Theme">${THEMES.map(([k, l]) => `<button type="button" role="radio" data-t="${k}"${themeOf() === k ? ' class="on" aria-checked="true"' : ' aria-checked="false"'}>${l}</button>`).join('')}</div></div></div>`
+      + `<div class="panel" style="--i:3" id="em"></div>`
+      + `<div class="panel" style="--i:4" id="pwp"></div>`
+      + `<div class="panel" style="--i:5"><h2>Privacy</h2>`
       + `<div class="opt"><div class="grow"><b>Friend requests</b><span>Who can send you one</span></div><span class="muted" id="req-l">${pr.req ? 'Everyone' : 'No one'}</span><button class="sw${pr.req ? ' on' : ''}" id="sw-req" aria-label="Friend requests"></button></div>`
       + `<div class="opt"><div class="grow"><b>Join me</b><span>Who can join you in your server</span></div><span class="muted" id="join-l">${pr.join ? 'Friends' : 'No one'}</span><button class="sw${pr.join ? ' on' : ''}" id="sw-join" aria-label="Join me"></button></div></div>`;
     const dn = $('#dn');
@@ -601,16 +767,28 @@
       if (!x.ok) { $('#dn-e').textContent = (x.error || 'That didn\'t work.') + (x.dnNext ? ' Next: ' + date(x.dnNext) + '.' : ''); return; }
       setWho(x); toast('Display name saved'); nav(); account();
     });
-    const pw = $('#pw');
-    pw.onsubmit = busy($('button', pw), async () => {
-      const e = $('#pw-e');
-      e.textContent = '';
-      if (pw.n.value !== pw.n2.value) { e.textContent = 'The new passwords don\'t match.'; return; }
-      const x = await call('pass', { old: pw.o.value, pass: pw.n.value });
-      if (x.out) { goLogin(); return; }
-      if (!x.ok) { e.textContent = x.error || 'That didn\'t work.'; return; }
-      pw.reset(); toast('Password changed');
+    if (r.theme && r.theme !== themeOf()) setTheme(r.theme);          // (the account's, picked in another browser)
+    $$('#theme button').forEach(b => b.onclick = () => {
+      setTheme(b.dataset.t, true);
+      $$('#theme button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
     });
+    const mail = { email: r.email, can: r.can, pend: r.pend };
+    drawEmail(mail, c);
+    drawPass(mail, c);
+    drawCredit(r);
+    // back from Stripe's page: the Credit is on its way (the webhook), so it's asked for until it's in
+    if (r.creditOn && new URLSearchParams(location.search).get('paid') === '1') {
+      history.replaceState(null, '', '/account');
+      toast('Thank you! Your Credit arrives in a few seconds.');
+      const was = r.credit | 0, until = Date.now() + 120000;
+      const look = async () => {
+        if (!$('#cr') || Date.now() > until) return;
+        const x = await call('paid');
+        if (x.ok && x.paid && (x.paid.cr | 0) !== was) { const y = await call('acct'); if (y.ok && $('#cr')) { drawCredit(y); toast('Credit added: you have ' + cents(y.credit) + '.'); } return; }
+        setTimeout(look, 3000);
+      };
+      setTimeout(look, 2000);
+    }
     const priv = (id, k, lab, on, off) => {
       const b = $(id);
       b.onclick = busy(b, async () => {
@@ -630,18 +808,147 @@
     });
   }
 
+  /* Credit (their ask, 2026-12-09: Roblox's): money kept on the account, added here or in the game
+     with a card on Stripe's page, spent in the game's Shop in one click. Its last lines under it */
+  const cents = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toFixed(2);
+  function drawCredit(r) {
+    const el = $('#cr');
+    if (!el) return;
+    const c = r.credit | 0, max = r.max || 20000, tx = Array.isArray(r.tx) ? r.tx : [];
+    el.innerHTML = `<h2>Credit</h2><div class="cr-n${c < 0 ? ' neg' : ''}">${cents(c)}</div>`
+      + '<div class="sub">Money kept on your account: in the game\'s Shop, cube packs and the Premium Pass are yours in one click. It stays in Web Rivals: it can\'t be cashed out or moved to another account.</div>'
+      + (r.payOn ? `<div class="cr-add">${(r.add || []).map(n => `<button class="btn" data-n="${n}"${c + n > max ? ` disabled title="An account holds at most ${cents(max)}"` : ''}>ADD ${cents(n)}</button>`).join('')}</div>`
+        : '<div class="sub" style="margin-top:12px">Adding Credit isn\'t switched on for this server yet.</div>')
+      + '<div class="cr-h">History</div>'
+      + (tx.length ? `<div class="cr-tx">${tx.map(t => `<span class="d">${date(t.at)}</span><span>${esc(t.what)}</span><span class="${t.n < 0 ? 'neg' : 'pos'}">${t.n < 0 ? '−' : '+'}${cents(Math.abs(t.n))}</span>`).join('')}</div>`
+        : '<div class="sub">Nothing yet.</div>');
+    $$('#cr .cr-add .btn').forEach(b => b.onclick = busy(b, async () => {
+      const x = await call('addcredit', { n: +b.dataset.n, back: 'account' });
+      if (x.out) { goLogin(); return; }
+      if (!x.ok || !x.url) { toast(x.error || 'The payment page couldn\'t be opened: try again later.', true); return; }
+      location.href = x.url;                    // (Stripe's page; it comes back to /account?paid=1)
+    }));
+  }
+
+  /* The email (Roblox's way, their ask, 2026-12-09): add it and a 6-digit code goes to it; type the
+     code in and it's verified. Only then can the password be changed, with another code sent to it
+     right then. It shows hidden (c*****9@gmail.com): the whole address never comes back here */
+  let typedMail = '';
+  function drawEmail(st, c) {
+    const el = $('#em');
+    if (!el) return;
+    const e = st.email, pend = st.pend && st.pend.why === 'link' ? st.pend : null;
+    let h = `<h2>Email Address${e && e.ok ? ' <span class="ok-tag">✓ Verified</span>' : ''}</h2>`;
+    if (e) h += `<div class="opt"><div class="grow"><b>${esc(e.m)}</b><span>${pend ? 'Changing it: the new one needs its code' : 'Your password can only be changed with a code sent to it'}</span></div>`
+      + (st.can && !el.dataset.change && !pend ? `<button class="btn sm dark" id="em-ch">CHANGE EMAIL</button>` : '') + `</div>`;
+    else h += `<div class="sub" style="margin-bottom:10px">Add your email to keep your account safe: you need a verified one to change your password.</div>`;
+    if (!st.can) h += `<div class="muted" style="margin-top:6px">This server can't send emails yet${e ? '' : ', so an email can\'t be added for now'}.</div>`;
+    else if (!e || el.dataset.change || pend) {
+      h += `<form class="row" id="em-f" style="margin-top:10px"><div class="grow"><input type="email" name="a" maxlength="254" autocomplete="email" placeholder="${e ? 'Your new email' : 'you@example.com'}" value="${esc(typedMail)}"></div>`
+        + (e ? `<div class="grow"><input type="password" name="o" maxlength="200" autocomplete="current-password" placeholder="Your password"></div>` : '')
+        + `<button class="btn" type="submit">${pend ? 'SEND AGAIN' : 'SEND CODE'}</button></form>`;
+    }
+    if (pend) h += `<form class="row" id="em-c" style="margin-top:12px;align-items:flex-end"><div class="grow"><div class="sub" style="margin-bottom:6px">We emailed a 6-digit code to <b>${esc(pend.to)}</b>. It works for 15 minutes.</div>`
+      + `<input type="text" name="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Code" style="max-width:180px;letter-spacing:4px;font-weight:800"></div>`
+      + `<button class="btn" type="submit">VERIFY</button></form>`;
+    h += `<div class="err" id="em-e"></div>`;
+    el.innerHTML = h;
+    const err = t => { $('#em-e').textContent = t || ''; };
+    const again = x => { Object.assign(st, { email: x.email, can: x.can, pend: x.pend }); drawEmail(st, c); drawPass(st, c); };
+    const ch = $('#em-ch');
+    if (ch) ch.onclick = () => { el.dataset.change = '1'; drawEmail(st, c); const a = $('#em-f input[name=a]'); if (a) a.focus(); };
+    const f = $('#em-f');
+    if (f) f.onsubmit = busy($('button', f), async () => {
+      err();
+      typedMail = f.a.value.trim();
+      if (!typedMail) { err('Type your email first.'); return; }
+      const x = await call('email', { addr: typedMail, old: f.o ? f.o.value : undefined });
+      if (x.out) { goLogin(); return; }
+      if (!x.ok) { err(x.error); return; }
+      toast('Code sent: check your email');
+      again(x);
+      const ci = $('#em-c input');
+      if (ci) ci.focus();
+    });
+    const cf = $('#em-c');
+    if (cf) cf.onsubmit = busy($('button', cf), async () => {
+      err();
+      const x = await call('emailok', { code: cf.c.value.trim() });
+      if (x.out) { goLogin(); return; }
+      if (!x.ok) { err(x.error); return; }
+      typedMail = '';
+      delete el.dataset.change;
+      toast('Email verified!');
+      again(x);
+    });
+  }
+  /** the password: only with a verified email. A code goes to it, then the new password takes */
+  function drawPass(st, c) {
+    const el = $('#pwp');
+    if (!el) return;
+    if (!st.email || !st.email.ok) {
+      el.innerHTML = `<h2>Password</h2><div class="sub">To change your password, add and verify your email first (above): the change needs a code sent to it, so only you can make it.</div>`;
+      return;
+    }
+    const pend = st.pend && st.pend.why === 'pass' ? st.pend : null;
+    el.innerHTML = `<h2>Password</h2><form class="login" id="pw" style="margin:0;max-width:420px">`
+      + `<input type="text" name="u" value="${esc(c.n)}" autocomplete="username" hidden>`
+      + `<label class="f">Current password<input type="password" name="o" autocomplete="current-password" maxlength="200"></label>`
+      + `<label class="f">New password<input type="password" name="n" autocomplete="new-password" maxlength="200"></label>`
+      + `<label class="f">New password again<input type="password" name="n2" autocomplete="new-password" maxlength="200"></label>`
+      + `<label class="f" id="pw-cl"${pend ? '' : ' hidden'}><span>Code from your email <span class="muted" id="pw-to">${pend ? '(sent to ' + esc(pend.to) + ')' : ''}</span></span>`
+      + `<input type="text" name="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" style="letter-spacing:4px;font-weight:800"></label>`
+      + `<div class="err" id="pw-e"></div><div class="row"><button class="btn" type="submit">${pend ? 'CHANGE PASSWORD' : 'SEND CODE'}</button>`
+      + `<span class="muted" id="pw-note">${pend ? '' : 'A code goes to ' + esc(st.email.m)}</span></div></form>`;
+    const pw = $('#pw'), btn = $('button', pw);
+    let sent = !!pend;
+    pw.onsubmit = busy(btn, async () => {
+      const e = $('#pw-e');
+      e.textContent = '';
+      if (!pw.o.value) { e.textContent = 'Type your current password.'; return; }
+      if (!pw.n.value) { e.textContent = 'Type a new password.'; return; }
+      if (pw.n.value !== pw.n2.value) { e.textContent = 'The new passwords don\'t match.'; return; }
+      if (!sent) {
+        const x = await call('passcode', { old: pw.o.value });
+        if (x.out) { goLogin(); return; }
+        if (!x.ok) { e.textContent = x.error || 'That didn\'t work.'; return; }
+        sent = true;
+        $('#pw-cl').hidden = false;
+        $('#pw-to').textContent = x.pend ? '(sent to ' + x.pend.to + ')' : '';
+        $('#pw-note').textContent = '';
+        btn.textContent = 'CHANGE PASSWORD';
+        toast('Code sent: check your email');
+        pw.c.focus();
+        return;
+      }
+      if (!/^\d{6}$/.test(pw.c.value.trim())) { e.textContent = 'Type the 6-digit code from the email.'; return; }
+      const x = await call('pass', { old: pw.o.value, pass: pw.n.value, code: pw.c.value.trim() });
+      if (x.out) { goLogin(); return; }
+      if (!x.ok) {
+        e.textContent = x.error || 'That didn\'t work.';
+        if (/send a new one/.test(x.error || '')) { sent = false; btn.textContent = 'SEND CODE'; }
+        return;
+      }
+      st.pend = null;
+      toast('Password changed');
+      drawPass(st, c);
+    });
+  }
+
   // ---------------------------------------------------------------- which page
   function route() {
     const style = document.createElement('style');
     style.textContent = CSS;
     document.head.appendChild(style);
     const p = location.pathname.replace(/\/+$/, '') || '/home';
-    const m = /^\/profile\/(\w{1,20})$/.exec(p);
+    const mi = /^\/users\/(\d{1,12})\/profile$/.exec(p), mn = /^\/profile\/(\w{1,20})$/.exec(p);
     const me = who();
-    active = m ? (me && me.name.toLowerCase() === m[1].toLowerCase() ? 'me' : '') : p === '/home' ? 'home' : p.startsWith('/friends') ? 'friends'
-      : p === '/private-server' ? 'ps' : p === '/account' ? 'account' : p === '/login' ? 'login' : '';
+    active = mi ? (me && +me.id === +mi[1] ? 'me' : '') : mn ? (me && me.name.toLowerCase() === mn[1].toLowerCase() ? 'me' : '')
+      : p === '/home' ? 'home' : p.startsWith('/friends') ? 'friends' : p === '/private-server' ? 'ps' : p === '/account' ? 'account'
+      : p === '/login' ? 'login' : p === '/search' ? 'search' : '';
     frame();
-    const go = m ? profile(m[1]) : p === '/friends' ? friends('friends') : p === '/friends/requests' ? friends('requests') : p === '/friends/blocked' ? friends('blocked')
+    const go = mi ? profile({ id: mi[1] }) : mn ? profile({ name: mn[1] }) : p === '/search' ? search()
+      : p === '/friends' ? friends('friends') : p === '/friends/requests' ? friends('requests') : p === '/friends/blocked' ? friends('blocked')
       : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : home();
     // (the page pops in once; drawn again after a change, it just changes)
     Promise.resolve(go).catch(e => { page().innerHTML = `<div class="panel empty">Something went wrong: ${esc(e && e.message)}</div>`; })

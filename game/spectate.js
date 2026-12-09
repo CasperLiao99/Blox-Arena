@@ -188,14 +188,16 @@ const Spec = {
           for (const a of G.agents) { a.spawn({ x: a.pos.x, y: a.pos.y, z: a.pos.z, yaw: a.bodyYaw }); a.roundKills = 0; }
           Sfx.play('count', 0.7);
         }
-        UI.roundBox('', 'ROUND ' + M.round);
+        if (Combat.ffa) UI.roundBox('MOST POINTS WINS', 'FREE FOR ALL');
+        else UI.roundBox('', 'ROUND ' + M.round);
         break;
       case 'fight': UI.roundBox(null); UI.clockGo(); Sfx.play('go', 0.8); break;
       case 'roundEnd': {
         // (as the one you watch sees it)
         const win = m.win || null, mine = win === this.team;
         const who = Combat.ffa && win && !mine ? (G.agents.find(a => a.team === win) || {}).name || '' : '';
-        if (!win) UI.roundBox('ROUND', 'DRAW');
+        if (Combat.ffa) UI.roundBox('TIME\'S UP', !win ? 'NO WINNER' : (who || (G.agents.find(a => a.team === win) || {}).name || 'THE TOP PLAYER').toUpperCase() + ' WINS', mine ? 'won' : 'lost');
+        else if (!win) UI.roundBox('ROUND', 'DRAW');
         else if (who) UI.roundBox(who.toUpperCase(), 'TOOK THE ROUND', 'lost');
         else UI.roundBox('ROUND', mine ? 'WON' : 'LOST', mine ? 'won' : 'lost');
         Sfx.play(mine ? 'roundWin' : 'roundLose', 0.7);
@@ -232,6 +234,7 @@ const Spec = {
     if (!M) return;
     const s = M.up.get(m.v);
     if (s) { s.a = false; s.hp = 0; }
+    if (m.sc && typeof m.sc === 'object') { for (const t of M.teams) M.scores[t] = m.sc[t] | 0; if (G.state === 'spec') UI.updateScore(M); }   // (FFA's points)
     if (G.state !== 'spec') return;
     const v = Net.agentOf(m.v), k = m.k ? Net.agentOf(m.k) : null;
     if (!v || !v.alive) return;
@@ -239,6 +242,15 @@ const Spec = {
     v.hp = 0;
     Combat.kill(v, k, wid, !!m.h, null, tag);
     UI.killfeed(k, v, wid, !!m.h, tag);
+  },
+  /** FFA: someone is back up (where their game puts them: net.js snaps them there) */
+  netSpawn(id) {
+    const M = this.m, s = M && M.up.get(id);
+    if (!s) return;
+    s.a = true; s.hp = 0;            // (0: full, setUp)
+    if (G.state !== 'spec') return;
+    const a = Net.agentOf(id);
+    if (a) { this.setUp(a, s); UI.updateScore(M); }
   },
   /** someone left the match */
   netGone(id) {

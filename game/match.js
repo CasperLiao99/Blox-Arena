@@ -1,6 +1,9 @@
 /* =====================================================================
    match.js — queue → map vote → pick weapons → rounds (first to 5)
    → results. Between rounds (or while dead) M re-opens the weapon pick.
+   FFA is Rivals' instead: no rounds, one fight on a fixed timer, back up
+   after going down, points for eliminations and assists, the most points
+   wins (core.js FFA_TIME).
    Online (this.net, see net.js) the server runs the vote, the clock,
    the rounds and everyone's health; this follows what it says (net*).
    ===================================================================== */
@@ -44,6 +47,7 @@ const Match = {
   /** station: QUEUE_STATIONS entry; myTeam: index of the pad the player stood on;
       roster: per-team arrays of the others ({name, skin, shirt, pants}; botEntry) */
   queue(station, myTeam, roster) {
+    Menus.clearUi();                     // (the lobby's menus close: the match is starting)
     this.mode = station;
     this.code = matchCode();             // (the Tab board shows it; online it's the server's)
     this.myTeam = myTeam || 0;
@@ -201,6 +205,7 @@ const Match = {
   netKill(m) {
     if (!this.net || G.state !== 'match') return;
     const v = Net.agentOf(m.v), k = m.k ? Net.agentOf(m.k) : null;
+    if (m.sc && typeof m.sc === 'object') for (const t of this.teams) this.scores[t] = m.sc[t] | 0;      // (FFA: the points it gave)
     if (!v || !v.alive) return;
     v.hp = 0;
     Combat.kill(v, k, isWeaponId(m.w) ? m.w : null, !!m.h, null, m.g === 'backstab' ? 'backstab' : null);
@@ -280,7 +285,8 @@ const Match = {
     this.ready = false;
     G.cam.mode = 'fp';
     UI.enterMatch(this);
-    Chat.system(`${st.label} on ${map.name} — first to ${ROUNDS_TO_WIN} rounds wins.`);
+    Chat.system(ffa ? `${st.label} on ${map.name}: the most points in ${FFA_TIME / 60} minutes wins (${FFA_KILL} for an elimination, ${FFA_ASSIST} for an assist).`
+      : `${st.label} on ${map.name} — first to ${ROUNDS_TO_WIN} rounds wins.`);
     for (const b of this.bots) if (Math.random() < 0.45) setTimeout(() => Chat.botLine(b, 'start'), rand(400, 3500));
     // everyone stands at their spawn while picking weapons
     this.placeAll();
@@ -345,14 +351,15 @@ const Match = {
     this.placeAll();
     this.phase = 'countdown';
     this.phaseT = 3;
-    this.roundTime = 100;
+    this.roundTime = Combat.ffa ? FFA_TIME : 100;
     this.spectate = null;
     UI.spectating(null);
     UI.killerCard(null);
     // under the match bar (their video): "ROUND 3" through the countdown, and MATCH POINT if a
-    // side can win the match this round
-    UI.roundBox('', 'ROUND ' + this.round);
-    const point = this.teams.some(t => this.scores[t] === ROUNDS_TO_WIN - 1);
+    // side can win the match this round (FFA: its one fight, and its rule)
+    if (Combat.ffa) UI.roundBox('MOST POINTS WINS', 'FREE FOR ALL');
+    else UI.roundBox('', 'ROUND ' + this.round);
+    const point = !Combat.ffa && this.teams.some(t => this.scores[t] === ROUNDS_TO_WIN - 1);
     if (point !== !!this.pointShown || point) UI.matchPoint(point);
     this.pointShown = point;
     UI.updateScore(this);
@@ -362,7 +369,7 @@ const Match = {
   },
 
   scoreLine() {
-    if (Combat.ffa) return `First to ${ROUNDS_TO_WIN} round wins`;
+    if (Combat.ffa) return `Most points in ${FFA_TIME / 60} minutes wins`;
     const me = G.player.team, them = me === 'blue' ? 'red' : 'blue';
     return `${this.scores[me]} — ${this.scores[them]}`;
   },
@@ -378,9 +385,17 @@ const Match = {
   holdFire() { return this.phase === 'pick' || this.phase === 'countdown' || this.phase === 'results'; },
   canRepick() { return this.phase === 'countdown' || this.phase === 'roundEnd' || (!G.player.alive && this.phase === 'fight'); },
 
-  onKill(victim, killer, weaponId, head, tag) {
+  onKill(victim, killer, weaponId, head, tag, helped) {
     if (G.state !== 'match') return;
     UI.killfeed(killer, victim, weaponId, head, tag);
+    // FFA: the points (online the server keeps them: netKill), and back up in a moment
+    if (Combat.ffa && this.phase === 'fight') {
+      if (!this.net) {
+        if (killer && killer !== victim && this.scores[killer.team] !== undefined) this.scores[killer.team] += FFA_KILL;
+        for (const h of helped || []) if (this.scores[h.team] !== undefined) this.scores[h.team] += FFA_ASSIST;
+      }
+      victim.backT = FFA_RESPAWN;
+    }
     if (victim.isPlayer) {
       // through someone's eyes at once (their ask, 2026-12-09: it looked on from behind until you
       // switched): a teammate still up, else whoever got you, else anyone still up
@@ -397,6 +412,10 @@ const Match = {
 
   checkRoundEnd(timeout) {
     if (this.phase !== 'fight' || this.net) return;      // online the server says (netPhase)
+    if (Combat.ffa) {                                     // (FFA: only the clock ends it)
+      if (timeout) { const top = this.ffaOrder()[0]; this.endRound(top || null, top || null); }
+      return;
+    }
     const alive = this.aliveTeams();
     let winner = null;
     if (alive.length <= 1) winner = alive[0] || null;
@@ -418,7 +437,9 @@ const Match = {
     // "ROUND / WON" green, "ROUND / LOST" pink, a draw dark (FFA: who took it); it stays until the
     // next round's countdown (their video)
     const who = Combat.ffa && winner && !mine ? (G.agents.find(a => a.team === winner) || {}).name || '' : '';
-    if (!winner) UI.roundBox('ROUND', 'DRAW');
+    UI.phasePill(null);
+    if (Combat.ffa) UI.roundBox('TIME\'S UP', !winner ? 'NO WINNER' : mine ? 'YOU WIN' : (who || 'THE TOP PLAYER').toUpperCase() + ' WINS', mine ? 'won' : 'lost');
+    else if (!winner) UI.roundBox('ROUND', 'DRAW');
     else if (who) UI.roundBox(who.toUpperCase(), 'TOOK THE ROUND', 'lost');
     else UI.roundBox('ROUND', mine ? 'WON' : 'LOST', mine ? 'won' : 'lost');
     UI.matchPoint(false); this.pointShown = false;
@@ -457,6 +478,7 @@ const Match = {
       if (this.phaseT <= 0 && !this.net) this.beginFight();
     } else if (this.phase === 'fight') {
       this.roundTime = tick(this.roundTime);
+      if (Combat.ffa) this.ffaStep(dt);
       if (this.roundTime <= 0) this.checkRoundEnd(true);
     } else if (this.phase === 'roundEnd') {
       this.phaseT = tick(this.phaseT);
@@ -497,6 +519,64 @@ const Match = {
     else if (p.alive) PlayerCtl.placeCamera(dt);
     else this.spectateCamera(dt);
     UI.updateScoreTimer(this);
+  },
+
+  // ------------------------------------------------------------ FFA
+  /** who's down comes back up FFA_RESPAWN s later (with bots; online the server says when:
+      netSpawn), and you see when */
+  ffaStep(dt) {
+    for (const a of G.agents) {
+      if (a.alive || !(a.backT > 0)) continue;
+      a.backT -= dt;
+      if (a.backT <= 0 && !this.net) this.respawn(a);
+    }
+    const p = G.player;
+    UI.phasePill(p.alive ? null : 'Back in ' + Math.max(1, Math.ceil(p.backT || 0)));
+  },
+  /** back up where nobody's near (you: with what you picked while down: M) */
+  respawn(a) {
+    a.backT = 0;
+    if (a.isPlayer) {
+      const s = this.safeSpawn(a);
+      a.loadout = matchLoadout().slice();
+      Progress.rollWraps();                       // (a weapon on Random wrap: a new one each life)
+      a.spawn(s);
+      G.cam.yaw = s.yaw; G.cam.pitch = 0;
+      if (this.net) Net.send({ t: 'load', l: a.loadout.slice() });
+      this.spectate = null;
+      UI.spectating(null); UI.killerCard(null); UI.phasePill(null);
+      UI.renderHotbar(); UI.onWeaponChanged();
+      if (G.uiOpen === 'picker') this.latePick = true;      // (what's picked when it closes still counts)
+    } else if (a.kind === 'bot') {
+      a.spawn(this.safeSpawn(a));
+      if (a.ai) { a.ai.wp = null; a.ai.target = null; a.ai.nadeT = rand(4, 12); a.ai.wantNade = false; }
+    } else a.spawn({ x: a.pos.x, y: a.pos.y, z: a.pos.z, yaw: a.bodyYaw });    // (online: their game puts them, net.js snaps them there)
+    a.roundKills = 0;
+    UI.updateScore(this);
+  },
+  /** the FFA spawn farthest from everyone else who's up (a little shuffled: not always the same one) */
+  safeSpawn(a) {
+    const list = this.map.spawns.ffa, others = G.agents.filter(o => o !== a && o.alive && !o.netHidden);
+    let best = list[randInt(0, list.length - 1)], bestD = -1;
+    if (others.length) for (const s of list) {
+      let d = Infinity;
+      for (const o of others) d = Math.min(d, (o.pos.x - s.x) ** 2 + (o.pos.z - s.z) ** 2);
+      d *= rand(0.8, 1.2);
+      if (d > bestD) { bestD = d; best = s; }
+    }
+    return best;
+  },
+  /** the standings: each one's side ('ffa3'), the most points first, then eliminations, then fewer deaths */
+  ffaOrder() {
+    const by = t => G.agents.find(a => a.team === t) || { kills: 0, deaths: 0 };
+    return this.teams.filter(t => G.agents.some(a => a.team === t))
+      .sort((x, y) => (this.scores[y] | 0) - (this.scores[x] | 0) || by(y).kills - by(x).kills || by(x).deaths - by(y).deaths);
+  },
+  /** online: someone is back up (the server's clock) */
+  netSpawn(id) {
+    if (!this.net || G.state !== 'match' || this.phase !== 'fight') return;
+    const a = Net.agentOf(id);
+    if (a && !a.alive) this.respawn(a);
   },
 
   /** called by the picker when the player confirms new weapons */
@@ -655,4 +735,4 @@ const Match = {
     Lobby.refreshStats();
   }
 };
-Combat.onKill.push((v, k, w, h, tag) => Match.onKill(v, k, w, h, tag));
+Combat.onKill.push((v, k, w, h, tag, helped) => Match.onKill(v, k, w, h, tag, helped));

@@ -21,15 +21,16 @@ const MB_ICONS = {
   range: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
   gift: 'M4 11h16v10H4zm-1-4h18v3H3zm8 0h2v14h-2zM8.5 7a2.5 2.5 0 1 1 3.5-2.3V7zm7 0H12V4.7A2.5 2.5 0 1 1 15.5 7z',
   wrap: 'M6 3h13v11.5H8.6A3.6 3.6 0 0 0 5 18.1V4a1 1 0 0 1 1-1zm2.6 13.5H21V21H8.6a2.25 2.25 0 1 1 0-4.5z',
-  check: 'M9.2 16.6 4.9 12.3l-1.8 1.8 6.1 6.1L21 8.4l-1.8-1.8z'
+  check: 'M9.2 16.6 4.9 12.3l-1.8 1.8 6.1 6.1L21 8.4l-1.8-1.8z',
+  wallet: 'M4 5h14a2 2 0 0 1 2 2v1h-6a3 3 0 0 0 0 6h6v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm10 4.5h8v3h-8a1.5 1.5 0 0 1 0-3z'
 };
 const svgI = (k, cls) => `<svg class="${cls || 'i'}" viewBox="0 0 24 24"><path d="${MB_ICONS[k]}"/></svg>`;
 /* cube packs and the Premium Pass: real money (their ask: dollars where Rivals has Robux). Shown
    from these until the server says its own prices (server.js PRODUCTS: keep both the same). Cubes
-   cost what Rivals' keys do, about 16-18 a dollar (their ask, 2026-12-09: "more expensive") */
-const STORE_DEFAULT = { on: false, items: [
-  { id: 'cubes15', cubes: 15, usd: 0.99 }, { id: 'cubes80', cubes: 80, usd: 4.99, tag: '+5%' },
-  { id: 'cubes170', cubes: 170, usd: 9.99, tag: '+12%' }, { id: 'cubes360', cubes: 360, usd: 19.99, tag: 'Best value' },
+   cost what Rivals' keys do in their video (their ask, 2026-12-09): 10 for $0.59 up to 1,100 for $37.49 */
+const STORE_DEFAULT = { on: false, credit: false, items: [
+  { id: 'cubes10', cubes: 10, usd: 0.59 }, { id: 'cubes40', cubes: 40, usd: 1.99, tag: '+19%' },
+  { id: 'cubes450', cubes: 450, usd: 16.49, tag: '+61%' }, { id: 'cubes1100', cubes: 1100, usd: 37.49, tag: 'Best value' },
   { id: 'pass', pass: true, usd: 4.99 }] };
 const SCREENS = {
   shop: { title: 'Shop', tabs: [['featured', 'Featured'], ['wraps', 'Wraps'], ['paints', 'Name Colors'], ['cubes', 'Cubes'], ['daily', 'Daily']] },
@@ -38,6 +39,7 @@ const SCREENS = {
   tasks: { title: 'Tasks' }
 };
 const money = usd => '$' + usd.toFixed(2);
+const cents = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toFixed(2);       // (Credit: kept in cents)
 const MODE_SUB = { '1v1': 'Duel', '2v2': 'Teams of 2', '3v3': 'Teams of 3', ffa: 'Free for all' };
 
 const Menus = {
@@ -60,7 +62,8 @@ const Menus = {
     this.dots = Object.fromEntries([...bar.querySelectorAll('.mb')].map(b => [b.dataset.m, b.querySelector('.dot')]));
     const ms = $('mscreen');
     ms.innerHTML = '<div class="ms-bg" data-act="close"></div><div class="ms-box"><div class="ms-top"><div class="ms-title"></div><div class="ms-tabs"></div>'
-      + `<div class="ms-cubes">${CUBE_ICON}<span></span></div><button class="ms-x" data-act="close" title="Close (Esc)">${svgI('close')}</button></div>`
+      + `<div class="ms-cubes">${CUBE_ICON}<span></span></div><button class="ms-credit hidden" data-act="credit-add" title="Your Credit: click to add some">${svgI('wallet')}<span></span><i>+</i></button>`
+      + `<button class="ms-x" data-act="close" title="Close (Esc)">${svgI('close')}</button></div>`
       + '<div class="ms-body"></div></div><div class="mc hidden"><div class="mc-box"><div class="mc-t"></div><div class="mc-s"></div><div class="mc-b"></div></div></div>';
     ms.addEventListener('click', e => {
       const b = e.target.closest('[data-act]');
@@ -151,18 +154,30 @@ const Menus = {
       + `${s.net ? ` · ${Math.min(s.n, s.need)}/${s.need} searching` : ''}</span></div><button class="x" title="Stop searching">${svgI('close')}</button>`;
   },
   /** a match was found: whatever was open in the lobby closes */
-  clearUi() {
+  /** the lobby's own menus close: a match is starting, or you stepped on a queue pad (their ask,
+      2026-12-09: "close any menu that can only open in the lobby if player joined queue pad or in a
+      match"). onPad: what opens anywhere (the Esc menu, a player's card) stays */
+  clearUi(onPad) {
     if (G.uiOpen === 'screen') this.close();
     else if (G.uiOpen === 'loginpop') this.closeLogin();
     else if (G.uiOpen === 'avatar') UI.closeAvatar();
     else if (G.uiOpen === 'servers') UI.closeServers();
-    else if (G.uiOpen === 'menu') UI.toggleMenu(false);
-    // (a player's card and its boxes (View Avatar, Send Gift) don't come into the match either)
-    Social.closeCard(); Social.closePop();
+    else if (G.uiOpen === 'armory') Armory.close(true);
+    else if (G.uiOpen === 'menu' && !onPad) UI.toggleMenu(false);
+    $('mb-modes').classList.add('hidden');            // (PLAY's list of modes)
+    Social.closePop();                                 // (View Avatar, Send Gift)
+    if (!onPad) Social.closeCard();                    // (a player's card doesn't come into the match either)
+  },
+  /** on a queue pad the lobby's menus stay shut (they closed as you stepped on it): true = not now */
+  onPad() {
+    if (G.state !== 'lobby' || !Lobby.myPad) return false;
+    UI.toast('Step off the queue pad first.');
+    return true;
   },
 
   // ------------------------------------------------------------ the screen
   open(which, tab) {
+    if (this.onPad()) return;
     if (which === 'weapons') { this.shut(); Armory.open(tab); return; }
     if (G.state !== 'lobby' || (G.uiOpen && G.uiOpen !== 'screen')) return;
     const S = SCREENS[which];
@@ -205,6 +220,10 @@ const Menus = {
     const ms = $('mscreen'), S = SCREENS[this.screen], body = ms.querySelector('.ms-body');
     ms.querySelector('.ms-tabs').innerHTML = S.tabs ? S.tabs.map(([k, n]) => `<button class="mt${k === this.tab ? ' on' : ''}" data-act="tab" data-tab="${k}">${n}</button>`).join('') : '';
     ms.querySelector('.ms-cubes span').textContent = Progress.cubes().toLocaleString();
+    // (your Credit, in the Shop and the Pass: Roblox's balance, where it's spent)
+    const cr = ms.querySelector('.ms-credit'), showCr = (this.screen === 'shop' || this.screen === 'pass') && Account.creditOk();
+    cr.classList.toggle('hidden', !showCr);
+    if (showCr) cr.querySelector('span').textContent = cents(Account.credit());
     const top = body.scrollTop;
     body.innerHTML = this['draw_' + this.screen](this.tab);
     body.classList.toggle('fresh', !!fresh);
@@ -224,6 +243,14 @@ const Menus = {
       case 'buy-wrap': { const w = WRAP_BY_ID[d.id]; this.confirm(`Buy the ${w.name} wrap?`, `It's for the ${WEAPON_DEFS[w.w].name}: put it on from the Backpack or the Weapons menu.`, w.price, () => Progress.buyWrap(d.id)); return; }
       case 'buy-paint': { const p = PAINT_BY_ID[d.id]; this.confirm('Buy ' + p.name + '?', 'Your name in the lobby and the chat, in this colour.', p.price, () => Progress.buyPaint(d.id)); return; }
       case 'buy-real': Account.buy(d.id); return;
+      case 'spend': {            // Buy, in the Credit box: yours at once (not done: the box again, as it is now)
+        if (el) el.disabled = true;
+        Account.spend(d.id).then(ok => { if (!this.screen) return; if (ok) { this.confirmClose(); this.render(); } else this.creditBuy(d.id, true); });
+        return;
+      }
+      case 'card-buy': this.confirmClose(); Account.card(d.id); return;
+      case 'credit-add': this.creditAdd(); return;
+      case 'credit-pay': this.confirmClose(); Account.addCredit(+d.n); return;
       case 'claim-login': if (Progress.claimLogin()) { Sfx.play('roundWin', 0.6); this.render(); this.renderLogin(); } return;
       case 'claim-pass': if (Progress.claimPass(+d.i, +d.t)) { this.flash(el); setTimeout(() => this.render(), 120); } return;
       case 'claim-all': if (Progress.claimAllPass()) this.render(); return;
@@ -256,6 +283,41 @@ const Menus = {
     this.confirmFn = short > 0 ? null : fn;
     mc.classList.remove('hidden', 'out'); void mc.offsetWidth;
     Sfx.play('click', 0.6);
+  },
+  /** Roblox's purchase box, paid with your Credit (their ask, 2026-12-09): what it is and its price,
+      your Credit now and after, Buy now (yours at once: Account.spend). Short of Credit: how much
+      more, Add Credit, or pay for this one thing by card on Stripe's page. again: shown again after
+      a try that didn't go through (no sound) */
+  creditBuy(id, again) {
+    const it = this.storeItem(id), mc = $('mscreen').querySelector('.mc');
+    if (!it || !this.screen) return;
+    if (it.pass && Settings.data.pass.prem) { this.confirmClose(true); this.render(); return; }
+    const have = Account.credit(), c = Math.round(it.usd * 100), short = c - have, on = !!(Account.store && Account.store.on);
+    mc.querySelector('.mc-t').textContent = 'Buy ' + (it.pass ? 'the Premium Pass' : it.cubes.toLocaleString() + ' Cubes') + '?';
+    mc.querySelector('.mc-s').innerHTML = `<div class="mc-it">${it.pass ? '<span class="mc-pass">PREMIUM PASS</span>' : CUBE_ICON + '<b>' + it.cubes.toLocaleString() + '</b>'}<span class="mc-usd">${money(it.usd)}</span></div>`
+      + `<div class="mc-cr">${svgI('wallet')}Your Credit: <b>${cents(have)}</b>${short > 0 ? ` · <span class="mc-short">you need ${cents(short)} more</span>` : ` · after: <b>${cents(have - c)}</b>`}</div>`;
+    mc.querySelector('.mc-b').innerHTML = short > 0
+      ? '<button class="btn dark" data-act="no">Not now</button>' + (on ? `<button class="btn usd" data-act="card-buy" data-id="${id}">Pay by card</button><button class="btn" data-act="credit-add">Add Credit</button>` : '')
+      : `<button class="btn dark" data-act="no">Cancel</button><button class="btn" data-act="spend" data-id="${id}">Buy for ${money(it.usd)}</button>`;
+    this.showBox(mc, !again);
+  },
+  /** Add Credit: the amounts, each one to Stripe's page (an account holds at most store.max) */
+  creditAdd() {
+    const s = Account.store || {}, mc = $('mscreen').querySelector('.mc'), have = Account.credit(), max = s.max || 20000;
+    if (!Account.creditOk() || !this.screen) return;
+    mc.querySelector('.mc-t').textContent = 'Add Credit';
+    mc.querySelector('.mc-s').innerHTML = `<div class="mc-cr">${svgI('wallet')}Your Credit: <b>${cents(have)}</b></div>`
+      + '<div class="mc-fine">Credit is money kept on your account: cube packs and the Premium Pass are yours in one click. It stays in Web Rivals: it can\'t be cashed out or moved to another account.</div>';
+    mc.querySelector('.mc-b').innerHTML = (s.on ? `<div class="mc-amts">${(s.add || []).map(n => `<button class="btn usd" data-act="credit-pay" data-n="${n}"`
+      + `${have + n > max ? ` disabled title="An account holds at most ${cents(max)}"` : ''}>+${cents(n)}</button>`).join('')}</div>` : '<div class="mc-fine">Adding Credit isn\'t switched on for this server yet.</div>')
+      + '<button class="btn dark" data-act="no">Cancel</button>';
+    this.showBox(mc, true);
+  },
+  /** the box over the screen, in (with a pop, if it wasn't up) */
+  showBox(mc, sound) {
+    this.confirmFn = null;
+    if (mc.classList.contains('hidden') || mc.classList.contains('out')) { mc.classList.remove('hidden', 'out'); void mc.offsetWidth; }
+    if (sound) Sfx.play('click', 0.6);
   },
   confirmClose(quiet) {
     const mc = $('mscreen').querySelector('.mc');
@@ -319,6 +381,7 @@ const Menus = {
   },
   storeNote() {
     const s = Account.store;
+    if (s && s.on && Account.creditOk()) return '<div class="note">Bought at once with your Credit (top right: add some with a card on Stripe\'s page), or pay for one thing by card there.</div>';
     if (s && s.on) return '<div class="note">Payments are handled by Stripe: you go to their checkout page and come back here.</div>';
     return `<div class="note">${!Net.enabled ? 'Buying with real money only works when the game is played online.' : 'Real-money purchases aren\'t switched on for this server yet.'}</div>`;
   },
