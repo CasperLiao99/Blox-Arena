@@ -80,6 +80,157 @@ function makeGlintTexture() {
 }
 const _gl1 = new THREE.Vector3(), _gl2 = new THREE.Vector3(), _gl3 = new THREE.Vector3();
 
+/* finishers (charms.js FIN_LOOKS; their ask, 2026-12-08, our own designs): how a body goes. mode:
+   what its parts do (float: the usual, drifting up and fading; fall: dropping; rise: all together,
+   slowly up; hold: frozen still, then shattering; pull: into one point; melt: sinking into the
+   floor); mat: the one material they all turn to; parts: false, no body parts (something else
+   instead); extra: what else happens. Sizes go by the body's height (agent.height). The ones from
+   bubbles down: Finisher Pack 2 (their ask, 2026-12-10) */
+const FIN_PAINTS = [0xff7a3d, 0x4fe6ff, 0xff4fd8, 0x7dff5a, 0xffe066];
+/** a flat round mark on the floor (a splat, a puddle, a scorch), growing in, then fading out */
+function finSpot(fx, x, y, z, r, color, life, opacity) {
+  const m = new THREE.Mesh(fx.discGeo || (fx.discGeo = new THREE.CircleGeometry(1, 28)), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.rotation.x = -Math.PI / 2; m.position.set(x, y + 0.03, z); m.scale.setScalar(0.01);
+  fx.prop(m, life, (p, k) => { p.mesh.scale.setScalar(r * Math.min(1, 0.2 + k * 6)); p.mesh.material.opacity = opacity * Math.min(1, (1 - k) / 0.35); if (k > 0.98) p.mesh.material.dispose(); });
+  return m;
+}
+const finMat = (c, o) => () => new THREE.MeshBasicMaterial(Object.assign({ color: c, transparent: true, opacity: 0.9, depthWrite: false }, o));
+const finLin = c => new THREE.Color(c).convertSRGBToLinear();          // (as written: the output is sRGB)
+const finStd = (c, o) => () => new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.35, metalness: 0.2 }, o, { color: finLin(c) }, o && o.emissive !== undefined ? { emissive: finLin(o.emissive) } : {}));
+const FIN_FX = {
+  '': { mode: 'float', mat: finMat(0xff3048) },
+  confetti: { mode: 'fall', life: 1.0, extra(a, c) {
+    for (const col of [0xff5fa2, 0x4fe6ff, 0xffe066, 0x7dff8a, 0xb45cff, 0xffffff]) this.particles(c, col, 12, 11, 1.7, GRAVITY * 0.15, 1.3);
+    Sfx.play('pin', 0.6, c);
+  } },
+  flowers: { mode: 'float', mat: finMat(0xff8fcf), extra(a, c) { for (const col of [0xff8fcf, 0xffffff, 0xffd23a, 0xff5fa2]) this.particles(c, col, 12, 5, 1.6, -2, 0.8); } },
+  coins: { mode: 'fall', mat: finStd(0xffc23d, { metalness: 0.85, roughness: 0.25, emissive: 0x4a3000 }), extra(a, c) {
+    this.particles(c, 0xffd23a, 44, 10, 1.2, GRAVITY * 0.6, 1.4); this.ring(a.pos, 0xffc23d, 0.5, 4); Sfx.play('shell', 0.8, c);
+  } },
+  balloon: { mode: 'rise', life: 2.6, extra(a, c) {
+    const h = a.height || 5, grp = new THREE.Group();
+    const b = new THREE.Mesh(new THREE.SphereGeometry(h * 0.13, 18, 14), new THREE.MeshStandardMaterial({ color: finLin(0xff4f6d), roughness: 0.25 }));
+    b.scale.set(1, 1.2, 1); b.position.y = h * 0.62;
+    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, h * 0.5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    str.position.y = h * 0.25;
+    grp.add(b, str);
+    grp.position.set(a.pos.x, a.pos.y + h * 0.8, a.pos.z);
+    this.prop(grp, 2.5, (p, k, dt) => { p.v = Math.min((p.v || 0.5) + 1.6 * dt, 1.5); p.mesh.position.y += p.v * dt; p.mesh.rotation.z = Math.sin(k * 14) * 0.1; });
+    this.later(2.45, () => { const at = grp.position.clone(); at.y += h * 0.62; this.particles(at, 0xff4f6d, 26, 6, 0.5, GRAVITY * 0.3); Sfx.play('pin', 0.7, at); });
+  } },
+  cubes: { parts: false, extra(a, c) {
+    const h = a.height || 5, m = new THREE.MeshStandardMaterial({ color: finLin(0x4fe6ff), emissive: finLin(0x0b5e70), roughness: 0.3 });
+    const geo = this.cubeGeo || (this.cubeGeo = new THREE.BoxGeometry(1, 1, 1));
+    for (let i = 0; i < 28; i++) {
+      const g = new THREE.Mesh(geo, m);
+      g.scale.setScalar(h * rand(0.05, 0.1));
+      g.position.set(a.pos.x + rand(-0.12, 0.12) * h, a.pos.y + rand(0.05, 0.95) * h, a.pos.z + rand(-0.12, 0.12) * h);
+      const v = new THREE.Vector3(g.position.x - a.pos.x, 0, g.position.z - a.pos.z).multiplyScalar(4).add(new THREE.Vector3(rand(-2, 2), rand(3, 8), rand(-2, 2)));
+      this.addGib(g, v, rand(1.1, 1.6), null);
+    }
+    this.particles(c, 0x4fe6ff, 30, 7, 0.8, GRAVITY * 0.3); this.ring(a.pos, 0x4fe6ff, 0.45, 4); Sfx.play('pin', 0.5, c);
+  } },
+  ghost: { mode: 'rise', life: 2.2, op: 0.82, mat: finMat(0x8fb8ff, { opacity: 0.82 }), extra(a, c) { this.particles(c, 0xa9c8ff, 30, 2.5, 1.6, -1, 0.7); this.particles(c, 0xffffff, 14, 2, 1.2, -1, 0.5); } },
+  freeze: { mode: 'hold', hold: 0.6, life: 1.9, mat: finStd(0xbfeaff, { roughness: 0.08, metalness: 0.1, emissive: 0x1a4a66 }), extra(a, c) {
+    this.particles(c, 0xffffff, 16, 2, 0.6, 0);
+    this.later(0.6, () => { this.particles(c, 0xbfeaff, 40, 8, 0.9, GRAVITY * 0.5); this.particles(c, 0xffffff, 20, 6, 0.7, GRAVITY * 0.4); Sfx.play('slashHit', 0.6, c); });
+  } },
+  bolt: { mode: 'fall', mat: finStd(0x1c1a18, { roughness: 0.9 }), extra(a, c) {
+    const h = a.height || 5, grp = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color: 0xfff6b0, transparent: true, toneMapped: false, depthWrite: false });
+    const top = new THREE.Vector3(a.pos.x + rand(-2, 2), a.pos.y + 40, a.pos.z + rand(-2, 2));
+    let prev = top.clone();
+    for (let i = 1; i <= 7; i++) {
+      const p = new THREE.Vector3(a.pos.x, a.pos.y + h * 0.5, a.pos.z).lerp(top, 1 - i / 7);
+      if (i < 7) { p.x += rand(-1.4, 1.4); p.z += rand(-1.4, 1.4); }
+      const seg = new THREE.Mesh(this.tracerGeo, mat);
+      seg.position.copy(prev); seg.lookAt(p); seg.scale.set(0.25, 0.25, prev.distanceTo(p));
+      grp.add(seg); prev = p;
+    }
+    this.prop(grp, 0.4, (p, k) => { mat.opacity = k < 0.5 ? 1 : 2 - k * 2; p.mesh.visible = k < 0.12 || k > 0.22; });
+    this.explosion(c, 3, true);
+    this.particles(c, 0xffe066, 40, 10, 0.7, GRAVITY * 0.4);
+    Sfx.play('boom', 0.45, c);
+  } },
+  void: { mode: 'pull', life: 1.3, mat: finStd(0x3a0a6e, { emissive: 0x2a0050 }), extra(a, c) {
+    const h = a.height || 5, s = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0x07000d }));
+    const halo = new THREE.Mesh(new THREE.RingGeometry(1.08, 1.7, 40), new THREE.MeshBasicMaterial({ color: 0xb45cff, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+    s.add(halo); s.position.copy(c);
+    this.prop(s, 1.4, (p, k, dt) => {
+      p.mesh.scale.setScalar(Math.max(0.01, h * 0.2 * Math.sin(Math.min(1, k * 1.12) * Math.PI)));
+      halo.quaternion.copy((this.cam || World.camera).quaternion); halo.rotateZ(k * 9);      // (this.cam: the finisher stage's, armory.js)
+    });
+    this.particles(c, 0xb45cff, 30, 3, 1.2, 0, 0.5);
+    this.later(1.3, () => { this.ring(a.pos, 0xb45cff, 0.5, 5); this.particles(c, 0xd9a6ff, 30, 8, 0.6, 0); });
+    Sfx.play('pin', 0.5, c);
+  } },
+  // ---- Finisher Pack 2
+  bubbles: { mode: 'float', op: 0.55, mat: finMat(0x8fe3ff, { opacity: 0.55 }), extra(a, c) {      // into soap bubbles, drifting up and popping
+    const h = a.height || 5, geo = this.bubbleGeo || (this.bubbleGeo = new THREE.SphereGeometry(1, 18, 12));
+    const m = new THREE.MeshStandardMaterial({ color: finLin(0xd8f6ff), roughness: 0.04, metalness: 0.35, transparent: true, opacity: 0.42, depthWrite: false });
+    for (let i = 0; i < 18; i++) {
+      const b = new THREE.Mesh(geo, m), r = h * rand(0.025, 0.07), vx = rand(-0.12, 0.12) * h, vz = rand(-0.12, 0.12) * h, ph = rand(0, 6), up = h * rand(0.22, 0.4);
+      b.scale.setScalar(r);
+      b.position.set(c.x + rand(-0.14, 0.14) * h, a.pos.y + rand(0.1, 0.95) * h, c.z + rand(-0.14, 0.14) * h);
+      this.prop(b, rand(0.7, 1.9), (p, k, dt) => {
+        p.mesh.position.x += (vx + Math.cos(k * 11 + ph) * 0.1 * h) * dt; p.mesh.position.y += up * dt; p.mesh.position.z += vz * dt;
+        p.mesh.scale.setScalar(r * (1 + 0.06 * Math.sin(k * 30 + ph)));
+        if (k > 0.96 && !p.popped) { p.popped = true; p.mesh.visible = false; this.particles(p.mesh.position, 0xe8fbff, 7, 0.5 * h, 0.25, 0); }
+      });
+    }
+    this.particles(c, 0xbff0ff, 20, 0.6 * h, 0.6, -2);
+    Sfx.play('pin', 0.35, c);
+  } },
+  paint: { mode: 'fall', mat: () => finStd(pick(FIN_PAINTS), { roughness: 0.22, metalness: 0 })(), extra(a, c, red) {      // a burst of wet paint, splats on the floor
+    const h = a.height || 5, col = red.mat.color.clone().convertLinearToSRGB().getHex();
+    for (let i = 0; i < 7; i++) { const ang = rand(0, Math.PI * 2), d = i ? rand(0.25, 0.75) * h : 0; finSpot(this, a.pos.x + Math.cos(ang) * d, a.pos.y, a.pos.z + Math.sin(ang) * d, (i ? rand(0.07, 0.16) : 0.3) * h, col, rand(2.2, 2.8), 0.92); }
+    this.particles(c, col, 50, 2.6 * h, 0.9, GRAVITY * 0.55); this.particles(c, 0xffffff, 10, 1.2 * h, 0.4, GRAVITY * 0.4);
+    Sfx.play('land', 0.6, c);
+  } },
+  melt: { mode: 'melt', life: 1.5, mat: finStd(0x7dff5a, { roughness: 0.12, metalness: 0, emissive: 0x174f0c }), extra(a, c, red) {      // down into a puddle of goo
+    red.floor = a.pos.y;
+    finSpot(this, a.pos.x, a.pos.y, a.pos.z, 0.42 * (a.height || 5), 0x4fd13a, 2.4, 0.9);
+    this.later(0.15, () => this.particles(c, 0x7dff5a, 26, 0.5 * (a.height || 5), 1.0, GRAVITY * 0.4));
+    Sfx.play('land', 0.4, c);
+  } },
+  fireworks: { parts: false, extra(a, c) {      // off like a box of rockets, bursting overhead
+    const h = a.height || 5, geo = this.sparkGeo || (this.sparkGeo = new THREE.SphereGeometry(1, 10, 8));
+    this.particles(c, 0xffffff, 26, 1.2 * h, 0.4, 0); this.ring(a.pos, 0xff4fd8, 0.4, 3);
+    FIN_PAINTS.forEach((col, i) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, toneMapped: false })), t = 0.5 + i * 0.09 + rand(0, 0.1);
+      m.scale.setScalar(h * 0.03); m.position.copy(c);
+      const v = new THREE.Vector3(rand(-0.3, 0.3), 1, rand(-0.3, 0.3)).normalize().multiplyScalar(h * rand(2.2, 2.6));     // (bursting just over the head: seen from close by too)
+      this.prop(m, t, (p, k, dt) => { p.mesh.position.addScaledVector(v, dt); v.y += GRAVITY * 0.3 * dt; if (Math.random() < 0.7) this.particles(p.mesh.position, 0xffd27a, 1, 0.1 * h, 0.35, -2); });
+      this.later(t, () => {
+        const at = m.position.clone();
+        this.particles(at, col, 44, 1.5 * h, 1.1, GRAVITY * 0.07); this.particles(at, 0xffffff, 12, 1.1 * h, 0.45, 0);
+        m.material.dispose(); Sfx.play('pin', 0.3, at);
+      });
+    });
+    Sfx.play('boom', 0.2, c);
+  } },
+  meteor: { mode: 'hold', hold: 0.5, life: 2.0, extra(a, c) {      // a burning rock out of the sky, right on them
+    const h = a.height || 5, grp = new THREE.Group();
+    const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(h * 0.15, 1), new THREE.MeshStandardMaterial({ color: finLin(0x4a2a1a), emissive: finLin(0xff4a08), emissiveIntensity: 0.75, roughness: 0.9, flatShading: true }));
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(h * 0.14, h * 1.6, 14, 1, true), new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+    tail.position.y = h * 0.8;           // (its wide end at the rock, its point back along the way it came)
+    grp.add(rock, tail);
+    const to = new THREE.Vector3(a.pos.x, a.pos.y + h * 0.2, a.pos.z), from = to.clone().add(new THREE.Vector3(rand(-1, 1) * h * 1.3, h * 5, rand(-1, 1) * h * 1.3));
+    grp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), from.clone().sub(to).normalize());
+    grp.position.copy(from);
+    this.prop(grp, 0.5, (p, k, dt) => {
+      p.mesh.position.lerpVectors(from, to, k * k); rock.rotation.x += 7 * dt; rock.rotation.z += 5 * dt;
+      this.particles(p.mesh.position, 0xffa640, 2, 0.25 * h, 0.35, 2);
+      if (k > 0.97) { rock.geometry.dispose(); tail.geometry.dispose(); }
+    });
+    this.later(0.5, () => {
+      this.explosion(to, 0.9 * h); this.ring(a.pos, 0xff8a2a, 0.6, 6);
+      finSpot(this, a.pos.x, a.pos.y, a.pos.z, 0.5 * h, 0x160b06, 2.6, 0.8);
+      this.particles(c, 0xffd27a, 30, 1.6 * h, 0.8, GRAVITY * 0.5);
+      Sfx.play('boom', 0.6, to);
+    });
+  } }
+};
+
 const FX = {
   group: null,
   tracers: [], tracerGeo: null,
@@ -210,32 +361,45 @@ const FX = {
   /** break an R15 rig into flying parts (blocky knockout). As in their video (2026-12-08) the
       parts then glow red, lose their weight and float up, fading away (one shared red material
       per body, so they fade together) */
-  gib(agent, impulse, impulseK) {
+  gib(agent, impulse, impulseK, fin) {
     const rig = agent.rig;
     rig.root.updateMatrixWorld(true);
     const def = Assets.rigDefs.r15;
-    const red = { mat: new THREE.MeshBasicMaterial({ color: 0xff3048, transparent: true, opacity: 0.9, depthWrite: false }), n: 0 };
-    for (const part of Assets.r15Parts) {
+    // a finisher (charms.js: the killer's, for the weapon it was): its own way of going; else the usual red
+    const F = FIN_FX[fin] ? fin : '', look = FIN_FX[F];
+    const c = new THREE.Vector3(agent.pos.x, agent.pos.y + (agent.height || 5) * 0.5, agent.pos.z);
+    const red = { mat: look.mat ? look.mat() : null, n: 0, mode: look.mode || 'fall', hold: look.hold || 0, op: look.op, c };
+    if (look.parts !== false) for (const part of Assets.r15Parts) {
       const t = Assets.templates[part.mesh];
       const j = rig.joints[part.joint];
       const g = new THREE.Mesh(t.geometry, Assets.material(part.role, (rig.colors && rig.colors[part.role]) || '#cccccc'));
       g.position.copy(t.position).sub(def.worldPivot[part.joint]).applyMatrix4(j.matrixWorld);
       j.getWorldQuaternion(g.quaternion);
-      const v = new THREE.Vector3(rand(-4, 4), rand(3, 8), rand(-4, 4));
-      if (impulse) v.addScaledVector(impulse, (impulseK || 0.6) * rand(0.7, 1.2));
-      this.addGib(g, v, 1.7, red);
+      const v = red.mode === 'rise' ? new THREE.Vector3(rand(-0.25, 0.25), rand(0.4, 0.6), rand(-0.25, 0.25))
+        : red.mode === 'hold' ? new THREE.Vector3() : new THREE.Vector3(rand(-4, 4), rand(3, 8), rand(-4, 4));
+      if (impulse && red.mode !== 'rise' && red.mode !== 'hold') v.addScaledVector(impulse, (impulseK || 0.6) * rand(0.7, 1.2));
+      this.addGib(g, v, look.life || 1.7, red.mat || red.mode !== 'fall' ? red : null);
+      if (red.mode === 'rise' || red.mode === 'hold') this.gibs[this.gibs.length - 1].w.multiplyScalar(red.mode === 'hold' ? 0 : 0.08);
     }
+    if (look.extra) look.extra.call(this, agent, c, red);
   },
   addGib(mesh, v, life, red) {
     if (this.gibs.length > 90) this.dropGib(this.gibs.shift());
     mesh.castShadow = true;
     this.group.add(mesh);
     if (red) red.n++;
-    this.gibs.push({ mesh, v, w: new THREE.Vector3(rand(-8, 8), rand(-8, 8), rand(-8, 8)), life, max: life, red });
+    this.gibs.push({ mesh, v, w: new THREE.Vector3(rand(-8, 8), rand(-8, 8), rand(-8, 8)), life, max: life, red, base: mesh.scale.x });
   },
+  /** a finisher's own thing for a while (a balloon, a bolt, a black hole): upd(p, k: 0-1 through it, dt) */
+  prop(mesh, life, upd) {
+    this.group.add(mesh);
+    (this.props || (this.props = [])).push({ mesh, life, max: life, upd });
+  },
+  /** later, once (a frozen body shattering) */
+  later(t, fn) { (this.laters || (this.laters = [])).push({ t, fn }); },
   dropGib(g) {
     this.group.remove(g.mesh);
-    if (g.red && --g.red.n <= 0) g.red.mat.dispose();
+    if (g.red && --g.red.n <= 0 && g.red.mat) g.red.mat.dispose();
   },
 
   /** spawn a thrown grenade (id = weapon id) with `fuse` seconds left */
@@ -363,23 +527,57 @@ const FX = {
     P.geo.attributes.position.needsUpdate = true;
     P.geo.attributes.color.needsUpdate = true;
     for (let i = this.gibs.length - 1; i >= 0; i--) {
-      const g = this.gibs[i];
+      const g = this.gibs[i], s = g.red, mode = s ? s.mode : 'fall';
       g.life -= dt;
       const age = g.max - g.life;
-      if (g.red && age > 0.12) {
-        // red: weightless, slowing down and drifting up, the whole body fading out together
-        if (g.mesh.material !== g.red.mat) { g.mesh.material = g.red.mat; g.mesh.castShadow = false; }
+      const own = () => { if (s.mat && g.mesh.material !== s.mat) { g.mesh.material = s.mat; g.mesh.castShadow = false; } };
+      let fade = mode === 'float' || mode === 'rise';
+      if (mode === 'float' && age > 0.12) {
+        // red (or a finisher's colour): weightless, slowing down and drifting up, the whole body fading out together
+        own();
         const k = Math.exp(-3.2 * dt);
         g.v.x *= k; g.v.z *= k; g.v.y = g.v.y * k + 2.2 * (1 - k);
         g.w.multiplyScalar(Math.exp(-1.5 * dt));
-        g.red.mat.opacity = 0.9 * clamp(g.life / (g.max - 0.12), 0, 1);      // (its parts share a life: same value)
-      } else g.v.y += GRAVITY * 0.8 * dt;
+      } else if (mode === 'rise') {          // all together, slowly up (a ghost, a balloon)
+        own();
+        g.v.y = Math.min(g.v.y + 1.6 * dt, 1.5);
+      } else if (mode === 'hold') {          // frozen still, then it shatters
+        own();
+        if (age < s.hold) { g.v.set(0, 0, 0); g.w.set(0, 0, 0); }
+        else {
+          if (!g.freed) { g.freed = true; g.v.set(g.mesh.position.x - s.c.x, 0, g.mesh.position.z - s.c.z).normalize().multiplyScalar(rand(3, 6)); g.v.y = rand(2, 6); g.w.set(rand(-9, 9), rand(-9, 9), rand(-9, 9)); }
+          g.v.y += GRAVITY * 0.8 * dt;
+        }
+      } else if (mode === 'pull') {          // into the black hole, shrinking
+        own();
+        const k = clamp(age / g.max, 0, 1);
+        g.v.multiplyScalar(Math.exp(-4 * dt)).addScaledVector(_nd.copy(s.c).sub(g.mesh.position), 9 * dt * (0.3 + k));
+        g.mesh.scale.setScalar(Math.max(0.01, (1 - k * k) * g.base));
+      } else if (mode === 'melt') {          // down into the floor, squashing and spreading as it goes
+        own();
+        const k = clamp(age / g.max, 0, 1);
+        if (g.y0 === undefined) g.y0 = g.mesh.position.y;
+        g.v.set(0, 0, 0); g.w.set(0, 0, 0);
+        g.mesh.position.y = g.y0 + ((s.floor || 0) - g.y0) * k * k;
+        g.mesh.scale.set(g.base * (1 + k * 0.5), Math.max(0.01, g.base * (1 - k)), g.base * (1 + k * 0.5));
+      } else {
+        if (s && age > 0.05) own();
+        g.v.y += GRAVITY * 0.8 * dt;
+      }
+      if (fade && s && s.mat) s.mat.opacity = (s.op || 0.9) * clamp(g.life / (g.max - 0.12), 0, 1);      // (its parts share a life: same value)
       g.mesh.position.addScaledVector(g.v, dt);
       g.mesh.rotation.x += g.w.x * dt; g.mesh.rotation.y += g.w.y * dt; g.mesh.rotation.z += g.w.z * dt;
-      if (g.mesh.position.y < 0.15) { g.mesh.position.y = 0.15; g.v.y = Math.abs(g.v.y) * 0.3; g.v.x *= 0.7; g.v.z *= 0.7; g.w.multiplyScalar(0.7); }
-      if (!g.red && g.life < 0.4) g.mesh.scale.setScalar(Math.max(0.01, g.life / 0.4));
+      if (g.mesh.position.y < 0.15 && mode !== 'pull') { g.mesh.position.y = 0.15; g.v.y = Math.abs(g.v.y) * 0.3; g.v.x *= 0.7; g.v.z *= 0.7; g.w.multiplyScalar(0.7); }
+      if (!fade && mode !== 'pull' && mode !== 'melt' && g.life < 0.4) g.mesh.scale.setScalar(Math.max(0.01, g.life / 0.4) * g.base);
       if (g.life <= 0) { this.dropGib(g); this.gibs.splice(i, 1); }
     }
+    if (this.props) for (let i = this.props.length - 1; i >= 0; i--) {
+      const p = this.props[i];
+      p.life -= dt;
+      if (p.life <= 0) { this.group.remove(p.mesh); this.props.splice(i, 1); continue; }
+      p.upd(p, 1 - p.life / p.max, dt);
+    }
+    if (this.laters) for (let i = this.laters.length - 1; i >= 0; i--) { const l = this.laters[i]; l.t -= dt; if (l.t <= 0) { this.laters.splice(i, 1); l.fn(); } }
     for (let i = this.nades.length - 1; i >= 0; i--) {
       const g = this.nades[i];
       g.acc += dt;
@@ -408,6 +606,8 @@ const FX = {
     for (const g of this.nades) this.group.remove(g.mesh);
     this.nades.length = 0;
     this.P.list.length = 0;
+    if (this.props) { for (const p of this.props) this.group.remove(p.mesh); this.props.length = 0; }
+    if (this.laters) this.laters.length = 0;
     for (const t of this.tracers) { t.life = 0; t.mesh.visible = false; }
     this.hidePredict();
   }

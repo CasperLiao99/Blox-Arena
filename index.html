@@ -68,7 +68,7 @@
   #acct { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; background: rgba(17,21,30,.72); font: 700 13px Inter; }
   #acct:before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--good); }
   #chat { position: fixed; left: 12px; top: 58px; width: min(390px, calc(92vw / var(--ui, 1))); z-index: 30; transition: opacity .4s; }
-  #chat-log { height: 170px; overflow-y: auto; padding: 8px 10px; background: rgba(17,21,30,.3); border-radius: 10px 10px 0 0; font: 600 14px/1.35 Inter, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.9); scrollbar-width: thin; transition: background .4s; }
+  #chat-log { height: 170px; overflow-y: auto; padding: 8px 10px; background: rgba(17,21,30,.3); border-radius: 10px 10px 0 0; font: 600 14px/1.35 Inter, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.9); transition: background .4s; }
   #chat-log::-webkit-scrollbar { width: 6px; } #chat-log::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 3px; }
   #chat-log .m { margin: 2px 0; word-wrap: break-word; }
   #chat-log .sys { color: #c8d2e2; }
@@ -496,9 +496,9 @@
   /* server list rows */
   .sv-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-top: 8px; border-radius: 10px; background: rgba(0,0,0,.35); }
   .sv-row.here { background: rgba(85,255,127,.2); }
-  .sv-row .sv-n { font-weight: 800; flex: 1; }
-  .sv-row .sv-c { color: var(--muted); }
-  .sv-row .btn { padding: 6px 14px; font-size: 13px; }
+  .sv-row .sv-n { font-weight: 800; flex: 0 1 auto; }
+  .sv-row .sv-c { color: var(--muted); flex: 1 1 0; min-width: 0; }
+  .sv-row .btn { padding: 6px 14px; font-size: 13px; flex-shrink: 0; white-space: nowrap; }
   .sv-row .btn:disabled { opacity: .5; }
   .sv-row .sv-here { font-size: 12px; color: rgb(85,255,127); letter-spacing: .5px; }
 
@@ -602,7 +602,9 @@
   /* the Servers list: private servers and friends online above the public ones */
   .sv-h { margin: 16px 0 2px; font: 800 12px Montserrat, Inter, sans-serif; letter-spacing: 1px; color: rgba(255,255,255,.75); text-transform: uppercase; }
   .sv-note { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.25); color: rgba(255,255,255,.75); font-weight: 600; font-size: 13px; }
-  .sv-row .sv-n { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .sv-row .sv-n { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 62%; }
+  .sv-row .sv-n > svg, .sv-row .sv-n > img { flex-shrink: 0; }
+  .sv-row .sv-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sv-row.ps .sv-n svg.si { fill: rgb(255,200,80); }
   .sv-row.fr .sv-n img { width: 28px; height: 28px; border-radius: 6px; background: rgba(0,0,0,.4); }
   .sv-row .sv-c { font-size: 12px; text-align: right; }
@@ -941,7 +943,7 @@
   .ms-x { width: 38px; height: 38px; border-radius: 10px; border: 2px solid var(--line); background: rgba(255,85,127,.75); display: grid; place-items: center;
     transition: scale .1s var(--sine), filter .15s var(--sine); }
   .ms-x .i { width: 22px; height: 22px; fill: #fff; } .ms-x:hover { filter: brightness(1.12); } .ms-x:active { scale: .9; }
-  .ms-body { flex: 1; overflow-y: auto; padding: 14px 22px 22px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
+  .ms-body { flex: 1; overflow-y: auto; padding: 14px 22px 22px; }
   .ms-body.fresh .pop { animation: cardIn .32s var(--back) backwards; animation-delay: calc(var(--i, 0) * 28ms); }
   .sec-h { display: flex; align-items: baseline; gap: 12px; margin: 8px 0 10px; font: 800 19px Montserrat, Inter, sans-serif; text-shadow: var(--tglow); }
   .sec-h .sub, .muted { font: 700 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.65); }
@@ -1002,7 +1004,7 @@
   .p-rows { display: flex; gap: 10px; margin-top: 12px; }
   .p-lab { display: flex; flex-direction: column; justify-content: space-around; padding-top: 26px; width: 72px; flex: none; font: 800 13px Montserrat, Inter, sans-serif; }
   .p-lab .pl { color: rgb(255,194,61); }
-  .p-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; scroll-behavior: smooth; }
+  .p-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; scroll-behavior: smooth; }
   .pt { flex: none; width: 106px; display: flex; flex-direction: column; gap: 8px; }
   .pt-n { text-align: center; font: 800 14px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.6); }
   .pt.reached .pt-n { color: rgb(85,255,127); } .pt.cur .pt-n { color: #fff; text-shadow: 0 0 8px rgba(255,255,255,.7); }
@@ -1038,7 +1040,8 @@
   .cr.done { border-color: rgb(85,255,127); } .cr-n { font: 800 15px Montserrat, Inter, sans-serif; } .cr-p { font: 800 13px Montserrat, Inter, sans-serif; text-align: right; color: rgba(255,255,255,.85); }
   .cr-r { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font: 800 15px Montserrat, Inter, sans-serif; }
   /* the buy check */
-  #mscreen .mc { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.35); }
+  /* (z-index: over the cards' price pills, which stand out of their cards on z-index 2) */
+  #mscreen .mc { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(0,0,0,.35); }
   #mscreen .mc:not(.hidden) .mc-box { animation: pop .3s var(--back); } #mscreen .mc.out .mc-box { animation: popOut .15s var(--sine) forwards; }
   .mc-box { min-width: 360px; padding: 22px 26px; border-radius: 16px; background: rgba(20,22,30,.94); border: 2px solid var(--line); box-shadow: var(--glow); text-align: center; }
   .mc-t { font: 800 20px Montserrat, Inter, sans-serif; } .mc-s { margin-top: 6px; font: 700 13px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.8); }
@@ -1046,6 +1049,7 @@
   /* the Credit box (Roblox's purchase box): the item and its price, your Credit before and after */
   .mc-it { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 14px 0 6px; font: 800 26px Montserrat, Inter, sans-serif; color: #fff; text-shadow: var(--outline); }
   .mc-it img.cube { width: 42px; height: 42px; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+  .mc-it img.bxi { width: 104px; height: 104px; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
   .mc-usd { padding: 3px 10px; border-radius: 9px; border: 2px solid var(--line); background: rgba(76,174,255,.5); font-size: 17px; }
   .mc-pass { padding: 5px 12px; border-radius: 9px; border: 2px solid rgb(255,194,61); background: linear-gradient(120deg, rgba(255,194,61,.55), rgba(180,107,255,.5)); font-size: 15px; letter-spacing: 1px; }
   .mc-cr { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; font: 700 13px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.8); }
@@ -1059,6 +1063,18 @@
   #loginpop .lp-box { position: relative; width: min(880px, calc(94vw / var(--ui, 1))); padding: 18px 24px 22px; border-radius: 16px; background: rgba(0,0,0,.6); box-shadow: var(--glow); color: #fff; animation: pop .3s var(--back); }
   #loginpop .lp-box .pop { animation: cardIn .32s var(--back) backwards; animation-delay: calc(80ms + var(--i, 0) * 40ms); }
   #loginpop.out .lp-bg { animation: fadeOut .17s var(--sine) forwards; } #loginpop.out .lp-box { animation: popOut .17s var(--sine) forwards; }
+  /* ===== what came out of many boxes opened at once (unbox.js; their ask, 2026-12-10): the login popup's look ===== */
+  #ubres { position: fixed; inset: 0; z-index: 47; display: grid; place-items: center; }
+  #ubres .ur-bg { position: absolute; inset: 0; background: rgba(8,10,18,.45); backdrop-filter: blur(6px); animation: fadeIn .18s var(--sine); }
+  #ubres .ur-box { position: relative; width: min(760px, calc(94vw / var(--ui, 1))); padding: 18px 24px 22px; border-radius: 16px; background: rgba(0,0,0,.6); box-shadow: var(--glow); color: #fff; text-align: center; animation: pop .3s var(--back); }
+  #ubres .ur-t { font: 800 22px Montserrat, Inter, sans-serif; text-shadow: var(--tglow); }
+  #ubres .ur-s { margin: 4px 0 14px; font: 700 13px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.72); }
+  #ubres .bv-grid { max-height: 52vh; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+  #ubres .bv-it { animation: cardIn .32s var(--back) backwards; animation-delay: calc(80ms + var(--i, 0) * 40ms); }
+  #ubres .bv-it img { width: 72px; height: 56px; }
+  #ubres .bv-it em { font: 700 9px Montserrat, Inter, sans-serif; font-style: normal; color: rgba(255,255,255,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  #ubres .ur-b { display: flex; justify-content: center; margin-top: 16px; }
+  #ubres.out .ur-bg { animation: fadeOut .17s var(--sine) forwards; } #ubres.out .ur-box { animation: popOut .17s var(--sine) forwards; }
   /* "Disconnected" (net.js kick): the account joined from another device or tab, as Roblox's
      (Error Code: 273). Over everything; the game behind it stops taking input */
   #kick { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgba(0,0,0,.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: fadeIn .18s var(--sine); }
@@ -1087,7 +1103,7 @@
      colour, its weapon in the top corner, the name, and the price hanging off the bottom edge
      (owned: a check). Pops 0.9 -> 1 with the rest of the screen ===== */
   .wgrid { gap: 26px 14px; padding-bottom: 14px; }
-  .g5 { grid-template-columns: repeat(5, 1fr); } .g7 { grid-template-columns: repeat(7, 1fr); }
+  .g5 { grid-template-columns: repeat(5, 1fr); } .g6 { grid-template-columns: repeat(6, 1fr); } .g7 { grid-template-columns: repeat(7, 1fr); }
   .wcard { position: relative; aspect-ratio: 1; border-radius: 12px; border: 3px solid var(--rc); box-shadow: var(--glow);
     background: radial-gradient(circle at 30% 18%, color-mix(in srgb, var(--rc) 55%, #fff) 0%, transparent 55%),
       linear-gradient(155deg, var(--rc) 0%, color-mix(in srgb, var(--rc) 78%, #000) 55%, color-mix(in srgb, var(--rc) 40%, #000) 100%); }
@@ -1107,6 +1123,31 @@
   .wc-ck .i { width: 20px; height: 20px; fill: rgb(85,255,127); } .wc-ck.on { background: rgb(85,255,127); } .wc-ck.on .i { fill: #fff; filter: drop-shadow(0 1px 1px #000); }
   .wc-tag { padding: 3px 10px; border-radius: 8px; background: rgb(255,194,61); color: #fff; font: 800 12px Montserrat, Inter, sans-serif; letter-spacing: 1px; text-shadow: var(--outline); border: 2px solid var(--line); }
   .wgrid.big .wc-n { font-size: 18px; }
+  /* charms and finishers (charms.js) on the same cards: the picture in the middle */
+  .wc-pic { position: absolute; left: 15%; top: 9%; width: 70%; height: 64%; object-fit: contain; filter: drop-shadow(0 5px 5px rgba(0,0,0,.45)); pointer-events: none; }
+  .wc-pic.fin { left: 22%; top: 14%; width: 56%; height: 52%; }
+  .wcard.dim .wc-pic { filter: saturate(.6) brightness(.75); }
+  /* the Daily Shop (their Rivals video's rows, in their style): a title, then a row each */
+  .dly-h { display: flex; align-items: baseline; gap: 12px; margin: 2px 0 4px; }
+  .dly-h b { font: 800 24px Montserrat, Inter, sans-serif; text-shadow: var(--tglow); }
+  .dly-h span { padding: 3px 10px; border-radius: 8px; background: rgba(60,60,60,.6); font: 800 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.85); }
+  .drow { display: grid; grid-auto-flow: column; grid-auto-columns: 112px; gap: 12px; overflow-x: auto; overflow-y: hidden; padding: 4px 4px 24px; margin: 0 -4px 6px; }
+  .drow .wc-n { font-size: 13px; }
+  /* boxes: their picture, how many you have, what's in them */
+  .card.bx .it-pic { height: 96px; } .card.bx .it-pic img { max-height: 96px; }
+  .bx-n { position: absolute; right: 4px; top: 0; padding: 2px 8px; border-radius: 8px; background: rgba(0,0,0,.7); font: 800 13px Montserrat, Inter, sans-serif; border: 2px solid var(--line); }
+  .bx-s { position: relative; font: 700 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.72); text-align: center; }
+  .card.bx .it-b { gap: 8px; }
+  .mc.wide .mc-box { max-width: min(640px, 92%); }
+  .bv-odds { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+  .bv-odds span { display: inline-flex; gap: 6px; padding: 3px 10px; border-radius: 8px; background: rgba(60,60,60,.6); border: 2px solid var(--rc); font: 800 12px Montserrat, Inter, sans-serif; }
+  .bv-odds b { color: var(--rc); }
+  .bv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 300px; overflow-y: auto; padding: 2px; }
+  .bv-it { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border-radius: 10px; border: 2px solid var(--rc);
+    background: linear-gradient(155deg, color-mix(in srgb, var(--rc) 55%, transparent), color-mix(in srgb, var(--rc) 18%, transparent)); }
+  .bv-it img { width: 56px; height: 44px; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0,0,0,.45)); }
+  .bv-it span { font: 800 10px Montserrat, Inter, sans-serif; text-shadow: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .rw-w.all { color: rgb(255,194,61); font-weight: 800; letter-spacing: .5px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
   .chip { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; border: 2px solid transparent;
     background: rgba(60,60,60,.5); color: #fff; font: 800 12px Montserrat, Inter, sans-serif; transition: scale .1s var(--sine), background .15s var(--sine); }
@@ -1148,7 +1189,7 @@
   .amf { position: relative; flex: 1; height: 38px; border: 0; border-radius: 10px; background: rgba(0,0,0,.3); display: grid; place-items: center; cursor: pointer; transition: background .15s var(--sine), scale .15s var(--sine); }
   .amf svg { width: 22px; height: 22px; fill: rgba(255,255,255,.85); } .amf:hover:not(.on) { background: rgba(255,255,255,.14); }
   .amf.on { background: #fff; } .amf.on svg { fill: #15181f; } .amf:active { scale: .92; }
-  .ar-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 5px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
+  .ar-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 5px; }
   .al-h { display: flex; align-items: center; gap: 8px; margin: 6px 2px 1px; font: 800 12px Montserrat, Inter, sans-serif; letter-spacing: 1px; color: rgba(255,255,255,.7); }
   .al-h::after { content: ''; flex: 1; border-top: 2px dotted rgba(255,255,255,.35); }
   .alw { position: relative; flex: none; display: flex; align-items: center; gap: 10px; padding: 3px 10px; border: 2px solid transparent; border-radius: 10px; background: rgba(0,0,0,.25); color: #fff; font: 800 14px Montserrat, Inter, sans-serif; text-align: left; cursor: pointer; transition: background .15s var(--sine), scale .15s var(--sine); }
@@ -1177,7 +1218,12 @@
   .arb:hover { background: rgba(90,90,90,.7); } .arb:active { scale: .92; } .arb:disabled { opacity: .45; cursor: default; scale: 1; }
   .arb.leave { background: rgb(255,85,127); } .arb.leave:hover { background: rgb(255,110,145); }
   .arb img { display: none; position: absolute; inset: 7px; width: calc(100% - 14px); height: calc(100% - 14px); object-fit: contain; }
-  .arb.wrap.has svg { display: none; } .arb.wrap.has img { display: block; }
+  .arb.wrap.has svg, .arb.charm.has svg, .arb.fin.has svg { display: none; } .arb.wrap.has img, .arb.charm.has img, .arb.fin.has img { display: block; }
+  .arb.charm img, .arb.fin img { inset: 12px; width: calc(100% - 24px); height: calc(100% - 24px); }
+  /* the picker's charms and finishers (charms.js): no Inverted or Favorited; pictures a little smaller */
+  #armory.k-charm .aw-opts, #armory.k-fin .aw-opts { display: none; }
+  .awt.fin img { left: 20%; top: 12%; width: 60%; height: 58%; }
+  .aw-pill.fin img { padding: 4px; }
   #armory.wraps .ar-left { translate: -70px 0; opacity: 0; pointer-events: none; }
   #armory.wraps .ar-right { translate: 70px 0; opacity: 0; pointer-events: none; }
   #armory.wraps .ar-bar { translate: -50% 50px; opacity: 0; pointer-events: none; }
@@ -1200,7 +1246,7 @@
   .aw-back svg { width: 18px; height: 18px; fill: #fff; } .aw-back:active { scale: .94; }
   .aw-search { width: 300px; padding: 9px 14px; border-radius: 10px; border: 2px solid rgb(195,195,195); background: rgba(60,60,60,.6); color: #fff; font: 700 14px Montserrat, Inter, sans-serif; outline: none; box-shadow: var(--glow); }
   .aw-search::placeholder { color: rgba(255,255,255,.55); } .aw-search:focus { border-color: #fff; }
-  .aw-row { display: flex; gap: 12px; max-width: calc(100vw / var(--ui, 1) - 40px); overflow-x: auto; overflow-y: hidden; padding: 12px 14px 12px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.35) transparent; }
+  .aw-row { display: flex; gap: 12px; max-width: calc(100vw / var(--ui, 1) - 40px); overflow-x: auto; overflow-y: hidden; padding: 12px 14px 12px; }
   .awt { position: relative; flex: none; width: 118px; height: 118px; padding: 0; border-radius: 12px; border: 3px solid var(--rc, rgb(195,195,195)); cursor: pointer; box-shadow: var(--glow);
     background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--rc, #888) 50%, transparent), transparent 70%), linear-gradient(155deg, color-mix(in srgb, var(--rc, #666) 70%, #000), color-mix(in srgb, var(--rc, #333) 28%, #000));
     transition: scale .15s var(--sine), translate .15s var(--sine), box-shadow .15s var(--sine); }
@@ -1235,7 +1281,7 @@
   .ar-right.con { bottom: 132px; } .ar-right.con .acon { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; }
   .ai-top { display: flex; align-items: center; gap: 12px; } .arg.back { width: 40px; height: 40px; background: rgb(255,85,127); } .arg.back svg { fill: #fff; }
   .acon .ac-h { display: flex; justify-content: space-between; } .acon .ac-h span { color: #fff; letter-spacing: 0; }
-  .acs-l { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 3px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
+  .acs-l { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 3px; }
   .acs { display: grid; grid-template-columns: 58px 1fr auto; align-items: center; gap: 8px; min-height: 38px; padding: 3px 8px; border-radius: 9px; background: rgba(0,0,0,.25); font: 800 13px Montserrat, Inter, sans-serif; }
   .acs.now { background: rgba(255,255,255,.14); box-shadow: inset 0 0 0 2px rgba(255,255,255,.8); } .acs.got { opacity: .55; }
   .acs-g { color: rgba(255,255,255,.85); } .acs-r { display: flex; align-items: center; gap: 6px; min-width: 0; } .acs-r span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1324,6 +1370,7 @@
 <div id="mscreen" class="hidden"></div>
 <div id="armory" class="hidden"></div>
 <div id="loginpop" class="hidden"><div class="lp-bg"></div><div class="lp-box"></div></div>
+<div id="ubres" class="hidden"><div class="ur-bg"></div><div class="ur-box"></div></div>
 <!-- "Disconnected" (net.js kick): your account joined from another device or tab (Roblox's Error Code 273) -->
 <div id="kick" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="kick-t" aria-describedby="kick-m"><div class="kk">
   <div id="kick-t">Disconnected</div>
@@ -1432,8 +1479,10 @@
 <script src="game/ui.js"></script>
 <script src="game/tasks.js"></script>
 <script src="game/wraps.js"></script>
+<script src="game/charms.js"></script>
 <script src="game/progress.js"></script>
 <script src="game/menus.js"></script>
+<script src="game/unbox.js"></script>
 <script src="game/armory.js"></script>
 <script src="game/chat.js"></script>
 <script src="game/social.js"></script>

@@ -44,16 +44,20 @@ const xpNeed = lv => 100 + 25 * (lv - 1);
 const LEVEL_CUBES = 2;                 // cubes for each level up
 
 /* the Pass: 30 tiers, each 250 XP (the XP from matches fills it too). Every tier has a free reward
-   and a Premium one (the Premium Pass, bought with real money: server.js). c = cubes, w = a wrap,
-   n = a name colour */
+   and a Premium one (the Premium Pass, bought with real money: server.js). Rivals' way (their ask,
+   2026-12-08): mostly something for a random weapon you own, and near the end something for every
+   weapon, the locked ones too. c = cubes; n = a name colour; b = a box (charms.js BOXES); rw / rc /
+   rf = that wrap / charm / finisher (by its look) for a random weapon you own that hasn't got it; aw /
+   ac / af = for every weapon. (A random one you have on every weapon of yours: its worth in cubes) */
 const PASS_XP = 250;
 const PASS_REWARDS = [
-  [{ c: 3 }, { w: 'sniper_circuit' }], [{ c: 2 }, { c: 6 }], [{ w: 'ak_mustard' }, { c: 6 }], [{ c: 3 }, { n: 'ruby' }], [{ c: 2 }, { c: 8 }],
-  [{ n: 'mint' }, { c: 8 }], [{ c: 3 }, { w: 'g17_starlight' }], [{ c: 2 }, { c: 8 }], [{ c: 4 }, { c: 10 }], [{ w: 'shotgun_desert' }, { w: 'flash_prism' }],
-  [{ c: 3 }, { c: 10 }], [{ c: 3 }, { c: 10 }], [{ n: 'sky' }, { w: 'grenade_citrus' }], [{ c: 3 }, { c: 10 }], [{ c: 5 }, { c: 12 }],
-  [{ c: 3 }, { c: 12 }], [{ w: 'mp_checker' }, { n: 'sun' }], [{ c: 3 }, { c: 12 }], [{ c: 4 }, { c: 12 }], [{ c: 5 }, { w: 'shotgun_magma' }],
-  [{ c: 3 }, { c: 14 }], [{ n: 'peach' }, { c: 14 }], [{ c: 4 }, { w: 'revolver_crystal' }], [{ c: 4 }, { c: 14 }], [{ w: 'knife_carbon' }, { n: 'golden' }],
-  [{ c: 4 }, { c: 16 }], [{ c: 5 }, { w: 'knife_circuit' }], [{ c: 5 }, { c: 18 }], [{ c: 6 }, { w: 'mp_galaxy' }], [{ c: 10 }, { w: 'ak_galaxy' }]
+  [{ c: 3 }, { rw: 'starlight' }], [{ b: 'capsule' }, { c: 6 }], [{ rw: 'mustard' }, { rc: 'star' }], [{ c: 3 }, { n: 'ruby' }], [{ rf: 'confetti' }, { b: 'box2' }],
+  [{ n: 'mint' }, { c: 8 }], [{ c: 3 }, { rw: 'circuit' }], [{ b: 'box1' }, { rc: 'rocket' }], [{ c: 4 }, { c: 10 }], [{ rw: 'desert' }, { rf: 'coins' }],
+  [{ c: 3 }, { b: 'capsule' }], [{ rc: 'acorn' }, { c: 10 }], [{ n: 'sky' }, { rw: 'starlight' }], [{ c: 3 }, { b: 'fpack' }], [{ b: 'capsule' }, { c: 12 }],
+  [{ c: 3 }, { rc: 'ghost' }], [{ rw: 'checker' }, { n: 'sun' }], [{ c: 3 }, { b: 'box3' }], [{ c: 4 }, { rf: 'freeze' }], [{ b: 'box2' }, { rc: 'cube' }],
+  [{ c: 3 }, { c: 14 }], [{ n: 'peach' }, { rw: 'galaxy' }], [{ c: 4 }, { b: 'fpack2' }], [{ rf: 'balloon' }, { c: 14 }], [{ c: 5 }, { n: 'golden' }],
+  // (near the end: for every weapon)
+  [{ c: 5 }, { aw: 'circuit' }], [{ aw: 'starlight' }, { c: 18 }], [{ c: 6 }, { af: 'void' }], [{ b: 'box3' }, { ac: 'trophy' }], [{ c: 10 }, { aw: 'galaxy' }]
 ];
 const PASS_TIERS = PASS_REWARDS.length;
 
@@ -65,10 +69,12 @@ const LOGIN_REWARDS = [3, 4, 5, 6, 8, 10, 20];
    weapon, in matches: eliminations with it (the Flashbang: enemies it blinds) and minutes with it in
    your loadout. A step reached is claimed for its reward. A weapon you don't own counts up too, but
    pays only once it's yours (Rivals' rule). c = cubes; box = a wrap for it you don't have yet (1: up
-   to Rare, 2: up to Epic); look = that contract-only wrap (wraps.js, con) for it */
+   to Rare, 2: up to Epic: given at once, not a box); look = that contract-only wrap (wraps.js, con)
+   for it; b = a box for your Backpack (charms.js BOXES: Rivals' contracts give Charm Capsules and a
+   Wrap Box) */
 const CON_TRACKS = {
-  e: { steps: [[3, { c: 5 }], [10, { c: 8 }], [25, { box: 1 }], [60, { c: 15 }], [125, { box: 2 }], [250, { look: 'gilded' }], [500, { c: 30 }], [1000, { look: 'frostcut' }], [2500, { look: 'void' }]] },
-  t: { steps: [[5, { c: 5 }], [20, { box: 1 }], [60, { c: 10 }], [180, { box: 2 }], [480, { c: 20 }], [1440, { look: 'aurora' }]] }
+  e: { steps: [[3, { c: 5 }], [10, { b: 'capsule' }], [25, { box: 1 }], [60, { c: 15 }], [125, { box: 2 }], [250, { look: 'gilded' }], [500, { c: 30 }], [1000, { look: 'frostcut' }], [2500, { look: 'void' }]] },
+  t: { steps: [[5, { c: 5 }], [20, { box: 1 }], [60, { b: 'capsule' }], [180, { box: 2 }], [480, { b: 'box1' }], [1440, { look: 'aurora' }]] }
 };
 const CON_HALF = ['knife', 'fists', 'grenade', 'flash'];     // (eliminations come slower: half the goals, as Rivals' knife)
 const CON_BOX_PATH = 'M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zm9-2.3L5.6 8.4 12 11.6l6.4-3.2zM5 10v5.3l6 3v-5.3zm14 0-6 3v5.3l6-3z';
@@ -95,6 +101,15 @@ const Progress = {
     for (const k in d.wrapInv) if (!WEAPON_DEFS[k] || d.wrapInv[k] !== true) delete d.wrapInv[k];
     if (!Array.isArray(d.wrapFav)) d.wrapFav = [];                            // your favourite wraps (Random picks from them)
     d.wrapFav = d.wrapFav.filter(id => d.wraps.includes(id));
+    // charms and finishers (charms.js): yours, each for one weapon; the one on each weapon
+    for (const [own, on, BY] of [['charms', 'charmOn', CHARM_BY_ID], ['fins', 'finOn', FIN_BY_ID]]) {
+      if (!Array.isArray(d[own])) d[own] = [];
+      d[own] = d[own].filter(id => BY[id]);
+      if (!d[on] || typeof d[on] !== 'object') d[on] = {};
+      for (const k in d[on]) { const v = d[on][k]; if (!WEAPON_DEFS[k] || !d[own].includes(v) || BY[v].w !== k) delete d[on][k]; }
+    }
+    if (!d.boxes || typeof d.boxes !== 'object') d.boxes = {};          // box -> how many you have (charms.js BOXES)
+    for (const k in d.boxes) { const n = Math.floor(+d.boxes[k]); if (!BOXES[k] || !(n > 0)) delete d.boxes[k]; else d.boxes[k] = Math.min(999, n); }
     if (!Array.isArray(d.paints)) d.paints = [];
     d.paints = d.paints.filter(id => PAINT_BY_ID[id]);
     if (d.paint && !d.paints.includes(d.paint)) d.paint = null;
@@ -122,18 +137,52 @@ const Progress = {
     Tasks.countTo(d.cubes);
     return true;
   },
-  /** a reward: { c } cubes, { w } a wrap, { n } a name colour (owned already: its worth in cubes) */
+  /** a reward: { c } cubes, { w } a wrap, { n } a name colour, { ch } a charm, { f } a finisher, { b }
+      a box; rw / rc / rf, aw / ac / af: the Pass's (see PASS_REWARDS). Owned already: its worth in cubes */
   grant(r, title) {
     if (r.c) { Tasks.give(r.c, title || 'Reward'); return; }
     const d = Settings.data;
+    if (r.ch || r.f) {
+      const cat = r.ch ? 'charm' : 'fin', id = r.ch || r.f, it = Charms.info(cat, id);
+      if (!it) return;
+      if (this.hasItem(cat, id)) { Tasks.give(Math.max(3, it.price >> 1), title || 'Reward'); return; }
+      this.addItem(cat, id);
+      Unbox.notice({ cat, id }, title);
+      return;
+    }
+    if (r.b) {
+      if (!BOXES[r.b]) return;
+      d.boxes[r.b] = Math.min(999, (d.boxes[r.b] || 0) + (r.k || 1)); Settings.save();
+      Tasks.toast(title || 'New Box', `<b>${escapeHtml(BOXES[r.b].name)}</b> is in your Backpack: open it there!`, `<img class="ti sq" src="${Unbox.icon(r.b)}" alt="">`);
+      return;
+    }
+    if (r.rw || r.rc || r.rf) {          // that look for a random weapon of yours that hasn't got it
+      const cat = r.rw ? 'wrap' : r.rc ? 'charm' : 'fin', look = r.rw || r.rc || r.rf;
+      const left = d.owned.filter(w => this.canHave(cat, w) && Charms.info(cat, w + '_' + look) && !this.hasItem(cat, w + '_' + look));
+      if (!left.length) { Tasks.give(Math.max(3, (this.lookInfo(cat, look).price || 10) >> 1), title || 'Reward'); return; }
+      const id = pick(left) + '_' + look;
+      if (cat === 'wrap') this.grant({ w: id }, title); else this.grant(cat === 'charm' ? { ch: id } : { f: id }, title);
+      return;
+    }
+    if (r.aw || r.ac || r.af) {          // that look for every weapon, the locked ones too
+      const cat = r.aw ? 'wrap' : r.ac ? 'charm' : 'fin', look = r.aw || r.ac || r.af;
+      let n = 0;
+      for (const w of Object.keys(WEAPON_DEFS)) { const id = w + '_' + look; if (this.canHave(cat, w) && Charms.info(cat, id) && !this.hasItem(cat, id)) { this.addItem(cat, id, true); n++; } }
+      Settings.save();
+      const L = this.lookInfo(cat, look), what = cat === 'wrap' ? 'wrap' : cat === 'charm' ? 'charm' : 'finisher';
+      const pic = Charms.pic(cat, Object.keys(WEAPON_DEFS).filter(w => this.canHave(cat, w))[0] + '_' + look);
+      if (n) Tasks.toast(title || 'Reward', `The <b>${escapeHtml(L.name)}</b> ${what} for <b>every weapon</b> is yours: put it on in Weapons!`, `<img class="ti sq" src="${pic}" alt="">`);
+      else Tasks.give(20, title || 'Reward');
+      return;
+    }
     if (r.w) {
       if (d.wraps.includes(r.w)) { Tasks.give(Math.max(5, (WRAP_BY_ID[r.w].price || 30) >> 1), title || 'Reward'); return; }
       d.wraps.push(r.w); Settings.save();
-      Tasks.toast(title || 'New Wrap', `<b>${escapeHtml(WRAP_BY_ID[r.w].name)}</b> wrap for the ${escapeHtml(WEAPON_DEFS[WRAP_BY_ID[r.w].w].name)} is in your Backpack!`, this.wrapSwatch(r.w));
+      Tasks.toast(title || 'New Wrap', `<b>${escapeHtml(WRAP_BY_ID[r.w].name)}</b> wrap for the ${escapeHtml(WEAPON_DEFS[WRAP_BY_ID[r.w].w].name)} is yours: put it on in Weapons!`, this.wrapSwatch(r.w));
     } else if (r.n) {
       if (d.paints.includes(r.n)) { Tasks.give(10, title || 'Reward'); return; }
       d.paints.push(r.n); Settings.save();
-      Tasks.toast(title || 'New Name Color', `<b>${escapeHtml(PAINT_BY_ID[r.n].name)}</b> is in your Backpack!`, this.paintSwatch(r.n));
+      Tasks.toast(title || 'New Name Color', `<b>${escapeHtml(PAINT_BY_ID[r.n].name)}</b> is yours: use it in the Shop's Name Colors!`, this.paintSwatch(r.n));
     }
   },
 
@@ -149,11 +198,12 @@ const Progress = {
 
   // ------------------------------------------------------------ wraps + name colours
   hasWrap(id) { return Settings.data.wraps.includes(id); },
+  /** buy a wrap: only today's Daily Shop's (their ask, 2026-12-10: the others come out of Wrap Boxes) */
   buyWrap(id) {
     const w = WRAP_BY_ID[id];
-    if (!w || w.shop === false || this.hasWrap(id) || !this.spend(w.price)) return false;
+    if (!w || w.shop === false || this.hasWrap(id) || !this.inDaily('wrap', id) || !this.spend(w.price)) return false;
     Settings.data.wraps.push(id); Settings.save();
-    Tasks.toast('Wrap Bought', `<b>${escapeHtml(w.name)}</b> for the ${escapeHtml(WEAPON_DEFS[w.w].name)} is in your Backpack!`, this.wrapSwatch(id));
+    Tasks.toast('Wrap Bought', `<b>${escapeHtml(w.name)}</b> for the ${escapeHtml(WEAPON_DEFS[w.w].name)} is yours: put it on in Weapons!`, this.wrapSwatch(id));
     return true;
   },
   wrapOf(weaponId) { return Settings.data.wrapOn[weaponId] || null; },
@@ -214,7 +264,7 @@ const Progress = {
     const n = PAINT_BY_ID[id];
     if (!n || n.shop === false || this.hasPaint(id) || !this.spend(n.price)) return false;
     Settings.data.paints.push(id); Settings.save();
-    Tasks.toast('Name Color Bought', `<b>${escapeHtml(n.name)}</b> is in your Backpack!`, this.paintSwatch(id));
+    Tasks.toast('Name Color Bought', `<b>${escapeHtml(n.name)}</b> is yours: press Use on it to wear it!`, this.paintSwatch(id));
     return true;
   },
   setPaint(id) {
@@ -251,7 +301,7 @@ const Progress = {
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.1));
     const dl = new THREE.DirectionalLight(0xffffff, 1.0); dl.position.set(2, 3, 4); scene.add(dl);
-    if (!def.model) {             // the Fists: the arms' picture (ui.js addFists) in gloves
+    if (!def.model) {             // the Fists: the arms' picture (ui.js addFists), arms and fists in the wrap
       const grp = new THREE.Group(), fit = UI.addFists(grp);
       Wraps.apply({ id: weaponId, objects: [], rig: fit.rig }, wear);
       scene.add(grp);
@@ -273,6 +323,112 @@ const Progress = {
       src = kind === 'big' ? UI.shoot(scene, grp, 512, 256, 0) : UI.shoot(scene, grp, 256, 128, 0);
     }
     return (this.icons[key] = src);
+  },
+
+  // ------------------------------------------------------------ charms, finishers, boxes (charms.js)
+  /** can that weapon have one of these? (wraps and charms: all of them; finishers: not the Flashbang) */
+  canHave(cat, w) { return cat === 'fin' ? FIN_WEAPONS.includes(w) : !!WEAPON_DEFS[w]; },
+  /** a look's name, rarity and price: { name, r, price } */
+  lookInfo(cat, look) {
+    const L = cat === 'wrap' ? WRAP_LOOKS[look] : cat === 'charm' ? CHARM_LOOKS[look] : FIN_LOOKS[look];
+    if (!L) return { name: look, r: 0, price: 10 };
+    return { name: L.name, r: L.r, price: (cat === 'wrap' ? WRAP_PRICES : cat === 'charm' ? CHARM_PRICES : FIN_PRICES)[L.r] };
+  },
+  listOf(cat) { const d = Settings.data; return cat === 'wrap' ? d.wraps : cat === 'charm' ? d.charms : d.fins; },
+  hasItem(cat, id) { return this.listOf(cat).includes(id); },
+  hasCharm(id) { return Settings.data.charms.includes(id); },
+  hasFin(id) { return Settings.data.fins.includes(id); },
+  /** yours now (quiet: no save yet, the caller saves) */
+  addItem(cat, id, quiet) {
+    const l = this.listOf(cat);
+    if (!l.includes(id)) l.push(id);
+    if (!quiet) Settings.save();
+  },
+  /** buy a charm or a finisher (from the Daily Shop: today's only) */
+  buyItem(cat, id) {
+    const it = Charms.info(cat, id);
+    if (!it || it.pass || this.hasItem(cat, id) || !this.inDaily(cat, id) || !this.spend(it.price)) return false;
+    this.addItem(cat, id);
+    Tasks.toast(cat === 'charm' ? 'Charm Bought' : 'Finisher Bought', `<b>${escapeHtml(it.name)}</b> for the ${escapeHtml(WEAPON_DEFS[it.w].name)} is yours: put it on in Weapons!`, `<img class="ti sq" src="${Charms.pic(cat, id)}" alt="">`);
+    return true;
+  },
+  /** today's Daily Shop (each player's own): { fins, wraps, charms } */
+  daily() {
+    const day = Tasks.today(), who = (Account.user && Account.user.name) || Settings.data.name || '';
+    if (!this._daily || this._daily.day !== day || this._daily.who !== who) this._daily = { day, who, list: Charms.daily(day, who) };
+    return this._daily.list;
+  },
+  inDaily(cat, id) { const l = this.daily()[cat === 'wrap' ? 'wraps' : cat === 'charm' ? 'charms' : 'fins']; return l.some(x => x.id === id); },
+  /** the charm (an id) on a weapon, or null */
+  charmOf(w) { return Settings.data.charmOn[w] || null; },
+  finOf(w) { return Settings.data.finOn[w] || null; },
+  /** put a charm (one of yours for it) on a weapon, or take it off (null) */
+  setCharm(w, id) {
+    const d = Settings.data;
+    if (id && (!this.hasCharm(id) || CHARM_BY_ID[id].w !== w)) return;
+    if (id) d.charmOn[w] = id; else delete d.charmOn[w];
+    Settings.save();
+    this.recharm(w);
+  },
+  setFin(w, id) {
+    const d = Settings.data;
+    if (id && (!this.hasFin(id) || FIN_BY_ID[id].w !== w)) return;
+    if (id) d.finOn[w] = id; else delete d.finOn[w];
+    Settings.save();
+    Net.sendMe();
+  },
+  /** the charm (its look) hanging on an agent's weapon: yours, a bot's, another player's */
+  charmFor(a, w) {
+    if (!a) return null;
+    if (a.isPlayer) { const c = CHARM_BY_ID[Settings.data.charmOn[w]]; return c ? c.look : null; }
+    const l = a.charms && a.charms[w];
+    return l && CHARM_LOOKS[l] ? l : null;
+  },
+  /** the finisher (its look) of whoever eliminated someone with that weapon */
+  finFor(a, w) {
+    if (!a || !FIN_WEAPONS.includes(w)) return null;
+    if (a.isPlayer) { const f = FIN_BY_ID[Settings.data.finOn[w]]; return f ? f.look : null; }
+    const l = a.fins && a.fins[w];
+    return l && FIN_LOOKS[l] ? l : null;
+  },
+  /** what the others are told: weapon -> look */
+  charmAll() { const o = {}, on = Settings.data.charmOn; for (const k in on) { const c = CHARM_BY_ID[on[k]]; if (c) o[k] = c.look; } return o; },
+  finAll() { const o = {}, on = Settings.data.finOn; for (const k in on) { const f = FIN_BY_ID[on[k]]; if (f) o[k] = f.look; } return o; },
+  /** your charm as it should be now: in your hand and in first person */
+  recharm(w) {
+    const p = G.player, look = this.charmFor(p, w);
+    if (p && p.weaponAtt && p.weaponAtt.id === w) Charms.put(p.weaponAtt, look);
+    if (VM.att && VM.att.id === w && VM.attFor === p) Charms.put(VM.att, look, true);
+    Net.sendMe();
+  },
+  boxCount(id) { return Settings.data.boxes[id] || 0; },
+  buyBox(id) {
+    const b = BOXES[id];
+    if (!b || !this.spend(b.price)) return false;
+    Settings.data.boxes[id] = Math.min(999, this.boxCount(id) + 1); Settings.save();
+    Tasks.toast('Box Bought', `<b>${escapeHtml(b.name)}</b> is in your Backpack: open it there!`, `<img class="ti sq" src="${Unbox.icon(id)}" alt="">`);
+    return true;
+  },
+  /** open n of them at once (their ask, 2026-12-10: many at a time, as Rivals). What's in them is
+      yours at once; the lobby shows it (unbox.js). Each one: for a weapon you own first, then the
+      others (Charms.roll); one with nothing left in it for you: its cubes back. false: none to open */
+  openBoxes(id, n) {
+    const d = Settings.data, b = BOXES[id];
+    n = Math.min(Math.floor(n) || 1, this.boxCount(id));
+    if (!b || !(n > 0)) return false;
+    d.boxes[id] -= n; if (!d.boxes[id]) delete d.boxes[id];
+    const got = [];
+    let back = 0;
+    for (let i = 0; i < n; i++) {
+      const res = Charms.roll(id, x => this.hasItem(x.cat, x.id), w => this.owns(w));
+      if (!res) { back += b.price; continue; }
+      this.addItem(res.cat, res.id, true);
+      got.push(res);
+    }
+    Settings.save();
+    if (back) Tasks.give(back, b.name + ': you have everything in it!');
+    if (got.length) Unbox.play(id, got);
+    return true;
   },
 
   // ------------------------------------------------------------ XP, level, streak
@@ -331,6 +487,11 @@ const Progress = {
     this.grant(PASS_REWARDS[i][track], 'Pass Tier ' + (i + 1));
     return true;
   },
+  /** the Pass tier (0-based) that gives this look (or this very wrap: id), or -1 */
+  passTierOf(cat, look, id) {
+    const keys = cat === 'wrap' ? ['w', 'rw', 'aw'] : cat === 'charm' ? ['ch', 'rc', 'ac'] : ['f', 'rf', 'af'];
+    return PASS_REWARDS.findIndex(r => r.some(x => (id && x[keys[0]] === id) || x[keys[1]] === look || x[keys[2]] === look));
+  },
   /** every reward you can take now, at once */
   claimAllPass() {
     let n = 0;
@@ -380,6 +541,7 @@ const Progress = {
     Settings.save();
     const title = WEAPON_DEFS[id].name + ' Contract', r = s.r;
     if (r.c) Tasks.give(r.c, title);
+    else if (r.b) this.grant({ b: r.b }, title);
     else if (r.look) this.grant({ w: id + '_' + r.look }, title);
     else {           // a wrap box: one of its wraps you don't have yet (all of them yours: cubes)
       const list = WRAPS.filter(w => w.w === id && w.shop && w.r <= r.box && !d.wraps.includes(w.id));
@@ -390,10 +552,11 @@ const Progress = {
   /** a reward's picture: cubes, a wrap box, or the wrap */
   conIcon(id, r) {
     if (r.c) return CUBE_ICON;
+    if (r.b) return `<img class="ti sq" src="${Unbox.icon(r.b)}" alt="">`;
     if (r.look) return `<img class="ti sq" src="${Wraps.roll(WRAP_BY_ID[id + '_' + r.look])}" alt="">`;
     return `<svg class="ti box" viewBox="0 0 24 24"><path d="${CON_BOX_PATH}"/></svg>`;
   },
-  conRewardText(id, r) { return r.c ? '×' + r.c : r.look ? WRAP_LOOKS[r.look].name + ' wrap' : r.box > 1 ? 'Wrap Box (Epic)' : 'Wrap Box'; },
+  conRewardText(id, r) { return r.c ? '×' + r.c : r.b ? BOXES[r.b].name : r.look ? WRAP_LOOKS[r.look].name + ' wrap' : r.box > 1 ? 'A wrap, up to Epic' : 'A wrap, up to Rare'; },
 
   // ------------------------------------------------------------ the others
   /** a bot's look at the game (kept for the session, by name): its level, streak, wraps, ping */
@@ -402,8 +565,11 @@ const Progress = {
     if (!b) {
       const wraps = {};
       for (const id of WRAP_WEAPONS) if (Math.random() < 0.3) wraps[id] = Wraps.spec(pick(Object.keys(WRAP_LOOKS)), Math.random() < 0.3);
+      const charms = {}, fins = {};
+      for (const id of CHARM_WEAPONS) if (Math.random() < 0.3) charms[id] = pick(Object.keys(CHARM_LOOKS));
+      for (const id of FIN_WEAPONS) if (Math.random() < 0.25) fins[id] = pick(Object.keys(FIN_LOOKS));
       b = { level: Math.max(1, Math.round(Math.pow(Math.random(), 1.6) * 90)), streak: Math.random() < 0.25 ? randInt(2, 6) : 0,
-        wraps, paint: Math.random() < 0.2 ? pick(NAME_PAINTS).id : null, ping: randInt(18, 110) };
+        wraps, charms, fins, paint: Math.random() < 0.2 ? pick(NAME_PAINTS).id : null, ping: randInt(18, 110) };
       this.bots.set(name, b);
     }
     return b;

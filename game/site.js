@@ -264,6 +264,14 @@
   .login { max-width: 400px; width: 100%; margin: 30px auto 0; display: grid; gap: 14px; }
   .chk { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; text-shadow: var(--ts); }
   .chk input { width: 18px; height: 18px; accent-color: rgb(85,255,127); }
+  /* the front page (logged out) and sign up: the title, then the form beside it (under it on a phone) */
+  .land { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 50px; min-height: 60vh; }
+  .land .hero { flex: 1 1 340px; max-width: 520px; }
+  .land .login { flex: 0 1 400px; margin: 0; }
+  .hint { font-size: 12px; font-weight: 600; color: var(--fg2); min-height: 15px; }
+  .hint.bad { color: var(--ink-red); font-weight: 700; }
+  .share .lock svg { width: 46px; height: 46px; fill: rgb(255,200,80); filter: drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
+  .share .sub a { color: inherit; text-decoration: underline; }
   .link { display: flex; gap: 8px; }
   .link input { font-size: 12px; }
   /* a note that comes and goes (saved, didn't work) */
@@ -368,7 +376,7 @@
   /** into the game in this tab, to a private server (by its owner) */
   function joinPs(owner) {
     try { sessionStorage.setItem('wr-ps', JSON.stringify({ own: owner })); } catch (e) { /* ignore */ }
-    location.href = '/';
+    location.href = '/play';
   }
 
   // ---------------------------------------------------------------- the page
@@ -386,9 +394,10 @@
       + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + `</nav>`
       + `<form class="srch" role="search" action="/search" autocomplete="off"><svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>`
       + `<input type="search" name="q" maxlength="20" placeholder="Search players" aria-label="Search players" spellcheck="false" value="${esc(q)}"><div class="sdrop hidden" role="listbox"></div></form>`
-      + `<div class="nav-r"><a class="btn" href="/">PLAY</a>`
+      + `<div class="nav-r"><a class="btn" href="/play">PLAY</a>`
       + (me ? `<a class="me" href="${profUrl(me.name, me.id)}">${pic}<span>${esc(me.dn || me.name)}</span></a>`
-        : (active === 'login' ? '' : `<a class="btn dark" href="/login?next=${encodeURIComponent(location.pathname)}">LOG IN</a>`)) + `</div>`;
+        : (active === 'login' ? '' : `<a class="btn dark" href="/login?next=${encodeURIComponent(here())}">LOG IN</a>`)
+          + (active === 'signup' ? '' : `<a class="btn dark" href="/signup?next=${encodeURIComponent(here())}">SIGN UP</a>`)) + `</div>`;
     fallbacks($('#nav'));
     searchBar($('.srch', $('#nav')));
   }
@@ -452,24 +461,35 @@
   /** a page that needs you logged in: the login form instead */
   function needLogin(text) {
     page().innerHTML = `<div class="panel hero"><h1>Log in first</h1><div class="sub">${esc(text || 'This page is for your account.')}</div>`
-      + `<a class="btn big" href="/login?next=${encodeURIComponent(location.pathname)}">LOG IN</a></div>`;
+      + `<div class="row" style="justify-content:center"><a class="btn big" href="/login?next=${encodeURIComponent(here())}">LOG IN</a>`
+      + `<a class="btn big dark" href="/signup?next=${encodeURIComponent(here())}">SIGN UP</a></div></div>`;
+  }
+  /** this page's address (for coming back to it after logging in) */
+  function here() { return location.pathname + location.search; }
+  /** where to go after logging in or signing up: ?next= (a page of this site only), else /home */
+  function nextPage() {
+    const next = new URLSearchParams(location.search).get('next');
+    return next && /^\/[\w\-/]*(\?[\w=&%.\-]*)?$/.test(next) && !/^\/(login|signup)\b/.test(next) ? next : '/home';
   }
 
-  // ---------------------------------------------------------------- /home
+  // ---------------------------------------------------------------- / and /home
+  /** the front page: logged out, Roblox's landing (sign up right there); logged in, your home */
   async function home() {
     title('Home');
     const me = await ensureWho();
     if (!me) {
-      page().innerHTML = `<div class="panel hero"><h1>${TITLE}</h1><div class="sub">Rounds of 1v1 to FFA, right in your browser.</div>`
-        + `<div class="row" style="justify-content:center"><a class="btn big" href="/">PLAY</a><a class="btn big dark" href="/login?next=/home">LOG IN</a></div>`
-        + `<div class="muted">New here? Make an account in the game: it keeps your stats, friends and private server.</div></div>`;
+      page().innerHTML = `<div class="land"><div class="hero"><h1>${TITLE}</h1><div class="sub">Rounds of 1v1 to FFA, right in your browser.</div>`
+        + `<a class="btn big dark" href="/play">PLAY AS A GUEST</a></div>`
+        + signupForm('Sign up and start playing') + `</div>`;
+      wireSignup($('form', page()), '/home');
       return;
     }
+    if (location.pathname !== '/home') history.replaceState(null, '', '/home');     // (Roblox's: you're home)
     const r = await call('friends');
     if (r.out) { tok.drop(); nav(); return home(); }
     const f = r.ok ? r.f : [], on = f.filter(x => x.on), reqs = r.ok ? r.i.length : 0;
     page().innerHTML = `<div class="panel"><div class="row"><div class="grow"><h1>Hello, ${esc(me.dn || me.name)}!</h1><div class="sub">@${esc(me.name)}</div></div>`
-      + `<a class="btn big" href="/">PLAY</a></div></div>`
+      + `<a class="btn big" href="/play">PLAY</a></div></div>`
       + `<div class="cards">`
       + `<a class="panel card" style="--i:1" href="${profUrl(me.name, me.id)}"><b>Profile</b><span>What everyone sees of you</span></a>`
       + `<a class="panel card" style="--i:2" href="/friends"><b>Friends${reqs ? `<span class="dot">${reqs}</span>` : ''}</b><span>${f.length} friend${f.length === 1 ? '' : 's'} · ${on.length} online</span></a>`
@@ -484,21 +504,20 @@
     const here = c.on && c.on.r;
     return `<div class="li" style="--i:${i}">${avatar(c)}<div class="nm"><a href="${profUrl(c.n, c.id)}">${esc(nameOf(c))}</a>`
       + `<span${c.on ? ' class="on"' : ''}>@${esc(c.n)} · ${esc(where(c.on))}</span></div>`
-      + (here ? `<a class="btn sm" href="/?join=${encodeURIComponent(c.n)}">JOIN</a>` : '')
+      + (here ? `<a class="btn sm" href="/play?join=${encodeURIComponent(c.n)}">JOIN</a>` : '')
       + (joinOnly ? '' : `<button class="btn sm dark" data-unf="${esc(c.n)}">UNFRIEND</button>`) + '</div>';
   }
 
   // ---------------------------------------------------------------- /login
   function login() {
     title('Log In');
-    const next = new URLSearchParams(location.search).get('next');
-    const back = next && /^\/[\w\-/]*$/.test(next) && !next.startsWith('/login') ? next : '/home';
+    const back = nextPage();
     page().innerHTML = `<form class="panel login" autocomplete="on"><h1>Log In</h1>`
       + `<label class="f">Username<input type="text" name="u" maxlength="20" autocomplete="username" value="${esc(lsGet('bloxarena.last') || '')}"></label>`
       + `<label class="f">Password<input type="password" name="p" maxlength="200" autocomplete="current-password"></label>`
       + `<label class="chk"><input type="checkbox" name="k" checked> Keep me logged in</label>`
       + `<div class="err"></div><button class="btn big" type="submit">LOG IN</button>`
-      + `<div class="muted">No account yet? Make one in the game: <a href="/">play</a>.</div></form>`;
+      + `<div class="muted">No account yet? <a href="/signup${location.search}">Sign up</a>.</div></form>`;
     const f = $('form', page()), btn = $('button', f);
     (f.u.value ? f.p : f.u).focus();
     f.onsubmit = busy(btn, async () => {
@@ -511,6 +530,88 @@
       lsSet('bloxarena.last', r.name);
       location.href = back;
     });
+  }
+
+  // ---------------------------------------------------------------- /signup
+  /* Sign up on the website (their ask, 2026-12-10), as on Roblox's: a username and a password, then
+     you're logged in (here and in the game: the same login). The rules are the server's (badName,
+     badPass), said as you type */
+  function checkName(n) {
+    if (!n) return '';
+    if (n.length < 3 || n.length > 20) return 'Usernames must be 3 to 20 characters.';
+    if (!/^[A-Za-z0-9_]+$/.test(n)) return 'Only letters, numbers and _ are allowed.';
+    if (n[0] === '_' || n[n.length - 1] === '_') return 'Usernames can\'t start or end with _.';
+    if ((n.match(/_/g) || []).length > 1) return 'Usernames can have at most one _.';
+    return '';
+  }
+  function checkPass(p, n) {
+    if (!p) return '';
+    if (p.length < 8) return 'Passwords must be at least 8 characters.';
+    if (n && p.toLowerCase() === n.toLowerCase()) return 'Your password can\'t be your username.';
+    if (/^(.)\1+$/.test(p)) return 'That password is too easy to guess.';
+    return '';
+  }
+  function signupForm(head) {
+    return `<form class="panel login su" autocomplete="on" novalidate><h1>${esc(head || 'Sign Up')}</h1>`
+      + `<label class="f">Username<input type="text" name="u" maxlength="20" autocomplete="username" spellcheck="false" placeholder="Don't use your real name"><span class="hint" data-for="u">3 to 20 letters, numbers and one _. It can't be changed later.</span></label>`
+      + `<label class="f">Password<input type="password" name="p" maxlength="200" autocomplete="new-password" placeholder="At least 8 characters"><span class="hint" data-for="p"></span></label>`
+      + `<label class="chk"><input type="checkbox" name="k" checked> Keep me logged in</label>`
+      + `<div class="err"></div><button class="btn big" type="submit">SIGN UP</button>`
+      + `<div class="muted">Your display name is your username until you change it (Account). Already have an account? <a href="/login${location.search}">Log in</a>.</div></form>`;
+  }
+  function wireSignup(f, back) {
+    const btn = $('button', f), hint = k => $(`.hint[data-for="${k}"]`, f);
+    const nameHint = hint('u').textContent;
+    const show = () => {
+      const en = checkName(f.u.value.trim()), ep = checkPass(f.p.value, f.u.value.trim());
+      hint('u').textContent = en || nameHint; hint('u').classList.toggle('bad', !!en);
+      hint('p').textContent = ep; hint('p').classList.toggle('bad', !!ep);
+      return !en && !ep && f.u.value.trim() && f.p.value;
+    };
+    f.u.oninput = f.p.oninput = show;
+    f.onsubmit = busy(btn, async () => {
+      $('.err', f).textContent = '';
+      if (!f.u.value.trim()) { $('.err', f).textContent = 'Pick a username.'; f.u.focus(); return; }
+      if (!f.p.value) { $('.err', f).textContent = 'Pick a password.'; f.p.focus(); return; }
+      if (!show()) return;
+      const r = await call('signup', { name: f.u.value.trim(), pass: f.p.value });
+      if (!r.ok || !r.token) { $('.err', f).textContent = r.error || 'That didn\'t work.'; return; }
+      tok.set(r.token, f.k.checked);
+      setWho(r);
+      lsSet('bloxarena.last', r.name);
+      location.href = back;
+    });
+  }
+  async function signup() {
+    title('Sign Up');
+    if (await ensureWho()) { location.replace(nextPage()); return; }       // (logged in already)
+    page().innerHTML = signupForm();
+    wireSignup($('form', page()), nextPage());
+    $('form', page()).u.focus();
+  }
+
+  // ---------------------------------------------------------------- /share (a private server's link)
+  /* A link someone shared opens here first, then JOIN takes you into the game (their ask, 2026-12-10:
+     a link goes to the website before the game, as Roblox's do). /?ps= is the old form of the link */
+  async function share(code) {
+    title('Private Server');
+    const bad = text => { page().innerHTML = `<div class="panel hero"><h1>Link not working</h1><div class="sub">${esc(text)}</div><a class="btn" href="/home">HOME</a></div>`; };
+    if (!/^[0-9a-f]{32}$/.test(code || '')) return bad('That isn\'t a private server link.');
+    const [r, me] = await Promise.all([call('psinfo', { code }), ensureWho()]);
+    if (!r.ok) return bad(r.error || 'That private server link doesn\'t work any more: ask for a new one.');
+    const o = r.owner;
+    page().innerHTML = `<div class="panel hero share"><div class="lock"><svg viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zm2 0h6V7a3 3 0 0 0-6 0z"/></svg></div>`
+      + `<h1>${esc(r.name)}</h1><div class="sub">A private server by <a href="${profUrl(o.n, o.id)}">${esc(nameOf(o))}</a> (@${esc(o.n)})</div>`
+      + `<div class="row" style="justify-content:center">${avatar(o)}</div>`
+      + (r.on ? `<a class="btn big" href="/play?ps=${code}">JOIN</a>` : `<div class="empty">It's closed right now: its owner turned Allow Joining off.</div>`)
+      + (me ? '' : `<div class="muted">You can join as a guest, or <a href="/login?next=${encodeURIComponent(here())}">log in</a> / <a href="/signup?next=${encodeURIComponent(here())}">sign up</a> first to join as you.</div>`)
+      + `</div>`;
+    fallbacks(page(), [o]);
+  }
+  /** an old join link (/?join=<username>): their profile, where JOIN is (for friends) */
+  function joinLink(name) {
+    if (!/^\w{1,20}$/.test(name || '')) { location.replace('/home'); return; }
+    location.replace('/profile/' + encodeURIComponent(name));
   }
 
   // ---------------------------------------------------------------- /users/<id>/profile (/profile/<name>)
@@ -571,9 +672,9 @@
     const el = $('#acts'), rel = r.rel, me = r.me;
     const B = (k, cls, label) => `<button class="btn ${cls}" data-k="${k}">${label}</button>`;
     let h = '';
-    if (rel === 'self') h = `<a class="btn" href="/">EDIT AVATAR IN GAME</a><a class="btn dark" href="/account">ACCOUNT SETTINGS</a>`;
+    if (rel === 'self') h = `<a class="btn" href="/play">EDIT AVATAR IN GAME</a><a class="btn dark" href="/account">ACCOUNT SETTINGS</a>`;
     else {
-      if (rel === 'friend') h += (r.on && r.on.r ? `<a class="btn" href="/?join=${encodeURIComponent(c.n)}">JOIN</a>` : '') + B('unf', 'dark', 'UNFRIEND');
+      if (rel === 'friend') h += (r.on && r.on.r ? `<a class="btn" href="/play?join=${encodeURIComponent(c.n)}">JOIN</a>` : '') + B('unf', 'dark', 'UNFRIEND');
       else if (rel === 'out') h += B('cancel', 'dark', 'REQUEST SENT');
       else if (rel === 'in') h += B('acc', '', 'ACCEPT FRIEND') + B('dec', 'pink', 'DECLINE');
       else if (rel !== 'blocked') h += B('add', '', 'ADD FRIEND');
@@ -940,16 +1041,18 @@
     const style = document.createElement('style');
     style.textContent = CSS;
     document.head.appendChild(style);
-    const p = location.pathname.replace(/\/+$/, '') || '/home';
+    // (/ is the front page: logged in it becomes /home. An old link, /?ps= or /?join=, opens its page)
+    const p = location.pathname.replace(/\/+$/, '') || '/', q = new URLSearchParams(location.search);
     const mi = /^\/users\/(\d{1,12})\/profile$/.exec(p), mn = /^\/profile\/(\w{1,20})$/.exec(p);
     const me = who();
     active = mi ? (me && +me.id === +mi[1] ? 'me' : '') : mn ? (me && me.name.toLowerCase() === mn[1].toLowerCase() ? 'me' : '')
-      : p === '/home' ? 'home' : p.startsWith('/friends') ? 'friends' : p === '/private-server' ? 'ps' : p === '/account' ? 'account'
-      : p === '/login' ? 'login' : p === '/search' ? 'search' : '';
+      : p === '/home' || (p === '/' && !q.get('ps')) ? 'home' : p.startsWith('/friends') ? 'friends' : p === '/private-server' ? 'ps' : p === '/account' ? 'account'
+      : p === '/login' ? 'login' : p === '/signup' ? 'signup' : p === '/search' ? 'search' : '';
     frame();
     const go = mi ? profile({ id: mi[1] }) : mn ? profile({ name: mn[1] }) : p === '/search' ? search()
       : p === '/friends' ? friends('friends') : p === '/friends/requests' ? friends('requests') : p === '/friends/blocked' ? friends('blocked')
-      : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : home();
+      : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : p === '/signup' ? signup()
+      : p === '/share' || (p === '/' && q.get('ps')) ? share(q.get('ps')) : p === '/' && q.get('join') ? joinLink(q.get('join')) : home();
     // (the page pops in once; drawn again after a change, it just changes)
     Promise.resolve(go).catch(e => { page().innerHTML = `<div class="panel empty">Something went wrong: ${esc(e && e.message)}</div>`; })
       .then(() => setTimeout(() => page().classList.add('calm'), 700));

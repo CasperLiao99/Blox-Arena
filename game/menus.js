@@ -32,18 +32,22 @@ const STORE_DEFAULT = { on: false, credit: false, items: [
   { id: 'cubes10', cubes: 10, usd: 0.59 }, { id: 'cubes40', cubes: 40, usd: 1.99, tag: '+19%' },
   { id: 'cubes450', cubes: 450, usd: 16.49, tag: '+61%' }, { id: 'cubes1100', cubes: 1100, usd: 37.49, tag: 'Best value' },
   { id: 'pass', pass: true, usd: 4.99 }] };
+/* (their ask, 2026-12-10) the Shop: Home (was Featured) sells the boxes, capsule and packs; no Wraps
+   or Boxes tab: wraps are only in the Daily Shop and the Wrap Boxes. The Backpack has no tabs: only
+   what you haven't opened yet (Rivals' way) */
 const SCREENS = {
-  shop: { title: 'Shop', tabs: [['featured', 'Featured'], ['wraps', 'Wraps'], ['paints', 'Name Colors'], ['cubes', 'Cubes'], ['daily', 'Daily']] },
+  shop: { title: 'Shop', tabs: [['home', 'Home'], ['daily', 'Daily'], ['paints', 'Name Colors'], ['cubes', 'Cubes']] },
   pass: { title: 'Pass' },
-  backpack: { title: 'Backpack', tabs: [['wraps', 'Wraps'], ['paints', 'Name Colors']] },
+  backpack: { title: 'Backpack' },
   tasks: { title: 'Tasks' }
 };
+const BOX_RC = '#c3c3c3';           // every box's card the same colour (their ask, 2026-12-10: none looks rarer than another)
 const money = usd => '$' + usd.toFixed(2);
 const cents = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toFixed(2);       // (Credit: kept in cents)
 const MODE_SUB = { '1v1': 'Duel', '2v2': 'Teams of 2', '3v3': 'Teams of 3', ffa: 'Free for all' };
 
 const Menus = {
-  screen: null, tab: null, wrapFilter: null, confirmFn: null,
+  screen: null, tab: null, confirmFn: null,
 
   init() {
     const bar = $('mbar');
@@ -74,6 +78,7 @@ const Menus = {
       if (e.code !== 'Escape' || Chat.isTyping()) return;
       if (G.uiOpen === 'screen') { if (!$('mscreen').querySelector('.mc').classList.contains('hidden')) this.confirmClose(); else this.close(); }
       else if (G.uiOpen === 'loginpop') this.closeLogin();
+      else if (G.uiOpen === 'ubres') Unbox.closeResults();
     });
     document.addEventListener('pointerdown', e => { if (!e.target.closest('#mbar')) $('mb-modes').classList.add('hidden'); });
   },
@@ -94,6 +99,7 @@ const Menus = {
     const claimPass = Array.from({ length: PASS_TIERS }, (_, i) => [0, 1].filter(t => Progress.passState(i, t) === 'ready').length).reduce((a, b) => a + b, 0);
     const claimCon = Progress.conReady();
     this.setDot('pass', claimPass); this.setDot('tasks', claimCon); this.setDot('weapons', claimCon); this.setDot('shop', Progress.loginReady() ? 1 : 0);
+    this.setDot('backpack', BOX_IDS.reduce((n, id) => n + Progress.boxCount(id), 0));
   },
   setDot(k, n) { const d = this.dots[k]; if (!d) return; d.classList.toggle('hidden', !n); const t = n > 9 ? '9+' : String(n); if (d.textContent !== t) d.textContent = t; },
   // ------------------------------------------------------------ PLAY: the online queue
@@ -160,6 +166,7 @@ const Menus = {
   clearUi(onPad) {
     if (G.uiOpen === 'screen') this.close();
     else if (G.uiOpen === 'loginpop') this.closeLogin();
+    else if (G.uiOpen === 'ubres') Unbox.closeResults();
     else if (G.uiOpen === 'avatar') UI.closeAvatar();
     else if (G.uiOpen === 'servers') UI.closeServers();
     else if (G.uiOpen === 'armory') Armory.close(true);
@@ -185,7 +192,7 @@ const Menus = {
     const ms = $('mscreen');
     clearTimeout(ms._t);
     this.screen = which;
-    this.tab = tab || (S.tabs ? S.tabs[0][0] : null);
+    this.tab = S.tabs ? (S.tabs.some(t => t[0] === tab) ? tab : S.tabs[0][0]) : null;
     G.uiOpen = 'screen';
     Input.unlock();
     ms.querySelector('.ms-title').textContent = S.title;
@@ -238,9 +245,8 @@ const Menus = {
     switch (a) {
       case 'close': this.close(); return;
       case 'tab': if (d.tab !== this.tab) { this.tab = d.tab; Sfx.play('click', 0.5); this.render(true); } return;
-      case 'goto': { const m = d.m, t = d.tab; if (d.f) this.wrapFilter = d.f; this.confirmClose(true); this.screen = null; G.uiOpen = null; this.open(m, t); return; }
-      case 'wrap-filter': if (d.id !== this.wrapFilter) { this.wrapFilter = d.id; Sfx.play('click', 0.5); this.render(true); } return;
-      case 'buy-wrap': { const w = WRAP_BY_ID[d.id]; this.confirm(`Buy the ${w.name} wrap?`, `It's for the ${WEAPON_DEFS[w.w].name}: put it on from the Backpack or the Weapons menu.`, w.price, () => Progress.buyWrap(d.id)); return; }
+      case 'goto': { const m = d.m, t = d.tab; this.confirmClose(true); this.screen = null; G.uiOpen = null; this.open(m, t); return; }
+      case 'buy-wrap': { const w = WRAP_BY_ID[d.id]; this.confirm(`Buy the ${w.name} wrap?`, `It's for the ${WEAPON_DEFS[w.w].name}: put it on in the Weapons menu.`, w.price, () => Progress.buyWrap(d.id)); return; }
       case 'buy-paint': { const p = PAINT_BY_ID[d.id]; this.confirm('Buy ' + p.name + '?', 'Your name in the lobby and the chat, in this colour.', p.price, () => Progress.buyPaint(d.id)); return; }
       case 'buy-real': Account.buy(d.id); return;
       case 'spend': {            // Buy, in the Credit box: yours at once (not done: the box again, as it is now)
@@ -256,14 +262,23 @@ const Menus = {
       case 'claim-all': if (Progress.claimAllPass()) this.render(); return;
       case 'claim-con': if (Progress.conClaim(d.w, d.tr)) this.render(); return;
       case 'con-sort': if (d.id !== this.conSort) { this.conSort = d.id; Sfx.play('click', 0.5); this.render(); } return;
-      case 'bp-wrap': {            // a wrap you own: on its weapon, or off again
-        const w = WRAP_BY_ID[d.id];
-        if (!w || !Progress.hasWrap(w.id)) return;
-        Progress.setWrap(w.w, Settings.data.wrapOn[w.w] === w.id ? null : w.id);
-        Sfx.play('equip', 0.6); this.render();
+      case 'set-paint': Progress.setPaint(d.id || null); Sfx.play('equip', 0.6); this.render(); return;
+      case 'buy-item': {
+        const it = Charms.info(d.cat, d.id);
+        if (!it) return;
+        this.confirm(`Buy the ${it.name} ${d.cat === 'charm' ? 'charm' : 'finisher'}?`, `It's for the ${WEAPON_DEFS[it.w].name}: put it on in the Weapons menu.`, it.price, () => Progress.buyItem(d.cat, d.id));
         return;
       }
-      case 'set-paint': Progress.setPaint(d.id || null); Sfx.play('equip', 0.6); this.render(); return;
+      case 'buy-box': { const b = BOXES[d.id]; if (b) this.confirm(`Buy a ${b.name}?`, 'It goes in your Backpack: open it there.', b.price, () => Progress.buyBox(d.id)); return; }
+      case 'box-view': this.boxView(d.id); return;
+      case 'box-use': this.boxUse(d.id); return;
+      case 'open-box': {             // opened in the lobby, in front of you: the menu goes
+        if (!Progress.boxCount(d.id)) return;
+        this.confirmClose(true);
+        this.close();
+        Progress.openBoxes(d.id, +d.n || 1);
+        return;
+      }
       case 'yes': { const f = this.confirmFn; this.confirmClose(); if (f && f()) this.render(); return; }
       case 'no': this.confirmClose(); return;
       case 'login-close': this.closeLogin(); return;
@@ -275,6 +290,7 @@ const Menus = {
   /** "Buy X for n cubes?" (short of cubes: how many more, and the way to the Cubes tab) */
   confirm(title, sub, price, fn) {
     const mc = $('mscreen').querySelector('.mc'), short = price - Progress.cubes();
+    mc.classList.remove('wide');
     mc.querySelector('.mc-t').textContent = title;
     mc.querySelector('.mc-s').innerHTML = short > 0 ? `You need <b>${short}</b> more ${short === 1 ? 'cube' : 'cubes'}.` : escapeHtml(sub);
     mc.querySelector('.mc-b').innerHTML = short > 0
@@ -291,6 +307,7 @@ const Menus = {
   creditBuy(id, again) {
     const it = this.storeItem(id), mc = $('mscreen').querySelector('.mc');
     if (!it || !this.screen) return;
+    mc.classList.remove('wide');
     if (it.pass && Settings.data.pass.prem) { this.confirmClose(true); this.render(); return; }
     const have = Account.credit(), c = Math.round(it.usd * 100), short = c - have, on = !!(Account.store && Account.store.on);
     mc.querySelector('.mc-t').textContent = 'Buy ' + (it.pass ? 'the Premium Pass' : it.cubes.toLocaleString() + ' Cubes') + '?';
@@ -305,6 +322,7 @@ const Menus = {
   creditAdd() {
     const s = Account.store || {}, mc = $('mscreen').querySelector('.mc'), have = Account.credit(), max = s.max || 20000;
     if (!Account.creditOk() || !this.screen) return;
+    mc.classList.remove('wide');
     mc.querySelector('.mc-t').textContent = 'Add Credit';
     mc.querySelector('.mc-s').innerHTML = `<div class="mc-cr">${svgI('wallet')}Your Credit: <b>${cents(have)}</b></div>`
       + '<div class="mc-fine">Credit is money kept on your account: cube packs and the Premium Pass are yours in one click. It stays in Web Rivals: it can\'t be cashed out or moved to another account.</div>';
@@ -329,9 +347,9 @@ const Menus = {
   },
 
   // ------------------------------------------------------------ pieces
-  price(act, id, n) {
+  price(act, id, n, more) {
     const short = Progress.cubes() < n;
-    return `<button class="pbtn${short ? ' short' : ''}" data-act="${act}" data-id="${id}">${CUBE_ICON}<b>${n}</b></button>`;
+    return `<button class="pbtn${short ? ' short' : ''}" data-act="${act}" data-id="${id}"${more || ''}>${CUBE_ICON}<b>${n}</b></button>`;
   },
   rar(r) { return `<span class="rar" style="--rc:${RARITIES[r].color}">${RARITIES[r].name}</span>`; },
   /** a reward's picture + words: { c } cubes, { w } a wrap, { n } a name colour */
@@ -339,35 +357,94 @@ const Menus = {
     if (r.c) return `<div class="rw-ic">${CUBE_ICON}</div><div class="rw-n">×${r.c}</div>`;
     if (r.w) { const w = WRAP_BY_ID[r.w]; return `<div class="rw-ic"><img class="rl" src="${Wraps.roll(w)}" alt=""></div><div class="rw-n" style="color:${RARITIES[w.r].color}">${escapeHtml(w.name)}</div><div class="rw-w">${WEAPON_DEFS[w.w].name}</div>`; }
     if (r.n) return `<div class="rw-ic"><span class="pn" style="color:${PAINT_BY_ID[r.n].color}">Aa</span></div><div class="rw-n" style="color:${PAINT_BY_ID[r.n].color}">${escapeHtml(PAINT_BY_ID[r.n].name)}</div>`;
+    if (r.b && BOXES[r.b]) return `<div class="rw-ic"><img class="rl" src="${Unbox.icon(r.b)}" alt=""></div><div class="rw-n">${escapeHtml(BOXES[r.b].name)}</div>`;
+    // (that look for a random weapon of yours, or for every weapon)
+    const k = r.rw ? ['wrap', r.rw] : r.rc ? ['charm', r.rc] : r.rf ? ['fin', r.rf] : r.aw ? ['wrap', r.aw, 1] : r.ac ? ['charm', r.ac, 1] : r.af ? ['fin', r.af, 1] : null;
+    if (k) {
+      const [cat, look, all] = k, L = Progress.lookInfo(cat, look), kind = cat === 'wrap' ? 'wrap' : cat === 'charm' ? 'charm' : 'finisher';
+      return `<div class="rw-ic" title="The ${escapeHtml(L.name)} ${kind} for ${all ? 'every weapon, the locked ones too' : 'a random weapon you own'}"><img class="rl" src="${this.lookPic(cat, look)}" alt=""></div>`
+        + `<div class="rw-n" style="color:${RARITIES[L.r].color}">${escapeHtml(L.name)}</div><div class="rw-w${all ? ' all' : ''}">${all ? 'ALL WEAPONS' : 'Random weapon'}</div>`;
+    }
     return '';
   },
-  /** a wrap's card (their reference): the rolled sheet on its rarity's colour, its weapon in the
-      corner, the name; under it the price (shop), a check (owned), or nothing. mode 'shop', or
-      'mine' (a click puts it on its weapon or takes it off) */
-  wrapCard(w, mode) {
-    const own = Progress.hasWrap(w.id), on = own && Settings.data.wrapOn[w.w] === w.id, mine = mode === 'mine' && own;
-    const foot = mode === 'shop' || !own
-      ? (own ? `<span class="wc-ck">${svgI('check')}</span>` : w.shop ? this.price('buy-wrap', w.id, w.price) : '<span class="wc-tag">PASS</span>')
-      : on ? `<span class="wc-ck on">${svgI('check')}</span>` : '';
-    return `<div class="wcard pop${on ? ' on' : ''}${mine ? ' click' : ''}${!own && mode !== 'shop' ? ' dim' : ''}" style="--rc:${RARITIES[w.r].color}"${mine ? ` data-act="bp-wrap" data-id="${w.id}"` : ''}`
-      + ` title="${escapeHtml(w.name)} · ${WEAPON_DEFS[w.w].name} · ${RARITIES[w.r].name}${mine ? (on ? ' (click to take it off)' : ' (click to put it on)') : ''}">`
+  /** a look's picture: a wrap's rolled sheet, a charm, a finisher */
+  lookPic(cat, look) {
+    if (cat === 'wrap') { const w = WRAP_BY_ID['ak_' + look]; return w ? Wraps.roll(w) : ''; }
+    return cat === 'charm' ? Charms.icon(look) : Charms.finSrc(look);
+  },
+  /** a charm's or a finisher's card in the Daily Shop (the wrap card's look): its picture on its
+      rarity's colour, its weapon in the corner, the name; the price, or a check (yours) */
+  itemCard(cat, it) {
+    const own = Progress.hasItem(cat, it.id), kind = cat === 'charm' ? 'Charm' : 'Finisher';
+    const foot = own ? `<span class="wc-ck">${svgI('check')}</span>` : this.price('buy-item', it.id, it.price, ` data-cat="${cat}"`);
+    return `<div class="wcard pop" style="--rc:${RARITIES[it.r].color}" title="${escapeHtml(it.name)} · ${kind} · ${WEAPON_DEFS[it.w].name} · ${RARITIES[it.r].name}">`
+      + `<img class="wc-pic${cat === 'fin' ? ' fin' : ''}" src="${Charms.pic(cat, it.id)}" alt=""><div class="wc-wpn"><img src="${UI.icons[it.w]}" alt=""></div>`
+      + `<div class="wc-n">${escapeHtml(it.name)}</div>${foot}</div>`;
+  },
+  /** a box's card: its picture, what's in it, View (its contents) and its price, or Open (yours: how
+      many at once). Every box in the same colour (BOX_RC) */
+  boxCard(id, mode) {
+    const b = BOXES[id], n = Progress.boxCount(id);
+    const what = { wrap: 'A wrap', charm: 'A charm', fin: 'A finisher' }[b.kind] + ' for a weapon';
+    const btns = `<button class="btn dark sm" data-act="box-view" data-id="${id}">View</button>`
+      + (mode === 'mine' ? `<button class="btn sm" data-act="box-use" data-id="${id}">Open</button>` : this.price('buy-box', id, b.price));
+    return `<div class="card it bx pop" style="--rc:${BOX_RC}"><div class="it-pic"><img src="${Unbox.icon(id)}" alt="">${n ? `<span class="bx-n">×${n}</span>` : ''}</div>`
+      + `<div class="it-n">${escapeHtml(b.name)}</div><div class="bx-s">${what}</div><div class="it-b">${btns}</div></div>`;
+  },
+  /** Open: how many at once (their ask, 2026-12-10: many at a time, as Rivals) */
+  boxUse(id) {
+    const b = BOXES[id], n = Progress.boxCount(id), mc = $('mscreen').querySelector('.mc');
+    if (!b || !n) return;
+    const amts = [1, 5, 10, 25].filter(k => k < n).concat([n]);
+    mc.classList.remove('wide');
+    mc.querySelector('.mc-t').textContent = 'Open ' + b.name;
+    mc.querySelector('.mc-s').innerHTML = `<div class="mc-it"><img class="bxi" src="${Unbox.icon(id)}" alt=""></div>You have <b>${n}</b>. How many?`;
+    mc.querySelector('.mc-b').innerHTML = amts.map(k => `<button class="btn" data-act="open-box" data-id="${id}" data-n="${k}">${k === n && n > 1 ? 'All ' : ''}×${k}</button>`).join('')
+      + '<button class="btn dark" data-act="no">Cancel</button>';
+    this.showBox(mc, true);
+  },
+  /** what's in a box (View): the odds of each rarity, and everything it can give */
+  boxView(id) {
+    const b = BOXES[id], mc = $('mscreen').querySelector('.mc'), n = Progress.boxCount(id);
+    if (!b) return;
+    const seen = new Map();
+    for (const x of Charms.pool(id)) { const it = Charms.info(x.cat, x.id); if (!seen.has(it.look)) seen.set(it.look, { cat: x.cat, look: it.look, name: it.name, r: it.r }); }
+    const looks = [...seen.values()].sort((p, q) => q.r - p.r || p.name.localeCompare(q.name)), tot = b.odds.reduce((t, o) => t + o, 0);
+    mc.querySelector('.mc-t').textContent = b.name;
+    mc.querySelector('.mc-s').innerHTML = `<div class="bv-odds">${b.odds.map((o, r) => o ? `<span style="--rc:${RARITIES[r].color}"><b>${RARITIES[r].name}</b>${Math.round(o / tot * 100)}%</span>` : '').join('')}</div>`
+      + `<div class="bv-grid">${looks.map(x => `<div class="bv-it" style="--rc:${RARITIES[x.r].color}" title="${escapeHtml(x.name)} · ${RARITIES[x.r].name}"><img src="${this.lookPic(x.cat, x.look)}" alt=""><span>${escapeHtml(x.name)}</span></div>`).join('')}</div>`
+      + `<div class="mc-fine">One of these, for a weapon you own first, then for the others: never one you already have. Have them all and you get your cubes back.</div>`;
+    mc.querySelector('.mc-b').innerHTML = '<button class="btn dark" data-act="no">Close</button>'
+      + (n ? `<button class="btn" data-act="box-use" data-id="${id}">Open (${n} left)</button>` : `<button class="btn" data-act="buy-box" data-id="${id}">Buy ${CUBE_ICON}<b>${b.price}</b></button>`);
+    mc.classList.add('wide');
+    this.showBox(mc, true);
+  },
+  /** a wrap's card in the Daily Shop (their reference): the rolled sheet on its rarity's colour, its
+      weapon in the corner, the name; under it the price, or a check (yours) */
+  wrapCard(w) {
+    const own = Progress.hasWrap(w.id);
+    const foot = own ? `<span class="wc-ck">${svgI('check')}</span>` : this.price('buy-wrap', w.id, w.price);
+    return `<div class="wcard pop" style="--rc:${RARITIES[w.r].color}" title="${escapeHtml(w.name)} · ${WEAPON_DEFS[w.w].name} · ${RARITIES[w.r].name}">`
       + `<img class="wc-roll" src="${Wraps.roll(w)}" alt=""><div class="wc-wpn"><img src="${UI.icons[w.w]}" alt=""></div>`
       + `<div class="wc-n">${escapeHtml(w.name)}</div>${foot}</div>`;
   },
-  paintCard(p, mode) {
+  /** a name colour's card (the Shop: its Name Colors and Home's picks; their ask, 2026-12-10: the
+      Backpack has none, so they go on here): the price, or Use / Take off (yours) */
+  paintCard(p) {
     const own = Progress.hasPaint(p.id), on = Settings.data.paint === p.id, name = escapeHtml(Account.user ? Account.shownName() : G.player.name);
-    const btn = mode === 'shop' ? (own ? '<span class="own">Owned</span>' : this.price('buy-paint', p.id, p.price))
+    const btn = !own ? this.price('buy-paint', p.id, p.price)
       : `<button class="btn ${on ? 'dark' : ''}" data-act="set-paint" data-id="${on ? '' : p.id}">${on ? 'Take off' : 'Use'}</button>`;
-    return `<div class="card it pop${on && mode === 'bp' ? ' sel' : ''}" style="--rc:${RARITIES[p.r].color}"><div class="it-pic pnm" style="color:${p.color}">${name}</div>`
+    return `<div class="card it pop${on ? ' sel' : ''}" style="--rc:${RARITIES[p.r].color}"><div class="it-pic pnm" style="color:${p.color}">${name}</div>`
       + `<div class="it-n">${escapeHtml(p.name)}</div>${this.rar(p.r)}<div class="it-b">${btn}</div></div>`;
   },
-  /** today's shop picks: 4 wraps and 2 name colours, new at midnight */
-  featured() {
+  /** Home's name colour picks: 2, new at midnight */
+  picks() {
     const day = Tasks.today();
     let h = 0; for (const ch of day) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     const rnd = () => { h = (h * 1664525 + 1013904223) >>> 0; return h / 4294967296; };
-    const take = (list, n) => { const a = list.slice(), out = []; while (out.length < n && a.length) out.push(a.splice(Math.floor(rnd() * a.length), 1)[0]); return out; };
-    return { wraps: take(WRAPS.filter(w => w.shop), 4), paints: take(NAME_PAINTS.filter(p => p.shop !== false), 2) };
+    const a = NAME_PAINTS.filter(p => p.shop !== false), out = [];
+    while (out.length < 2 && a.length) out.push(a.splice(Math.floor(rnd() * a.length), 1)[0]);
+    return out;
   },
   untilMidnight() {
     const now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), m = Math.max(0, Math.floor((next - now) / 60000));
@@ -388,31 +465,33 @@ const Menus = {
 
   // ------------------------------------------------------------ Shop
   draw_shop(tab) {
-    if (tab === 'featured') {
-      const f = this.featured(), d = Settings.data;
-      return `<div class="sec-h pop">Today's picks<span class="sub">new in ${this.untilMidnight()}</span></div>`
-        + `<div class="grid g4 wgrid big">${f.wraps.map(w => this.wrapCard(w, 'shop')).join('')}</div>`
-        + `<div class="row2"><div class="grid g2">${f.paints.map(p => this.paintCard(p, 'shop')).join('')}</div>`
+    if (tab === 'home') {
+      const d = Settings.data;
+      return `<div class="sec-h pop">Boxes<span class="sub">something random inside, for a weapon you own first: it goes in your Backpack</span></div>`
+        + `<div class="grid g6">${BOX_IDS.map(id => this.boxCard(id, 'shop')).join('')}</div>`
+        + `<div class="sec-h pop">Today's picks<span class="sub">new in ${this.untilMidnight()}</span></div>`
+        + `<div class="row2"><div class="grid g2">${this.picks().map(p => this.paintCard(p)).join('')}</div>`
         + `<div class="card promo pop" data-act="goto" data-m="pass"><div class="pr-t">PREMIUM PASS</div><div class="pr-s">${d.pass.prem ? 'You have it: claim your rewards!' : '30 tiers of extra rewards, Pass-only wraps and name colours'}</div>`
         + `<div class="pr-b">${d.pass.prem ? '<span class="own">Owned</span>' : this.realBtn('pass')}</div></div></div>`;
     }
-    if (tab === 'wraps') {
-      // a wrap is yours for one weapon (Rivals' way): one weapon's at a time, yours first
-      const f = WRAP_WEAPONS.includes(this.wrapFilter) ? this.wrapFilter : Settings.data.loadout.find(k => WRAP_WEAPONS.includes(k)) || WRAP_WEAPONS[0];
-      const chips = WRAP_WEAPONS.map(k => `<button class="chip${k === f ? ' on' : ''}${Progress.owns(k) ? '' : ' dim'}" data-act="wrap-filter" data-id="${k}">`
-        + `<img src="${UI.icons[k]}" alt="">${WEAPON_DEFS[k].name}</button>`).join('');
-      const list = WRAPS.filter(w => w.shop && w.w === f).sort((a, b) => a.r - b.r || a.price - b.price);
-      return `<div class="sec-h pop">${svgI('wrap', 'sh-i')}Wraps<span class="sub">each one is for its own weapon</span></div><div class="chips pop">${chips}</div>`
-        + `<div class="grid g7 wgrid">${list.map(w => this.wrapCard(w, 'shop')).join('')}</div>`;
-    }
-    if (tab === 'paints') return `<div class="sec-h pop">Name Colors<span class="sub">your name in the lobby and the chat</span></div><div class="grid g4">${NAME_PAINTS.filter(p => p.shop !== false).map(p => this.paintCard(p, 'shop')).join('')}</div>`;
+    if (tab === 'paints') return `<div class="sec-h pop">Name Colors<span class="sub">your name in the lobby and the chat: Use one of yours to wear it</span></div>`
+      + `<div class="grid g4">${NAME_PAINTS.filter(p => p.shop !== false || Progress.hasPaint(p.id)).map(p => this.paintCard(p)).join('')}</div>`;
     if (tab === 'cubes') {
       const packs = (Account.store || STORE_DEFAULT).items.filter(x => x.cubes);
-      return `<div class="sec-h pop">Cubes<span class="sub">for weapons, wraps and name colours</span></div>`
+      return `<div class="sec-h pop">Cubes<span class="sub">for weapons, wraps, charms, finishers, boxes and name colours</span></div>`
         + `<div class="grid g4">${packs.map((p, i) => `<div class="card pack pop" style="--k:${i}">${p.tag ? `<span class="tagp">${p.tag}</span>` : ''}<div class="pk-c">${CUBE_ICON.repeat(Math.min(4, i + 1))}</div>`
           + `<div class="pk-n">${p.cubes.toLocaleString()}</div><div class="pk-s">cubes</div>${this.realBtn(p.id)}</div>`).join('')}</div>${this.storeNote()}`;
     }
-    if (tab === 'daily') return this.loginHtml(true);
+    if (tab === 'daily') {
+      // (their ask, from their Rivals video: rows of finishers, wraps and charms, each for a different
+      // weapon, new every day; the login rewards under them)
+      const D = Progress.daily(), row = (h, sub, cards) => `<div class="sec-h pop">${h}<span class="sub">${sub}</span></div><div class="drow">${cards}</div>`;
+      return `<div class="dly-h pop"><b>Daily Shop</b><span>new items in ${this.untilMidnight()}</span></div>`
+        + row('Finishers', 'how the ones you eliminate with it go', D.fins.map(x => this.itemCard('fin', x)).join(''))
+        + row('Wraps', 'a weapon\'s colours: the only place to buy them', D.wraps.map(x => this.wrapCard(x)).join(''))
+        + row('Charms', 'hangs off the side of the weapon', D.charms.map(x => this.itemCard('charm', x)).join(''))
+        + this.loginHtml(true);
+    }
     return '';
   },
   /** the 7 login days (inShop: the Daily tab; else the popup) */
@@ -449,20 +528,14 @@ const Menus = {
   },
 
   // ------------------------------------------------------------ Backpack
-  draw_backpack(tab) {
-    const d = Settings.data;
-    if (tab === 'wraps') {
-      const mine = WRAPS.filter(w => d.wraps.includes(w.id));
-      if (!mine.length) return `<div class="ms-empty pop">No wraps yet. <button class="btn" data-act="goto" data-m="shop" data-tab="wraps">Visit the shop</button></div>`;
-      // by weapon (a wrap only goes on its own): a click puts it on, another takes it off
-      return '<div class="note top pop">Click a wrap to put it on its weapon, click it again to take it off.</div>'
-        + WRAP_WEAPONS.filter(k => mine.some(w => w.w === k)).map(k => `<div class="sec-h pop"><img class="sh-w" src="${Progress.wrapIcon(k, Progress.wearOf(k))}" alt="">${WEAPON_DEFS[k].name}`
-          + `<span class="sub">${d.wrapOn[k] === '*' ? 'Random wrap' : d.wrapOn[k] ? escapeHtml(WRAP_BY_ID[d.wrapOn[k]].name) + ' on' : 'no wrap on'}</span></div>`
-          + `<div class="grid g7 wgrid">${mine.filter(w => w.w === k).map(w => this.wrapCard(w, 'mine')).join('')}</div>`).join('');
-    }
-    const mine = NAME_PAINTS.filter(p => d.paints.includes(p.id));
-    if (!mine.length) return `<div class="ms-empty pop">No name colours yet. <button class="btn" data-act="goto" data-m="shop" data-tab="paints">Visit the shop</button></div>`;
-    return `<div class="grid g4">${mine.map(p => this.paintCard(p, 'bp')).join('')}</div>`;
+  /** (their ask, 2026-12-10, Rivals' way: "all of your extra loot goes here") only what you haven't
+      opened yet: your boxes, capsules and packs, no tabs. Wraps, charms and finishers go on in the
+      Weapons menu, name colours in the Shop */
+  draw_backpack() {
+    const have = BOX_IDS.filter(id => Progress.boxCount(id) > 0);
+    if (!have.length) return '<div class="ms-empty pop">Nothing to open: the boxes, capsules and packs you get wait here until you open them.<button class="btn" data-act="goto" data-m="shop" data-tab="home">Visit the shop</button></div>';
+    return '<div class="note top pop">Open some (one or many at once) and they land in the lobby in front of you.</div>'
+      + `<div class="grid g6">${have.map(id => this.boxCard(id, 'mine')).join('')}</div>`;
   },
 
   // ------------------------------------------------------------ Tasks

@@ -198,16 +198,18 @@ const Sfx = {
     return false;
   },
 
-  /** play(name, volume, worldPos?) — a world position fades with distance and pans left/right */
+  /** play(name, volume, worldPos?) — a world position fades with distance and pans left/right (as
+      heard from the camera; Sfx.ear: another one's, the Weapons menu's finisher stage) */
   play(type, vol, pos) {
     if (!this.ctx || Settings.data.volume <= 0) return;
     let v = vol === undefined ? 1 : vol, pan = 0;
-    if (pos && World.camera) {
-      const cam = World.camera.position, d = pos.distanceTo(cam);
+    const E = this.ear || World.camera;
+    if (pos && E) {
+      const cam = E.position, d = pos.distanceTo(cam);
       v *= clamp(1 - d / 70, 0, 1) ** 1.6;
       if (v < 0.02) return;
       if (d > 0.5) {
-        _sndR.setFromMatrixColumn(World.camera.matrixWorld, 0);
+        _sndR.setFromMatrixColumn(E.matrixWorld, 0);
         pan = clamp(_sndR.dot(_sndD.copy(pos).sub(cam).divideScalar(d)), -1, 1) * 0.7;
       }
     }

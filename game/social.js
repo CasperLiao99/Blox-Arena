@@ -458,7 +458,12 @@ const Social = {
   renderServers() {
     const el = $('sv-social');
     if (!el || G.uiOpen !== 'servers') return;
-    const row = (cls, name, sub, right) => `<div class="sv-row ${cls}"><span class="sv-n">${name}</span><span class="sv-c">${sub}</span>${right}</div>`;
+    // (the name keeps its room and is cut short with … if it must be; the grey text beside it wraps
+    // instead: they ran into each other, their screenshot 2026-12-10)
+    const row = (cls, name, sub, right) => {
+      const m = /^(<svg\b[\s\S]*?<\/svg>|<img\b[^>]*>)?([\s\S]*)$/.exec(name);       // (its icon, then the words)
+      return `<div class="sv-row ${cls}"><span class="sv-n">${m[1] || ''}<span class="sv-t">${m[2]}</span></span><span class="sv-c">${sub}</span>${right}</div>`;
+    };
     const btn = (attrs, label, cls) => `<button class="btn sm ${cls || ''}" ${attrs}>${label}</button>`;
     let h = '<div class="sv-h">Private Servers</div>';
     if (Net.ps) h += row('here ps', socSvg('lock') + escapeHtml(Net.ps.name), Net.ps.mine ? 'Your private server' : escapeHtml(Net.ps.owner) + '\'s private server', btn('data-ps="leave"', 'LEAVE', 'dark'));

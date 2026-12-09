@@ -69,6 +69,8 @@ class Agent {
     this.emote = null; this.speedMul = 1;
     this.unarmed = !!o.unarmed;
     this.wraps = o.wraps || null;           // a bot's or another player's wraps by weapon (yours: Settings.data.wrapOn)
+    this.charms = o.charms || null;         // ...their charms and finishers by weapon, as looks (charms.js; yours: Settings.data.charmOn, finOn)
+    this.fins = o.fins || null;
     this.weaponAtt = null; this.flash = makeFlashSprite(0.55); this.muzzle = null;
     this.ai = {};
     this.invulnerable = o.invulnerable || false;
@@ -154,6 +156,7 @@ class Agent {
     detachWeapon(this.weaponAtt);
     this.weaponAtt = attachWeapon(this.rig, id);
     Progress.applyWrap(this.weaponAtt, Progress.wrapFor(this, id));
+    Charms.put(this.weaponAtt, Progress.charmFor(this, id));        // (its charm, hanging off it)
     this.muzzle = null;
     if (this.weaponAtt.parts.body && def.mag) {
       const pts = Assets.points(def.model);
@@ -998,7 +1001,8 @@ const Combat = {
     Sfx.stop('wpn' + victim.id);          // a reload cut short by dying goes quiet too
     // blown up by a grenade: the parts fly with the blast
     const blast = victim.blastT > 0 && victim.blastImpulse;
-    FX.gib(victim, blast ? victim.blastImpulse : (dir ? _v1.copy(dir).multiplyScalar(6) : null), blast ? 1.6 : 0.6);
+    // (the killer's finisher for that weapon, if they have one on it: charms.js)
+    FX.gib(victim, blast ? victim.blastImpulse : (dir ? _v1.copy(dir).multiplyScalar(6) : null), blast ? 1.6 : 0.6, killer && killer !== victim ? Progress.finFor(killer, weaponId) : null);
     victim.rig.root.visible = false;
     Sfx.play('die', victim.isPlayer ? 0.9 : 0.5, victim.isPlayer ? null : victim.pos);
     if (killer && killer !== victim) { killer.kills++; killer.roundKills++; if (killer.isPlayer) Sfx.play('kill', 0.8); }

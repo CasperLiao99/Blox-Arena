@@ -254,6 +254,8 @@ const Boot = {
     UI.update(dt);
     Tasks.update(dt);
     Progress.update(dt);
+    Charms.update(dt);                 // (charms swing; a box being opened: unbox.js)
+    Unbox.update(dt);
     Menus.update(dt);
     Armory.update(dt);
     Chat.update();

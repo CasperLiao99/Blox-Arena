@@ -152,7 +152,8 @@ function attachWeapon(rig, weaponId) {
 
 function detachWeapon(att) {
   if (!att) return;
-  if (att.id === 'fists' && att.rig) Wraps.hands(att.rig, null);      // (the Fists' gloves come off)
+  if (att.id === 'fists' && att.rig) Wraps.hands(att.rig, null);      // (the Fists' wrap comes off the arms)
+  if (att.charm) Charms.put(att, null);                                // (its charm: the Fists' hangs off the arm itself)
   for (const o of att.objects) if (o.parent) o.parent.remove(o);
   att.objects.length = 0;
 }

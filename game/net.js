@@ -86,7 +86,8 @@ const Net = {
     const s = Settings.data;
     // (and what the others show of you: level, win streak, name colour, your wraps)
     return { name: Account.user ? Account.shownName() : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
-      wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll() };
+      wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll(),
+      charms: Progress.charmAll(), fins: Progress.finAll() };
   },
   /** your name, look or totals changed */
   sendMe() { if (this.online) this.send(Object.assign({ t: 'me' }, this.me())); },
@@ -169,6 +170,8 @@ const Net = {
       case 'fx': this.onFx(m); break;
       case 'ping': this.send({ t: 'pong', k: m.k }); this.onPings(m.l); break;
       case 'mm': Menus.onSearch(m); break;          // the PLAY queue
+      // (the PLAY queue took you out of your private server for a public match: back after it, Match.backToLobby)
+      case 'psback': this.psBack = true; break;
       case 'soc': Social.onPush(m); break;         // friends, requests, gifts, private servers (social.js)
       case 'mclock': if (Spec.on) Spec.netClock(m); else Match.netClock(m); break;     // the match's clock, as asked (back from being hidden)
       case 'kick': this.onKick(m); break;          // your account joined from another game
@@ -282,13 +285,18 @@ const Net = {
     p.paint = typeof d.paint === 'string' && PAINT_BY_ID[d.paint] ? d.paint : null;
     const wraps = d.wraps && typeof d.wraps === 'object' ? d.wraps : {}, wrapsChanged = JSON.stringify(wraps) !== JSON.stringify(p.wraps || {});
     p.wraps = wraps;
+    // (their charms and finishers: weapon -> look, only ones there are)
+    const looks = (o, L) => { const r = {}; if (o && typeof o === 'object') for (const k in o) if (WEAPON_DEFS[k] && typeof o[k] === 'string' && Object.prototype.hasOwnProperty.call(L, o[k])) r[k] = o[k]; return r; };
+    const charms = looks(d.charms, CHARM_LOOKS), charmsChanged = JSON.stringify(charms) !== JSON.stringify(p.charms || {});
+    p.charms = charms; p.fins = looks(d.fins, FIN_LOOKS);
     if (p.agent && name !== p.name) this.dropAgent(p);          // a new name: rebuilt (name tag) next frame
     else if (p.agent) {
       const a = p.agent;
       Assets.colorRig(a.rig, p.colors);
-      a.level = p.lv; a.streak = p.sk; a.paint = p.paint; a.wraps = p.wraps;
+      a.level = p.lv; a.streak = p.sk; a.paint = p.paint; a.wraps = p.wraps; a.charms = p.charms; a.fins = p.fins;
       if (badge !== [p.lv, p.sk, p.paint].join() && a.tagEl) { a.tagEl.remove(); a.tagEl = null; }     // (its tag is drawn again)
       if (wrapsChanged && a.weaponAtt) Progress.applyWrap(a.weaponAtt, Progress.wrapFor(a, a.weaponAtt.id));
+      if (charmsChanged && a.weaponAtt) Charms.put(a.weaponAtt, Progress.charmFor(a, a.weaponAtt.id));
     }
     p.name = name;
     if (Social.card && Social.card.id === p.id) { Social.card.u = p.u; Social.card.uid = p.uid; Social.card.name = name; Social.renderCard(); }
@@ -397,7 +405,7 @@ const Net = {
     const r = mt && mt.roster.find(x => x.id === p.id);
     const colors = Object.assign({}, p.colors);
     if (r && !Combat.ffa && TEAMS[r.team]) colors.shirt = TEAMS[r.team].shirt;
-    const a = p.agent = new Agent({ name: p.name, team: r ? r.team : 'lobby', kind: 'remote', colors, unarmed: !r, loadout: (r && p.load) || undefined, wraps: p.wraps });
+    const a = p.agent = new Agent({ name: p.name, team: r ? r.team : 'lobby', kind: 'remote', colors, unarmed: !r, loadout: (r && p.load) || undefined, wraps: p.wraps, charms: p.charms, fins: p.fins });
     a.ctx = ctx; a.netId = p.id; a.slotHold = 0;
     a.level = p.lv || 1; a.streak = p.sk || 0; a.paint = p.paint || null; a.netPing = p.ping || 0;
     a.invulnerable = !r;

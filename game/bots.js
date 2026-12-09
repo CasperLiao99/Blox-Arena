@@ -32,7 +32,7 @@ const Bots = {
     // (a bot looks like a player: a level, maybe a win streak, wraps, a name colour, a ping)
     const prof = kind === 'dummy' ? null : Progress.botProfile(name);
     const a = new Agent({ name, team, kind: kind || 'bot', loadout: o.loadout || this.randomLoadout(),
-      colors: { skin: o.skin || pick(SKINS), shirt, pants: o.pants || pick(PANTS) }, invulnerable: o.invulnerable, unarmed: o.unarmed, wraps: prof && prof.wraps });
+      colors: { skin: o.skin || pick(SKINS), shirt, pants: o.pants || pick(PANTS) }, invulnerable: o.invulnerable, unarmed: o.unarmed, wraps: prof && prof.wraps, charms: prof && prof.charms, fins: prof && prof.fins });
     if (prof) { a.level = prof.level; a.streak = prof.streak; a.paint = prof.paint; a.ping = prof.ping; }
     a.ai = { skill: o.skill !== undefined ? o.skill : rand(0.15, 0.5), losT: 0, wp: null, wpT: 0, strafe: 1, strafeT: 0,
       jumpCd: 0, react: 0, nadeT: rand(5, 10), stuckT: 0, lastPos: new THREE.Vector3(), chatT: rand(8, 30), nadeHold: 0, wantNade: false,

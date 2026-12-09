@@ -733,6 +733,7 @@ const Match = {
     UI.phasePill(null);
     Lobby.enter();
     Lobby.refreshStats();
+    if (Net.psBack) { Net.psBack = false; if (Net.online && !Net.ps) Net.send({ t: 'psback' }); }     // (back to your private server)
   }
 };
 Combat.onKill.push((v, k, w, h, tag, helped) => Match.onKill(v, k, w, h, tag, helped));

@@ -4,7 +4,7 @@
    A wrap is a look: a pattern for a weapon's body, a second colour for its
    other parts, and maybe a glow (neon) on one of the two. Inverted swaps
    which parts get which. Every look can be had for every weapon, the Fists
-   too (their ask: on them it's gloves): you own it for that weapon
+   too (their ask: on them it's gloves; 2026-12-10: the arms as well): you own it for that weapon
    (Rivals' way; the Pass's looks aren't sold). Which parts are the body is worked out from
    each weapon's own colours (Wraps.splitOf). Here: the looks, the shader,
    the patterns and the rolled-sheet picture. Owning and putting them on:
@@ -67,13 +67,15 @@ const WRAP_PASS = ['galaxy', 'circuit', 'starlight'];          // the Pass's own
    colour on its brass): only the Sniper's lens keeps its own colour. A part ('mag') or one of the
    model's own colours ([r, g, b], its vertex colour); everything else is the body. tex: the light
    half of its picture is the body (the Knife: its blade). A weapon not here: each pixel by its own
-   brightness (Wraps.splitOf) */
+   brightness (Wraps.splitOf). Their asks, 2026-12-10: the Shotgun's pump in the second colour, not
+   the body's; the Revolver's handle the same as its cylinder; the Handgun as in their picture: the
+   pattern on the slide and the magazine's base, the second colour on the frame and the grip */
 const WRAP_FIT = {
-  shotgun: { other: [[0.026, 0.030, 0.037], [0.584, 0.361, 0.068]] },                   // barrel, tube, trigger guard; the shells' brass
+  shotgun: { other: ['pump', [0.026, 0.030, 0.037], [0.584, 0.361, 0.068]] },           // pump; barrel, tube, trigger guard; the shells' brass
   sniper: { other: ['mag', [0.026, 0.030, 0.037], [0.011, 0.012, 0.014], [0.063, 0.072, 0.089]],   // barrel, scope, bolt, butt pad; screws, trigger
             keep: [[0.008, 0.016, 0.025]] },                                            // the lens
-  g17: { other: ['mag', [0.035, 0.035, 0.035], [1, 1, 1], [0, 0, 0]] },                 // trigger, levers, sights; their dots
-  revolver: { other: ['mag'] },                                                         // the cylinder
+  g17: { other: [[0.040, 0.040, 0.040], [0.035, 0.035, 0.035], [1, 1, 1], [0, 0, 0]] },  // frame and grip; trigger, levers, sights; their dots
+  revolver: { other: ['mag', [0.102, 0.042, 0.019]] },                                  // the cylinder; the handle
   grenade: { other: ['spoon', 'pin', [0.084, 0.073, 0.058]] },                          // lever, pin, fuse
   knife: { tex: 1 }
 };
@@ -133,7 +135,7 @@ const WRAP_GLSL = `
   wrapM *= 1.0 - uWrapClear * (1.0 - wrapA);
   vec3 wrapC = mix(wrapBc, wrapT, wrapA);
 #ifdef WRAP_HANDS
-  wrapM *= vWrapHand;      // (a body: only its hands wear the Fists' wrap)
+  wrapM *= vWrapHand;      // (a body: only its arms and hands wear the Fists' wrap)
 #endif
   // (the neon side: lit less, glowing more, so it keeps its colour instead of going white)
   float wrapG = wrapA * uWrapGlowA + (1.0 - wrapA) * uWrapGlowB;
@@ -199,38 +201,38 @@ const Wraps = {
     if (att.id === 'fists') { this.hands(att.rig, spec); return; }
     const p = att.id ? this.parse(spec) : null, sp = p ? this.splitOf(att.id, att.objects) : null;
     for (const root of att.objects) root.traverse(o => {
-      if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+      if (!o.isMesh || !o.material || Array.isArray(o.material) || o.userData.charm) return;      // (a charm on it keeps its own colours)
       if (!o.userData.baseMat || !o.material.userData.wrapU) o.userData.baseMat = o.material;    // (recoloured since: that's its own now)
       o.material = p ? this.material(o.userData.baseMat, att.id, p.w, p.inv, sp) : o.userData.baseMat;
     });
   },
-  /** the Fists' wrap: gloves. First person and the pictures: the hand meshes (one colour: the
-      pattern, Inverted the second colour); a body: the hands of its one skinned mesh */
+  /** the Fists' wrap: the fists and the arms (their ask, 2026-12-10: "fists has wrap and also arms
+      can have wrap"). First person and the pictures: the hand and arm meshes (one colour: the
+      pattern, Inverted the second colour); a body: the arms and hands of its one skinned mesh */
   hands(rig, spec) {
     if (!rig) return;
     const p = this.parse(spec);
     if (rig.skin) { rig.skin.material = p ? this.handsMaterial(rig, p.w, p.inv) : Assets.skinMat; return; }
-    for (const o of (rig.roles && rig.roles.Skin) || []) {
+    for (const role of ['Skin', 'Shirt']) for (const o of (rig.roles && rig.roles[role]) || []) {      // (first person: the hands are Skin, the arms Shirt)
       if (!o.userData.baseMat || !o.material.userData.wrapU) o.userData.baseMat = o.material;
       o.material = p ? this.material(o.userData.baseMat, 'fists', p.w, p.inv, WRAP_ONE) : o.userData.baseMat;
     }
   },
-  /** a body's material with the Fists' wrap on its hands (the vertices on the hand joints) */
+  /** a body's material with the Fists' wrap on its arms and hands (the vertices on those joints) */
   handsMaterial(rig, w, inv) {
-    const key = 'hands:' + w.look + (inv ? ':i' : '');
+    const key = 'arms:' + w.look + (inv ? ':i' : '');
     let m = this.mats.get(key);
     if (m) return m;
     const ix = rig.jointIndex || {}, u = this.uniforms(w, WRAP_ONE, inv);
-    u.uHandL = { value: ix.LeftHand !== undefined ? ix.LeftHand : -9 };
-    u.uHandR = { value: ix.RightHand !== undefined ? ix.RightHand : -9 };
+    u.uArmJ = { value: ['LeftHand', 'RightHand', 'LeftLowerArm', 'RightLowerArm', 'LeftUpperArm', 'RightUpperArm'].map(n => ix[n] !== undefined ? ix[n] : -9) };
     m = Assets.skinMat.clone();
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'uniform float uHandL;\nuniform float uHandR;\nvarying float vWrapHand;\nvarying vec3 vWrapP;\nvarying vec3 vWrapN;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\n\tvWrapP = position;\n\tvWrapN = normal;\n\tvWrapHand = (abs(skinIndex.x - uHandL) < 0.5 || abs(skinIndex.x - uHandR) < 0.5) ? 1.0 : 0.0;');
+      sh.vertexShader = 'uniform float uArmJ[6];\nvarying float vWrapHand;\nvarying vec3 vWrapP;\nvarying vec3 vWrapN;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n\tvWrapP = position;\n\tvWrapN = normal;\n\tvWrapHand = 0.0;\n\tfor (int i = 0; i < 6; i++) if (abs(skinIndex.x - uArmJ[i]) < 0.5) vWrapHand = 1.0;');
       sh.fragmentShader = '#define WRAP_HANDS\nvarying float vWrapHand;\n' + WRAP_GLSL_HEAD + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + WRAP_GLSL);
     };
-    m.customProgramCacheKey = () => 'wrap4h';
+    m.customProgramCacheKey = () => 'wrap4a';
     m.userData.wrapU = u;
     m.needsUpdate = true;
     if (w.anim) this.live.push({ u, w });
@@ -437,7 +439,7 @@ const Wraps = {
     const N = 128, hist = new Float64Array(N), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
     let total = 0, pending = false;
     for (const root of roots) root.traverse(o => {
-      if (!o.isMesh || !o.geometry) return;
+      if (!o.isMesh || !o.geometry || o.userData.charm) return;     // (a charm hanging on it isn't the weapon: its colours moved the Uzi's split)
       const m = o.userData.baseMat || o.material, G = o.geometry, P = G.attributes.position, C = G.attributes.color, UV = G.attributes.uv, I = G.index;
       if (!P) return;
       const px = m && m.map ? this.pixels(m.map) : null, mc = (m && m.color) || { r: 1, g: 1, b: 1 }, n = I ? I.count : P.count;

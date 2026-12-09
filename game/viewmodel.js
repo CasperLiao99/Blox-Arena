@@ -44,7 +44,7 @@ const VM = {
   setColors(colors) {
     if (!this.rig || this.owner() !== G.player) return;     // (watching someone: theirs; watch(null) puts yours back)
     Assets.colorRig(this.rig, colors);
-    if (this.att && this.att.id === 'fists') Progress.applyWrap(this.att, Progress.wearOf('fists'));    // (the gloves stay on)
+    if (this.att && this.att.id === 'fists') Progress.applyWrap(this.att, Progress.wearOf('fists'));    // (the wrap stays on the arms)
   },
 
   /** whose arms these are: the one you watch in first person while you're out (Match), else yours */
@@ -74,6 +74,7 @@ const VM = {
     this.att = attachWeapon(this.rig, id);
     this.attFor = this.owner();
     Progress.applyWrap(this.att, Progress.wrapFor(this.attFor, id));
+    Charms.put(this.att, Progress.charmFor(this.attFor, id), true);
     for (const o of this.att.objects) o.traverse(m => { if (m.isMesh) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; } });
     const def = WEAPON_DEFS[id];
     if (this.flash.parent) this.flash.parent.remove(this.flash);

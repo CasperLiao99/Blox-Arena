@@ -60,7 +60,8 @@ function serveFile(req, res) {
   let p;
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (e) { res.writeHead(400); res.end(); return; }
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); res.end('ok ' + VERSION); return; }   // for the host's health check
-  if (p === '/') p = '/index.html';
+  // (the game is at /play: / is the website's, Roblox's way. /index.html still opens it)
+  if (p === '/play') p = '/index.html';
   if (!/^\/(index\.html|game\/[\w-]+\.js)$/.test(p)) { res.writeHead(404); res.end('Not found'); return; }
   const file = path.join(ROOT, p);
   fs.stat(file, (err, st) => {
@@ -182,21 +183,24 @@ function uniqueName(room, want, self) {
 }
 // (name: what they're shown as, a logged-in player's Display Name; u: their username, uid: their User ID; guests: null;
 // m: in a match (from its map vote on), so the player card offers Spectate, not Challenge)
-const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps,
+const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps, charms: p.charms, fins: p.fins,
   u: p.uname || null, uid: p.uid || null, dev: p.dev, m: p.match ? 1 : 0 });
 /** someone went into a match or came out of one: their server hears (the player card) */
 function tellInMatch(p) { if (p.room) toRoom(p.room, { t: 'pm', id: p.id, m: p.match ? 1 : 0 }); }
 const ID = /^\w{1,16}$/;
-/** level, win streak, name colour and wraps (weapon -> wrap) as a game says them: only in their shapes */
+/** level, win streak, name colour, wraps, charms and finishers (weapon -> its look) as a game says them: only in their shapes */
 function cleanBadges(p, m) {
   p.lv = Math.max(1, Math.min(9999, Math.floor(+m.lv) || 1));
   p.sk = Math.max(0, Math.min(999, Math.floor(+m.sk) || 0));
   p.paint = typeof m.paint === 'string' && ID.test(m.paint) ? m.paint : null;
-  const w = {};
-  if (m.wraps && typeof m.wraps === 'object' && !Array.isArray(m.wraps)) {
-    for (const k of Object.keys(m.wraps).slice(0, 16)) if (ID.test(k) && typeof m.wraps[k] === 'string' && ID.test(m.wraps[k])) w[k] = m.wraps[k];
-  }
-  p.wraps = w;
+  const looks = o => {
+    const w = {};
+    if (o && typeof o === 'object' && !Array.isArray(o)) {
+      for (const k of Object.keys(o).slice(0, 16)) if (ID.test(k) && typeof o[k] === 'string' && ID.test(o[k])) w[k] = o[k];
+    }
+    return w;
+  };
+  p.wraps = looks(m.wraps); p.charms = looks(m.charms); p.fins = looks(m.fins);
 }
 function toRoom(room, msg, except) {
   const s = JSON.stringify(msg);
@@ -344,11 +348,16 @@ function startMatch(room, k, roster) {
    with everyone searching on this whole game server, whichever of its servers (rooms) they're in.
    Once there are enough for a match it starts; players from other rooms are moved to one room
    first (as Roblox moves you to a match's server): the one most of them are in that has space for
-   the rest, else a new one. The pads stay for playing with the people in your own room. */
-// (a queue: 'ffa', or a private server's own '<its server>:ffa' -> who is searching, longest first)
+   the rest, else a new one. The pads stay for playing with the people in your own room.
+   Private servers are in the same queue (their ask, 2026-12-10: "in the different server player can
+   still queue online (include private server online queue)"; it was a queue of its own). A match of
+   players who are all in one private server is played there, counting nothing as before; with anyone
+   else it's a public match, so they're moved to a public server for it, and once it's over their
+   game asks to go back ('psback'). */
+// (a queue: the mode ('ffa') -> who is searching, longest first)
 const MM = new Map();
 const mmList = key => MM.get(key) || MM.set(key, []).get(key);
-const mmKey = (p, k) => (p.room && p.room.ps ? p.room.id + ':' + k : k);
+const mmKey = (p, k) => k;
 const mmNeed = k => STATIONS[k].reduce((a, b) => a + b, 0);
 /** everyone searching in that queue: how many are */
 function mmTell(key) {
@@ -381,13 +390,19 @@ function mmJoin(p, k) {
     const group = list.splice(0, need);
     for (const o of group) o.mm = null;
     let room = null;
-    if (p.room.ps) room = p.room;                // (a private server's queue: they're all in it)
+    const from = new Set(group.map(o => o.room));
+    if (from.size === 1 && group[0].room.ps) room = group[0].room;      // (all in one private server: played there)
     else {
       const n = new Map();
       for (const o of group) n.set(o.room, (n.get(o.room) || 0) + 1);
       for (const [r, c] of [...n].sort((a, b) => b[1] - a[1])) if (!r.ps && r.players.size + need - c <= MAX_PLAYERS) { room = r; break; }
       if (!room) room = newRoom();
-      for (const o of group) if (o.room !== room) { leave(o); enter(o, room); }
+      for (const o of group) if (o.room !== room) {
+        const was = o.room.ps ? o.room : null;
+        leave(o); enter(o, room);
+        o.psBack = was;                          // (their private server, to go back to after it)
+        if (was) o.conn.send({ t: 'psback' });
+      }
     }
     const order = shuffle(group.slice());
     startMatch(room, k, order.map((o, i) => ({ p: o, team: k === 'ffa' ? 'ffa' + i : i < STATIONS[k][0] ? 'blue' : 'red' })));
@@ -744,6 +759,20 @@ function onMessage(p, text) {
         if (r === p.room) sys(p, 'You\'re already in that server.');
         else { leave(p); enter(p, r); }
       }).catch(e => log('move: ' + e.message)).then(() => { p.moving = false; });
+      break;
+    }
+    case 'psback': { // back to the private server a match from the PLAY queue took them out of
+      const was = p.psBack;
+      p.psBack = null;
+      if (!was || !p.room || p.room.ps || p.match || p.moving) return;
+      if (rooms.get(was.id) === was) {
+        if (was.players.size < MAX_PLAYERS) { leave(p); enter(p, was); } else sys(p, 'Your private server is full now.');
+        return;
+      }
+      if (was.ps !== p.acct || !p.uname) return;     // (it closed when everyone left: only its owner opens it again)
+      p.moving = true;
+      psRoom(p, { own: p.uname }).then(r => { if (r && !p.conn.dead && !p.match && !p.kicked && r !== p.room && !p.room.ps) { leave(p); enter(p, r); } })
+        .catch(e => log('psback: ' + e.message)).then(() => { p.moving = false; });
       break;
     }
     case 'pub':      // out of the private server, into a public one
@@ -1222,7 +1251,7 @@ function paidPage(req, res) {
 <body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#12151d;color:#fff;font:600 17px system-ui,sans-serif;text-align:center">
 <div style="padding:24px"><div style="font-size:30px;font-weight:800;margin-bottom:10px">${ok ? 'Thank you!' : 'Payment cancelled'}</div>
 <div>${ok ? `Your ${cr ? 'Credit' : 'purchase'} is on its way to your account. Go back to the game: it arrives there by itself in a few seconds.` : 'Nothing was charged.'}</div>
-<p style="margin-top:22px"><a style="color:#4fe6ff" href="/">Open the game</a></p></div></body>`);
+<p style="margin-top:22px"><a style="color:#4fe6ff" href="/play">Open the game</a></p></div></body>`);
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
   res.end(body);
 }
@@ -1262,7 +1291,7 @@ async function api(req, res, name) {
   if (!Store.on) return sendJson(res, 503, { ok: false, error: 'This server doesn\'t keep accounts.' });
   if (Object.prototype.hasOwnProperty.call(SOCIAL, name)) {
     const me = await sessionAccount(m.token);
-    if (!me && name !== 'profile' && name !== 'search') return sendJson(res, 401, { ok: false, error: 'Log in first.' });
+    if (!me && name !== 'profile' && name !== 'search' && name !== 'psinfo') return sendJson(res, 401, { ok: false, error: 'Log in first.' });
     const r = await SOCIAL[name](me, m, req, ip);
     return sendJson(res, r.ok === false ? r.code || 400 : 200, r);
   }
@@ -1388,6 +1417,8 @@ async function handle(req, res) {
     // Leave (from the "Disconnected" message): the website's home, as Roblox's app goes back to its
     // home page (their ask, 2026-12-09; it was a black page that said you'd left)
     if (p === '/left') { res.writeHead(302, { Location: '/home', 'Cache-Control': 'no-store' }); res.end(); return; }
+    // (the game is /play; /play/ would load its scripts from the wrong folder)
+    if (p === '/play/') { res.writeHead(301, { Location: '/play' + new URL(req.url, 'http://x').search }); res.end(); return; }
     if ((req.method === 'GET' || req.method === 'HEAD') && SITE.test(p)) { sitePage(req, res); return; }
     // a profile's address is Roblox's, by User ID: /users/<id>/profile (their ask, 2026-12-09). The
     // one by username (older links) goes there
@@ -1626,7 +1657,7 @@ const psName = n => String(n || '').replace(/[\u0000-\u001f\u007f<>]/g, '').repl
 /** your private server as its page shows it */
 async function psInfo(me, req) {
   const ps = me.ps, r = psRooms.get(me.key);
-  return { name: ps.name, on: !!ps.on, fr: !!ps.fr, mem: await cards(ps.mem.map(k => ({ k }))), link: ps.code ? publicUrl(req) + '/?ps=' + ps.code : '',
+  return { name: ps.name, on: !!ps.on, fr: !!ps.fr, mem: await cards(ps.mem.map(k => ({ k }))), link: ps.code ? publicUrl(req) + '/share?ps=' + ps.code : '',
     n: r ? r.players.size : 0, at: ps.at || 0, max: MAX_MEMBERS };
 }
 /** you and them friends now (the request either way goes) */
@@ -1726,6 +1757,15 @@ function mailOf(a) {
 /** /api/<name> for friends, profiles, private servers and gifts: (me: the logged-in account, m: the
     request) -> the answer. Only 'profile' and 'search' work logged out */
 const SOCIAL = {
+  /** a private server's link ({code}), for the website's /share page (a link opens the website
+      first, their ask 2026-12-10): its name, its owner, and whether it's open. No login needed */
+  async psinfo(me, m, req, ip) {
+    if (limited(ip, 'psinfo', 60, 60000)) return no('Too many requests: wait a moment.', 429);
+    const code = typeof m.code === 'string' && /^[0-9a-f]{32}$/.test(m.code) ? m.code : null;
+    const c = code ? await Store.get('pscode:' + code) : null, owner = c && c.k ? await getAccount(c.k) : null;
+    if (!owner || !owner.ps || owner.ps.code !== code) return no('That private server link doesn\'t work any more: ask for a new one.', 404);
+    return { ok: true, name: owner.ps.name, on: !!owner.ps.on, owner: cardOf(owner) };
+  },
   /** your friends (and where they are), friend requests both ways, who you blocked, your privacy */
   async friends(me) {
     const s = soc(me);
@@ -2055,9 +2095,12 @@ const SOCIAL = {
 
 // ------------------------------------------------------------------ the website (game/site.js)
 /* Roblox's website, for this game (their ask, 2026-12-09): your profile, your friends, your
-   private server's page and your account. These paths get one small page that runs game/site.js
-   (Publish.bat only uploads index.html and game/*.js, so the site lives in game/). */
-const SITE = /^\/(home|friends(\/(requests|blocked))?|private-server|account|login|search|users\/\d{1,12}\/profile)\/?$/;
+   private server's page and your account. It comes first (their ask, 2026-12-10: "everytime a link
+   open this should take player to the web browser first before in game", and sign up there): / is
+   its front page (sign up, or your home), a shared link is /share, and PLAY opens the game at /play.
+   These paths get one small page that runs game/site.js (Publish.bat only uploads index.html and
+   game/*.js, so the site lives in game/). */
+const SITE = /^\/(|home|signup|share|friends(\/(requests|blocked))?|private-server|account|login|search|users\/\d{1,12}\/profile)\/?$/;
 function sitePage(req, res) {
   const body = Buffer.from(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Blox Arena</title><meta name="color-scheme" content="dark light">
@@ -2120,7 +2163,7 @@ process.on('SIGTERM', () => {
 
 server.listen(PORT, () => {
   const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => a.address);
-  console.log(`Web Rivals server is running. Play: http://localhost:${PORT}`);
+  console.log(`Web Rivals server is running. Website: http://localhost:${PORT}  (the game itself: http://localhost:${PORT}/play)`);
   console.log(Store.on ? `Accounts are kept in ${Store.kind}.` : 'Accounts: no database set (UPSTASH_REDIS_REST_URL), so the games keep them in each browser.');
   if (Store.check) Store.check().then(() => log('Accounts database: connected.'),
     e => log(`Accounts database: NOT connected (${e.message}). ${DB_WHY[Store.why] || ''} (Render: the service, Environment: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.)`));
