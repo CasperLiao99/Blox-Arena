@@ -184,7 +184,7 @@ const Boot = {
     $('au-signup').onsubmit = async e => {
       e.preventDefault();
       busy(true);
-      const err = await Account.signUp($('su-user').value, $('su-pass').value, $('su-pass2').value, $('su-remember').checked);
+      const err = await Account.signUp($('su-user').value, $('su-dn').value, $('su-pass').value, $('su-pass2').value, $('su-remember').checked);
       busy(false);
       if (err) { $('au-err').textContent = err; return; }
       this.afterAuth(true);
@@ -194,7 +194,7 @@ const Boot = {
   afterAuth(isNew) {
     $('auth').classList.add('hidden');
     G.uiOpen = null;
-    $('li-pass').value = ''; $('su-pass').value = ''; $('su-pass2').value = '';
+    $('li-pass').value = ''; $('su-pass').value = ''; $('su-pass2').value = ''; $('su-dn').value = '';
     this.reloadAccount();
     this.welcome(isNew);
   },
@@ -216,8 +216,8 @@ const Boot = {
   welcome(isNew) {
     Sfx.init();
     UI.renderAccount();
-    const who = Account.user ? Account.user.name : Settings.data.name;
-    Chat.system(isNew ? `Account created. Welcome, ${who}!` : `Welcome, ${who}!`);
+    const who = Account.user ? Account.shownName() : Settings.data.name, uid = Account.user && Account.user.id;
+    Chat.system(isNew ? `Account created. Welcome, ${who}!${uid ? ` Your User ID is ${uid}.` : ''}` : `Welcome, ${who}!`);
     Chat.system('Press PLAY or stand on a team pad to queue, or walk into the Shooting Range portal.');
     Net.start();                        // opened from the game server: go online
     Net.auth();                         // (logged in since you connected: your friends see you now)

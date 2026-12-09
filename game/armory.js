@@ -221,7 +221,7 @@ const Armory = {
     this.el.classList.toggle('fresh', !!fresh);
     this.el.querySelector('.ar-cubes span').textContent = Progress.cubes().toLocaleString();
     // left: you, the slot filter, the list
-    const name = Account.user ? Account.user.name : G.player.name;
+    const name = Account.user ? Account.shownName() : G.player.name;
     this.el.querySelector('.ar-me').innerHTML = `<div class="am-who"><span class="am-n">${Progress.badgeHtml(Progress.level().lv, d.streak | 0, `<b>${escapeHtml(name)}</b>`)}</span>`
       + `<span class="am-c">${d.owned.length} / ${Object.keys(WEAPON_DEFS).length} weapons</span></div>`
       + `<div class="am-f">${ARM_FILTERS.map(([k, n, p]) => `<button class="amf${String(k) === String(this.filter) ? ' on' : ''}" data-act="filter" data-k="${k}" title="${n}"><svg viewBox="0 0 24 24"><path d="${p}"/></svg></button>`).join('')}</div>`;

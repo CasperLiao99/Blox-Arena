@@ -291,7 +291,7 @@ const Menus = {
       + `<div class="wc-n">${escapeHtml(w.name)}</div>${foot}</div>`;
   },
   paintCard(p, mode) {
-    const own = Progress.hasPaint(p.id), on = Settings.data.paint === p.id, name = escapeHtml(Account.user ? Account.user.name : G.player.name);
+    const own = Progress.hasPaint(p.id), on = Settings.data.paint === p.id, name = escapeHtml(Account.user ? Account.shownName() : G.player.name);
     const btn = mode === 'shop' ? (own ? '<span class="own">Owned</span>' : this.price('buy-paint', p.id, p.price))
       : `<button class="btn ${on ? 'dark' : ''}" data-act="set-paint" data-id="${on ? '' : p.id}">${on ? 'Take off' : 'Use'}</button>`;
     return `<div class="card it pop${on && mode === 'bp' ? ' sel' : ''}" style="--rc:${RARITIES[p.r].color}"><div class="it-pic pnm" style="color:${p.color}">${name}</div>`

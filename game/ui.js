@@ -1140,7 +1140,7 @@ const UI = {
   renderSettingsTab() {
     const d = Settings.data, body = this.el['m-body'];
     const tab = this.SETTINGS_TABS.find(t => t[0] === this.settingsTab);
-    if (tab[0] === 'account') { body.innerHTML = '<div id="m-acct" class="row-between"></div>'; this.renderAccount(); return; }
+    if (tab[0] === 'account') { body.innerHTML = '<div id="m-acct"></div>'; this.renderAccount(); return; }
     if (tab[0] === 'keys') { body.innerHTML = $('keys-tpl').innerHTML; return; }
     body.innerHTML = tab[2].map((row, i) => {
       const [type, key, label] = row;
@@ -1173,18 +1173,64 @@ const UI = {
     if (key.startsWith('ch')) this.buildCrosshair();
     if (key === 'staticCrosshair' || key === 'crosshairWhileAiming') this.last.ch = null;
   },
+  /** the account chip (top), and Settings, Account: your Display Name (CHANGE), @Username and User ID,
+      as Roblox's (account.js) */
   renderAccount() {
     const u = Account.user;
     const chip = $('acct');
     chip.classList.toggle('hidden', !u);
-    if (u) $('acct-name').innerHTML = Progress.badgeHtml(Progress.level().lv, Settings.data.streak, escapeHtml(u.name));
+    if (u) $('acct-name').innerHTML = Progress.badgeHtml(Progress.level().lv, Settings.data.streak, escapeHtml(Account.shownName()));
     const m = $('m-acct');
     if (!m) return;
-    m.innerHTML = u
-      ? `<span>Logged in as <b>${escapeHtml(u.name)}</b></span><button class="btn dark" id="m-logout">LOG OUT</button>`
-      : `<span style="color:#9aa4b5">Playing as a guest (${escapeHtml(Settings.data.name)}).</span><button class="btn dark" id="m-login">LOG IN / SIGN UP</button>`;
-    const lo = $('m-logout'); if (lo) lo.onclick = () => Account.logOut();
-    const li = $('m-login'); if (li) li.onclick = () => { this.toggleMenu(false); Boot.showAuth(); };
+    if (!u) {
+      m.innerHTML = `<div class="row-between"><span style="color:#9aa4b5">Playing as a guest (${escapeHtml(Settings.data.name)}).</span><button class="btn dark" id="m-login">LOG IN / SIGN UP</button></div>`;
+      $('m-login').onclick = () => { this.toggleMenu(false); Boot.showAuth(); };
+      return;
+    }
+    const d = Settings.data, wait = u.dnNext > Date.now() ? new Date(u.dnNext).toLocaleDateString() : '';
+    m.innerHTML = `<div class="ac-top"><img class="ac-pic" src="${this.headshot({ colors: { skin: d.skin, shirt: d.shirt, pants: d.pants } })}" alt="">`
+      + `<div class="ac-who"><div class="ac-dn">${escapeHtml(Account.shownName())}</div><div class="ac-un">@${escapeHtml(u.name)}</div></div>`
+      + '<button class="btn dark" id="m-logout">LOG OUT</button></div>'
+      + `<div class="ac-row"><span class="ac-k">Display Name</span><span class="ac-v" id="ac-dn">${escapeHtml(Account.shownName())}</span>`
+      + `<span class="ac-btns" id="ac-dn-b"><button class="btn sm" id="ac-dn-edit"${wait ? ' disabled' : ''}>CHANGE</button></span></div>`
+      + `<div class="ac-err info" id="ac-dn-err">${wait ? 'You can change it again on ' + wait + '.' : ''}</div>`
+      + `<div class="ac-row"><span class="ac-k">Username</span><span class="ac-v">@${escapeHtml(u.name)}</span><span></span></div>`
+      + `<div class="ac-row"><span class="ac-k">User ID</span><span class="ac-v" id="ac-id">${u.id ? u.id : '<span class="ac-k">None yet: this account is kept in this browser only</span>'}</span><span></span></div>`
+      + '<div class="ac-note">Your <b>Display Name</b> is what everyone sees: your name tag, the chat and the player list. It doesn\'t have to be unique, '
+      + 'and you can change it once every 7 days. Your <b>Username</b> is how you log in and how friends find you: it never changes. '
+      + 'Your <b>User ID</b> is your account\'s number.</div>';
+    $('m-logout').onclick = () => Account.logOut();
+    $('ac-dn-edit').onclick = () => this.editDisplayName();
+  },
+  /** Settings, Account: CHANGE turns the Display Name into a box to type the new one in */
+  editDisplayName() {
+    const v = $('ac-dn'), b = $('ac-dn-b'), err = $('ac-dn-err');
+    if (!v || !b || !err) return;
+    v.innerHTML = '<input type="text" id="ac-dn-in" maxlength="20" autocomplete="off" spellcheck="false">';
+    b.innerHTML = '<button class="btn sm green" id="ac-dn-save">SAVE</button><button class="btn sm dark" id="ac-dn-cancel">CANCEL</button>';
+    err.textContent = '3-20 letters, numbers, _ or spaces.'; err.className = 'ac-err info';
+    const inp = $('ac-dn-in');
+    inp.value = Account.shownName();
+    inp.focus(); inp.select();
+    const save = async () => {
+      const btn = $('ac-dn-save');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      const e = await Account.setDisplayName(inp.value);
+      if (!$('ac-dn-in')) return;                         // (the menu moved on meanwhile)
+      if (e) { err.textContent = e; err.className = 'ac-err'; btn.disabled = false; inp.focus(); return; }
+      this.renderAccount();
+      Lobby.refreshStats();
+      Chat.system(`Your Display Name is now ${Account.shownName()}.`);
+    };
+    $('ac-dn-save').onclick = save;
+    $('ac-dn-cancel').onclick = () => this.renderAccount();
+    // (typing here is only for the name: not the game's keys, not Escape's close)
+    inp.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); this.renderAccount(); }
+    });
+    inp.addEventListener('keyup', e => e.stopPropagation());
   },
   showPauseHint(on) { this.el.lockhint.classList.toggle('hidden', !on); },
 
@@ -1383,7 +1429,7 @@ const UI = {
     const s = Settings.data.stats;
     // you: your saved totals; online: everyone in the server (lobby or not) with their totals;
     // offline, lobby NPCs: only what they really did this session
-    const you = { id: 0, name: Account.user ? Account.user.name : G.player.name, wins: s.wins, kills: s.kills, me: true, bd: Progress.badgeOf(G.player), dev: Net.online ? NET_DEV : null };
+    const you = { id: 0, name: Account.user ? Account.shownName() : G.player.name, wins: s.wins, kills: s.kills, me: true, bd: Progress.badgeOf(G.player), dev: Net.online ? NET_DEV : null };
     const rows = Net.online ? [you].concat([...Net.players.values()].map(p => ({ id: p.id, name: p.name, wins: p.wins, kills: p.kills, bd: { lv: p.lv || 1, sk: p.sk || 0 },
       dev: p.dev, fr: Social.isFriend(p.u) })))
       : G.agents.filter(a => a.isPlayer || a.kind === 'npc').map(a => a.isPlayer ? you : { name: a.name, wins: a.wins || 0, kills: a.kills || 0, bd: Progress.badgeOf(a) });

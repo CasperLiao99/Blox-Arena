@@ -89,7 +89,7 @@ const Chat = {
       case 'help': this.system('Commands: /e dance · /fps · /name <name> · /lobby (leave match) · /clear'); break;
       case 'fps': Settings.data.showFps = !Settings.data.showFps; Settings.save(); UI.applySetting('showFps'); break;
       case 'name':
-        if (Account.user) { this.system('Your name is your account name.'); break; }
+        if (Account.user) { this.system('Your name is your Display Name: change it in Settings, Account.'); break; }
         if (arg) { const v = arg.slice(0, 20).replace(/[^\w ]/g, ''); if (v) { Settings.data.name = v; p.name = v; Settings.save(); this.system('Name changed to ' + v); Net.sendMe(); } }
         break;
       case 'lobby': if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); break;

@@ -111,7 +111,7 @@ const Settings = {
         if (!this.data.wstats || typeof this.data.wstats !== 'object') this.data.wstats = {};
       }
     } catch (e) { /* private mode: keep defaults */ }
-    if (Account.user) this.data.name = Account.user.name;
+    if (Account.user) this.data.name = Account.shownName();      // (your Display Name)
     if (!FPS_CAPS.includes(this.data.fpsCap)) this.data.fpsCap = 60;
     // the default went from 240 to 60 (2026-12-09): every save starts on 60 once (a 240 kept from
     // before can't be told apart from one picked), then whatever you pick stays

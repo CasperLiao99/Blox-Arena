@@ -73,7 +73,7 @@ const Net = {
   me() {
     const s = Settings.data;
     // (and what the others show of you: level, win streak, name colour, your wraps)
-    return { name: Account.user ? Account.user.name : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
+    return { name: Account.user ? Account.shownName() : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
       wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll() };
   },
   /** your name, look or totals changed */
@@ -201,6 +201,7 @@ const Net = {
     p.wins = d.wins | 0; p.kills = d.kills | 0; p.colors = d.colors || p.colors;
     // their username (logged in; null: a guest) and what they play on (the player list's icon)
     p.u = typeof d.u === 'string' && /^\w{1,20}$/.test(d.u) ? d.u : null;
+    p.uid = Number.isInteger(d.uid) && d.uid > 0 ? d.uid : null;          // (their User ID)
     p.dev = d.dev === 'phone' || d.dev === 'pad' ? d.dev : 'pc';
     const badge = [p.lv, p.sk, p.paint].join();
     p.lv = Math.max(1, d.lv | 0); p.sk = d.sk | 0;
@@ -216,7 +217,7 @@ const Net = {
       if (wrapsChanged && a.weaponAtt) Progress.applyWrap(a.weaponAtt, Progress.wrapFor(a, a.weaponAtt.id));
     }
     p.name = name;
-    if (Social.card && Social.card.id === p.id) { Social.card.u = p.u; Social.card.name = name; Social.renderCard(); }
+    if (Social.card && Social.card.id === p.id) { Social.card.u = p.u; Social.card.uid = p.uid; Social.card.name = name; Social.renderCard(); }
   },
   /** everyone's ping in this server ([[id, ms]...]): yours, and the others' for the Tab board */
   onPings(l) {

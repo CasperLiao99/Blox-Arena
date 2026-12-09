@@ -241,7 +241,7 @@ const Lobby = {
     g.fillStyle = '#151a24'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#ffd24a'; g.fillRect(0, 0, w, 96);
     g.fillStyle = '#151a24'; g.font = 'bold 60px Fredoka, Inter, sans-serif'; g.textAlign = 'center';
-    g.fillText(Account.user ? Account.user.name.toUpperCase() : 'YOUR STATS', w / 2, 70);
+    g.fillText(Account.user ? Account.shownName().toUpperCase() : 'YOUR STATS', w / 2, 70);
     const rows = [['Matches', s.matches], ['Wins', s.wins], ['Eliminations', s.kills], ['K/D', (s.kills / Math.max(1, s.deaths)).toFixed(2)]];
     g.textAlign = 'left';
     rows.forEach((r, i) => {

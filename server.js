@@ -180,8 +180,9 @@ function uniqueName(room, want, self) {
   for (let k = 2; taken(name); k++) name = want.slice(0, 17) + ' ' + k;
   return name;
 }
+// (name: what they're shown as, a logged-in player's Display Name; u: their username, uid: their User ID; guests: null)
 const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps,
-  u: p.uname || null, dev: p.dev });
+  u: p.uname || null, uid: p.uid || null, dev: p.dev });
 const ID = /^\w{1,16}$/;
 /** level, win streak, name colour and wraps (weapon -> wrap) as a game says them: only in their shapes */
 function cleanBadges(p, m) {
@@ -489,7 +490,7 @@ function onMessage(p, text) {
       break;
     case 'me':       // new name, look or totals
       if (!p.room) return;
-      p.want = cleanName(m.name); p.name = uniqueName(p.room, p.want, p);
+      p.want = p.acct && p.dn ? p.dn : cleanName(m.name); p.name = uniqueName(p.room, p.want, p);     // (logged in: their Display Name)
       p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
       if (DEVICES.includes(m.dev)) p.dev = m.dev;
       cleanBadges(p, m);
@@ -647,8 +648,9 @@ setInterval(() => {
 // ------------------------------------------------------------------ accounts (kept by this server)
 /* Sign up / log in from the game (game/account.js): the same account and save on any computer or
    browser, and "Keep me logged in" is a login token the browser keeps (never the password). An
-   account is its name, a salted PBKDF2 hash of its password, its save (the game's Settings.data:
-   look, loadout, cubes, what it owns...) and what it bought with real money.
+   account is its User ID, Username and Display Name (as Roblox's: see DN_DAYS), a salted PBKDF2 hash
+   of its password, its save (the game's Settings.data: look, loadout, cubes, what it owns...) and
+   what it bought with real money.
    Kept in an Upstash Redis database when this server is given one (env UPSTASH_REDIS_REST_URL and
    UPSTASH_REDIS_REST_TOKEN): Render wipes its own disk on every restart and update. Without one it
    uses data/accounts.json next to this file (Play Online.bat; Publish.bat never uploads it), and
@@ -673,28 +675,69 @@ function httpsJson(url, opts) {
     req.end();
   });
 }
+/* Render's two Upstash settings, read the way people paste them: quotes, spaces or a line break around
+   a value; the whole line (UPSTASH_REDIS_REST_URL="https://..."), or both lines in one box; "Bearer "
+   before the token; the address without https://; the redis:// (TCP) address in place of the REST
+   one; or the two the wrong way round. Each is taken as it was meant. null: not set */
+function upstashSettings() {
+  const raw = { url: String(process.env.UPSTASH_REDIS_REST_URL || ''), tok: String(process.env.UPSTASH_REDIS_REST_TOKEN || '') };
+  if (!raw.url.trim() || !raw.tok.trim()) return null;
+  const all = raw.url + '\n' + raw.tok;
+  const named = k => { const m = new RegExp(k + '\\s*[=:]\\s*["\'`]?([^"\'`\\s]+)', 'i').exec(all); return m ? m[1] : ''; };
+  const bare = v => v.trim().replace(/^export\s+/i, '').replace(/^(["'`])([\s\S]*)\1$/, '$2').trim();
+  let url = named('UPSTASH_REDIS_REST_URL') || bare(raw.url), tok = named('UPSTASH_REDIS_REST_TOKEN') || bare(raw.tok);
+  const isAddr = v => /^(https?|rediss?):\/\//i.test(v) || /^[\w-]+(\.[\w-]+)+(:\d+)?\/?$/.test(v);
+  if (!isAddr(url) && isAddr(tok)) [url, tok] = [tok, url];
+  url = url.replace(/\s+/g, ''); tok = tok.replace(/^Bearer\s+/i, '').replace(/\s+/g, '');
+  const tcp = /^rediss?:\/\/(?:[^@/]*@)?([^:/?#]+)(?::(\d+))?/i.exec(url);       // (its REST address is the same host, https)
+  if (tcp) url = 'https://' + tcp[1] + (tcp[2] && tcp[2] !== '6379' && tcp[2] !== '6380' ? ':' + tcp[2] : '');
+  else if (!/^https?:\/\//i.test(url) && isAddr(url)) url = 'https://' + url;
+  return { url, tok };
+}
+/** why the database isn't answering, as /api/hello says it (nothing secret in it) and what to do */
+const DB_WHY = {
+  token: 'Upstash refused the token. In Upstash: the database, Connect, the REST tab: copy UPSTASH_REDIS_REST_TOKEN with its copy button (the standard token, not the read-only one or the TCP password), paste it into Render, Save and deploy.',
+  readonly: 'That is the read-only token: it can\'t save. Use the standard UPSTASH_REDIS_REST_TOKEN (Read-Only Token switched off in Upstash).',
+  url: 'UPSTASH_REDIS_REST_URL is not the database\'s REST address (https://<name>.upstash.io): copy it again from Upstash\'s REST tab.',
+  limit: 'The database\'s plan limit is used up (Upstash: the database\'s Usage).',
+  net: 'Upstash didn\'t answer (a network problem: usually brief).',
+  other: 'Upstash answered with the error above.'
+};
+function dbWhy(msg, status) {
+  const s = String(msg || '');
+  if (status === 401 || /WRONGPASS|unauthori[sz]ed|auth token/i.test(s)) return 'token';
+  if (/NOPERM|read.?only/i.test(s)) return 'readonly';
+  if (/limit exceeded|max (daily |monthly )?requests? limit|quota/i.test(s)) return 'limit';
+  if (status === 404 || status === 405 || /ENOTFOUND|EAI_AGAIN|getaddrinfo|Invalid URL|REST URL|certificate|altnames|self.signed/i.test(s)) return 'url';
+  if (/timed out|ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|socket hang up|EPIPE/i.test(s)) return 'net';
+  return 'other';
+}
 const Store = (() => {
-  // (as pasted into Render: quotes or spaces around a value are dropped)
-  const env = k => String(process.env[k] || '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
-  const url = env('UPSTASH_REDIS_REST_URL'), tok = env('UPSTASH_REDIS_REST_TOKEN');
-  if (url && tok) {
-    // ok: the database's last answer was fine (null: not asked yet). /api/hello says it, and the
-    // log says it once at the start, so a wrong address or token shows straight away
-    const S = { kind: 'Upstash Redis', on: true, ok: null, flush() {} };
+  const up = upstashSettings();
+  if (up) {
+    const { url, tok } = up;
+    // ok: the database's last answer was fine (null: not asked yet); why: what went wrong (DB_WHY).
+    // /api/hello says both, and the log says it at the start, so a wrong address or token shows at once
+    const S = { kind: 'Upstash Redis', on: true, ok: null, why: null, checkedAt: 0, flush() {} };
+    const fail = (msg, status) => { S.ok = false; S.why = dbWhy(msg, status); throw new Error('database: ' + msg); };
     const cmd = async args => {
       let r;
       try {
-        if (!/^https:\/\//i.test(url)) throw new Error('UPSTASH_REDIS_REST_URL must be the https:// REST URL (not the redis:// one)');
+        if (!/^https:\/\//i.test(url)) throw new Error('UPSTASH_REDIS_REST_URL must be the https:// REST URL');
         r = await httpsJson(url, { headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
-      } catch (e) { S.ok = false; throw new Error('database: ' + e.message); }
-      if (!r.json || r.json.error) { S.ok = false; throw new Error('database: ' + ((r.json && r.json.error) || 'HTTP ' + r.status)); }
-      S.ok = true;
+      } catch (e) { fail(e.message); }
+      if (!r.json || r.json.error) fail((r.json && r.json.error) || 'HTTP ' + r.status, r.status);
+      S.ok = true; S.why = null;
       return r.json.result;
     };
     S.get = async k => { const v = await cmd(['GET', k]); return v ? JSON.parse(v) : null; };
     S.set = (k, v, sec) => cmd(sec ? ['SET', k, JSON.stringify(v), 'EX', String(sec)] : ['SET', k, JSON.stringify(v)]);
+    /** set only if it isn't there yet: true = it was set (two sign-ups for one name: one gets it) */
+    S.add = async (k, v) => (await cmd(['SET', k, JSON.stringify(v), 'NX'])) === 'OK';
+    S.incr = async k => +(await cmd(['INCR', k]));
     S.del = k => cmd(['DEL', k]);
-    S.ping = () => cmd(['PING']);
+    /** can it read and write? (a write: the read-only token reads, but can't save anything) */
+    S.check = () => { S.checkedAt = Date.now(); return cmd(['SET', 'check', String(Date.now()), 'EX', '600']); };
     return S;
   }
   const file = process.env.ACCOUNTS_FILE || path.join(ROOT, 'data', 'accounts.json');      // (ACCOUNTS_FILE: a test's own)
@@ -709,17 +752,65 @@ const Store = (() => {
   return { kind: 'file ' + (process.env.ACCOUNTS_FILE ? file : 'data/accounts.json'), on: !process.env.RENDER, ok: true,
     get: async k => { const e = db[k]; if (!e) return null; if (e.x && e.x < Date.now()) { delete db[k]; later(); return null; } return JSON.parse(JSON.stringify(e.v)); },
     set: async (k, v, sec) => { db[k] = { v: JSON.parse(JSON.stringify(v)), x: sec ? Date.now() + sec * 1000 : 0 }; later(); },
+    add: async (k, v) => { const e = db[k]; if (e && !(e.x && e.x < Date.now())) return false; db[k] = { v: JSON.parse(JSON.stringify(v)), x: 0 }; later(); return true; },
+    incr: async k => { const n = ((db[k] && +db[k].v) || 0) + 1; db[k] = { v: n, x: 0 }; later(); return n; },
     del: async k => { delete db[k]; later(); }, flush };
 })();
 // (one server: what was read or written is kept here too, so a save is one database write)
-const accCache = new Map(), sessCache = new Map();
+const accCache = new Map(), sessCache = new Map(), loading = new Map();
 function remember(map, k, v) { map.delete(k); map.set(k, v); if (map.size > 2000) map.delete(map.keys().next().value); }
-async function getAccount(key) {
-  if (accCache.has(key)) return accCache.get(key);
-  const a = await Store.get('acct:' + key);
-  if (a) remember(accCache, key, a);
-  return a;
+/** an account by its key (its username, lowercased), or null. (Asked twice at once: one read, one copy) */
+function getAccount(key) {
+  if (accCache.has(key)) return Promise.resolve(accCache.get(key));
+  if (!loading.has(key)) loading.set(key, (async () => {
+    try {
+      const a = await Store.get('acct:' + key);
+      if (a && !a.id) await giveId(a);          // (kept here once it has one: giveId)
+      else if (a) remember(accCache, key, a);
+      return a;
+    } finally { loading.delete(key); }
+  })());
+  return loading.get(key);
 }
+/* Like Roblox, an account has three names (their ask, 2026-12-09):
+     User ID       a number (1, 2, 3...: the order accounts were made), never changed or reused
+     Username      a.name: unique, how you log in and how friends find you (@name); never changes
+     Display Name  a.dn: what everyone sees in the game (name tag, chat, player list); not unique,
+                   changed in Settings, once every DN_DAYS days. Until then: the username
+   (key, the username lowercased, is how the database and friends lists keep an account.) */
+const DN_DAYS = 7;
+const shownName = a => a.dn || a.name;
+/** the rules for a display name (account.js checkDisplayName): an error, or null */
+function badDisplayName(n) {
+  if (!n || n.length < 3 || n.length > 20) return 'Display names must be 3 to 20 characters.';
+  if (!/^[A-Za-z0-9_ ]+$/.test(n)) return 'Display names can only have letters, numbers, _ and spaces.';
+  if (/^ | $| {2}/.test(n)) return 'No spaces at the start or end of a display name, or two in a row.';
+  if (!/[A-Za-z0-9]/.test(n)) return 'A display name needs a letter or a number.';
+  return null;
+}
+/** the next User ID, kept for this account (uid:<id> finds the account from it) */
+async function newUserId(key) {
+  const id = await Store.incr('uid:next');
+  await Store.set('uid:' + id, { k: key });
+  return id;
+}
+/** an account from before User IDs gets its own the first time it's read. Not written (the database
+    didn't answer): none yet, and this server's copy goes, so the next read tries again */
+async function giveId(a) {
+  try { a.id = await newUserId(a.key); await putAccount(a); log(`${a.name} got User ID ${a.id}`); }
+  catch (e) { delete a.id; if (accCache.get(a.key) === a) accCache.delete(a.key); }
+}
+/** an account by its User ID, or null */
+async function byId(id) {
+  const n = Math.floor(+id);
+  if (!(n > 0) || n > 1e12) return null;
+  const e = await Store.get('uid:' + n);
+  const a = e && e.k ? await getAccount(e.k) : null;
+  return a && a.id === n ? a : null;
+}
+/** who you are, for the game: Username, User ID and Display Name; dnNext: when the display name can
+    be changed again (0: now) */
+const whoOf = a => ({ name: a.name, id: a.id || null, dn: shownName(a), dnNext: a.dnAt ? a.dnAt + DN_DAYS * 86400000 : 0 });
 async function putAccount(a) {
   remember(accCache, a.key, a);
   // not written (the database didn't answer): this server's copy goes too, so the next read is the
@@ -868,8 +959,12 @@ function readBody(req, max) {
 async function api(req, res, name) {
   const ip = clientIp(req);
   if (limited(ip, 'api', 240, 60000)) return sendJson(res, 429, { ok: false, error: 'Too many requests: wait a moment.' });
-  // (db: the accounts database's last answer was fine; null: not asked yet)
-  if (name === 'hello' || name === 'store') return sendJson(res, 200, { ok: true, accounts: Store.on, db: Store.on ? Store.ok : false, store: storeInfo() });
+  // (db: the accounts database's last answer was fine; null: not asked yet. Not fine: dbWhy says why
+  // (DB_WHY), and it's asked again now and then, so this turns true by itself once it's fixed)
+  if (name === 'hello' || name === 'store') {
+    if (Store.on && Store.ok === false && Store.check && Date.now() - Store.checkedAt > 20000) Store.check().catch(() => {});
+    return sendJson(res, 200, { ok: true, accounts: Store.on, db: Store.on ? Store.ok : false, dbWhy: Store.on && Store.ok === false ? Store.why : undefined, store: storeInfo() });
+  }
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only.' });
   const raw = await readBody(req, name === 'pic' ? 320 * 1024 : MAX_SAVE + 4096);
   if (!raw) return sendJson(res, 413, { ok: false, error: 'Too big.' });
@@ -884,18 +979,20 @@ async function api(req, res, name) {
     return sendJson(res, r.ok === false ? r.code || 400 : 200, r);
   }
   switch (name) {
-    case 'signup': {
-      const nm = String(m.name || '').trim(), pass = String(m.pass || ''), e = badName(nm) || badPass(pass, nm);
+    case 'signup': {     // {name: username, pass, dn: display name (none: the username)}
+      const nm = String(m.name || '').trim(), pass = String(m.pass || ''), dn = String(m.dn || '').trim().replace(/\s+/g, ' ') || nm;
+      const e = badName(nm) || badDisplayName(dn) || badPass(pass, nm);
       if (e) return sendJson(res, 400, { ok: false, error: e });
       if (limited(ip, 'signup', 8, 3600000)) return sendJson(res, 429, { ok: false, error: 'Too many new accounts from here: try again later.' });
       const key = nm.toLowerCase();
       if (await getAccount(key)) return sendJson(res, 409, { ok: false, error: 'That username is already taken.' });
       const salt = crypto.randomBytes(16).toString('hex'), hash = await hashPass(pass, salt);
-      if (await getAccount(key)) return sendJson(res, 409, { ok: false, error: 'That username is already taken.' });     // (two at once)
-      const a = { key, name: nm, salt, hash, created: Date.now(), data: null, savedAt: 0, paid: { cubes: 0, prem: false, ids: [] } };
-      await putAccount(a);
-      log(`new account: ${nm}`);
-      return sendJson(res, 200, { ok: true, name: nm, token: await newSession(a), data: null, paid: paidOf(a) });
+      const a = { key, id: await newUserId(key), name: nm, dn, salt, hash, created: Date.now(), data: null, savedAt: 0, paid: { cubes: 0, prem: false, ids: [] } };
+      // (only if nobody took the name meanwhile: two sign-ups at once, one gets it)
+      if (!await Store.add('acct:' + key, a)) return sendJson(res, 409, { ok: false, error: 'That username is already taken.' });
+      remember(accCache, key, a);
+      log(`new account: ${nm} (User ID ${a.id})`);
+      return sendJson(res, 200, Object.assign({ ok: true }, whoOf(a), { token: await newSession(a), data: null, paid: paidOf(a) }));
     }
     case 'login': {
       if (limited(ip, 'login', 15, 300000)) return sendJson(res, 429, { ok: false, error: 'Too many tries: wait a few minutes.' });
@@ -904,19 +1001,19 @@ async function api(req, res, name) {
       if (!a) return sendJson(res, 401, { ok: false, code: 'nouser', error: 'Incorrect username or password.' });
       const h = Buffer.from(await hashPass(String(m.pass || '').slice(0, 200), a.salt), 'hex'), want = Buffer.from(a.hash, 'hex');
       if (h.length !== want.length || !crypto.timingSafeEqual(h, want)) return sendJson(res, 401, { ok: false, error: 'Incorrect username or password.' });
-      return sendJson(res, 200, { ok: true, name: a.name, token: await newSession(a), data: a.data, paid: paidOf(a) });
+      return sendJson(res, 200, Object.assign({ ok: true }, whoOf(a), { token: await newSession(a), data: a.data, paid: paidOf(a) }));
     }
     case 'session': {      // still logged in? (the game opening)
       const a = await sessionAccount(m.token);
       // (code out: this login really is over. Any other answer, the game keeps it and tries again later)
       if (!a) return sendJson(res, 401, { ok: false, code: 'out', error: 'Logged out.' });
-      return sendJson(res, 200, { ok: true, name: a.name, data: a.data, paid: paidOf(a) });
+      return sendJson(res, 200, Object.assign({ ok: true }, whoOf(a), { data: a.data, paid: paidOf(a) }));
     }
     case 'save': {
       const a = await sessionAccount(m.token), d = m.data;
       if (!a) return sendJson(res, 401, { ok: false, error: 'Logged out.' });
       if (!d || typeof d !== 'object' || Array.isArray(d)) return sendJson(res, 400, { ok: false, error: 'Bad save.' });
-      a.data = d; a.data.name = a.name; a.savedAt = +d.savedAt || Date.now();
+      a.data = d; a.data.name = shownName(a); a.savedAt = +d.savedAt || Date.now();
       await putAccount(a);
       return sendJson(res, 200, { ok: true, paid: paidOf(a) });
     }
@@ -958,6 +1055,13 @@ async function handle(req, res) {
     if (p === '/stripe/webhook' && req.method === 'POST') { await stripeWebhook(req, res); return; }
     if (p === '/paid') { paidPage(req, res); return; }
     if ((req.method === 'GET' || req.method === 'HEAD') && SITE.test(p)) { sitePage(req, res); return; }
+    const um = /^\/users\/(\d{1,12})\/profile\/?$/.exec(p);       // (Roblox's address, by User ID: the profile page)
+    if (um && (req.method === 'GET' || req.method === 'HEAD')) {
+      const a = Store.on ? await byId(um[1]) : null;
+      if (a) { res.writeHead(302, { Location: '/profile/' + a.name, 'Cache-Control': 'no-store' }); res.end(); }
+      else { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end('No player has that User ID.'); }
+      return;
+    }
     const pm = /^\/pic\/(\w{1,20})\/(head|body)\.png$/.exec(p);
     if (pm && (req.method === 'GET' || req.method === 'HEAD')) { await picFile(req, res, pm[1].toLowerCase(), pm[2]); return; }
   } catch (e) {
@@ -1010,7 +1114,7 @@ function levelOf(xp) {
 /** what anyone may see of an account: small (lists) or full (its profile page) */
 function cardOf(a, full) {
   const d = a.data && typeof a.data === 'object' ? a.data : {}, st = d.stats && typeof d.stats === 'object' ? d.stats : {};
-  const c = { n: a.name, c: cleanColors({ skin: d.skin, shirt: d.shirt, pants: d.pants }), lv: levelOf(d.xp), pic: a.pic ? a.pic.at : 0 };
+  const c = { n: a.name, dn: shownName(a), id: a.id || 0, c: cleanColors({ skin: d.skin, shirt: d.shirt, pants: d.pants }), lv: levelOf(d.xp), pic: a.pic ? a.pic.at : 0 };
   if (!full) return c;
   const wo = {}, on = d.wrapOn && typeof d.wrapOn === 'object' ? d.wrapOn : {};
   for (const k of Object.keys(on).slice(0, 16)) if (ID.test(k) && typeof on[k] === 'string' && WID.test(on[k] === '*' ? 'x' : on[k])) wo[k] = on[k];
@@ -1079,7 +1183,8 @@ function setAcct(p, a) {
     if (set) { set.delete(p); if (!set.size) { online.delete(p.acct); lastSeen(p.acct); } }
     tellFriends(p.acct);
   }
-  p.acct = key; p.uname = a ? a.name : null;
+  p.acct = key; p.uname = a ? a.name : null; p.uid = a ? a.id || null : null; p.dn = a ? shownName(a) : null;
+  if (a) { p.want = p.dn; if (p.room) p.name = uniqueName(p.room, p.want, p); }      // (shown as their Display Name)
   if (key) { if (!online.has(key)) online.set(key, new Set()); online.get(key).add(p); tellFriends(key); }
 }
 /** when they were last online (their profile says). Kept apart from the account, so writing it
@@ -1167,7 +1272,7 @@ async function befriend(me, t) {
   if (!inList(sm.f, t.key)) sm.f.push({ k: t.key, at });
   if (!inList(st.f, me.key)) st.f.push({ k: me.key, at });
   await putAccount(me); await putAccount(t);
-  poke(t.key, { note: 'acc', from: me.name }); poke(me.key);
+  poke(t.key, { note: 'acc', from: me.name, dn: shownName(me) }); poke(me.key);
   return { ok: true, rel: 'friend' };
 }
 
@@ -1182,9 +1287,10 @@ const SOCIAL = {
     return { ok: true, me: cardOf(me), f, i, o, b, pr: s.pr, max: MAX_FRIENDS, ps: me.ps ? { name: me.ps.name, on: !!me.ps.on } : null,
       gifts: Array.isArray(me.gifts) ? me.gifts.length : 0 };
   },
-  /** a profile page ({name}): anyone's; where they are only to their friends and themselves */
+  /** a profile page ({name}: their username, or {id}: their User ID): anyone's; where they are only
+      to their friends and themselves */
   async profile(me, m) {
-    const t = await byName(m.name);
+    const t = m.id !== undefined && m.id !== null ? await byId(m.id) : await byName(m.name);
     if (!t) return no('No player has that username.', 404);
     const rel = relOf(me, t), ts = soc(t), card = cardOf(t, true);
     card.seen = await seenOf(t);
@@ -1210,7 +1316,7 @@ const SOCIAL = {
     const at = Date.now();
     sm.o.push({ k: t.key, at }); st.i.push({ k: me.key, at });
     await putAccount(me); await putAccount(t);
-    poke(t.key, { note: 'req', from: me.name }); poke(me.key);
+    poke(t.key, { note: 'req', from: me.name, dn: shownName(me) }); poke(me.key);
     return { ok: true, rel: 'out' };
   },
   async facc(me, m) {
@@ -1261,6 +1367,23 @@ const SOCIAL = {
     await putAccount(me);
     return { ok: true, ab: me.about };
   },
+  /** a new Display Name ({dn}): once every DN_DAYS days, as Roblox's (the first change after signing
+      up any time). Everyone in your server sees it at once. Answers who you are now (whoOf) */
+  async dname(me, m) {
+    const dn = String(m.dn || '').trim().replace(/\s+/g, ' '), e = badDisplayName(dn);
+    if (e) return no(e);
+    if (dn === shownName(me)) return Object.assign({ ok: true }, whoOf(me));
+    const next = whoOf(me).dnNext;
+    if (next > Date.now()) return Object.assign(no(`You can change your display name once every ${DN_DAYS} days.`), { dnNext: next });
+    me.dn = dn; me.dnAt = Date.now();
+    await putAccount(me);
+    log(`${me.name} (User ID ${me.id}) is now shown as ${dn}`);
+    for (const p of online.get(me.key) || []) {
+      p.dn = p.want = dn;
+      if (p.room) { p.name = uniqueName(p.room, dn, p); toRoom(p.room, Object.assign({ t: 'me' }, info(p))); }
+    }
+    return Object.assign({ ok: true }, whoOf(me));
+  },
   /** who may send you friend requests (req: 1 anyone, 0 nobody) and join you (join: 1 your friends, 0 nobody) */
   async priv(me, m) {
     const pr = soc(me).pr;
@@ -1295,7 +1418,7 @@ const SOCIAL = {
       if (!a || !a.ps || !a.ps.on || had.has(a.key) || soc(a).b.includes(me.key) || (why === 'friend' && !a.ps.fr)) return;
       had.add(a.key);
       const r = psRooms.get(a.key);
-      can.push({ owner: a.name, name: a.ps.name, n: r ? r.players.size : 0, why, c: cardOf(a).c, pic: a.pic ? a.pic.at : 0 });
+      can.push({ owner: a.name, odn: shownName(a), name: a.ps.name, n: r ? r.players.size : 0, why, c: cardOf(a).c, pic: a.pic ? a.pic.at : 0 });
     };
     const mem = await Promise.all((Array.isArray(me.psIn) ? me.psIn : []).slice(-100).map(k => getAccount(k).catch(() => null)));
     for (const a of mem) if (a && a.ps && a.ps.mem.includes(me.key)) add(a, 'member');
@@ -1333,7 +1456,7 @@ const SOCIAL = {
       if (!Array.isArray(t.psIn)) t.psIn = [];
       if (!t.psIn.includes(me.key)) { t.psIn.push(me.key); if (t.psIn.length > 200) t.psIn.shift(); }
       await putAccount(t); await putAccount(me);
-      poke(t.key, { note: 'ps', from: me.name });
+      poke(t.key, { note: 'ps', from: me.name, dn: shownName(me) });
     }
     return SOCIAL.ps(me, m, req);
   },
@@ -1384,9 +1507,9 @@ const SOCIAL = {
     if ((Array.isArray(d.wraps) && d.wraps.includes(item)) || t.gifts.some(g => g.item === item)) return no(t.name + ' already has that.');
     if (t.gifts.length >= MAX_GIFTS) return no(t.name + ' has too many gifts waiting to be opened.');
     if (limited('acct:' + me.key, 'gift', 20, 86400000)) return no('That\'s enough gifts for today: try again tomorrow.', 429);
-    t.gifts.push({ id: crypto.randomBytes(6).toString('hex'), from: me.name, item, at: Date.now() });
+    t.gifts.push({ id: crypto.randomBytes(6).toString('hex'), from: me.name, dn: shownName(me), item, at: Date.now() });
     await putAccount(t);
-    poke(t.key, { note: 'gift', from: me.name });
+    poke(t.key, { note: 'gift', from: me.name, dn: shownName(me) });
     log(`gift: ${me.name} -> ${t.name}: ${item}`);
     return { ok: true };
   },
@@ -1450,7 +1573,7 @@ server.on('upgrade', (req, socket) => {
   const conn = new Conn(socket);
   conns.add(conn);
   const p = { id: nextId++, conn, room: null, match: null, mm: null, want: 'Guest', name: 'Guest', colors: cleanColors(), wins: 0, kills: 0, w: 0, d: null, rateT: 0, rateN: 0, chatT: 0,
-    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, dev: 'pc', hello: false, moving: false };
+    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, uid: null, dn: null, dev: 'pc', hello: false, moving: false };
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
   conn.onclose = () => { conns.delete(conn); leave(p); setAcct(p, null); };
@@ -1476,8 +1599,8 @@ server.listen(PORT, () => {
   const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => a.address);
   console.log(`Web Rivals server is running. Play: http://localhost:${PORT}`);
   console.log(Store.on ? `Accounts are kept in ${Store.kind}.` : 'Accounts: no database set (UPSTASH_REDIS_REST_URL), so the games keep them in each browser.');
-  if (Store.ping) Store.ping().then(() => log('Accounts database: connected.'),
-    e => log(`Accounts database: NOT connected (${e.message}). Check UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in Render's Environment settings.`));
+  if (Store.check) Store.check().then(() => log('Accounts database: connected.'),
+    e => log(`Accounts database: NOT connected (${e.message}). ${DB_WHY[Store.why] || ''} (Render: the service, Environment: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.)`));
   if (payOn()) console.log('Real-money purchases are on (Stripe).');
   if (lan.length) console.log(`Friends on the same Wi-Fi: ${lan.map(a => `http://${a}:${PORT}`).join('  or  ')}`);
   console.log('Close this window (or press Ctrl+C) to stop it.');

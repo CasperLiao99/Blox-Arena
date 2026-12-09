@@ -13,6 +13,10 @@
    this browser only: the same account works in this browser on this
    computer. One made that way moves up to the server the first time it
    logs in there (logIn), its save with it.
+   Like Roblox's, an account has a User ID (a number, the server gives it),
+   a Username (how you log in; never changes) and a Display Name (what
+   everyone sees; changed in Settings, once every 7 days). An account kept
+   in this browser only has no User ID until it moves up to the server.
    Passwords are never stored: only a salted PBKDF2-SHA256 hash.
    ===================================================================== */
 'use strict';
@@ -22,7 +26,7 @@ const SYNC_DELAY = 4000;            // a changed save goes up this long after th
 const SYNC_MIN = 20000;             // ...and at most this often (a purchase or a claim: at once)
 
 const Account = {
-  user: null,     // { name }
+  user: null,     // { name: Username, dn: Display Name, id: User ID (null: none yet), dnNext: when dn can change again }
   server: false,  // accounts are the game server's (else this browser's)
   token: null,    // your login there
   store: null,    // the real-money shop as the server has it: { on, items } (menus.js)
@@ -43,19 +47,30 @@ const Account = {
     if (r && r.code === 'out') { dropToken(); this.token = null; return; }      // logged out (elsewhere, or it ran out)
     // the server didn't answer (or was busy): still you, on this browser's copy of your save (it goes up later)
     const last = lsGet('bloxarena.last');
-    if (last) this.user = { name: last };
+    if (last) this.user = this.lastWho(last);
+  },
+  /** who you were the last time the server said it (begin), for when it can't be asked */
+  lastWho(name) {
+    let w = null;
+    try { w = JSON.parse(lsGet('bloxarena.who') || 'null'); } catch (e) { w = null; }
+    return w && typeof w === 'object' && String(w.name).toLowerCase() === name.toLowerCase()
+      ? { name: w.name, dn: String(w.dn || w.name), id: +w.id || null, dnNext: +w.dnNext || 0 } : { name, dn: name, id: null, dnNext: 0 };
   },
   initLocal() {
     try {
       const s = JSON.parse(localStorage.getItem('bloxarena.session') || 'null');
       const list = this.list();
-      if (s && s.name && list[s.name.toLowerCase()]) this.user = { name: list[s.name.toLowerCase()].name };
+      const acc = s && s.name && list[s.name.toLowerCase()];
+      if (acc) this.user = this.localWho(acc);
     } catch (e) { this.user = null; }
   },
   list() {
     try { return JSON.parse(localStorage.getItem('bloxarena.accounts') || '{}') || {}; } catch (e) { return {}; }
   },
   saveList(l) { localStorage.setItem('bloxarena.accounts', JSON.stringify(l)); },
+  localWho(acc) { return { name: acc.name, dn: acc.dn || acc.name, id: null, dnNext: acc.dnAt ? acc.dnAt + 7 * 86400000 : 0 }; },
+  /** the name everyone sees (Roblox's DisplayName): yours logged in, else null */
+  shownName() { return this.user ? this.user.dn || this.user.name : null; },
   storageKey() { return this.user ? 'bloxarena.settings.u.' + this.user.name.toLowerCase() : 'bloxarena.settings'; },
   /** has anyone logged in here before? (the form opens on Log In, not Sign Up) */
   knownHere() { return !!lsGet('bloxarena.last') || Object.keys(this.list()).length > 0; },
@@ -70,6 +85,15 @@ const Account = {
     if ((n.match(/_/g) || []).length > 1) return 'Usernames can have at most one _.';
     return null;
   },
+  /** Display Names (server.js badDisplayName): 3-20 letters, digits, _ or spaces (one at a time,
+      not at the ends), with a letter or digit. Not unique: everyone also has their @username */
+  checkDisplayName(n) {
+    if (!n || n.length < 3 || n.length > 20) return 'Display names must be 3 to 20 characters.';
+    if (!/^[A-Za-z0-9_ ]+$/.test(n)) return 'Display names can only have letters, numbers, _ and spaces.';
+    if (/^ | $| {2}/.test(n)) return 'No spaces at the start or end of a display name, or two in a row.';
+    if (!/[A-Za-z0-9]/.test(n)) return 'A display name needs a letter or a number.';
+    return null;
+  },
   checkPassword(p, name) {
     if (!p || p.length < 8) return 'Passwords must be at least 8 characters.';
     if (name && p.toLowerCase() === name.toLowerCase()) return 'Your password can\'t be your username.';
@@ -77,16 +101,18 @@ const Account = {
     return null;
   },
 
-  async signUp(name, pass, pass2, remember) {
+  /** dn: the Display Name (empty: the username) */
+  async signUp(name, dn, pass, pass2, remember) {
     name = (name || '').trim();
-    const e1 = this.checkName(name);
+    dn = String(dn || '').trim().replace(/\s+/g, ' ') || name;
+    const e1 = this.checkName(name) || this.checkDisplayName(dn);
     if (e1) return e1;
     if (!this.server && this.list()[name.toLowerCase()]) return 'That username is already taken on this computer.';
     const e2 = this.checkPassword(pass, name);
     if (e2) return e2;
     if (pass !== pass2) return 'The passwords don\'t match.';
     if (this.server) {
-      const r = await api('POST', 'signup', { name, pass });
+      const r = await api('POST', 'signup', { name, dn, pass });
       if (!r) return 'Couldn\'t reach the game server: try again in a moment.';
       if (!r.ok) return r.error || 'Couldn\'t make the account.';
       this.begin(r, remember);
@@ -95,9 +121,9 @@ const Account = {
     const list = this.list();
     const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
     const hash = await derive(pass, salt);
-    list[name.toLowerCase()] = { name, salt, hash, created: Date.now() };
+    list[name.toLowerCase()] = { name, dn, salt, hash, created: Date.now() };
     try { this.saveList(list); } catch (e) { return 'Could not save the account (browser storage is blocked).'; }
-    this.start(name, remember);
+    this.start(list[name.toLowerCase()], remember);
     return null;
   },
 
@@ -111,7 +137,7 @@ const Account = {
       // (its save comes along: begin keeps this browser's copy when the server has none)
       const acc = r.code === 'nouser' && this.list()[name.toLowerCase()];
       if (acc && await derive(pass || '', acc.salt, acc.hash.split(':')[0]) === acc.hash) {
-        const s = await api('POST', 'signup', { name: acc.name, pass });
+        const s = await api('POST', 'signup', { name: acc.name, dn: acc.dn || acc.name, pass });
         if (!s) return 'Couldn\'t reach the game server: try again in a moment.';
         if (s.ok) { this.begin(s, remember); return null; }
         if (s.error) return s.error;
@@ -122,23 +148,24 @@ const Account = {
     if (!acc) return 'Incorrect username or password.';
     const hash = await derive(pass || '', acc.salt, acc.hash.split(':')[0]);
     if (!hash || hash !== acc.hash) return 'Incorrect username or password.';
-    this.start(acc.name, remember);
+    this.start(acc, remember);
     return null;
   },
 
-  /** this browser's own accounts: you're in */
-  start(name, remember) {
-    this.user = { name };
+  /** this browser's own accounts: you're in (acc: its entry in list()) */
+  start(acc, remember) {
+    const name = acc.name;
+    this.user = this.localWho(acc);
     lsSet('bloxarena.last', name);
     try {
       if (remember) localStorage.setItem('bloxarena.session', JSON.stringify({ name }));
       else localStorage.removeItem('bloxarena.session');
     } catch (e) { /* ignore */ }
   },
-  /** the server's accounts: you're in. r = { name, token?, data, paid }. The newer of the server's
-      save and this browser's copy is the one used (an older server one: this one goes up) */
+  /** the server's accounts: you're in. r = { name, id, dn, dnNext, token?, data, paid }. The newer of
+      the server's save and this browser's copy is the one used (an older server one: this one goes up) */
   begin(r, remember) {
-    this.user = { name: r.name };
+    this.setWho(r);
     if (r.token) { this.token = r.token; writeToken(r.token, remember !== false); }
     lsSet('bloxarena.last', r.name);
     this.paid = r.paid || null;
@@ -156,6 +183,41 @@ const Account = {
     this.applyPaid(this.paid);
     if (this.push) { this.push = false; this.sync(); }
     if (/[?&]paid=/.test(location.search)) this.waitPaid();      // (back from paying in this tab)
+  },
+
+  /** who you are, as the server says it (kept for when it can't be asked: lastWho) */
+  setWho(r) {
+    this.user = { name: String(r.name), dn: String(r.dn || r.name), id: +r.id || null, dnNext: +r.dnNext || 0 };
+    lsSet('bloxarena.who', JSON.stringify(this.user));
+  },
+  /** a new Display Name (Settings, Account). null: done, else why not */
+  async setDisplayName(dn) {
+    dn = String(dn || '').trim().replace(/\s+/g, ' ');
+    const e = this.checkDisplayName(dn);
+    if (e) return e;
+    if (!this.user) return 'Log in first.';
+    if (dn === this.shownName()) return null;
+    if (this.user.dnNext > Date.now()) return 'You can change your display name once every 7 days: next on ' + new Date(this.user.dnNext).toLocaleDateString() + '.';
+    if (this.server) {
+      if (!this.token) return 'Log in again first.';
+      const r = await api('POST', 'dname', { token: this.token, dn });
+      if (!r) return 'Couldn\'t reach the game server: try again in a moment.';
+      if (!r.ok) {
+        if (r.dnNext) { this.user.dnNext = +r.dnNext; lsSet('bloxarena.who', JSON.stringify(this.user)); }
+        return (r.error || 'That didn\'t work.') + (r.dnNext ? ' Next: ' + new Date(+r.dnNext).toLocaleDateString() + '.' : '');
+      }
+      this.setWho(r);
+    } else {
+      const list = this.list(), acc = list[this.user.name.toLowerCase()];
+      if (!acc) return 'That account isn\'t on this computer any more.';
+      acc.dn = dn; acc.dnAt = Date.now();
+      try { this.saveList(list); } catch (err) { return 'Could not save it (browser storage is blocked).'; }
+      this.user = this.localWho(acc);
+    }
+    Settings.data.name = this.shownName(); Settings.save();
+    G.player.name = this.shownName();
+    Net.sendMe();                     // (online the server has it already: everyone in your server sees it)
+    return null;
   },
 
   logOut() {

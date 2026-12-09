@@ -293,6 +293,26 @@
   .au-box .btn { width: 100%; padding: 12px; font-size: 17px; margin-top: 4px; }
   .au-box .rules { color: var(--muted); font: 500 12px/1.4 Inter; }
   #au-err { color: #ff8a84; min-height: 18px; font-size: 13px; margin: 10px 0 0; }
+  /* Settings, Account: Display Name, @Username, User ID (Roblox's three) */
+  .ac-top { display: flex; align-items: center; gap: 14px; margin: 4px 0 14px; }
+  .ac-pic { width: 64px; height: 64px; border-radius: 50%; background: rgba(255,255,255,.08); flex: none; }
+  .ac-who { flex: 1; min-width: 0; }
+  .ac-dn { font: 800 22px Montserrat, Inter, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-un { color: var(--muted); font: 600 14px Inter, sans-serif; }
+  .ac-row { display: grid; grid-template-columns: 150px 1fr auto; align-items: center; gap: 10px; min-height: 44px; padding: 4px 0; border-top: 1px solid rgba(255,255,255,.08); }
+  .ac-k { color: var(--muted); font-weight: 700; }
+  .ac-v { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-v input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 2px solid #2c3446; background: #121722; color: #fff; font: 600 15px Inter; outline: 0; }
+  .ac-v input:focus { border-color: var(--blue); }
+  .ac-btns { display: flex; gap: 6px; }
+  .ac-btns .btn:disabled { opacity: .45; cursor: default; filter: grayscale(.6); }
+  .ac-btns .btn:disabled:active { scale: 1; }
+  .ac-btns .btn:disabled::after { display: none; }
+  .ac-err { color: #ff8a84; font-size: 13px; margin: -2px 0 8px 160px; }
+  .ac-err:empty { display: none; }
+  .ac-err.info { color: var(--muted); }
+  .ac-note { color: var(--muted); font: 500 12px/1.5 Inter, sans-serif; margin-top: 10px; }
+  .tn-u { font-weight: 600; opacity: .7; }
   .au-alt { margin-top: 12px; color: var(--muted); font-size: 13px; }
   .au-alt a { color: #8fc2ff; text-decoration: none; cursor: pointer; }
   .au-note { margin-top: 14px; color: #6f7a8c; font: 500 11px/1.4 Inter; }
@@ -493,7 +513,7 @@
   .pc-top { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
   .pc-pic { width: 58px; height: 58px; border-radius: 6px; background: rgba(0,0,0,.45); border: 2px solid var(--line); flex: none; object-fit: cover; }
   .pc-id { min-width: 0; }
-  .pc-n { font: 800 16px Montserrat, Inter, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc-n { font: 800 16px/1.15 Montserrat, Inter, sans-serif; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }   /* (a Display Name: up to 20, two lines) */
   .pc-u { font: 600 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pc-f, .pc-w { margin-top: 3px; font: 700 11px Montserrat, Inter, sans-serif; color: rgb(85,255,127); display: flex; align-items: center; gap: 4px; }
   .pc-w { color: rgba(255,255,255,.75); }
@@ -1306,7 +1326,9 @@
   <form id="au-signup" class="hidden" autocomplete="on">
     <h3 style="text-align:center">Sign up</h3>
     <input type="text" id="su-user" placeholder="Username" maxlength="20" autocomplete="username" />
-    <div class="rules">3-20 letters, numbers or one _ (not at the start or end).</div>
+    <div class="rules">How you log in: it can't be changed. 3-20 letters, numbers or one _ (not at the start or end).</div>
+    <input type="text" id="su-dn" placeholder="Display Name (optional)" maxlength="20" autocomplete="nickname" />
+    <div class="rules">What everyone sees in the game. 3-20 letters, numbers, _ or spaces. Empty: your username.</div>
     <input type="password" id="su-pass" placeholder="Password (at least 8 characters)" autocomplete="new-password" />
     <input type="password" id="su-pass2" placeholder="Confirm password" autocomplete="new-password" />
     <label class="chk"><input type="checkbox" id="su-remember" checked /> Keep me logged in</label>

@@ -80,7 +80,9 @@ const Social = {
   /** the server: something of yours changed (net.js 'soc'). note: a friend request, accepted, a
       gift, added to a private server; on: a friend came, went or moved */
   onPush(m) {
-    const from = escapeHtml(String(m.from || '').slice(0, 20));
+    // (who: their Display Name, and their @username when it's another)
+    const un = String(m.from || '').slice(0, 20), dn = String(m.dn || '').slice(0, 20);
+    const from = escapeHtml(dn || un) + (dn && un && dn !== un ? ` <span class="tn-u">@${escapeHtml(un)}</span>` : '');
     const n = {
       req: ['Friend Request', `<b>${from}</b> wants to be friends. Click their name in the player list, or see Friends on the website.`, 'friend'],
       acc: ['New Friend', `You and <b>${from}</b> are friends now!`, 'friend'],
@@ -104,7 +106,7 @@ const Social = {
       const w = WRAP_BY_ID[g.item];
       if (!w) continue;
       if (!d.wraps.includes(w.id)) d.wraps.push(w.id);
-      Tasks.toast('Gift from ' + escapeHtml(String(g.from || 'a friend')),
+      Tasks.toast('Gift from ' + escapeHtml(String(g.dn || g.from || 'a friend')),
         `The <b>${escapeHtml(w.name)}</b> wrap for the ${escapeHtml(WEAPON_DEFS[w.w].name)} is in your Backpack!`, socIcon('gift'));
     }
     Settings.save();
@@ -151,7 +153,7 @@ const Social = {
     const p = id ? Net.players.get(id) : null;
     if (id && !p) return;
     const u = id ? p.u : (Account.user && Account.server ? Account.user.name : null);
-    this.card = { id, u, name: id ? p.name : (Account.user ? Account.user.name : G.player.name), row };
+    this.card = { id, u, uid: id ? p.uid : (Account.user && Account.server ? Account.user.id : null), name: id ? p.name : (Account.user ? Account.shownName() : G.player.name), row };
     this.blockAsk = false;
     this.renderCard();
     // (rects are screen pixels; the page is zoomed by UI.scale, so the card's own are those over it)
@@ -228,7 +230,7 @@ const Social = {
         { const r = await this.call('block', { name: u, on: 1 }); done(r); if (r.ok) Chat.system(`You blocked ${u}: you won't see their chat, and they can't send you friend requests or gifts.`); }
         break;
       case 'spec': if (p && PlayerCtl.watchA === p.agent) this.stopWatch(); else if (p && p.agent) this.watch(p); this.renderCard(); break;
-      case 'profile': if (u) window.open('/profile/' + encodeURIComponent(u), '_blank', 'noopener'); break;
+      case 'profile': if (u) window.open(c.uid ? '/users/' + c.uid + '/profile' : '/profile/' + encodeURIComponent(u), '_blank', 'noopener'); break;
       case 'avatar': this.openAvatar(c, p); break;
       case 'gift': this.openGift(u); break;
     }
@@ -354,7 +356,7 @@ const Social = {
       else h += row('ps', socSvg('lock') + 'Configure', 'Name, who can join, the link', btn('data-cfg', socSvg('gear') + ' SETTINGS', 'dark'));
       for (const s of this.psData.can) {
         if (Net.ps && Net.ps.owner.toLowerCase() === s.owner.toLowerCase()) continue;
-        h += row('ps', socSvg('lock') + escapeHtml(s.name), `${escapeHtml(s.owner)}'s · ${s.n ? s.n + '/' + Net.max + ' players' : 'Nobody in it'}`, btn(`data-ps="own" data-own="${escapeHtml(s.owner)}"`, 'JOIN'));
+        h += row('ps', socSvg('lock') + escapeHtml(s.name), `${escapeHtml(s.odn || s.owner)}'s · ${s.n ? s.n + '/' + Net.max + ' players' : 'Nobody in it'}`, btn(`data-ps="own" data-own="${escapeHtml(s.owner)}"`, 'JOIN'));
       }
     }
     const on = this.data ? this.data.f.filter(f => f.on && f.on.r) : [];
@@ -363,7 +365,7 @@ const Social = {
       for (const f of on) {
         const here = f.on.r === Net.room, st = f.on.st === 'match' ? 'in a match' : f.on.st === 'range' ? 'in the range' : 'in the lobby';
         const where = (f.on.ps ? 'a private server' : 'server ' + f.on.r) + ' · ' + st;
-        h += row('fr' + (here ? ' here' : ''), `<img src="${UI.headshot({ colors: f.c })}" alt="">${escapeHtml(f.n)}`, where,
+        h += row('fr' + (here ? ' here' : ''), `<img src="${UI.headshot({ colors: f.c })}" alt="">${escapeHtml(f.dn || f.n)}`, where,
           here ? '<span class="sv-here">HERE</span>' : btn(`data-fj="${escapeHtml(f.n)}"`, 'JOIN'));
       }
     }
