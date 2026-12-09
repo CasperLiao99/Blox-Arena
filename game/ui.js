@@ -52,13 +52,13 @@ const UI = {
     });
     this.el.picker.addEventListener('mousedown', e => { if (e.target === this.el.picker && this.picker && this.picker.closable) this.closePicker(false); });
     $('btn-gear').onclick = () => this.toggleMenu(true);
-    $('btn-leave').onclick = () => { if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); };
+    $('btn-leave').onclick = () => { if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); };
     // weapon stats count in matches only (range dummies don't count)
     Combat.onKill.push((v, k, w) => {
       if (k && k.isPlayer && v !== k && G.state === 'match' && !Net.ps && WEAPON_DEFS[w]) { this.wst(w).k++; Settings.save(); Progress.conTick(w, 'e'); }   // (not in a private server)
     });
     $('m-resume').onclick = () => this.toggleMenu(false);
-    $('m-leave').onclick = () => { this.toggleMenu(false); if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); };
+    $('m-leave').onclick = () => { this.toggleMenu(false); if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); };
     $('r-again').onclick = () => Match.playAgain();
     $('r-lobby').onclick = () => Match.backToLobby();
     this.el.swap.onclick = () => { if (G.state === 'match' && Match.canRepick() && !G.uiOpen) this.openPicker({ mode: 'repick', key: 'KeyM' }); };
@@ -302,6 +302,20 @@ const UI = {
     this.prompt(null);
     this.renderHotbar();
     this.onWeaponChanged();
+    this.updateScore(m);
+  },
+  /** watching someone's match from the lobby (spectate.js): the match bar and the kill feed, none of
+      your own health, ammo or hotbar */
+  enterSpec(m) {
+    this.setHud('spec');
+    this.clearMatchHud();
+    document.body.classList.add('in-match');
+    document.body.classList.remove('in-range');
+    this.el.score.classList.remove('hidden');
+    this.el.killfeed.innerHTML = '';
+    $('m-leave').textContent = 'STOP SPECTATING';
+    $('m-leave').classList.remove('hidden');
+    this.prompt(null);
     this.updateScore(m);
   },
 
@@ -595,8 +609,9 @@ const UI = {
       they're out) and the side's score, and the round timer between (red with tenths in the last
       10 s). In a match the level is here, not on the name tags (their ask, 2026-12-09) */
   updateScore(m) {
-    if (G.state !== 'match') return;
-    const order = Combat.ffa ? m.teams : [G.player.team, G.player.team === 'blue' ? 'red' : 'blue'];
+    if (G.state !== 'match' && G.state !== 'spec') return;
+    const mine = G.state === 'spec' ? Spec.team : G.player.team;     // (watching a match: the side of the one you watch)
+    const order = Combat.ffa ? m.teams : [mine, mine === 'blue' ? 'red' : 'blue'];
     const cards = order.map((t, i) => {
       const av = `<div class="sc-av">${G.agents.filter(a => a.team === t).map(a =>
         `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}"><i class="hp"><b></b></i><img src="${this.headshot(a)}" alt="">`
@@ -604,7 +619,7 @@ const UI = {
       // a score that just went up pops
       const up = this.last.scores && m.scores[t] > (this.last.scores[t] || 0);
       const num = `<div class="sc-num${up ? ' bump' : ''}">${m.scores[t]}</div>`;
-      return `<div class="sc-card ${t === G.player.team ? 'me' : 'foe'}">${i === 0 || Combat.ffa ? av + num : num + av}</div>`;
+      return `<div class="sc-card ${t === mine ? 'me' : 'foe'}">${i === 0 || Combat.ffa ? av + num : num + av}</div>`;
     });
     this.last.scores = Object.assign({}, m.scores);
     const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="sc-time"></span></div>`;
@@ -656,7 +671,8 @@ const UI = {
       green is you): name, the weapon, a skull (red in a white ring for a headshot or a backstab),
       name. Outlined white when it's about you. Slides in, fades out after a while */
   killfeed(k, v, wid, head, tag) {
-    const me = G.player, by = k && k !== v ? k : null, who = by || v;
+    // (watching a match: as the one you watch sees it)
+    const me = G.state === 'spec' ? Spec.target || { team: Spec.team } : G.player, by = k && k !== v ? k : null, who = by || v;
     const ally = Combat.ffa ? who === me : who.team === me.team;
     const row = document.createElement('div');
     row.className = 'kf ' + (ally ? 'ally' : 'enemy') + (by === me || v === me ? ' you' : '');
@@ -669,13 +685,15 @@ const UI = {
     setTimeout(() => { row.classList.add('gone'); setTimeout(() => row.remove(), 300); }, 5500);
   },
   onPlayerDied(killer, wid) { if (killer && killer !== G.player) this.killerCard(killer, wid); },
-  /** the SPECTATING bar: out of a match round (dead), or watching someone in the lobby (social.js) */
+  /** the SPECTATING bar: out of a match round (dead), or watching someone's match from the lobby
+      (spectate.js) */
   spectating(a) {
-    const lobby = !!a && G.state === 'lobby' && PlayerCtl.watchA === a;
-    const show = lobby || (!!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results');
+    const lobby = !!a && G.state === 'lobby' && PlayerCtl.watchA === a, watch = !!a && G.state === 'spec';
+    const show = lobby || watch || (!!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results');
     this.el.spec.classList.toggle('hidden', !show);
     this.el.prompt.classList.toggle('over-spec', show);      // the two share the bottom-centre spot
-    if (show) { this.setText('spec-who', a.name); this.setText('spec-keys', lobby ? 'Move or Esc to stop' : 'Click / E next · Q previous'); }
+    if (show) this.setText('spec-who', a.name);
+    if (show) this.setText('spec-keys', lobby ? 'Move or Esc to stop' : watch ? 'Click / E next · Q previous · Esc back to the lobby' : 'Click / E next · Q previous');
   },
 
   // ------------------------------------------------------------ results
@@ -1092,7 +1110,7 @@ const UI = {
     this.el.menu.classList.toggle('hidden', !open);
     G.uiOpen = open ? 'menu' : null;
     if (open) { Input.unlock(); this.renderAccount(); }
-    else if (G.state !== 'lobby') Input.lock();
+    else if (G.state !== 'lobby' && G.state !== 'spec') Input.lock();     // (watching a match keeps the cursor: clicks pick who you watch)
     Sfx.play('click', 0.6);
   },
   /* Settings, grouped the way shooter settings menus usually are.
@@ -1252,7 +1270,8 @@ const UI = {
       if (a.isPlayer && !(a.bubbleEl && a.bubbleT > 0 && G.cam.mode === 'tp')) continue;
       const p = this._p.set(a.pos.x, a.pos.y + a.height + 0.5, a.pos.z);
       const dist = p.distanceTo(cam.position);
-      const enemy = G.state === 'match' && Combat.canHurt(me, a);
+      // (watching a match: the tags the one you watch sees, their side's)
+      const enemy = G.state === 'match' ? Combat.canHurt(me, a) : G.state === 'spec' ? (Combat.ffa ? a !== Spec.target : a.team !== Spec.team) : false;
       if (doLos) {
         a.tagVisible = true;
         if (enemy) { const d = this._d.copy(p).sub(cam.position).normalize(); a.tagVisible = World.raycast(cam.position, d, dist) >= dist - 0.6; }
@@ -1268,7 +1287,7 @@ const UI = {
           a.tagEl = document.createElement('div'); a.tagEl.className = 'tag' + (a.kind === 'dummy' ? ' dummy' : '');
           const col = a.kind === 'dummy' ? '#ffffff' : (G.state === 'lobby' ? Progress.nameColorOf(a) : this.teamColor(a));
           // (in a match the level is on the top bar instead: updateScore)
-          const nm = a.kind === 'dummy' || G.state === 'match' ? escapeHtml(a.name) : (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
+          const nm = a.kind === 'dummy' || G.state === 'match' || G.state === 'spec' ? escapeHtml(a.name) : (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
           a.tagEl.innerHTML = `<div class="n" style="color:${col}">${nm}</div>` + (a.kind === 'npc' || (a.kind === 'remote' && a.ctx === 'lobby') ? '' : '<div class="hp"><i></i></div>');
           this.el.nametags.appendChild(a.tagEl);
           a.tagHp = a.tagEl.querySelector('.hp i');
@@ -1399,7 +1418,7 @@ const UI = {
     if (this.last.lock !== hint) { this.last.lock = hint; this.el.lockhint.classList.toggle('hidden', !hint); }
     this.updatePlayerList(dt);
     // Tab: the board, the world blurred behind it (also on the results screen)
-    const tab = (G.state === 'match' || G.state === 'range') && Input.down('Tab') && (!G.uiOpen || G.uiOpen === 'results') && !Chat.isTyping();
+    const tab = (G.state === 'match' || G.state === 'range' || G.state === 'spec') && Input.down('Tab') && (!G.uiOpen || G.uiOpen === 'results') && !Chat.isTyping();
     if (tab) this.renderBoard();
     if (this.last.tab !== tab) {
       this.last.tab = tab;
@@ -1448,18 +1467,21 @@ const UI = {
   renderBoard() {
     if ((this.boardT = (this.boardT || 0) - 1) > 0) return;
     this.boardT = 15;
-    const me = G.player, inMatch = G.state === 'match', byK = (a, b) => b.kills - a.kills || b.damage - a.damage;
+    // (watching a match: as the one you watch sees it)
+    const watch = G.state === 'spec', M = watch ? Spec.m : Match, me = G.player, myTeam = watch ? Spec.team : me.team;
+    const inMatch = G.state === 'match' || watch, byK = (a, b) => b.kills - a.kills || b.damage - a.damage;
     const groups = !inMatch || Combat.ffa ? [{ cls: '', list: G.agents.slice().sort(byK) }]
-      : [{ cls: 'ally', list: G.agents.filter(a => a.team === me.team).sort(byK) }, { cls: 'enemy', list: G.agents.filter(a => a.team !== me.team).sort(byK) }];
+      : [{ cls: 'ally', list: G.agents.filter(a => a.team === myTeam).sort(byK) }, { cls: 'enemy', list: G.agents.filter(a => a.team !== myTeam).sort(byK) }];
     const head = '<div class="bd-h"><span></span><span>PLAYER</span><span class="v">DMG</span><span class="v">E / D / A</span><span class="v">PING</span></div>';
     // ping: yours to the server (offline: none), the others' as their games say; a bot's wobbles a little
     const ping = a => a.isPlayer ? (Net.online ? Net.ping : 0) : a.kind === 'remote' ? (a.netPing || 0) : Math.max(5, (a.ping || 40) + ((G.frame >> 7) + a.name.length) % 5 - 2);
     const bd = a => (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
-    const row = a => `<div class="bd-r${a.isPlayer ? ' you' : ''}${a.alive ? '' : ' dead'}${inMatch && Combat.ffa ? (a.isPlayer ? ' ally' : ' enemy') : ''}">`
+    const you = a => (watch ? a === Spec.target : a.isPlayer);
+    const row = a => `<div class="bd-r${you(a) ? ' you' : ''}${a.alive ? '' : ' dead'}${inMatch && Combat.ffa ? (you(a) ? ' ally' : ' enemy') : ''}">`
       + `<img src="${this.headshot(a)}" alt=""><span class="n">${a.kind === 'dummy' ? escapeHtml(a.name) : bd(a)}</span><span class="v">${Math.round(a.damage)}</span><span class="v">${a.kills} / ${a.deaths} / ${a.assists || 0}</span>`
       + `<span class="png">${a.kind === 'dummy' ? '' : Math.round(ping(a)) + ' ms'}</span></div>`;
-    const where = inMatch ? [Match.mode ? Match.mode.label : '', Match.map ? Match.map.name : ''].filter(Boolean).join(' • ') : 'Shooting Range';
+    const where = inMatch && M ? [M.mode ? M.mode.label : '', M.map ? M.map.name : ''].filter(Boolean).join(' • ') : 'Shooting Range';
     this.el.board.innerHTML = groups.map(g => `<div class="bd-team ${g.cls}">${head}${g.list.map(row).join('')}</div>`).join('')
-      + `<div class="bd-foot"><span>${escapeHtml(where)}</span><span>${inMatch ? 'Round ' + Match.round + (Match.code ? ' · Match ID ' + Match.code : '') : ''}</span></div>`;
+      + `<div class="bd-foot"><span>${escapeHtml(where)}${watch ? ' · Spectating' : ''}</span><span>${inMatch && M ? 'Round ' + M.round + (M.code ? ' · Match ID ' + M.code : '') : ''}</span></div>`;
   }
 };

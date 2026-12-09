@@ -964,6 +964,7 @@ const Combat = {
   },
   damage(victim, amount, attacker, head, hitPos, weaponId, dir, tag) {
     if (!victim.alive || amount <= 0) return;
+    if (G.state === 'spec') return;           // watching a match: the server says who's hurt (Spec.netDamage)
     if (G.state === 'match' && Match.phase !== 'fight') return;
     if (G.state === 'match' && Match.net) {
       // online: the server keeps everyone's health. Only your own hits on the others go to it

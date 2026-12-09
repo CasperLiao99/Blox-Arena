@@ -23,6 +23,11 @@ function botEntry() { return { name: Bots.name(), skin: pick(SKINS), shirt: pick
 
 /** your four for a match: in a private server its own (any weapon there), else your loadout */
 const matchLoadout = () => Net.ps ? Settings.data.psLoadout : Settings.data.loadout;
+/** the map a vote picked: choice `win` (0 = Random: the map `rs` picks). The same on every game */
+function voteMap(win, rs) {
+  const maps = MAPS.arenas;
+  return win >= 1 && maps[win - 1] ? maps[win - 1] : maps[(rs >>> 0) % maps.length];
+}
 
 const Match = {
   mode: null, map: null, teams: [], scores: {}, round: 1, phase: 'none', phaseT: 0, roundTime: 0,
@@ -78,7 +83,7 @@ const Match = {
   /** the vote is over: choice `win` (0 = Random: the map `rs` picks) is shown, then played */
   endVote(win, rs, net) {
     const v = this.vote, maps = MAPS.arenas;
-    const map = win >= 1 && maps[win - 1] ? maps[win - 1] : maps[(rs >>> 0) % maps.length];
+    const map = voteMap(win, rs);
     this.vote = null;
     UI.closeVote(v, win >= 1 && maps[win - 1] ? win : 0, map);
     // the reveal ends under the curtain, which also hides the map loading
@@ -93,6 +98,14 @@ const Match = {
   netQueue(m) {
     const st = QUEUE_STATIONS.find(s => s.id === m.st), roster = Array.isArray(m.roster) ? m.roster : [];
     const me = roster.find(r => r.id === Net.id);
+    // a challenge taken (social.js) or a search that found a match while you were in the range or
+    // watching someone's match: back to the lobby first, at once
+    if (st && me && !this.vote && !Net.match) {
+      if (G.uiOpen === 'picker') UI.closePicker(true);
+      if (Spec.on) Spec.stop(true);                        // (the server took you off it: startMatch)
+      else if (G.state === 'range') Range.backToLobby();
+    }
+    Social.duelClear();
     if (!st || !me || G.state !== 'lobby' || this.vote || Net.match) { Net.send({ t: 'mleave' }); return; }
     Menus.clearUi();
     this.code = String(m.code || '').replace(/[^\w]/g, '').slice(0, 8) || matchCode();
@@ -369,9 +382,10 @@ const Match = {
     if (G.state !== 'match') return;
     UI.killfeed(killer, victim, weaponId, head, tag);
     if (victim.isPlayer) {
-      // from behind whoever got you, until you switch (then through the eyes of who you pick)
-      this.spectate = killer && killer.alive ? killer : null;
-      this.spectateFp = false;
+      // through someone's eyes at once (their ask, 2026-12-09: it looked on from behind until you
+      // switched): a teammate still up, else whoever got you, else anyone still up
+      const mate = !Combat.ffa && G.agents.find(a => a !== victim && a.alive && !a.netHidden && a.team === victim.team);
+      this.spectate = mate || (killer && killer !== victim && killer.alive && !killer.netHidden ? killer : null) || this.nextSpectate(0);
       UI.onPlayerDied(killer, weaponId);
       if (killer && killer.kind === 'bot' && Math.random() < 0.3) setTimeout(() => Chat.botLine(killer, 'kill'), rand(600, 1800));
     } else if (killer && killer.isPlayer && victim.kind === 'bot' && Math.random() < 0.25) {
@@ -470,8 +484,8 @@ const Match = {
     for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen);
     if (!p.alive) {
       if (!this.spectate || !this.spectate.alive || this.spectate.netHidden) this.spectate = this.nextSpectate(0);
-      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('KeyE'))) { this.spectate = this.nextSpectate(1); this.spectateFp = true; }
-      if (!G.uiOpen && Input.pressed('KeyQ')) { this.spectate = this.nextSpectate(-1); this.spectateFp = true; }
+      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('KeyE'))) this.spectate = this.nextSpectate(1);
+      if (!G.uiOpen && Input.pressed('KeyQ')) this.spectate = this.nextSpectate(-1);
     } else if (VM.watching) VM.watch(null);
     UI.spectating(p.alive ? null : this.spectate);      // every frame, so it goes once you're back in
     // your body: only in third person (emote); someone online who isn't in the arena yet: not at all
@@ -508,11 +522,11 @@ const Match = {
 
   /** out of the round: you watch a teammate through their own eyes, as in Rivals (their ask,
       2026-12-09): their arms and gun in front of you (main.js draws them; VM.watch), looking where
-      they look, eased a little (a bot turns in steps; online the pitch comes in steps). Until you
-      switch who you watch (click, E, Q), and with nobody to watch, the camera looks on from behind */
+      they look. Always (their ask, 2026-12-09: it looked on from behind until you switched who you
+      watch); only with nobody left to watch does the camera look on from behind */
   spectateCamera(dt) {
     const s = this.spectate, cam = World.camera, c = G.cam;
-    const fp = this.spectateFp && !!s && s.alive && !s.netHidden && this.phase !== 'results';
+    const fp = !!s && s.alive && !s.netHidden && this.phase !== 'results';
     VM.watch(fp ? s : null);
     if (fp) { this.watchCamera(s, dt); return; }
     this.watchA = null;
@@ -531,13 +545,16 @@ const Match = {
     cam.updateMatrixWorld();
   },
 
+  /** through s's eyes (also the lobby's Spectate: spectate.js). Online their look comes with their
+      place (net.js: where they aim, not where their body turns, which lags it and follows a slide)
+      and is already smooth between updates, so it's eased only lightly; a bot turns in steps */
   watchCamera(s, dt) {
-    const cam = World.camera, yaw = s.kind === 'remote' ? s.bodyYaw : s.yaw, pitch = clamp(s.pitch || 0, -1.4, 1.4);
+    const cam = World.camera, yaw = s.yaw, pitch = clamp(s.pitch || 0, -1.4, 1.4);
     const eye = s.sliding ? SLIDE_EYE : s.crouching ? CROUCH_EYE : STAND_EYE;
     if (this.watchA !== s) {
       this.watchA = s; this.wYaw = yaw; this.wPitch = pitch; this.wEye = eye; this.wRoll = 0; this.wAds = 0;
     }
-    const k = 1 - Math.exp(-dt * 22);
+    const k = 1 - Math.exp(-dt * (s.kind === 'remote' ? 45 : 22));
     const ny = lerpAngle(this.wYaw, yaw, k), np = this.wPitch + (pitch - this.wPitch) * k;
     // the arms sway with the turn, as yours do with the mouse (VM.update reads it in pixels)
     const L = this.watchLook || (this.watchLook = { dx: 0, dy: 0 });

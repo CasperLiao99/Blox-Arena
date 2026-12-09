@@ -241,11 +241,13 @@ const Boot = {
       Lobby.update(dt);
     } else if (G.state === 'range') Range.update(dt);
     else if (G.state === 'match') Match.update(dt);
+    else if (G.state === 'spec') Spec.update(dt);          // watching someone's match from the lobby
     FX.update(dt);
     Net.flush();                        // online: this frame's hits (shots above, grenades in FX) go out
     DmgNumbers.update(dt);
     const p = G.player;
-    // (out of the round, watching someone through their eyes: their arms; Match.spectateCamera)
+    // (out of the round, or watching someone's match, through their eyes: their arms;
+    // Match.spectateCamera, Spec.update)
     const w = VM.owner() !== p ? VM.owner() : null;
     const showVM = w ? !w.unarmed && !VM.scoped() : p.alive && G.cam.mode === 'fp' && !p.unarmed && !VM.scoped();
     if (showVM || VM.scoped()) VM.update(dt, w || p, w ? (w.ads > 0.5 ? 1 : 0) : (PlayerCtl.adsHeld ? 1 : 0), w ? Match.watchLook : null);

@@ -18,6 +18,23 @@ const SOC_ICONS = {
 };
 const socSvg = (k, cls) => `<svg class="${cls || 'si'}" viewBox="0 0 24 24"><path d="${SOC_ICONS[k] || MB_ICONS[k]}"/></svg>`;
 const socIcon = k => `<div class="soc-ic">${socSvg(k)}</div>`;
+/* the player card's buttons: the label on the left, a big white icon on the right (Rivals' card,
+   their ask, 2026-12-09: its Image #1; our look) */
+const PC_ICONS = {
+  addf: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9c0-3.3 3.1-6 7-6s7 2.7 7 6zM18 6h2v3h3v2h-3v3h-2v-3h-3V9h3z',
+  unf: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9c0-3.3 3.1-6 7-6s7 2.7 7 6zm13-11h8v2h-8z',
+  eye: 'M12 5C7 5 3 9.5 2 12c1 2.5 5 7 10 7s9-4.5 10-7c-1-2.5-5-7-10-7zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-2.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  open: 'M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
+  shirt: 'M8.5 3 3 6l2 5 3-1.2V21h8V9.8l3 1.2 2-5-5.5-3c-.6 1.4-1.9 2.3-3.5 2.3S9.1 4.4 8.5 3z',
+  block: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.5c1.7 0 3.3.6 4.6 1.6L6.1 16.6A7.5 7.5 0 0 1 12 4.5zm0 15c-1.7 0-3.3-.6-4.6-1.6L17.9 7.4A7.5 7.5 0 0 1 12 19.5z'
+};
+/** a card icon; 'duel' is two guns crossed (from the menu bar's weapons icon) */
+// a pistol pointing right, its back at 0,0: two of them, mirrored, cross for Challenge
+const PC_GUN = 'M0 -2H18.5V-2.8H19.7V-2H21V1.4H7.4Q6.7 3.8 5 3.8V3.1Q5.9 3 6.2 1.4H4.6L3.5 7.6H0.2L1.2 1.4H0Z';
+const pcSvg = k => k === 'duel'
+  ? `<svg class="pci" viewBox="0 0 24 24"><g transform="translate(2 19) rotate(-45) scale(.92)"><path d="${PC_GUN}"/></g>`
+    + `<g transform="matrix(-1 0 0 1 24 0)"><g transform="translate(2 19) rotate(-45) scale(.92)"><path d="${PC_GUN}"/></g></g></svg>`
+  : `<svg class="pci" viewBox="0 0 24 24"><path d="${PC_ICONS[k] || SOC_ICONS[k] || MB_ICONS[k]}"/></svg>`;
 
 const Social = {
   on: false,              // the server keeps accounts and you're logged in to one
@@ -26,6 +43,8 @@ const Social = {
   rel: {},                // username (lowercased) -> you and them (server.js relOf)
   card: null,             // the open player card: { id: their id here (0: you), u, name }
   psData: null,           // /api/ps (the Servers list)
+  duelTo: null,           // your challenge out: { id, name, until (performance.now() ms) }
+  duelsIn: new Map(),     // challenges to you: their id -> { name, colors, until, el }
 
   init() {
     const card = this.cardEl = document.createElement('div');
@@ -44,7 +63,12 @@ const Social = {
       if (G.uiOpen === 'soc') { this.closePop(); e.stopImmediatePropagation(); }
       else if (this.card) { this.closeCard(); e.stopImmediatePropagation(); }
       else if (PlayerCtl.watchA) { this.stopWatch(); e.stopImmediatePropagation(); }
+      else if (G.state === 'spec' && !G.uiOpen) { Spec.stop(); e.stopImmediatePropagation(); }      // (watching a match: back to the lobby)
     }, true);
+    // challenges to you: at the top, over the toasts (which skip it: Tasks.toast)
+    const dl = this.duelEl = document.createElement('div');
+    dl.id = 'duels';
+    $('toasts').prepend(dl);
   },
 
   /** logged in to the server's accounts: your friends, gifts waiting, your pictures for the website */
@@ -175,8 +199,8 @@ const Social = {
     clearTimeout(el._t);
     el._t = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('out'); }, 150);
   },
-  /** the card: their picture, their name and @username, and Add Friend, Spectate, View Profile, View
-      Avatar, Send Gift, Block (Roblox's card, our colours) */
+  /** the card: their picture, their name and @username, and Add Friend, Challenge (or Spectate: they're
+      in a match), View Profile, View Avatar, Send Gift, Block (Roblox's card, our colours) */
   renderCard() {
     const c = this.card;
     if (!c) return;
@@ -184,27 +208,39 @@ const Social = {
     if (c.id && !p) { this.closeCard(); return; }
     const me = !c.id, u = c.u, key = u ? u.toLowerCase() : '', rel = me ? 'self' : (this.rel[key] || (this.isFriend(u) ? 'friend' : 'none'));
     const colors = me ? G.player.colors : p.colors, web = Net.enabled && Account.server;
-    const b = (a, cls, label, dis, title) => `<button class="btn pc-b ${cls}" data-a="${a}"${dis ? ' disabled' : ''}${title ? ` title="${escapeHtml(title)}"` : ''}>${label}</button>`;
+    const b = (a, cls, label, icon, dis, title) => `<button class="btn pc-b ${cls}" data-a="${a}"${dis ? ' disabled' : ''}${title ? ` title="${escapeHtml(title)}"` : ''}>`
+      + `<span>${label}</span>${pcSvg(icon)}</button>`;
     let friend = '';
     if (!me) {
-      if (!u) friend = b('friend', 'grey', 'Add Friend', true, 'Guests can\'t have friends');
-      else if (!this.on) friend = b('friend', 'grey', 'Add Friend', true, 'Log in to have friends');
-      else if (rel === 'friend') friend = b('unfriend', 'grey', 'Unfriend');
-      else if (rel === 'out') friend = b('cancel', 'grey', 'Request Sent', false, 'Click to take it back');
-      else if (rel === 'in') friend = b('accept', 'green', 'Accept Friend');
-      else friend = b('friend', 'green', 'Add Friend', rel === 'blocked');
+      if (!u) friend = b('friend', 'grey', 'Add Friend', 'addf', true, 'Guests can\'t have friends');
+      else if (!this.on) friend = b('friend', 'grey', 'Add Friend', 'addf', true, 'Log in to have friends');
+      else if (rel === 'friend') friend = b('unfriend', 'grey', 'Unfriend', 'unf');
+      else if (rel === 'out') friend = b('cancel', 'grey', 'Request Sent', 'close', false, 'Click to take it back');
+      else if (rel === 'in') friend = b('accept', 'green', 'Accept Friend', 'check');
+      else friend = b('friend', 'green', 'Add Friend', 'addf', rel === 'blocked');
     }
-    const inLobby = p && p.w === 0 && p.agent && G.agents.includes(p.agent), watching = p && PlayerCtl.watchA === p.agent;
-    const where = !p ? '' : p.w === 2 ? 'In a match' : p.w === 1 ? 'In the Shooting Range' : '';
+    // in a match: Spectate (through their eyes, from here: spectate.js); otherwise Challenge (a 1v1).
+    // (p.m: the server's word, from the map vote on; w 2: their game says it's in one)
+    const inMatch = !!p && (!!p.m || p.w === 2);
+    const where = !p ? '' : inMatch ? 'In a match' : p.w === 1 ? 'In the Shooting Range' : p.w === 3 ? 'Spectating a match' : '';
+    let duel = '';
+    if (!me && inMatch) duel = b('spec', 'orange', 'Spectate', 'eye', !Net.online, Net.online ? 'Watch their match through their eyes' : 'Offline');
+    else if (!me) {
+      const sent = this.duelTo && this.duelTo.id === c.id, got = this.duelsIn.has(c.id);
+      const busy = G.state !== 'lobby' || !!Match.vote || !!Net.match;
+      if (got) duel = b('duela', 'orange', 'Accept Challenge', 'duel', busy);
+      else if (sent) duel = b('duelc', 'orange', 'Challenge Sent', 'duel', false, 'Click to take it back');
+      else duel = b('duel', 'orange', 'Challenge', 'duel', !Net.online || busy || rel === 'blocked',
+        rel === 'blocked' ? 'You blocked them' : busy ? 'You\'re busy' : 'Challenge them to a 1v1');
+    }
     c.html = `<div class="pc-top"><img class="pc-pic" src="${UI.headshot({ colors })}" alt="">`
       + `<div class="pc-id"><div class="pc-n">${escapeHtml(c.name)}</div><div class="pc-u">${u ? '@' + escapeHtml(u) : 'Guest'}</div>`
       + `${rel === 'friend' ? `<div class="pc-f">${socSvg('friend')} Friends</div>` : where ? `<div class="pc-w">${where}</div>` : ''}</div></div>`
-      + `<div class="pc-btns">${friend}`
-      + (me ? '' : b('spec', 'orange', watching ? 'Stop Spectating' : 'Spectate', !inLobby && !watching, inLobby ? '' : where || 'Not in the lobby'))
-      + b('profile', 'blue', 'View Profile', !u || !web, !u ? 'Guests have no profile' : '')
-      + b('avatar', 'blue', 'View Avatar')
-      + (me ? '' : b('gift', 'purple', 'Send Gift', !this.on || rel !== 'friend', rel === 'friend' ? '' : 'You can send gifts to your friends'))
-      + (me ? '' : b('block', 'red', rel === 'blocked' ? 'Unblock' : this.blockAsk ? 'Block? Click again' : 'Block', !u || !this.on))
+      + `<div class="pc-btns">${friend}${duel}`
+      + b('profile', 'blue', 'View Profile', 'open', !u || !web, !u ? 'Guests have no profile' : '')
+      + b('avatar', 'blue', 'View Avatar', 'shirt')
+      + (me ? '' : b('gift', 'purple', 'Send Gift', 'gift', !this.on || rel !== 'friend', rel === 'friend' ? '' : 'You can send gifts to your friends'))
+      + (me ? '' : b('block', 'red', rel === 'blocked' ? 'Unblock' : this.blockAsk ? 'Block? Click again' : 'Block', 'block', !u || !this.on))
       + '</div>';
     if (this.cardEl.innerHTML !== c.html) {
       this.cardEl.innerHTML = c.html;
@@ -229,19 +265,99 @@ const Social = {
         this.blockAsk = false;
         { const r = await this.call('block', { name: u, on: 1 }); done(r); if (r.ok) Chat.system(`You blocked ${u}: you won't see their chat, and they can't send you friend requests or gifts.`); }
         break;
-      case 'spec': if (p && PlayerCtl.watchA === p.agent) this.stopWatch(); else if (p && p.agent) this.watch(p); this.renderCard(); break;
-      case 'profile': if (u) window.open(c.uid ? '/users/' + c.uid + '/profile' : '/profile/' + encodeURIComponent(u), '_blank', 'noopener'); break;
+      case 'spec': if (p) { this.closeCard(); Spec.ask(p); } break;
+      case 'duel': if (p) this.duelSend(p); break;
+      case 'duelc': this.duelBack(); break;
+      case 'duela': if (p) this.duelAnswer(p.id, true); break;
+      // (a tab of this game's own website: no 'noopener', so a login kept only for this tab
+      // (sessionStorage) goes with it)
+      case 'profile': if (u) window.open(c.uid ? '/users/' + c.uid + '/profile' : '/profile/' + encodeURIComponent(u), '_blank'); break;
       case 'avatar': this.openAvatar(c, p); break;
       case 'gift': this.openGift(u); break;
     }
   },
 
-  // ---------------------------------------------------------------- spectating someone in the lobby
-  /** the camera goes to them (PlayerCtl.placeCamera) until you move, jump or press Esc */
-  watch(p) {
-    PlayerCtl.watchA = p.agent;
-    UI.spectating(p.agent);
+  // ---------------------------------------------------------------- challenges (a 1v1; server.js duel*)
+  /** Challenge: they get 20 s to accept (the server says how it went: duelSays) */
+  duelSend(p) {
+    if (!Net.online || G.state !== 'lobby' || Match.vote || Net.match) return;
+    Net.send({ t: 'duel', id: p.id });
+    Sfx.play('click', 0.7);
   },
+  /** take your challenge back */
+  duelBack() {
+    if (!this.duelTo) return;
+    Net.send({ t: 'duelc' });
+    this.duelTo = null;
+    if (this.card) this.renderCard();
+  },
+  /** what became of your challenge (st): sent, no (declined), late (no answer), busy (in a match),
+      blocked, gone (left the server) */
+  duelSays(m) {
+    const p = Net.players.get(m.id), name = p ? p.name : 'They';
+    if (m.st === 'sent') {
+      this.duelTo = { id: m.id, name, until: performance.now() + 20000 };
+      Tasks.toast('Challenge Sent', `Waiting for <b>${escapeHtml(name)}</b> to accept your 1v1…`, `<div class="soc-ic">${pcSvg('duel')}</div>`);
+    } else {
+      if (this.duelTo && this.duelTo.id === m.id) this.duelTo = null;
+      const say = { no: `${name} declined your challenge.`, late: `${name} didn't answer your challenge.`, busy: `${name} is in a match.`,
+        blocked: `You can't challenge ${name}.`, gone: `${name} left the server.` }[m.st];
+      if (say) { UI.toast(say); Chat.system(say); }
+    }
+    if (this.card) this.renderCard();
+  },
+  /** someone challenged you: a box at the top with Accept and Decline, and how long you have */
+  duelIn(m) {
+    const p = Net.players.get(m.id);
+    if (!p || (p.u && this.isBlocked(p.u))) { if (p) Net.send({ t: 'dueln', id: m.id, ok: 0 }); return; }
+    this.duelGone({ id: m.id });
+    const ms = clamp(+m.ms || 20000, 1000, 30000), d = { name: p.name, colors: p.colors, until: performance.now() + ms };
+    const el = d.el = document.createElement('div');
+    el.className = 'dl';
+    el.innerHTML = `<img src="${UI.headshot({ colors: p.colors })}" alt=""><div class="dl-t"><div class="dl-n">${pcSvg('duel')}<span><b>${escapeHtml(p.name)}</b> challenged you to a 1v1!</span></div>`
+      + `<div class="dl-bar"><i style="animation-duration:${ms}ms"></i></div></div>`
+      + `<button class="btn sm" data-ok>ACCEPT</button><button class="btn sm no" data-no>DECLINE</button>`;
+    el.querySelector('[data-ok]').onclick = () => this.duelAnswer(m.id, true);
+    el.querySelector('[data-no]').onclick = () => this.duelAnswer(m.id, false);
+    el.querySelectorAll('button').forEach(b => b.addEventListener('mouseenter', () => Sfx.play('hover', 0.5)));
+    this.duelEl.appendChild(el);
+    this.duelsIn.set(m.id, d);
+    d.t = setTimeout(() => this.duelGone({ id: m.id }), ms);
+    Sfx.play('go', 0.6);
+    if (this.card) this.renderCard();
+  },
+  duelAnswer(id, ok) {
+    if (!this.duelsIn.has(id)) return;
+    // (accepting from the range or while watching a match is fine: the match takes you from there)
+    if (ok && (Match.vote || Net.match)) return;
+    Net.send({ t: 'dueln', id, ok: ok ? 1 : 0 });
+    Sfx.play('click', 0.7);
+    this.duelGone({ id });
+  },
+  /** a challenge to you is gone (answered, taken back, timed out) */
+  duelGone(m) {
+    const d = this.duelsIn.get(m.id);
+    if (!d) return;
+    this.duelsIn.delete(m.id);
+    clearTimeout(d.t);
+    d.el.classList.add('out');
+    setTimeout(() => d.el.remove(), 160);
+    if (this.card) this.renderCard();
+  },
+  /** someone left the server: their challenges go */
+  duelLeft(id) {
+    this.duelGone({ id });
+    if (this.duelTo && this.duelTo.id === id) { this.duelTo = null; if (this.card) this.renderCard(); }
+  },
+  /** a match started, or the connection went: every challenge is over */
+  duelClear() {
+    for (const id of [...this.duelsIn.keys()]) this.duelGone({ id });
+    this.duelTo = null;
+  },
+
+  // ---------------------------------------------------------------- spectating someone in the lobby
+  /* (no longer offered: the card's Spectate is for someone in a match now (spectate.js); this is
+     what's left of watching someone in the lobby, which an Esc or a move still ends) */
   stopWatch() {
     if (!PlayerCtl.watchA) return;
     PlayerCtl.watchA = null;
@@ -363,7 +479,7 @@ const Social = {
     if (on.length) {
       h += `<div class="sv-h">Friends Online · ${on.length}</div>`;
       for (const f of on) {
-        const here = f.on.r === Net.room, st = f.on.st === 'match' ? 'in a match' : f.on.st === 'range' ? 'in the range' : 'in the lobby';
+        const here = f.on.r === Net.room, st = f.on.st === 'match' ? 'in a match' : f.on.st === 'spec' ? 'watching a match' : f.on.st === 'range' ? 'in the range' : 'in the lobby';
         const where = (f.on.ps ? 'a private server' : 'server ' + f.on.r) + ' · ' + st;
         h += row('fr' + (here ? ' here' : ''), `<img src="${UI.headshot({ colors: f.c })}" alt="">${escapeHtml(f.dn || f.n)}`, where,
           here ? '<span class="sv-here">HERE</span>' : btn(`data-fj="${escapeHtml(f.n)}"`, 'JOIN'));
@@ -376,7 +492,7 @@ const Social = {
     el.querySelectorAll('[data-fj]').forEach(b => b.onclick = () => { Net.joinFriend(b.dataset.fj); UI.closeServers(); });
     el.querySelectorAll('[data-ps="own"]').forEach(b => b.onclick = () => { Net.joinPs({ own: b.dataset.own }); UI.closeServers(); });
     el.querySelectorAll('[data-ps="leave"]').forEach(b => b.onclick = () => { Net.leavePs(); UI.closeServers(); });
-    el.querySelectorAll('[data-cfg]').forEach(b => b.onclick = () => window.open('/private-server', '_blank', 'noopener'));
+    el.querySelectorAll('[data-cfg]').forEach(b => b.onclick = () => window.open('/private-server', '_blank'));
     el.querySelectorAll('[data-ps="make"]').forEach(b => b.onclick = async () => {
       b.disabled = true;
       const r = await this.call('psmake', {});

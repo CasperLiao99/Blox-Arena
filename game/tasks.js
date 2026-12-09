@@ -185,7 +185,7 @@ const Tasks = {
     el.innerHTML = `<div class="okc"><svg viewBox="0 0 24 24"><path d="${CHECK_PATH}"/></svg></div><div><div class="tt">${title}</div><div class="ts">${html}</div></div>${icon || CUBE_ICON}`;
     box.appendChild(el);
     Sfx.play('roundWin', 0.45);
-    const live = [...box.children].filter(c => !c._gone);
+    const live = [...box.children].filter(c => !c._gone && c.id !== 'duels');      // (the challenges to you stay: social.js)
     if (live.length > 3) this.dropToast(live[0], true);
     setTimeout(() => this.dropToast(el), 4500);
   },

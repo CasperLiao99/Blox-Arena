@@ -157,6 +157,8 @@ const Menus = {
     else if (G.uiOpen === 'avatar') UI.closeAvatar();
     else if (G.uiOpen === 'servers') UI.closeServers();
     else if (G.uiOpen === 'menu') UI.toggleMenu(false);
+    // (a player's card and its boxes (View Avatar, Send Gift) don't come into the match either)
+    Social.closeCard(); Social.closePop();
   },
 
   // ------------------------------------------------------------ the screen

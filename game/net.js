@@ -11,8 +11,9 @@
    ===================================================================== */
 'use strict';
 
-const NET_SEND = 1 / 15;     // your state goes out 15 times a second
-const NET_DELAY = 0.12;      // others are drawn this far in the past, between two of their updates
+const NET_SEND = 1 / 20;     // your state goes out 20 times a second (it was 15: watching someone stepped); server.js sends news 30 a second
+const NET_DELAY = 0.12;      // others are drawn this far behind their quickest update (by their clock: snap), between two of them...
+const NET_DELAY_MIN = 0.08, NET_DELAY_MAX = 0.35;   // ...then as far as their updates have needed lately (snap: p.want), within these
 const isWeaponId = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(WEAPON_DEFS, id);
 // what you play on, for the player list's icon (server.js DEVICES): a phone, a tablet or a computer
 const NET_DEV = (() => {
@@ -26,7 +27,7 @@ const NET_DEV = (() => {
 addEventListener('pagehide', () => { if (Net.ws) Net.ws.close(); });
 // back from being hidden (minimized, another tab, a phone's other app): the game drew no frames
 // meanwhile, and what the server said may have waited, so the match's clock is asked again
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Net.match) Net.send({ t: 'mclock' }); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (Net.match || Spec.on)) Net.send({ t: 'mclock' }); });
 // kicked (Net.kick): only its two buttons take keys; nothing reaches the game behind it
 addEventListener('keydown', e => {
   if (!Net.kicked) return;
@@ -41,6 +42,7 @@ const Net = {
   rooms: null, sendT: 0, tries: 0, retryT: 0,
   pads: null,                // the lobby's pads as the server has them: { '1v1': { p: [[ids], [ids]], s: seconds to start }, ... }
   match: null,               // your online match: { id, st, roster: [{id, name, team, colors}], ids: the others' ids, team, sp, off }
+  watch: null,               // the match you're watching from the lobby (spectate.js): { id, roster, ids }
   hits: new Map(),           // your hits this frame, one message per victim (a shotgun's pellets add up)
   ps: null,                  // the private server you're in: { owner, name, mine } (null: a public one)
   psWant: null, psAsk: null, // what brings you back into it if the link drops ({ code } or { own }); what you last asked for
@@ -154,20 +156,28 @@ const Net = {
       case 'restart': this.restarting = true; break;       // the host is restarting the server (an update)
       // the pads and your match
       case 'pads': this.pads = m.q && typeof m.q === 'object' ? m.q : null; Lobby.onNetPads(); break;
+      // (a match's messages are your own match's, or the one you're watching: you can't be in both)
       case 'mstart': Match.netQueue(m); break;
-      case 'mvote': Match.netVote(m); break;
-      case 'mphase': Match.netPhase(m); break;
+      case 'mvote': if (!Spec.on) Match.netVote(m); break;
+      case 'mphase': if (Spec.on) Spec.netPhase(m); else Match.netPhase(m); break;
       case 'mload': { const p = this.players.get(m.id); if (p) this.setLoad(p, m.l); break; }
-      case 'mdmg': Match.netDamage(m); break;
-      case 'mkill': Match.netKill(m); break;
-      case 'mgone': Match.netGone(m.id); break;
-      case 'mend': Match.netEnd(m); break;
+      case 'mdmg': if (Spec.on) Spec.netDamage(m); else Match.netDamage(m); break;
+      case 'mkill': if (Spec.on) Spec.netKill(m); else Match.netKill(m); break;
+      case 'mgone': if (Spec.on) Spec.netGone(m.id); else Match.netGone(m.id); break;
+      case 'mend': if (Spec.on) Spec.netEnd(m); else Match.netEnd(m); break;
       case 'fx': this.onFx(m); break;
       case 'ping': this.send({ t: 'pong', k: m.k }); this.onPings(m.l); break;
       case 'mm': Menus.onSearch(m); break;          // the PLAY queue
       case 'soc': Social.onPush(m); break;         // friends, requests, gifts, private servers (social.js)
-      case 'mclock': Match.netClock(m); break;     // the match's clock, as asked (back from being hidden)
+      case 'mclock': if (Spec.on) Spec.netClock(m); else Match.netClock(m); break;     // the match's clock, as asked (back from being hidden)
       case 'kick': this.onKick(m); break;          // your account joined from another game
+      // the player card (social.js): watching someone's match, challenges
+      case 'spec': Spec.onStart(m); break;
+      case 'specx': Spec.onRefused(m); break;
+      case 'pm': { const p = this.players.get(m.id); if (p) { p.m = m.m ? 1 : 0; if (Social.card && Social.card.id === p.id) Social.renderCard(); } break; }
+      case 'duel': Social.duelIn(m); break;
+      case 'duelx': Social.duelGone(m); break;
+      case 'duels': Social.duelSays(m); break;
     }
   },
   onClose(e) {
@@ -177,6 +187,8 @@ const Net = {
     this.ws = null; this.online = false; this.rooms = null; this.pads = null; this.hits.clear(); this.ping = 0;
     this.ps = null;                                // (psWant stays: reconnecting goes back in)
     Menus.onSearch({ st: null });                 // (a search can't go on without the server)
+    Social.duelClear();                           // (nor a challenge)
+    if (Spec.on) Spec.stop(true);                 // nor watching a match
     if (this.match) Match.netLost(!!this.kicked); // a match can't go on without the server
     this.clear();
     this.info(this.kicked ? 'Disconnected' : 'Singleplayer');
@@ -263,6 +275,7 @@ const Net = {
     p.u = typeof d.u === 'string' && /^\w{1,20}$/.test(d.u) ? d.u : null;
     p.uid = Number.isInteger(d.uid) && d.uid > 0 ? d.uid : null;          // (their User ID)
     p.dev = d.dev === 'phone' || d.dev === 'pad' ? d.dev : 'pc';
+    if (d.m !== undefined) p.m = d.m ? 1 : 0;                              // in a match (then 'pm' says when it changes)
     const badge = [p.lv, p.sk, p.paint].join();
     p.lv = Math.max(1, d.lv | 0); p.sk = d.sk | 0;
     p.paint = typeof d.paint === 'string' && PAINT_BY_ID[d.paint] ? d.paint : null;
@@ -289,23 +302,48 @@ const Net = {
       if (p) { p.ping = e[1] | 0; if (p.agent) p.agent.netPing = p.ping; }
     }
   },
-  remove(p) { if (p.agent) this.dropAgent(p); this.players.delete(p.id); },
+  remove(p) { if (p.agent) this.dropAgent(p); this.players.delete(p.id); Social.duelLeft(p.id); },
   dropAgent(p) {                                                // rig, name tag and bubble go, and out of G.agents
     if (Match.spectate === p.agent) Match.spectate = null;
+    if (Spec.target === p.agent) Spec.target = null;
+    if (VM.watching === p.agent) VM.watch(null);
     p.agent.destroy(); p.agent = null;
   },
   clear() { for (const p of this.players.values()) if (p.agent) this.dropAgent(p); this.players.clear(); },
 
+  /** the server's news of where the others are: [id, w, ts, ...state], only whoever moved (server.js).
+      Each update is placed in time by when their game sent it (ts, their clock), not by when it got
+      here: the trip's ups and downs made them bunch up and stall (smoothness, 2026-12-09) */
   snap(list) {
     if (!Array.isArray(list)) return;
-    const now = performance.now() / 1000;
+    const now = performance.now();
     for (const e of list) {
       const p = Array.isArray(e) && e[0] !== this.id ? this.players.get(e[0]) : null;
-      if (!p || e.length < 11) continue;
-      if (e[1] !== p.w) p.buf.length = 0;          // went between the lobby, the range and a match: no gliding across
+      if (!p || e.length < 12 || typeof e[2] !== 'number') continue;
+      const ts = e[2], b = p.buf, last = b[b.length - 1];
+      if (last && ts <= last.ts) {
+        if (last.ts - ts < 3000) continue;         // one you have (sent again for whoever just came), or late
+        b.length = 0; p.off = undefined; p.needs = null;      // their game started over (a reload): a new clock
+      }
+      if (e[1] !== p.w) b.length = 0;              // went between the lobby, the range and a match: no gliding across
       p.w = e[1];
-      p.buf.push({ t: now, d: e.slice(2) });
-      if (p.buf.length > 30) p.buf.shift();
+      // their clock to yours: (got - sent) at its smallest is a trip with no waiting in it. It may creep
+      // up 2 ms a second, so a slower route takes over after a while
+      const off = now - ts;
+      p.off = p.off === undefined ? off : Math.min(off, p.off + (now - p.offT) * 0.002);
+      p.offT = now;
+      // how far behind them you must be for this update to be here in time: from the one before it
+      // (their clock) to now. Their last 3 s of these, at about the worst, is how far behind they're
+      // drawn (p.want): a steady connection stays close, a bumpy one gets the room it needs
+      const prev = b[b.length - 1];
+      if (prev) {
+        const n = p.needs || (p.needs = []);
+        n.push((now - p.off - prev.ts) / 1000);
+        if (n.length > 60) n.shift();
+        if (n.length >= 8) { const s = n.slice().sort((x, y) => x - y); p.want = clamp(s[Math.floor(s.length * 0.95)] + 0.012, NET_DELAY_MIN, NET_DELAY_MAX); }
+      }
+      b.push({ ts, t: ts / 1000, d: e.slice(3) });
+      if (b.length > 30) b.shift();
     }
   },
 
@@ -318,17 +356,26 @@ const Net = {
     }
     if (!this.online) return;
     if ((this.sendT -= dt) <= 0) {
-      this.sendT = NET_SEND;
-      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : 2, d: this.state() });
+      // (kept on its beat: a frame that comes late doesn't push the next update later too)
+      this.sendT = Math.max(this.sendT + NET_SEND, NET_SEND * 0.5);
+      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : G.state === 'spec' ? 3 : 2, d: this.state(), ts: Math.round(performance.now()) });
     }
-    const rt = performance.now() / 1000 - NET_DELAY;
-    for (const p of this.players.values()) this.place(p, rt, dt);
+    // each one drawn behind their newest update, on their own clock (snap), as far as their updates
+    // have needed lately (p.want), eased there: a jump would hurry them along or hold them still
+    const now = performance.now();
+    for (const p of this.players.values()) {
+      const want = p.want || NET_DELAY;
+      p.dly = p.dly === undefined ? want : p.dly + clamp(want - p.dly, -0.02 * dt, 0.08 * dt);
+      this.place(p, (now - (p.off || 0)) / 1000 - p.dly, dt);
+    }
   },
   state() {
     const p = G.player, r = v => Math.round(v * 100) / 100;
     // (32: aiming down sights, so the others' games can show a scoped sniper's glint)
     const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0);
-    return [r(p.pos.x), r(p.pos.y), r(p.pos.z), r(p.vel.x), r(p.vel.y), r(p.vel.z), r(p.bodyYaw), r(p.pitch), f, p.slot | 0];
+    // (the last: where you look, which the body only turns toward; someone watching you sees through it)
+    return [r(p.pos.x), r(p.pos.y), r(p.pos.z), r(p.vel.x), r(p.vel.y), r(p.vel.z), r(p.bodyYaw), Math.round(p.pitch * 1000) / 1000, f, p.slot | 0,
+      Math.round(Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)) * 1000) / 1000];
   },
   /** end of the frame: this frame's hits go out, one message per victim */
   flush() {
@@ -337,11 +384,13 @@ const Net = {
     this.hits.clear();
   },
   inMatch(p) { return !!(this.match && Match.net && G.state === 'match' && this.match.ids.has(p.id)); },
-  /** this player's body where you are: the lobby (no weapon, can't be hurt) or your match (their
-      team, their weapons). A new one when that changes. */
+  /** in the match you're watching from the lobby (spectate.js) */
+  inWatch(p) { return !!(this.watch && G.state === 'spec' && this.watch.ids.has(p.id)); },
+  /** this player's body where you are: the lobby (no weapon, can't be hurt), your match (their
+      team, their weapons) or the match you're watching. A new one when that changes. */
   ensureAgent(p) {
-    const mt = this.inMatch(p) ? this.match : null;
-    const ctx = mt ? 'm' + mt.id : 'lobby';
+    const mt = this.inMatch(p) ? this.match : this.inWatch(p) ? this.watch : null;
+    const ctx = mt ? (mt === this.watch ? 'w' : 'm') + mt.id : 'lobby';
     if (p.agent && p.agent.ctx !== ctx) this.dropAgent(p);
     if (p.agent) return p.agent;
     const r = mt && mt.roster.find(x => x.id === p.id);
@@ -390,14 +439,14 @@ const Net = {
   vec(v) { return [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100]; },
   onFx(m) {
     const p = this.players.get(m.id), a = p && p.agent;
-    if (!a || !this.inMatch(p) || a.netHidden || (!a.alive && m.k !== 'nade')) return;   // (a grenade can land after its thrower died)
+    if (!a || !(this.inMatch(p) || this.inWatch(p)) || a.netHidden || (!a.alive && m.k !== 'nade')) return;   // (a grenade can land after its thrower died)
     if (m.k === 'shot') a.remoteShot(m.w, m.e);
     else if (m.k === 'melee') a.remoteMelee(m.w, !!m.h);
     else if (m.k === 'nade') a.remoteThrow(m.w, m.o, m.v, m.f);
     else if (m.k === 'rl') a.remoteReload();
   },
   place(p, rt, dt) {
-    const inMatch = this.inMatch(p);
+    const inMatch = this.inMatch(p) || this.inWatch(p);
     if (!inMatch && !(G.state === 'lobby' && p.w === 0 && p.buf.length)) { if (p.agent) this.hide(p.agent); return; }
     const a = this.ensureAgent(p);
     if (!G.agents.includes(a)) G.agents.push(a);      // (entering the lobby or a match rebuilds G.agents)
@@ -407,23 +456,32 @@ const Net = {
     // score bar, but not drawn and can't be hit
     a.netHidden = inMatch && (p.w !== 2 || !p.buf.length);
     if (a.netHidden) return;
-    // between the two updates around rt; past the newest, carried on along its velocity for 0.2 s
+    // between the two updates around rt; past the newest (the next one is late), carried on along
+    // its velocity for 0.2 s. (It used to stop on the newest while an older one was still kept: a
+    // late update froze them, then they jumped)
     const b = p.buf;
     while (b.length > 2 && b[1].t <= rt) b.shift();
-    const A = b[0].d, B = b.length > 1 && b[0].t <= rt ? b[1].d : null;
+    const N0 = b[b.length - 1], between = b.length > 1 && b[0].t <= rt && rt < N0.t;
+    const S = between || rt < N0.t ? b[0] : N0;
+    const A = S.d, B = between ? b[1].d : null;
+    // (their look: where they aim, sent apart from the body's turn by newer games; an older one's body)
+    const look = d => (d.length > 10 ? d[10] : d[6]);
     if (B) {
       // more than a few studs between two updates is a teleport (a new round's spawn): no gliding
       const far = Math.abs(B[0] - A[0]) + Math.abs(B[1] - A[1]) + Math.abs(B[2] - A[2]) > 10;
       const k = far ? 1 : clamp((rt - b[0].t) / Math.max(1e-3, b[1].t - b[0].t), 0, 1);
       a.pos.set(A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k, A[2] + (B[2] - A[2]) * k);
       a.bodyYaw = lerpAngle(A[6], B[6], k);
+      // the look between the two as well (it stepped 15 times a second: watching them, the view jerked)
+      a.yaw = lerpAngle(look(A), look(B), k); a.pitch = A[7] + (B[7] - A[7]) * k;
     } else {
-      const e = clamp(rt - b[0].t, 0, 0.2);
+      const e = clamp(rt - S.t, 0, 0.2);
       a.pos.set(A[0] + A[3] * e, A[1], A[2] + A[5] * e);
       a.bodyYaw = A[6];
+      a.yaw = look(A); a.pitch = A[7];
     }
     const L = B || A, f = L[8];
-    a.vel.set(L[3], L[4], L[5]); a.pitch = L[7];
+    a.vel.set(L[3], L[4], L[5]);
     a.grounded = !!(f & 1); a.crouching = !!(f & 2); a.sliding = !!(f & 4);
     a.emote = f & 8 ? 'dance' : null;
     a.ads = f & 32 ? 1 : 0;

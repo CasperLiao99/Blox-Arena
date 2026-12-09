@@ -92,7 +92,7 @@ const Chat = {
         if (Account.user) { this.system('Your name is your Display Name: change it in Settings, Account.'); break; }
         if (arg) { const v = arg.slice(0, 20).replace(/[^\w ]/g, ''); if (v) { Settings.data.name = v; p.name = v; Settings.save(); this.system('Name changed to ' + v); Net.sendMe(); } }
         break;
-      case 'lobby': if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); break;
+      case 'lobby': if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); break;
       case 'clear': this.log.innerHTML = ''; break;
       default: this.system('Unknown command. Try /help');
     }

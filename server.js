@@ -19,7 +19,7 @@ const http = require('http'), https = require('https'), fs = require('fs'), path
 const ROOT = __dirname;
 const PORT = +(process.env.PORT || process.argv.slice(2).find(a => /^\d+$/.test(a)) || 8080);
 const MAX_PLAYERS = 12;
-const TICK_MS = 1000 / 15;          // everyone's latest position goes out 15 times a second
+const TICK_MS = 1000 / 30;          // everyone's new positions go out 30 times a second (each game sends 20: net.js NET_SEND)
 const MAX_MSG = 4096;               // bytes; nothing the game sends is near this
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 
@@ -180,9 +180,12 @@ function uniqueName(room, want, self) {
   for (let k = 2; taken(name); k++) name = want.slice(0, 17) + ' ' + k;
   return name;
 }
-// (name: what they're shown as, a logged-in player's Display Name; u: their username, uid: their User ID; guests: null)
+// (name: what they're shown as, a logged-in player's Display Name; u: their username, uid: their User ID; guests: null;
+// m: in a match (from its map vote on), so the player card offers Spectate, not Challenge)
 const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps,
-  u: p.uname || null, uid: p.uid || null, dev: p.dev });
+  u: p.uname || null, uid: p.uid || null, dev: p.dev, m: p.match ? 1 : 0 });
+/** someone went into a match or came out of one: their server hears (the player card) */
+function tellInMatch(p) { if (p.room) toRoom(p.room, { t: 'pm', id: p.id, m: p.match ? 1 : 0 }); }
 const ID = /^\w{1,16}$/;
 /** level, win streak, name colour and wraps (weapon -> wrap) as a game says them: only in their shapes */
 function cleanBadges(p, m) {
@@ -216,6 +219,8 @@ function leave(p) {
   if (!room) return;
   unqueue(p);
   leaveMatch(p);
+  unspec(p);
+  duelDrop(p, 'gone');
   const padded = unpad(p);
   room.players.delete(p.id);
   p.room = null;
@@ -290,9 +295,11 @@ const LATE_HIT_MS = 3000;            // a hit from someone already dead still co
 let nextMatch = 1;
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const members = mt => [...mt.players.values()].filter(m => !m.gone);
+/** everyone in the match, and whoever in its server is watching it (spectators) */
 function toMatch(mt, msg, except) {
   const s = JSON.stringify(msg);
   for (const m of members(mt)) if (m.p !== except) m.p.conn.send(s);
+  if (mt.specs) for (const o of mt.specs) if (o !== except) o.conn.send(s);
 }
 /** a full station: its players go to a match (first a map vote) */
 function launch(room, k) {
@@ -311,15 +318,17 @@ function launch(room, k) {
     is a short code, so a match can be told apart in a report */
 function startMatch(room, k, roster) {
   const ffa = k === 'ffa', code = crypto.randomBytes(3).toString('hex').toUpperCase();
-  for (const r of roster) unqueue(r.p, true);
-  const mt = { id: nextMatch++, code, room, st: k, ffa, players: new Map(), scores: {}, round: 1, phase: 'vote', endsAt: Date.now() + PHASE_MS.vote, votes: new Map(), winner: null };
+  // (off the PLAY queue; no longer watching another match; their challenges, both ways, are off)
+  for (const r of roster) { unqueue(r.p, true); unspec(r.p); duelDrop(r.p, 'busy'); }
+  const mt = { id: nextMatch++, code, room, st: k, ffa, players: new Map(), scores: {}, round: 1, phase: 'vote', endsAt: Date.now() + PHASE_MS.vote, votes: new Map(), winner: null,
+    specs: new Set(), win: null, rs: 0 };
   for (const r of roster) {
     r.p.match = mt;
-    mt.players.set(r.p.id, { p: r.p, team: r.team, hp: MAX_HP, alive: true, diedAt: 0, ready: false, gone: false });
+    mt.players.set(r.p.id, { p: r.p, team: r.team, hp: MAX_HP, alive: true, diedAt: 0, ready: false, gone: false, l: null });
     mt.scores[r.team] = 0;
   }
   (room.matches || (room.matches = new Set())).add(mt);
-  for (const r of roster) tellFriends(r.p.acct);
+  for (const r of roster) { tellFriends(r.p.acct); tellInMatch(r.p); }
   toMatch(mt, { t: 'mstart', id: mt.id, code, st: k, ms: PHASE_MS.vote,
     roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors })) });
   log(`match ${mt.id} [${code}] (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
@@ -409,7 +418,9 @@ function roundOver(mt, timeout) {
 }
 function endMatch(mt, why) {
   toMatch(mt, { t: 'mend', why: why || '' });
-  for (const m of mt.players.values()) if (m.p.match === mt) { m.p.match = null; tellFriends(m.p.acct); }
+  for (const m of mt.players.values()) if (m.p.match === mt) { m.p.match = null; tellFriends(m.p.acct); tellInMatch(m.p); }
+  for (const o of mt.specs) if (o.spec === mt) o.spec = null;          // (the 'mend' above sent them back to the lobby)
+  mt.specs.clear();
   if (mt.room.matches) mt.room.matches.delete(mt);
   log(`match ${mt.id} over${why ? ' (' + why + ')' : ''}`);
 }
@@ -422,7 +433,9 @@ function stepMatch(mt, now) {
       const n = new Map();
       for (const i of mt.votes.values()) n.set(i, (n.get(i) || 0) + 1);
       const top = Math.max(0, ...n.values()), best = top ? [...n.keys()].filter(i => n.get(i) === top) : [0];
-      toMatch(mt, { t: 'mvote', v: [...mt.votes], win: best[Math.floor(Math.random() * best.length)], rs: Math.floor(Math.random() * 1e9), ms: PHASE_MS.pick });
+      // (kept: someone who starts watching it later is told which map it is)
+      mt.win = best[Math.floor(Math.random() * best.length)]; mt.rs = Math.floor(Math.random() * 1e9);
+      toMatch(mt, { t: 'mvote', v: [...mt.votes], win: mt.win, rs: mt.rs, ms: PHASE_MS.pick });
       mt.phase = 'pick'; mt.endsAt = now + PHASE_MS.pick;
       break;
     }
@@ -444,6 +457,7 @@ function leaveMatch(p) {
   if (!mt) return;
   p.match = null;
   tellFriends(p.acct);
+  tellInMatch(p);
   const me = mt.players.get(p.id);
   if (!me || me.gone) return;
   const wasAlive = me.alive;
@@ -468,6 +482,95 @@ function cleanFx(m) {
   if (!['shot', 'melee', 'nade', 'rl'].includes(m.k)) return null;
   return { k: m.k, w: weaponId(m.w), h: m.h ? 1 : 0, o: fxVec(m.o), v: fxVec(m.v), f: Math.min(10, Math.max(0, fxNum(m.f))),
     e: Array.isArray(m.e) ? m.e.slice(0, 4).map(fxVec) : [] };
+}
+
+// ------------------------------------------------------------------ watching a match from the lobby
+/* The player card's Spectate (their ask, 2026-12-09, as Rivals'): someone in your server is in a
+   match, and you watch it through their eyes from the lobby. The watcher's game is told the match
+   as it is now ('spec'), then gets what its players get (toMatch) and everyone's place (the room's
+   'snap'), until the match ends ('mend') or they stop ('unspec'). Nobody in the match can tell. */
+function unspec(p) {
+  const mt = p.spec;
+  if (!mt) return;
+  p.spec = null;
+  mt.specs.delete(p);
+}
+function spec(p, id) {
+  const t = p.room && p.room.players.get(id), mt = t && t.match;
+  const refuse = why => p.conn.send({ t: 'specx', why });
+  if (t === p || p.kicked) return;
+  if (!t) return refuse('They left the server.');
+  if (p.match) return refuse('You\'re in a match yourself.');
+  if (!mt || mt.room !== p.room) return refuse(t.name + ' isn\'t in a match any more.');
+  if (mt.win === null) return refuse(t.name + '\'s match is still voting for its map: try again in a few seconds.');
+  if (mt.phase === 'results') return refuse(t.name + '\'s match is just ending.');
+  unspec(p);
+  p.spec = mt; mt.specs.add(p);
+  if (unpad(p)) checkPads(p.room);           // (off the pads and the PLAY queue while you watch)
+  unqueue(p);
+  p.conn.send({ t: 'spec', id: t.id, mid: mt.id, code: mt.code, st: mt.st, win: mt.win, rs: mt.rs, p: mt.phase, r: mt.round, sc: mt.scores, mw: mt.winner,
+    ms: Math.max(0, mt.endsAt - Date.now()),
+    roster: [...mt.players.values()].filter(m => !m.gone).map(m => ({ id: m.p.id, name: m.p.name, team: m.team, colors: m.p.colors, hp: m.hp, a: m.alive ? 1 : 0, l: m.l })) });
+}
+
+// ------------------------------------------------------------------ challenges (a 1v1)
+/* The player card's Challenge (their ask, 2026-12-09, as Rivals'): a 1v1 against someone in your
+   server who isn't in a match. They have DUEL_MS to accept; then it's an ordinary 1v1 (its map vote
+   first) from wherever the two of them are. One challenge out at a time: a new one takes the last
+   one back. Two players who challenge each other have both said yes. */
+const DUEL_MS = 20000;
+/** p's challenge, taken back: its prompt goes from the other's screen */
+function duelOut(p) {
+  if (!p.duel) return;
+  const t = p.room && p.room.players.get(p.duel.to);
+  if (t) t.conn.send({ t: 'duelx', id: p.id });
+  p.duel = null;
+}
+/** p is busy now (st 'busy': a match) or gone (st 'gone'): their challenge goes, and whoever had
+    challenged them hears why */
+function duelDrop(p, st) {
+  duelOut(p);
+  if (p.room) for (const o of p.room.players.values()) if (o.duel && o.duel.to === p.id) { o.duel = null; o.conn.send({ t: 'duels', id: p.id, st }); }
+}
+async function duelAsk(p, id) {
+  const now = Date.now(), t = p.room && p.room.players.get(id);
+  if (!t || t === p || p.match || p.kicked) return;
+  if (now - (p.duelT || 0) < 800) return;                     // (one click at a time)
+  p.duelT = now;
+  const tell = st => p.conn.send({ t: 'duels', id: t.id, st });
+  if (t.match) return tell('busy');
+  if (t.duel && t.duel.to === p.id && now < t.duel.until) return duelGo(t, p);
+  if (p.duel && p.duel.to === t.id && now < p.duel.until) return tell('sent');
+  // (someone who blocked you never sees your challenges)
+  if (t.acct && p.acct) {
+    const ta = await getAccount(t.acct).catch(() => null);
+    if (ta && soc(ta).b.includes(p.acct)) return tell('blocked');
+    if (p.conn.dead || p.match || t.match || !t.room || t.room !== p.room) return;
+  }
+  duelOut(p);
+  p.duel = { to: t.id, until: now + DUEL_MS };
+  t.conn.send({ t: 'duel', id: p.id, name: p.name, colors: p.colors, ms: DUEL_MS });
+  tell('sent');
+}
+/** p answers c's challenge (ok: accepted) */
+function duelAnswer(p, id, ok) {
+  const c = p.room && p.room.players.get(id), now = Date.now();
+  if (!c || !c.duel || c.duel.to !== p.id) { p.conn.send({ t: 'duelx', id, gone: 1 }); return; }
+  const was = c.duel;
+  c.duel = null;
+  if (now >= was.until) { c.conn.send({ t: 'duels', id: p.id, st: 'late' }); p.conn.send({ t: 'duelx', id, gone: 1 }); return; }
+  if (!ok) { c.conn.send({ t: 'duels', id: p.id, st: 'no' }); return; }
+  if (c.match || p.match) { c.conn.send({ t: 'duels', id: p.id, st: 'busy' }); p.conn.send({ t: 'duelx', id, gone: 1 }); return; }
+  duelGo(c, p);
+}
+/** c's challenge to p is on: the two of them, a 1v1 */
+function duelGo(c, p) {
+  c.duel = null;
+  if (p.duel && p.duel.to === c.id) p.duel = null;
+  const padded = unpad(c) | unpad(p);
+  if (padded) checkPads(p.room);
+  log(`challenge: ${c.name} vs ${p.name} in server ${p.room.id}`);
+  startMatch(p.room, '1v1', [{ p: c, team: 'blue' }, { p, team: 'red' }]);
 }
 
 function onMessage(p, text) {
@@ -497,11 +600,15 @@ function onMessage(p, text) {
       cleanBadges(p, m);
       toRoom(p.room, Object.assign({ t: 'me' }, info(p)));
       break;
-    case 's':        // where you are: [x, y, z, vx, vy, vz, yaw, pitch, flags, slot], w = 0 lobby / 1 range / 2 match
-      if (!p.room || !Array.isArray(m.d) || (m.d.length !== 9 && m.d.length !== 10) || !m.d.every(v => typeof v === 'number' && Math.abs(v) < 1e5)) return;
+    case 's':        // where you are: [x, y, z, vx, vy, vz, body yaw, pitch, flags, slot, look yaw], w = 0 lobby / 1 range / 2 match / 3 watching a match;
+                     // ts: when, by your game's clock (ms), so the others can space your updates as they were sent
+      if (!p.room || !Array.isArray(m.d) || m.d.length < 9 || m.d.length > 11 || !m.d.every(v => typeof v === 'number' && Math.abs(v) < 1e5)) return;
       p.d = m.d;
-      { const w = m.w === 1 || m.w === 2 ? m.w : 0; if (w !== p.w) tellFriends(p.acct); p.w = w; }      // (lobby, range, match: friends see it)
-      if (p.w !== 0 && unpad(p)) checkPads(p.room);      // left the lobby: off the pads
+      // (a game from before ts (a tab still on the old build): when it got here, by this server's clock)
+      p.ts = typeof m.ts === 'number' && Number.isFinite(m.ts) ? Math.round(m.ts) : Math.round(performance.now());
+      p.dv = (p.dv || 0) + 1;                            // (new: the next snapshot carries it)
+      { const w = m.w === 1 || m.w === 2 || m.w === 3 ? m.w : 0; if (w !== p.w) tellFriends(p.acct); p.w = w; }      // (lobby, range, match: friends see it)
+      if (p.w !== 0 && unpad(p)) checkPads(p.room);      // left the lobby (or went to watch a match): off the pads
       if (p.w !== 0 && p.mm && !p.match) unqueue(p);      // (and off the PLAY queue)
       break;
     case 'pad': {    // stepped on a pad ({st, i}: station, pad) or off them all ({st: null})
@@ -539,7 +646,7 @@ function onMessage(p, text) {
       break;
     }
     case 'mclock': { // a game back from being hidden (minimized, another tab): its match's phase and the time it has left
-      const mt = p.match;
+      const mt = p.match || p.spec;
       if (mt) p.conn.send({ t: 'mclock', p: mt.phase, r: mt.round, ms: Math.max(0, mt.endsAt - Date.now()) });
       break;
     }
@@ -547,6 +654,7 @@ function onMessage(p, text) {
     case 'load': {   // weapons changed
       const mt = p.match, me = mt && mt.players.get(p.id);
       if (!me || me.gone || !Array.isArray(m.l) || m.l.length !== 4 || !m.l.every(x => weaponId(x))) return;
+      me.l = m.l.slice();                                  // (for whoever starts watching later)
       toMatch(mt, { t: 'mload', id: p.id, l: m.l }, p);
       if (m.t === 'ready' && mt.phase === 'pick') {
         me.ready = true;
@@ -574,6 +682,11 @@ function onMessage(p, text) {
       break;
     }
     case 'mleave': leaveMatch(p); break;
+    case 'spec': spec(p, +m.id); break;              // watch the match player {id} is in
+    case 'unspec': unspec(p); break;
+    case 'duel': duelAsk(p, +m.id).catch(e => log('challenge: ' + e.message)); break;     // challenge player {id} to a 1v1
+    case 'dueln': duelAnswer(p, +m.id, !!m.ok); break;   // answer {id}'s challenge (ok: accept)
+    case 'duelc': duelOut(p); break;                   // take your challenge back
     case 'mm':       // PLAY: search for a mode ({st}), or stop ({st: null})
       if (!p.room) return;
       if (m.st) mmJoin(p, m.st);
@@ -620,22 +733,37 @@ function onMessage(p, text) {
   }
 }
 
-// everyone's latest state, to everyone in the same room
+/* Everyone's new state, to everyone in the same room: [id, w, ts, ...d]. Only what changed since the
+   last one (each game sends 20 a second; these go out 30 a second, so none waits long and none is
+   lost between two of them, as one was at 15 against 15), and once a second anyway, for whoever just
+   came (a hidden tab sends nothing). The games space them by ts (net.js snap). */
 setInterval(() => {
+  const now = Date.now();
   for (const room of rooms.values()) {
     if (room.players.size < 2) continue;
     const list = [];
-    for (const o of room.players.values()) if (o.d) list.push([o.id, o.w, ...o.d]);
+    for (const o of room.players.values()) {
+      if (!o.d || (o.dv === o.sv && now - (o.snapAt || 0) < 1000)) continue;
+      o.sv = o.dv; o.snapAt = now;
+      list.push([o.id, o.w, o.ts || 0, ...o.d]);
+    }
     if (list.length) toRoom(room, { t: 'snap', p: list });
   }
 }, TICK_MS);
-// pads that have counted down, match clocks
+// pads that have counted down, match clocks, challenges nobody answered
 setInterval(() => {
   const now = Date.now();
   for (const room of [...rooms.values()]) {
     try {
       if (room.queue) for (const k in room.queue) if (room.queue[k].startAt && now >= room.queue[k].startAt) launch(room, k);
       if (room.matches) for (const mt of [...room.matches]) stepMatch(mt, now);
+      for (const o of room.players.values()) {
+        if (!o.duel || now < o.duel.until) continue;
+        const t = room.players.get(o.duel.to);
+        o.conn.send({ t: 'duels', id: o.duel.to, st: 'late' });
+        if (t) t.conn.send({ t: 'duelx', id: o.id });
+        o.duel = null;
+      }
     } catch (e) { log(`server ${room.id}: ${e.message}`); }
   }
 }, 100);
@@ -1169,7 +1297,7 @@ function relOf(me, t) {
 function whereIs(key) {
   const set = online.get(key);
   if (!set) return null;
-  for (const o of set) if (o.room) return { r: o.room.id, ps: o.room.ps ? 1 : 0, psn: o.room.ps ? o.room.psName : '', st: o.match ? 'match' : o.w === 1 ? 'range' : 'lobby', n: o.room.players.size };
+  for (const o of set) if (o.room) return { r: o.room.id, ps: o.room.ps ? 1 : 0, psn: o.room.ps ? o.room.psName : '', st: o.match ? 'match' : o.spec ? 'spec' : o.w === 1 ? 'range' : 'lobby', n: o.room.players.size };
   return { r: 0, ps: 0, psn: '', st: 'lobby', n: 0 };
 }
 /** an account's games: something of theirs changed (they ask for it again). note: a toast for
@@ -1627,7 +1755,8 @@ server.on('upgrade', (req, socket) => {
   const conn = new Conn(socket);
   conns.add(conn);
   const p = { id: nextId++, conn, room: null, match: null, mm: null, want: 'Guest', name: 'Guest', colors: cleanColors(), wins: 0, kills: 0, w: 0, d: null, rateT: 0, rateN: 0, chatT: 0,
-    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, uid: null, dn: null, dev: 'pc', hello: false, moving: false, gid: null, kicked: false };
+    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, uid: null, dn: null, dev: 'pc', hello: false, moving: false, gid: null, kicked: false,
+    spec: null, duel: null, duelT: 0 };     // (the match they're watching; their challenge out: { to: id, until })
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
   conn.onclose = () => { conns.delete(conn); leave(p); setAcct(p, null); };

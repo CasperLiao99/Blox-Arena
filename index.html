@@ -529,6 +529,27 @@
   .pc-b:disabled { opacity: .45; cursor: default; filter: grayscale(.4); }
   .pc-b:disabled:active { scale: 1; }
   .pc-b:disabled::after { display: none; }
+  /* (Rivals' card, their Image #1: the label on the left, a big white icon on the right) */
+  #pcard .pc-b { height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 12px; text-align: left; }
+  #pcard .pc-b span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  svg.pci { width: 22px; height: 22px; fill: #fff; flex: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  /* a challenge to you (social.js duelIn): over the toasts, Accept / Decline, the time it has left */
+  #duels { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #duels:empty { display: none; }
+  .dl { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(60,60,60,.5); border: 2px solid var(--line);
+    box-shadow: var(--glow); backdrop-filter: blur(6px); color: #fff; text-shadow: var(--outline); animation: pop .3s var(--back); white-space: nowrap; }
+  .dl.out { animation: dlOut .16s var(--sine) forwards; pointer-events: none; }
+  @keyframes dlOut { to { opacity: 0; scale: .9; } }
+  .dl img { width: 40px; height: 40px; border-radius: 6px; background: rgba(0,0,0,.45); border: 2px solid var(--line); flex: none; }
+  .dl-t { display: grid; gap: 6px; min-width: 230px; }
+  .dl-n { display: flex; align-items: center; gap: 6px; font: 700 13px Montserrat, Inter, sans-serif; }
+  .dl-n svg.pci { width: 20px; height: 20px; fill: rgb(255,170,60); }
+  .dl-bar { height: 5px; border-radius: 999px; background: rgba(0,0,0,.45); overflow: hidden; }
+  .dl-bar i { display: block; height: 100%; border-radius: inherit; background: rgb(255,170,60); animation: dlBar linear forwards; transform-origin: left; }
+  @keyframes dlBar { from { scale: 1 1; } to { scale: 0 1; } }
+  .dl .btn.sm { padding: 6px 12px; font: 800 12px Montserrat, Inter, sans-serif; }
+  .dl .btn.no { background: rgba(255,85,127,.55); }
+  .tst .soc-ic svg.pci { width: 24px; height: 24px; }
   /* a toast's icon (a friend, a gift, a lock) */
   .tst .soc-ic { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; margin-left: 4px; background: rgba(255,255,255,.12); flex: none; }
   .tst .soc-ic svg { width: 22px; height: 22px; fill: #fff; }
@@ -1391,6 +1412,7 @@
 <script src="game/armory.js"></script>
 <script src="game/chat.js"></script>
 <script src="game/social.js"></script>
+<script src="game/spectate.js"></script>
 <!--GAME_VERSION-->
 <script src="game/net.js"></script>
 <script src="game/main.js"></script>
