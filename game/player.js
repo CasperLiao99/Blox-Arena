@@ -11,6 +11,10 @@
 
 const ROBLOX_RAD_PER_PX = Math.PI / 360;   // 0.5 degrees
 const PITCH_LIMIT = 1.396;                 // 80 degrees, like Roblox
+/* third person in a fight (touch only, the eye button; their ask 2026-12-11): over the right shoulder, as
+   Roblox's shift lock but further out (Roblox's 1.75 studs left the rifle hidden behind your own arm) and
+   a little above the head, nearer than Roblox's default distance (in units: 1 unit = 2 studs) */
+const TPF = { dist: 5.2, side: 1.4, up: 0.45 };
 
 const PlayerCtl = {
   eyeHeight: STAND_EYE, stepOff: 0, SLIDE_ROLL: 0.12,
@@ -19,13 +23,21 @@ const PlayerCtl = {
   watchA: null,                              // the lobby player you're watching (social.js), or null
   aimPoint: new THREE.Vector3(),
   _dir: new THREE.Vector3(), _o: new THREE.Vector3(), _r: new THREE.Vector3(), _f: new THREE.Vector3(), _b: new THREE.Vector3(),
+  _t: new THREE.Vector3(), _tc: new THREE.Vector3(), _tb: new THREE.Vector3(), _tr: new THREE.Vector3(), _ao: new THREE.Vector3(),
+  tpFight: false, aimWant: false,
   ray: new THREE.Raycaster(),
 
   /** lobby: third person; range / match: first person, except while emoting (Y), when the
       camera swings out so you can see yourself dance, like Rivals, and on the end screen (no
       first-person arms: match.js points the camera at the winner) */
   mode() {
-    return G.state === 'lobby' || (G.state === 'match' && Match.phase === 'results') || (G.player && G.player.emote && G.player.alive) ? 'tp' : 'fp';
+    const p = G.player;
+    this.tpFight = false;
+    if (G.state === 'lobby' || (G.state === 'match' && Match.phase === 'results') || (p && p.emote && p.alive)) return 'tp';
+    // touch, the eye button: third person in the range and matches too. Aiming goes first person while it's
+    // held (aimWant: the button, not the sniper's bolt), so sights and scopes work as ever
+    if (Input.scheme === 'touch' && Settings.data.touchView === 'third' && (G.state === 'range' || G.state === 'match') && p && p.alive && !this.aimWant) { this.tpFight = true; return 'tp'; }
+    return 'fp';
   },
 
   addRecoil(def) {
@@ -57,7 +69,8 @@ const PlayerCtl = {
     const p = G.player, c = G.cam;
     if (!p) return;
     const mode = this.mode();
-    if (c.mode !== mode) { c.mode = mode; if (mode === 'tp' && G.state === 'lobby') Input.unlock(); }
+    if (c.mode !== mode) { c.mode = mode; if (mode === 'tp' && G.state === 'lobby') Input.unlock(); if (this.tpFight) c.colDist = Math.min(c.colDist, 1.2); }
+    const fpLike = mode === 'fp' || this.tpFight;        // (a fight: first person, or third with the eye button)
     const typing = Chat.isTyping() || !!G.uiOpen;
     // before the round starts (picking, the countdown): weapons stay down. Switching and
     // inspecting still work; no shooting, aiming, stabbing, throwing or reloading
@@ -80,7 +93,9 @@ const PlayerCtl = {
     // aim assist (the touch buttons, a controller): drawn toward the enemy in the cone
     const eye = this._eye || (this._eye = new THREE.Vector3());
     eye.set(p.pos.x, p.pos.y + this.eyeHeight, p.pos.z);
-    if (!typing) Assist.look(dt, p, c, eye, touchLook || !!(Input.stick.x || Input.stick.y) || Input.mouse.lmb || this.adsHeld);
+    // (third person: from the camera, whose middle the crosshair is)
+    const from = this.tpFight ? this.tpCamera(this._tc) : eye;
+    if (!typing) Assist.look(dt, p, c, from, touchLook || !!(Input.stick.x || Input.stick.y) || Input.mouse.lmb || this.adsHeld);
     // recoil: each shot lifts the view (and the aim with it). Once you stop shooting it comes back
     // down by what the shots lifted it, less what you pulled down yourself: you end up back on what
     // you were aiming at, as in Rivals
@@ -96,9 +111,9 @@ const PlayerCtl = {
       c.pitch = clamp(c.pitch - back, -PITCH_LIMIT, PITCH_LIMIT); this.recoilBack -= back;
     }
     // ---- wheel: zoom in the lobby, weapon cycle in first person (and Equip Next / Previous Weapon, Hotkeys)
-    if (mode === 'fp') Input.mouse.wheel += (Input.pressed('Act:next') ? 1 : 0) - (Input.pressed('Act:prev') ? 1 : 0);
+    if (fpLike) Input.mouse.wheel += (Input.pressed('Act:next') ? 1 : 0) - (Input.pressed('Act:prev') ? 1 : 0);
     if (!typing && Input.mouse.wheel !== 0) {
-      if (mode === 'tp') {
+      if (!fpLike) {
         c.targetDist = clamp(c.targetDist * Math.pow(1.2, Input.mouse.wheel), 2.5, 20);
       } else if (p.alive && !p.unarmed && !p.nadeState) {
         const s = ((p.slot + Input.mouse.wheel) % 4 + 4) % 4;   // (the utility slot too, recharging or not)
@@ -121,7 +136,7 @@ const PlayerCtl = {
       // watching someone in the lobby (the player card's Spectate): moving or jumping ends it
       if (this.watchA) Social.watchCheck(p.wish.lengthSq() > 0 || Input.down('Space'));
       // Shift: standing still too, toward where you face (first person the camera, third person the body)
-      if (Input.pressed('ShiftLeft') || Input.pressed('ShiftRight')) p.trySlide(mode === 'fp' ? c.yaw : p.bodyYaw);
+      if (Input.pressed('ShiftLeft') || Input.pressed('ShiftRight')) p.trySlide(fpLike ? c.yaw : p.bodyYaw);
       const S = Settings.data;
       const crouchPress = Input.pressed('KeyC') || Input.pressed('ControlLeft');
       if (S.easySlide && crouchPress && p.trySlide()) this.crouchToggled = false;
@@ -149,7 +164,7 @@ const PlayerCtl = {
       p.nadeHeld = !typing && (p.nadeQuick ? Input.down('KeyG') : Input.mouse.lmb);
     }
     // ---- aim down sights / knife stab on the right button (first person)
-    const fpLook = mode === 'fp' && (Input.locked || Input.scheme !== 'mkb') && !typing;     // (touch and a controller: no mouse to lock)
+    const fpLook = fpLike && (Input.locked || Input.scheme !== 'mkb') && !typing;     // (touch and a controller: no mouse to lock)
     const canAim = p.alive && !p.unarmed && !p.weapon.melee && !p.weapon.throwable && !p.nadeState && !hold;
     if (Settings.data.toggleAim) {
       if (fpLook && Input.mouse.rmbPressed) this.aimToggled = !this.aimToggled;
@@ -157,6 +172,7 @@ const PlayerCtl = {
       this.lastAimSlot = p.slot;
       this.adsHeld = fpLook && canAim && !!this.aimToggled;
     } else this.adsHeld = fpLook && Input.mouse.rmb && canAim;
+    this.aimWant = this.adsHeld;                             // (the button: third person goes first person for it)
     // scoped guns (sniper) drop out of the scope while they can't fire (bolt cycling after a
     // shot); holding right-click scopes back in once the next shot is ready
     const boltDown = p.weapon.scope && p.fireCd > 0.05;
@@ -167,7 +183,7 @@ const PlayerCtl = {
     if (fpLook && Input.mouse.rmbPressed && p.alive && !hold && p.weapon.cls === 'knife') p.heavyMelee(lookDir(c.yaw, c.pitch, this._dir));
     // ---- body facing
     const hs = Math.hypot(p.vel.x, p.vel.z);
-    if (mode === 'fp') p.bodyYaw = lerpAngle(p.bodyYaw, c.yaw, Math.min(1, dt * 20));
+    if (fpLike) p.bodyYaw = lerpAngle(p.bodyYaw, c.yaw, Math.min(1, dt * 20));
     else if (p.sliding) p.bodyYaw = lerpAngle(p.bodyYaw, Math.atan2(-p.slideDir.x, -p.slideDir.z), Math.min(1, dt * 14));
     else if (hs > 0.6) p.bodyYaw = lerpAngle(p.bodyYaw, Math.atan2(-p.vel.x, -p.vel.z), Math.min(1, dt * 12));
     p.yaw = c.yaw; p.pitch = c.pitch;
@@ -176,7 +192,7 @@ const PlayerCtl = {
       if (Input.mouse.lmbPressed) this.fire(false);
       else if (Input.mouse.lmb && p.weapon.auto) this.fire(true);
       // auto shoot (the touch buttons, a controller; assist.js): an enemy under the crosshair long enough
-      else if (!Input.mouse.lmb && Assist.autoFire(dt, p, eye, lookDir(G.cam.yaw + this.shY, G.cam.pitch + this.imP + this.shP, this._adir || (this._adir = new THREE.Vector3())))) {
+      else if (!Input.mouse.lmb && Assist.autoFire(dt, p, from, lookDir(G.cam.yaw + this.shY, G.cam.pitch + this.imP + this.shP, this._adir || (this._adir = new THREE.Vector3())))) {
         this.fire(!!p.weapon.auto && this.autoWas); this.autoWas = true;
       } else this.autoWas = false;
     } else { this.autoWas = false; Assist.onT = 0; }
@@ -189,7 +205,28 @@ const PlayerCtl = {
     const p = G.player;
     const d = lookDir(G.cam.yaw + this.shY, G.cam.pitch + this.imP + this.shP, this._dir);
     const eye = this._o.set(p.pos.x, p.pos.y + this.eyeHeight, p.pos.z);
+    if (this.tpFight) this.aimAtCrosshair(eye, d);
     p.tryFire(eye, d, held);
+  },
+  /** third person: the shot leaves your eye for what the crosshair is on (the first enemy or wall on the
+      camera's line, from level with you on), so it lands under the crosshair as it does in first person */
+  aimAtCrosshair(eye, d) {
+    const p = G.player, o = this.tpCamera(this._ao);
+    o.addScaledVector(d, Math.max(0, this._t.copy(eye).sub(o).dot(d)));
+    const reach = p.weapon.range || 300, h = Combat.hitscan(p, o, d, reach);
+    const t = this._t.copy(o).addScaledVector(d, Math.min(h.dist, reach)).sub(eye);
+    if (t.lengthSq() > 0.04) d.copy(t.normalize());
+  },
+  /** third person in a fight: the camera's spot, over your right shoulder (pulled in by a wall: colDist) */
+  tpCamera(out) {
+    const c = G.cam;
+    return this.tpFocus(out).addScaledVector(lookDir(c.yaw, c.pitch, this._tb), -c.colDist);
+  },
+  tpFocus(out) {
+    const p = G.player, c = G.cam, r = this._tr.set(Math.cos(c.yaw), 0, -Math.sin(c.yaw));
+    out.set(p.pos.x, p.pos.y + this.eyeHeight + TPF.up + this.stepOff, p.pos.z);
+    const side = World.raycast(out, r, TPF.side + 0.3, true);
+    return out.addScaledVector(r, Math.max(0, Math.min(TPF.side, side - 0.3)));
   },
 
   placeCamera(dt) {
@@ -213,7 +250,7 @@ const PlayerCtl = {
     const shake = this.shakeAmt;
     this.shakeAmt = Math.max(0, this.shakeAmt - dt * 1.8);
     const sy = (Math.random() - 0.5) * shake * 0.05, sp = (Math.random() - 0.5) * shake * 0.05;
-    this.shY = c.mode === 'fp' ? sy : 0; this.shP = c.mode === 'fp' ? sp : 0;     // (fire() aims with them)
+    this.shY = c.mode === 'fp' || this.tpFight ? sy : 0; this.shP = c.mode === 'fp' || this.tpFight ? sp : 0;     // (fire() aims with them)
     cam.rotation.order = 'YXZ';
     if (c.mode === 'fp') {
       cam.position.set(p.pos.x, p.pos.y + this.eyeHeight + this.stepOff, p.pos.z);
@@ -221,18 +258,22 @@ const PlayerCtl = {
       cam.rotation.set(c.pitch + sp + this.imP, c.yaw + sy, this.slideRoll + this.strafeRoll + this.imR);
     } else {
       // Roblox-style follow camera: orbit the head, pull in instantly when a wall is in
-      // the way, ease back out once it is clear (no popping)
+      // the way, ease back out once it is clear (no popping). A fight in third person (touch, the eye
+      // button): over the right shoulder at its own distance, kicked and shaken as first person is
+      const fight = this.tpFight;
       c.dist = damp(c.dist, c.targetDist, 12, dt);
       // (watching someone in the lobby: the camera goes round them instead, as you'd go round yourself)
       if (this.watchA) Social.watchCheck(false);
-      const wa = this.watchA, focus = wa ? this._b.set(wa.pos.x, wa.pos.y + 2.25, wa.pos.z) : this._b.set(p.pos.x, p.pos.y + 2.25 + this.stepOff, p.pos.z);
+      const wa = this.watchA, focus = fight ? this.tpFocus(this._b) : wa ? this._b.set(wa.pos.x, wa.pos.y + 2.25, wa.pos.z) : this._b.set(p.pos.x, p.pos.y + 2.25 + this.stepOff, p.pos.z);
+      const dist = fight ? TPF.dist : c.dist;
       const back = lookDir(c.yaw, c.pitch, this._dir).negate();
-      const hit = World.raycast(focus, back, c.dist + 0.3, true);
-      const want = Math.max(0.6, Math.min(c.dist, hit - 0.3));
+      const hit = World.raycast(focus, back, dist + 0.3, true);
+      const want = Math.max(0.6, Math.min(dist, hit - 0.3));
       if (want < c.colDist) c.colDist = want;
       else c.colDist = damp(c.colDist, want, 6, dt);
       cam.position.copy(focus).addScaledVector(back, c.colDist);
-      cam.rotation.set(c.pitch + sp, c.yaw + sy, 0);
+      if (fight) { this.stepImpact(dt); cam.rotation.set(c.pitch + sp + this.imP, c.yaw + sy, this.imR); }
+      else cam.rotation.set(c.pitch + sp, c.yaw + sy, 0);
     }
     const def = p.weapon;
     const baseFov = Settings.data.fov;

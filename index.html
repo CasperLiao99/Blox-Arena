@@ -1462,10 +1462,16 @@
   .t-b[data-b="fire"], .t-b[data-b="fire2"] { border-color: rgba(255,85,127,.9); }
   .t-b.on { background: rgba(255,255,255,.38); scale: .92; }
   .t-b.off, .t-b.gone { display: none; }
-  #t-stick { position: fixed; z-index: 13; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; pointer-events: none;
-    border: 2px solid rgba(195,195,195,.8); background: rgba(60,60,60,.3); opacity: .3; transition: opacity .15s var(--sine); }
-  #t-stick.on { opacity: 1; }
-  #t-stick i { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px; border-radius: 50%; background: rgba(235,235,235,.85); border: 2px solid rgba(0,0,0,.45); }
+  /* the joystick, Roblox's own (their ask, 2026-12-11; mobile.js): a dark disc under the thumb, a line of
+     white dots back to where the touch began; nothing while no thumb's on it (until the first touch the
+     disc waits faintly at its spot). Measured on their video: the disc's rim a little lighter than it */
+  #t-stick { position: fixed; inset: 0; z-index: 13; pointer-events: none; }
+  #t-stick i { position: absolute; left: 0; top: 0; width: 66px; height: 66px; margin: -33px; box-sizing: border-box; border-radius: 50%;
+    background: rgba(0,0,0,.38) padding-box; border: 5px solid rgba(0,0,0,.24); opacity: 0; transition: opacity .2s var(--sine); }
+  #t-stick.on i { opacity: 1; transition: none; }
+  #t-stick.hint i { opacity: .55; }
+  #t-stick b { position: absolute; left: 0; top: 0; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.35); opacity: 0; }
+  #touch.editing #t-stick { display: none; }
   /* the HUD on touch, as in the video: the top buttons twice the size; the hotbar round slots under the
      top right ones, each on its own spot (mobile.js), a gun's rounds inside them (Show Weapon Ammo); the
      ammo in the bottom right corner under the jump button, the health bar in the bottom left one; no key
@@ -1517,10 +1523,15 @@
   .t-b.t-slot b { position: absolute; bottom: 3px; font: 900 15px Montserrat, Inter, sans-serif; text-shadow: var(--outline); pointer-events: none; }
   #t-edit { position: fixed; inset: 0; z-index: 14; pointer-events: none; color: #fff; }
   #t-edit .te-zone { position: absolute; top: 0; bottom: 0; }
-  #t-edit .te-zone.l { left: 0; width: 42%; background: rgba(255,255,255,.07); }
-  #t-edit .te-zone.r { left: 42%; right: 0; }
+  /* (the joystick's part of the screen, Roblox's: the left 40% under the top third; Left Handed the right;
+     held upright the bottom 40%) */
+  #t-edit .te-zone.l { left: 0; width: 40%; top: 33.333%; background: rgba(255,255,255,.1); border-radius: 0 12px 0 0; }
+  #t-edit .te-zone.l.flip { left: auto; right: 0; border-radius: 12px 0 0 0; }
+  #t-edit .te-zone.l.port { left: 0; right: 0; width: auto; top: 60%; border-radius: 0; }
+  #t-edit .te-zone.r { left: 40%; right: 0; }
+  #t-edit .te-zone.r.flip { left: 0; right: 40%; }
+  #t-edit .te-zone.r.port { left: 0; right: 0; bottom: 40%; }
   #t-edit .te-zone span { position: absolute; left: 50%; top: 50%; translate: -50% -50%; white-space: nowrap; font: 900 36px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.6); text-shadow: var(--outline); }
-  #t-edit .te-zone.l span { top: 74%; }
   #t-edit .te-pill { pointer-events: auto; position: absolute; top: 10px; right: 12px; display: flex; align-items: center; gap: 4px; height: 80px; padding: 0 8px;
     border-radius: 999px; background: rgba(0,0,0,.7); border: 2px solid var(--line); box-shadow: var(--glow); animation: dropIn .3s var(--back) backwards; }
   #t-edit .te-pill button { width: 64px; height: 64px; border: 0; border-radius: 50%; padding: 0; background: none; display: grid; place-items: center;

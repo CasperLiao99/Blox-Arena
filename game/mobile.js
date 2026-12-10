@@ -14,20 +14,25 @@
    the gear's pill (close, Settings, edit the layout) and the video's editor: the screen striped, drag
    a button to move it, its corner to size it, tap it to hide it (red) or show it, the hotbar's slots
    each on their own; its bar: close, settings, reset (a double tap), share / import a code, and three
-   layouts of your own (1, 2, 3). Shown with the touch control scheme (Input.scheme)
+   layouts of your own (1, 2, 3). Shown with the touch control scheme (Input.scheme). Their third ask
+   (2026-12-11): the joystick as Roblox's own (a dark disc under the thumb, a line of dots back to where
+   it began; only in Roblox's part of the screen, the bottom left), the crouch button a slide while you
+   run and a jump while you slide (as Rivals'), a bullet on the shoot button, the eye for first or third
+   person (touch only, player.js), inspect a magnifier, the leaderboard opened by a tap and shut by the
+   next one anywhere, and no size limit in the editor (but the screen's height, and grabbable)
    ===================================================================== */
 'use strict';
 
 const MOB_ICONS = {
-  fire: '<circle cx="12" cy="12" r="7"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>',
+  fire: '<g transform="rotate(-40 12 12)"><path fill="currentColor" stroke="none" d="M6.6 7.8h6.2v8.4H6.6a.9.9 0 0 1-.9-.9V8.7a.9.9 0 0 1 .9-.9z"/><path fill="currentColor" stroke="none" d="M13.9 7.8c4.9 0 8 2 9 4.2-1 2.2-4.1 4.2-9 4.2z"/><path stroke-width="2" d="M.9 9h2.4M.1 12h3.2M.9 15h2.4"/></g>',
   aim: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>',
   jump: '<path d="M12 20V5M5.5 11.5L12 5l6.5 6.5"/>',
-  crouch: '<path d="M12 4v15M5.5 12.5L12 19l6.5-6.5"/>',
+  crouch: '<path d="M12 4v15M5.5 12.5L12 19l6.5-6.5"/>', slide: '<path d="M5 3.5v7a5.5 5.5 0 0 0 5.5 5.5H20"/><path d="M15.8 11.8 20 16l-4.2 4.2"/>',
   reload: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M20 4.5v5h-5"/>',
   melee: '<path d="M14.5 3.5l6 6-9.5 9.5-3.5.5.5-3.5z"/><path d="M4 20l3-3"/>',
   util: '<circle cx="11" cy="14" r="6.5"/><path d="M13 7.5V5h4v3M17 5l2.5-2"/>',
   emote: '<circle cx="12" cy="12" r="9"/><path d="M8 14.5a4.5 4.5 0 0 0 8 0M9 9.5h.01M15 9.5h.01"/>',
-  inspect: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  view: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', inspect: '<circle cx="10" cy="13" r="5.6"/><path d="M14.1 17.1 19.6 22.6"/><path fill="currentColor" stroke="none" d="M18.6 1.4c.4 2.2 1.1 2.9 3.3 3.3-2.2.4-2.9 1.1-3.3 3.3-.4-2.2-1.1-2.9-3.3-3.3 2.2-.4 2.9-1.1 3.3-3.3z"/><path fill="currentColor" stroke="none" d="M4.6 2.4c.25 1.35.7 1.8 2.05 2.05-1.35.25-1.8.7-2.05 2.05-.25-1.35-.7-1.8-2.05-2.05 1.35-.25 1.8-.7 2.05-2.05z"/>',
   board: '<path d="M4 20v-7.5h4.5V20M9.75 20V5h4.5v15M15.5 20v-5H20v5"/>',
   pick: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/>'
 };
@@ -35,7 +40,8 @@ const MOB_ICONS = {
    of the screen's width and height (the thumbs' cluster, as their Rivals video has it: sizes a share of
    its height, shoot, aim and crouch 17%, jump 19%, reload 12%), or lx / rx and ty: layout pixels from
    the left / right edge and from the top (the ones by the top buttons, and under the hotbar's slots 3
-   and 4 as the video's). What it does: 'lmb' / 'rmb' the mouse buttons, 'crouch', 'pick', or a key.
+   and 4 as the video's). What it does: 'lmb' / 'rmb' the mouse buttons, 'crouch' (its key changes: crouchKey),
+   'pick', 'view' (first / third person), 'board' (the leaderboard, open till the next tap), or a key.
    when: 'fight' in the range or a match, alive with a weapon; 'move' those and the lobby. off: hidden
    until you show it in Button Layout (the video has no left shoot button out) */
 const MOB_BTNS = [
@@ -47,18 +53,28 @@ const MOB_BTNS = [
   { id: 'fire2', n: 'Shoot (Left)', i: 'fire', x: 0.085, y: 0.6, s: 100, act: 'lmb', when: 'fight', off: true },
   { id: 'melee', n: 'Quick Melee', i: 'melee', rx: 138, ty: 216, s: 60, act: 'KeyF', when: 'fight' },
   { id: 'util', n: 'Quick Utility', i: 'util', rx: 52, ty: 216, s: 60, act: 'KeyG', when: 'fight' },
-  { id: 'inspect', n: 'Inspect', i: 'inspect', lx: 72, ty: 150, s: 74, act: 'KeyV', when: 'fight' },
-  { id: 'pick', n: 'Change Weapons', i: 'pick', lx: 162, ty: 150, s: 74, act: 'pick', when: 'pick' },
-  { id: 'board', n: 'Leaderboard', i: 'board', lx: 252, ty: 150, s: 74, act: 'Tab', when: 'board' },
-  { id: 'emote', n: 'Emote', i: 'emote', lx: 342, ty: 150, s: 74, act: 'KeyY', when: 'move' }
+  { id: 'view', n: 'First / Third Person', i: 'view', lx: 72, ty: 150, s: 74, act: 'view', when: 'view' },
+  { id: 'inspect', n: 'Inspect', i: 'inspect', lx: 162, ty: 150, s: 74, act: 'KeyV', when: 'fight' },
+  { id: 'board', n: 'Leaderboard', i: 'board', lx: 252, ty: 150, s: 74, act: 'board', when: 'board' },
+  { id: 'emote', n: 'Emote', i: 'emote', lx: 342, ty: 150, s: 74, act: 'KeyY', when: 'move' },
+  { id: 'pick', n: 'Change Weapons', i: 'pick', lx: 432, ty: 150, s: 74, act: 'pick', when: 'pick' }
 ];
 /* the hotbar's four weapons: on touch a row of round slots under the top right buttons (index.html),
    each movable on its own in Button Layout as the video's are; s: a slot's size */
 const MOB_SLOTS = [0, 1, 2, 3].map(i => ({ id: 'slot' + i, n: 'Weapon ' + (i + 1), slot: i, rx: 52 + (3 - i) * 86, ty: 136, s: 76 }));
 const MOB_EDIT = MOB_BTNS.concat(MOB_SLOTS);
 const MOB_BY_ID = Object.fromEntries(MOB_EDIT.map(b => [b.id, b]));
-const MOB_STICK_R = 56;          // how far the joystick's knob goes (layout pixels)
-const MOB_STICK_AREA = 0.42;     // the joystick's side: this much of the screen's width
+/* the joystick, Roblox's own (their ask, 2026-12-11: "like default roblox instead of two circle"): it starts
+   where the thumb lands in Roblox's part of the screen (the left 40%, under the top third), a dark disc
+   stays under the thumb wherever it goes, a line of white dots runs back to where it began, each fainter.
+   Sizes measured on their video, in layout pixels: the disc 66, the dots 14 and 26 apart. Full speed 40
+   out (Roblox's 20 points) */
+const MOB_STICK_R = 40;
+const MOB_STICK_AREA = 0.4;
+const MOB_STICK_TOP = 1 / 3;
+const MOB_DISC = 66, MOB_DOT = 14, MOB_DOT_GAP = 26;
+const MOB_DOT_A = [0.62, 0.52, 0.45, 0.38, 0.32, 0.27, 0.22];
+const MOB_MIN_PX = 24;           // the smallest a button can be made (still grabbable to make it bigger)
 const MOB_LOOK = 360;            // a swipe across the whole screen: mouse pixels (sensitivity 1, about 180°)
 
 const MOB_UI = {
@@ -78,12 +94,12 @@ const Mobile = {
     const root = this.el = document.createElement('div');
     root.id = 'touch';
     root.className = 'hidden';
-    root.innerHTML = '<div id="t-pad"></div><div id="t-stick"><i></i></div><div id="t-btns">'
+    root.innerHTML = '<div id="t-pad"></div><div id="t-stick">' + MOB_DOT_A.map(() => '<b></b>').join('') + '<i></i></div><div id="t-btns">'
       + MOB_BTNS.map(b => `<button class="t-b" data-b="${b.id}" aria-label="${b.n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${MOB_ICONS[b.i]}</svg></button>`).join('')
       + '</div><div id="t-edit" class="hidden"></div>';
     document.body.appendChild(root);
     for (const b of root.querySelectorAll('.t-b')) this.btnEl[b.dataset.b] = b;
-    this.stickEl = root.querySelector('#t-stick'); this.knob = this.stickEl.querySelector('i');
+    this.stickEl = root.querySelector('#t-stick'); this.knob = this.stickEl.querySelector('i'); this.dots = [...this.stickEl.querySelectorAll('b')];
     const pad = root.querySelector('#t-pad'), btns = root.querySelector('#t-btns');
     pad.addEventListener('pointerdown', e => this.down(e, null));
     btns.addEventListener('pointerdown', e => { const b = e.target.closest('.t-b'); if (b) this.down(e, b.dataset.b); });
@@ -102,8 +118,13 @@ const Mobile = {
       const s = e.target.closest('[data-hk]'), a = s && BIND_BY[s.dataset.hk];
       if (a && Input.scheme === 'touch') this.pulse(a.g);
     });
-    // the gear's pill: a tap anywhere else shuts it
-    addEventListener('pointerdown', e => { if (this.gearOn && !e.target.closest('#t-gear, #btn-gear')) this.gear(false); }, true);
+    // the gear's pill: a tap anywhere else shuts it. The leaderboard (its button opened it): a tap anywhere
+    // shuts it and does nothing else, its click included (their ask, 2026-12-11)
+    addEventListener('pointerdown', e => {
+      if (this.gearOn && !e.target.closest('#t-gear, #btn-gear')) this.gear(false);
+      if (this.boardOpen) { this.boardOpen = false; this.eatClick = performance.now(); e.preventDefault(); e.stopPropagation(); Sfx.play('click', 0.4); }
+    }, true);
+    addEventListener('click', e => { if (performance.now() - (this.eatClick || -1e9) < 700) { this.eatClick = 0; e.preventDefault(); e.stopPropagation(); } }, true);
     Input.onScheme.push(() => this.apply());
     addEventListener('resize', () => this.place());
     this.apply();
@@ -135,7 +156,7 @@ const Mobile = {
       if (!e || typeof e !== 'object') continue;
       const x = +e.x, y = +e.y, s = +e.s;
       if (![x, y, s].every(isFinite)) continue;
-      o[b.id] = { x: clamp(x, 0, 1), y: clamp(y, 0, 1), s: clamp(s, 0.5, 1.8), h: !!e.h };
+      o[b.id] = { x: clamp(x, 0, 1), y: clamp(y, 0, 1), s: clamp(s, 0.05, 20), h: !!e.h };       // (no limit to the size, their ask 2026-12-11: place() keeps it on the screen)
       n++;
     }
     return n ? o : null;
@@ -161,7 +182,7 @@ const Mobile = {
     for (const b of MOB_EDIT) {
       const el = this.btnEl[b.id];
       if (!el) continue;                  // (the slots: buttons only while you edit)
-      const p = this.spot(b), px = Math.round(b.s * p.s);
+      const p = this.spot(b), px = Math.round(clamp(b.s * p.s, MOB_MIN_PX, innerHeight / (UI.scale || 1)));
       el.style.left = (p.x * 100) + '%'; el.style.top = (p.y * 100) + '%';
       el.style.width = el.style.height = px + 'px';
       el.style.setProperty('--a', alpha);
@@ -180,7 +201,8 @@ const Mobile = {
       if (!touch || !b) { el.style.left = el.style.top = el.style.scale = ''; el.classList.remove('t-own', 'gone'); return; }
       const p = this.spot(b);
       el.classList.add('t-own'); el.classList.toggle('gone', p.h);
-      el.style.left = (p.x * 100) + '%'; el.style.top = (p.y * 100) + '%'; el.style.scale = p.s === 1 ? '' : p.s;
+      const sc = clamp(p.s, MOB_MIN_PX / b.s, innerHeight / (UI.scale || 1) / b.s);
+      el.style.left = (p.x * 100) + '%'; el.style.top = (p.y * 100) + '%'; el.style.scale = sc === 1 ? '' : sc;
     });
   },
   /** a setting changed (UI.applySetting), or the control scheme. Your three layouts: the one in use is
@@ -210,26 +232,30 @@ const Mobile = {
     const p = G.player, st = G.state, def = p && p.weapon;
     const play = Input.scheme === 'touch' && !!p && (st === 'lobby' || st === 'range' || st === 'match') && !G.uiOpen && !Chat.isTyping();
     const fight = play && st !== 'lobby' && p.alive && !p.unarmed;
-    if (!play) { if (this.shown !== false) { this.shown = false; this.el.classList.add('hidden'); this.letGo(); } return; }
+    if (!play) { this.boardOpen = false; if (this.shown !== false) { this.shown = false; this.el.classList.add('hidden'); this.letGo(); } return; }
     if (this.shown !== true || this.placedIn !== st) { this.shown = true; this.placedIn = st; this.el.classList.remove('hidden'); this.place(); }
     const when = {
       fight, move: play && p.alive, gun: fight && !!def.mag,
       aim: fight && (!def.melee && !def.throwable || def.cls === 'knife'),
       pick: play && (st === 'range' || (st === 'match' && typeof Match.canRepick === 'function' && Match.canRepick())),
-      board: play && st !== 'lobby'
+      board: play && st !== 'lobby', view: play && st !== 'lobby' && p.alive
     };
     for (const b of MOB_BTNS) {
       const on = !!when[b.when], el = this.btnEl[b.id];
       if (el._on !== on) { el._on = on; el.classList.toggle('off', !on); if (!on) this.dropButton(b.id); }
     }
+    if (this.boardOpen && !when.board) this.boardOpen = false;
+    // the crouch button shows what a press does now, as Rivals' (their ask, 2026-12-11): running, a slide;
+    // sliding, a jump out of it
+    const ck = this.crouchKey(), ci = ck === 'Space' ? 'jump' : ck === 'ShiftLeft' ? 'slide' : 'crouch';
+    this.crouchIcon(ci);
     // the joystick into the move
     const f = this.stickF;
     if (f) {
       const r = MOB_STICK_R * (UI.scale || 1), dx = (f.x - f.x0) / r, dy = (f.y - f.y0) / r, m = Math.hypot(dx, dy), dz = clamp(Settings.data.touchDead, 0, 0.6);
       const k = m <= dz ? 0 : Math.min(1, (m - dz) / (1 - dz)) / m;
       Input.stick.x = dx * k; Input.stick.y = -dy * k;
-      const c = Math.min(1, m);
-      this.knob.style.translate = `${(m ? dx / m : 0) * c * MOB_STICK_R}px ${(m ? dy / m : 0) * c * MOB_STICK_R}px`;
+      this.drawStick(f);
     } else if (Input.scheme === 'touch') Input.stick.x = Input.stick.y = 0;
   },
 
@@ -245,20 +271,20 @@ const Mobile = {
       const b = MOB_BY_ID[id];
       f.act = b.act === 'crouch' ? this.crouchKey() : b.act;
       if (b.act === 'pick') { this.pulse(G.state === 'range' ? 'Act:weapons' : 'Act:swap'); f.act = null; }
+      if (b.act === 'board') { this.boardOpen = true; f.act = null; Sfx.play('click', 0.4); }
+      if (b.act === 'view') { this.toggleView(); f.act = null; }
       if (f.act) this.hold(f.act, true);
       this.btnEl[id].classList.add('on');
       Sfx.init && Sfx.init();
     } else {
-      const sx = e.clientX / innerWidth, left = Settings.data.touchLeft;
-      if (!this.stickF && (left ? sx > 1 - MOB_STICK_AREA : sx < MOB_STICK_AREA)) {
+      if (!this.stickF && this.inStickZone(e.clientX / innerWidth, e.clientY / innerHeight)) {
         // the joystick, where the thumb landed (kept a reach in from the edge)
         const r = MOB_STICK_R * (UI.scale || 1);
         f.stick = true;
         f.x0 = clamp(e.clientX, r + 8, innerWidth - r - 8); f.y0 = clamp(e.clientY, r + 8, innerHeight - r - 8);
-        this.stickF = f;
-        const s = UI.scale || 1;
-        this.stickEl.classList.add('on');
-        this.stickEl.style.left = (f.x0 / s) + 'px'; this.stickEl.style.top = (f.y0 / s) + 'px';
+        this.stickF = f; this.stickUsed = true;
+        this.stickEl.classList.remove('hint'); this.stickEl.classList.add('on');
+        this.drawStick(f);
       } else {
         // the camera: and a second tap soon after a first, held, shoots (Double Tap to Shoot)
         const now = performance.now();
@@ -294,7 +320,7 @@ const Mobile = {
   endFinger(f) {
     if (f.act) this.hold(f.act, false);
     if (f.b) this.btnEl[f.b].classList.remove('on');
-    if (f === this.stickF) { this.stickF = null; this.stickEl.classList.remove('on'); this.knob.style.translate = '0 0'; Input.stick.x = Input.stick.y = 0; this.stickRest(); }
+    if (f === this.stickF) { this.stickF = null; this.stickEl.classList.remove('on'); Input.stick.x = Input.stick.y = 0; this.stickRest(); }
   },
   /** a button that went away under a finger: let go of it */
   dropButton(id) { for (const f of this.fingers.values()) if (f.b === id) { this.endFinger(f); f.b = null; f.act = null; } },
@@ -307,13 +333,53 @@ const Mobile = {
   },
   /** a key pressed for one frame */
   pulse(code) { Input.src(code, 'pulse', true); this.pulses.push({ code, f: G.frame }); },
-  /** crouch, or (running) a slide: Rivals' one button for both */
-  crouchKey() { const p = G.player; return p && p.grounded && Math.hypot(p.vel.x, p.vel.z) > RUN_SPEED * 0.7 ? 'ShiftLeft' : 'KeyC'; },
-  /** the joystick's spot shown faintly where it usually goes, while no thumb's on it */
+  /** what the crouch button does now, Rivals' one button: crouch; moving (as fast as the game counts a
+      running slide), a slide; sliding, a jump out of it (a slide jump) */
+  crouchKey() {
+    const p = G.player;
+    if (!p || !p.alive) return 'KeyC';
+    if (p.sliding) return 'Space';
+    return p.grounded && !(p.slideCooldown > 0) && !p.frozen && Math.hypot(p.vel.x, p.vel.z) >= SLIDE_RUN_THRESHOLD ? 'ShiftLeft' : 'KeyC';
+  },
+  crouchIcon(ci) {
+    const el = this.btnEl.crouch;
+    if (el._i !== ci) { el._i = ci; el.querySelector('svg').innerHTML = MOB_ICONS[ci]; }
+  },
+  /** the eye: first or third person (touch only, their ask 2026-12-11: player.js) */
+  toggleView() {
+    const d = Settings.data;
+    d.touchView = d.touchView === 'third' ? 'first' : 'third';
+    Settings.save(); Sfx.play('click', 0.5);
+  },
+  /** the joystick's part of the screen, Roblox's: the left 40% under the top third (Left Handed: the right);
+      held upright, the bottom 40% all the way across */
+  inStickZone(sx, sy) {
+    if (innerHeight > innerWidth) return sy > 0.6;
+    return (Settings.data.touchLeft ? sx > 1 - MOB_STICK_AREA : sx < MOB_STICK_AREA) && sy > MOB_STICK_TOP;
+  },
+  /** the joystick drawn, Roblox's way: the disc under the thumb, the dots from it back to where the touch
+      began (a long pull spreads them out to reach) */
+  drawStick(f) {
+    const s = UI.scale || 1, ex = f.x / s, ey = f.y / s, L = Math.hypot(f.x0 / s - ex, f.y0 / s - ey);
+    const ux = L ? (f.x0 / s - ex) / L : 0, uy = L ? (f.y0 / s - ey) / L : 0;
+    this.knob.style.left = ex + 'px'; this.knob.style.top = ey + 'px';
+    const n = this.dots.length, first = MOB_DISC / 2 + MOB_DOT_GAP, avail = L - MOB_DOT * 1.5;
+    const gap = Math.max(MOB_DOT_GAP, (avail - first) / (n - 1));
+    for (let i = 0; i < n; i++) {
+      const d = this.dots[i], at = first + gap * i, k = clamp(1 - (at - avail) / gap, 0, 1);
+      if (k <= 0) { if (d._a !== 0) { d._a = 0; d.style.opacity = 0; } continue; }
+      d._a = 1; d.style.opacity = MOB_DOT_A[i];
+      d.style.left = (ex + ux * at) + 'px'; d.style.top = (ey + uy * at) + 'px'; d.style.scale = k;
+    }
+  },
+  /** no thumb on it: nothing shows. Until your first touch of it, though, its disc waits faintly a little in
+      from the bottom corner, where Roblox's does, so you can find it */
   stickRest() {
     if (this.stickF) return;
-    const left = Settings.data.touchLeft;
-    this.stickEl.style.left = ((left ? 0.87 : 0.13) * 100) + '%'; this.stickEl.style.top = '75%';
+    for (const d of this.dots) { d._a = 0; d.style.opacity = 0; }
+    const k = UI.scale || 1, W = innerWidth / k, H = innerHeight / k, left = Settings.data.touchLeft;
+    this.knob.style.left = (left ? W - 130 : 130) + 'px'; this.knob.style.top = (H - 110) + 'px';
+    this.stickEl.classList.toggle('hint', !this.stickUsed);
   },
 
   // ------------------------------------------------------------ the gear's pill (touch)
@@ -360,11 +426,13 @@ const Mobile = {
       this.btnEl[b.id] = el;
     }
     for (const b of MOB_EDIT) { const el = this.btnEl[b.id]; el.classList.remove('off'); el.insertAdjacentHTML('beforeend', `<i class="t-rs">${mobI('size')}</i>`); }
+    this.crouchIcon('crouch');
     this.el.classList.remove('hidden'); this.el.classList.add('editing');
     document.body.classList.add('tedit');
     const E = $('t-edit'), tb = (a, i, n) => `<button data-te="${a}" aria-label="${n}" title="${n}">${mobI(i)}</button>`;
     E.classList.remove('hidden');
-    E.innerHTML = '<div class="te-zone l"><span>Joystick</span></div>' + (d.touchShoot2 ? '<div class="te-zone r"><span>Double Tap To Attack</span></div>' : '')
+    const zc = (d.touchLeft ? ' flip' : '') + (innerHeight > innerWidth ? ' port' : '');
+    E.innerHTML = `<div class="te-zone l${zc}"><span>Joystick</span></div>` + (d.touchShoot2 ? `<div class="te-zone r${zc}"><span>Double Tap To Attack</span></div>` : '')
       + `<div class="te-pill">${tb('done', 'close', 'Close')}${tb('set', 'gear', 'Edit your settings')}${tb('reset', 'reset', 'Double tap to reset this layout')}${tb('share', 'share', 'Share & import this layout')}`
       + [0, 1, 2].map(i => `<button class="te-n${i === this.slotN ? ' on' : ''}" data-te="slot" data-i="${i}" aria-label="Layout ${i + 1}">${i + 1}</button>`).join('') + '</div>'
       + '<div class="te-tip hidden"></div><div class="te-share hidden"></div>';
@@ -390,7 +458,7 @@ const Mobile = {
   editMove(f) {
     if (!f.b) return;
     const o = this.draft[f.b];
-    if (f.rs) o.s = clamp(f.s0 * Math.hypot(f.x - f.cx, f.y - f.cy) / f.d0, 0.5, 1.8);
+    if (f.rs) { const b = MOB_BY_ID[f.b]; o.s = clamp(f.s0 * Math.hypot(f.x - f.cx, f.y - f.cy) / f.d0, MOB_MIN_PX / b.s, innerHeight / (UI.scale || 1) / b.s); }
     else {
       const dx = (f.x - f.x0) / innerWidth, dy = (f.y - f.y0) / innerHeight;
       o.x = clamp(f.ox + (this.mirrored(MOB_BY_ID[f.b]) ? -dx : dx), 0.02, 0.98); o.y = clamp(f.oy + dy, 0.03, 0.97);

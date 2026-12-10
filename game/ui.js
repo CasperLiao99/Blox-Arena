@@ -235,7 +235,7 @@ const UI = {
   /** reload HUD: phase 1 = ring + bullets filling while the new mag goes in,
       phase 2 = the bar running down for the rest of the reload (switching skips it) */
   updateReload(p) {
-    const r = p.alive && G.cam.mode === 'fp' ? p.reloadProgress() || p.cooldownProgress() : null;
+    const r = p.alive && (G.cam.mode === 'fp' || PlayerCtl.tpFight) ? p.reloadProgress() || p.cooldownProgress() : null;
     const key = r ? r.phase + ':' + Math.round(r.p * 60) : 'none';
     if (key === this.last.rld) return;
     this.last.rld = key;
@@ -1354,7 +1354,7 @@ const UI = {
     const gap = S.staticCrosshair ? S.chGap : Math.round((S.chGap + this.spread + move + (cw.grounded ? 0 : 6)) * (1 - cw.ads * 0.7));
     // no crosshair while emoting; the Uzi aims over its sights, so it keeps the crosshair
     // (Aiming Animation off: no sights come up, so the crosshair stays)
-    const hideCh = VM.scoped() || (cw.ads > 0.5 && !S.crosshairWhileAiming && !cw.weapon.adsCross && (S.aimAnim !== false || cw.weapon.scope)) || (!wch && G.cam.mode !== 'fp');
+    const hideCh = VM.scoped() || (cw.ads > 0.5 && !S.crosshairWhileAiming && !cw.weapon.adsCross && (S.aimAnim !== false || cw.weapon.scope)) || (!wch && G.cam.mode !== 'fp' && !PlayerCtl.tpFight);
     const key = gap + ':' + (hideCh ? 1 : 0);
     if (key !== this.last.ch) {
       this.last.ch = key;
@@ -1381,7 +1381,7 @@ const UI = {
     this.updateReload(p);
     if (this.hmT > 0) { this.hmT -= dt; if (this.hmT <= 0) this.el.hitmarker.style.opacity = 0; }
     // grenade: aim arc + fuse countdown
-    const cooking = p.alive && (p.nadeState === 'pull' || p.nadeState === 'cocked') && G.cam.mode === 'fp';
+    const cooking = p.alive && (p.nadeState === 'pull' || p.nadeState === 'cocked') && (G.cam.mode === 'fp' || PlayerCtl.tpFight);
     if (cooking) {
       p.throwParams(this._pp, this._pv);
       FX.predict(this._pp, this._pv, p.cooking ? p.cookT : p.weapon.fuse);
@@ -1408,7 +1408,8 @@ const UI = {
     if (this.last.lock !== hint) { this.last.lock = hint; this.el.lockhint.classList.toggle('hidden', !hint); }
     this.updatePlayerList(dt);
     // Tab: the board, the world blurred behind it (also on the results screen)
-    const tab = (G.state === 'match' || G.state === 'range' || G.state === 'spec') && Input.down('Tab') && (!G.uiOpen || G.uiOpen === 'results') && !Chat.isTyping();
+    // (touch: its button opens it till the next tap anywhere, mobile.js)
+    const tab = (G.state === 'match' || G.state === 'range' || G.state === 'spec') && (Input.down('Tab') || (typeof Mobile !== 'undefined' && Mobile.boardOpen)) && (!G.uiOpen || G.uiOpen === 'results') && !Chat.isTyping();
     if (tab) this.renderBoard();
     if (this.last.tab !== tab) {
       this.last.tab = tab;

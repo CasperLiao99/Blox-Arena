@@ -43,7 +43,7 @@ const Assist = {
   look(dt, p, c, eye, engaged) {
     const S = Settings.data, k = clamp(S.aimAssist, 0, 1);
     this.fr = 1;
-    if (!this.on() || !(k > 0) || !p.alive || p.unarmed || G.cam.mode !== 'fp' || this.blind() || p.weapon.throwable) { this.tgt = null; this.vy = this.vp = 0; return; }
+    if (!this.on() || !(k > 0) || !p.alive || p.unarmed || (G.cam.mode !== 'fp' && !PlayerCtl.tpFight) || this.blind() || p.weapon.throwable) { this.tgt = null; this.vy = this.vp = 0; return; }
     const def = p.weapon, reach = def.melee ? def.range + 2.5 : (def.range || 220);
     const dir = lookDir(c.yaw, c.pitch, _asD);
     // the enemy nearest the crosshair inside the cone (the one you're on stays yours a little further out: 1.2 times)
@@ -84,7 +84,7 @@ const Assist = {
   autoFire(dt, p, eye, dir) {
     const S = Settings.data, mode = S.autoShoot, def = p.weapon;
     const off = !this.on() || (mode !== 'on' && mode !== 'dynamic') || !p.alive || p.unarmed || def.throwable || p.nadeState
-      || G.cam.mode !== 'fp' || this.blind() || (def.scope && !VM.scoped());
+      || (G.cam.mode !== 'fp' && !PlayerCtl.tpFight) || this.blind() || (def.scope && !VM.scoped());
     if (off) { this.onT = 0; return false; }
     const reach = def.melee ? def.range + 0.4 : (def.range || 300);
     const h = Combat.hitscanAll(p, _asO.copy(eye), _asD.copy(dir), reach).list[0];
