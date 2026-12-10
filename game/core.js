@@ -226,6 +226,7 @@ const Input = {
       this.skipMoves = 1;
       this.ema = 0.75;
       if (!this.locked) this.dragLock = false;
+      else if (this.scheme === 'touch') this.unlock();      // (one asked for just before a switch to touch, granted after it)
     });
   },
   /** one locked mouse move (from either event in init) */
@@ -247,6 +248,10 @@ const Input = {
   /** raw mouse input when the browser has it (Chrome/Edge: unadjustedMovement), the way PC
       games read the mouse: no Windows pointer acceleration and no bogus jumps */
   lock() {
+    // never with the touch buttons: a browser that granted it (a phone emulator, a touch screen) took the
+    // fingers' drags, so joining the range or a match left the camera and the joystick dead until the
+    // layout editor let it go (their report, 2026-12-11)
+    if (this.scheme === 'touch') return;
     const plain = () => { try { const p = this.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ } };
     let p;
     try { p = this.canvas.requestPointerLock({ unadjustedMovement: true }); } catch (e) { this.raw = false; plain(); return; }
