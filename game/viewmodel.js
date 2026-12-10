@@ -9,8 +9,10 @@
 // sat 0.016 below the line in their aim pose, blender/anim_build.py ads_place; Image #13, sideways).
 // rx / fx: where the rear notch's and the front post's middles really are, sideways, in the gun's
 // own units (measured from the model: the sight points, Assets.points, are on its middle line, x 0,
-// but the AK's notch is centred 0.004 left of it and its post 0.00135 left)
-const VM_SIGHTS_LEVEL = { ak: { rx: -0.004, fx: -0.00135 } };
+// but the AK's notch is centred 0.002 left of it and its post 0.0005 left. These were 0.004 and
+// 0.00135 on the AK that was twice as wide: halving it (2026-12-10) left the post 4.6 px beside the
+// notch's middle at 1080p, their "its not align")
+const VM_SIGHTS_LEVEL = { ak: { rx: -0.002, fx: -0.0005 } };
 const _vfq = new THREE.Quaternion(), _vfo = new THREE.Vector3(), _vft = new THREE.Vector3(), _vfi = new THREE.Quaternion();
 
 const VM = {
@@ -112,7 +114,9 @@ const VM = {
         // while aiming, keep the sights steady (just a kick); hip fire plays the full clip,
         // which for the shotgun / sniper also works the pump / bolt. A scoped gun always plays
         // it: the shot drops you out of the scope, and you should see the bolt worked
-        if (this.ads > 0.3 && !WEAPON_DEFS[this.weaponId].scope) { this.kick += WEAPON_DEFS[this.weaponId].cls === 'pistol' ? 0.03 : 0.035; this.kickRot += 0.012; }
+        // The Shotgun aimed still works its pump: its own clip, held on the sights (their ask, 2026-12-10)
+        if (this.ads > 0.3 && c.adsFire) this.anim.play('act', c.adsFire, { fade: 0.02, restart: true, onEnd: end });
+        else if (this.ads > 0.3 && !WEAPON_DEFS[this.weaponId].scope) { this.kick += WEAPON_DEFS[this.weaponId].cls === 'pistol' ? 0.03 : 0.035; this.kickRot += 0.012; }
         else this.anim.play('act', c.fire, { fade: 0.02, restart: true, onEnd: end });
         { const d = WEAPON_DEFS[this.weaponId]; PlayerCtl.impact(0.006 + d.recoil * 0.5, (Math.random() - 0.5) * (0.006 + d.recoil * 0.35)); }
         if (!Settings.data.hideMuzzleFlash) { this.flash.visible = true; this.flashT = 0.045; this.flash.material.rotation = Math.random() * 6.28; }

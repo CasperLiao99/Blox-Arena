@@ -89,11 +89,11 @@ const GRENADE_CLIPS = { idle: 'grenade_idle', equip: 'grenade_equip', pull: 'gre
   inspect: 'grenade_inspect', tp: 'tp_grenade', tpPull: 'tp_grenade_pull', tpCocked: 'tp_grenade_cocked', tpRelease: 'tp_throw_release' };
 const WEAPON_CLIPS = {
   ak: { idle: 'ak_idle', equip: 'ak_equip', fire: 'ak_fire', reload: 'ak_reload', inspect: 'ak_inspect', tp: 'tp_ak', tpReload: 'tp_reload_ak' },
-  shotgun: { idle: 'shotgun_idle', equip: 'shotgun_equip', fire: 'shotgun_fire', pumpFire: true, reloadStart: 'shotgun_reload_start',
+  shotgun: { idle: 'shotgun_idle', equip: 'shotgun_equip', fire: 'shotgun_fire', adsFire: 'shotgun_ads_fire', pumpFire: true, reloadStart: 'shotgun_reload_start',
     reloadShell: 'shotgun_insert', reloadEnd: 'shotgun_reload_end', inspect: 'shotgun_inspect', tp: 'tp_shotgun', tpShell: 'tp_shell', tpPump: 'tp_pump' },
   sniper: { idle: 'sniper_idle', equip: 'sniper_equip', fire: 'sniper_fire', pumpFire: true, reload: 'sniper_reload', inspect: 'sniper_inspect',
     tp: 'tp_sniper', tpReload: 'tp_reload_sniper' },
-  // the Handgun's own reload racks the slide (with its Handgun Cock sound); the Uzi keeps the plain one
+  // the Handgun's own reload racks the slide (its Handgun Slide Pull and Slide Release sounds); the Uzi keeps the plain one
   g17: Object.assign({}, PISTOL_CLIPS, { reload: 'g17_reload' }), mp: PISTOL_CLIPS,
   revolver: { idle: 'revolver_idle', equip: 'revolver_equip', fire: 'revolver_fire', reload: 'revolver_reload',
     inspect: 'revolver_inspect', tp: 'tp_pistol', tpReload: 'tp_reload_pistol' },

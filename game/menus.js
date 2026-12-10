@@ -22,8 +22,14 @@ const MB_ICONS = {
   gift: 'M4 11h16v10H4zm-1-4h18v3H3zm8 0h2v14h-2zM8.5 7a2.5 2.5 0 1 1 3.5-2.3V7zm7 0H12V4.7A2.5 2.5 0 1 1 15.5 7z',
   wrap: 'M6 3h13v11.5H8.6A3.6 3.6 0 0 0 5 18.1V4a1 1 0 0 1 1-1zm2.6 13.5H21V21H8.6a2.25 2.25 0 1 1 0-4.5z',
   check: 'M9.2 16.6 4.9 12.3l-1.8 1.8 6.1 6.1L21 8.4l-1.8-1.8z',
+  // (the Daily Shop's: Finishers a burst, Charms sparkles, Login Rewards a calendar, the clock a stopwatch)
+  fin: 'M12.0 0.8L13.4 6.6L17.6 2.3L16.0 8.0L21.7 6.4L17.4 10.6L23.2 12.0L17.4 13.4L21.7 17.6L16.0 16.0L17.6 21.7L13.4 17.4L12.0 23.2L10.6 17.4L6.4 21.7L8.0 16.0L2.3 17.6L6.6 13.4L0.8 12.0L6.6 10.6L2.3 6.4L8.0 8.0L6.4 2.3L10.6 6.6z',
+  charm: 'M10 2l2.2 6.8L19 11l-6.8 2.2L10 20l-2.2-6.8L1 11l6.8-2.2zm9 12 1 3 3 1-3 1-1 3-1-3-3-1 3-1z',
+  cal: 'M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zM5 9v11h14V9zm2 3h4v4H7z',
+  watch: 'M9 1h6v2H9zm9.4 4.2 1.4-1.4 1.4 1.4-1.4 1.4zM12 4a9 9 0 1 1 0 18 9 9 0 1 1 0-18zm0 2a7 7 0 1 0 0 14 7 7 0 1 0 0-14zm-1 2h2v6h-2z',
   wallet: 'M4 5h14a2 2 0 0 1 2 2v1h-6a3 3 0 0 0 0 6h6v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm10 4.5h8v3h-8a1.5 1.5 0 0 1 0-3z'
 };
+const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const svgI = (k, cls) => `<svg class="${cls || 'i'}" viewBox="0 0 24 24"><path d="${MB_ICONS[k]}"/></svg>`;
 /* cube packs and the Premium Pass: real money (their ask: dollars where Rivals has Robux). Shown
    from these until the server says its own prices (server.js PRODUCTS: keep both the same). Cubes
@@ -44,7 +50,6 @@ const SCREENS = {
 const BOX_RC = '#c3c3c3';           // every box's card the same colour (their ask, 2026-12-10: none looks rarer than another)
 const money = usd => '$' + usd.toFixed(2);
 const cents = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toFixed(2);       // (Credit: kept in cents)
-const MODE_SUB = { '1v1': 'Duel', '2v2': 'Teams of 2', '3v3': 'Teams of 3', ffa: 'Free for all' };
 
 const Menus = {
   screen: null, tab: null, confirmFn: null,
@@ -52,13 +57,11 @@ const Menus = {
   init() {
     const bar = $('mbar');
     const btns = [['backpack', 'Backpack'], ['weapons', 'Weapons'], ['tasks', 'Tasks'], ['shop', 'Shop'], ['pass', 'Pass'], ['settings', 'Settings']];
-    bar.innerHTML = `<div class="mb-modes hidden" id="mb-modes">${QUEUE_STATIONS.map(s => `<button class="mm" data-play="${s.id}"><b>${escapeHtml(s.label)}</b><span>${MODE_SUB[s.id] || ''}</span></button>`).join('')}`
-      + `<button class="mm" data-play="range"><b>Range</b><span>Practice</span></button></div>`
-      + `<button class="mb-play" id="mb-play">${svgI('play')}PLAY</button>`
+    // PLAY opens the modes screen (playmenu.js: their ask, 2026-12-10, Rivals' layout)
+    bar.innerHTML = `<button class="mb-play" id="mb-play">${svgI('play')}PLAY</button>`
       + `<div class="mb-row">${btns.map(([k, n], i) => `<button class="mb" data-m="${k}" style="--i:${i}">${svgI(k)}<span>${n}</span><i class="dot hidden"></i></button>`).join('')}</div>`;
-    $('mb-play').onclick = () => { if (this.search) this.stopSearch(); else { $('mb-modes').classList.toggle('hidden'); Sfx.play('click', 0.6); } };
+    $('mb-play').onclick = () => { if (this.search) this.stopSearch(); else PlayMenu.open(); };
     $('mb-search').onclick = e => { if (e.target.closest('.x')) this.stopSearch(); };
-    bar.querySelectorAll('[data-play]').forEach(b => b.onclick = () => this.play(b.dataset.play));
     bar.querySelectorAll('.mb').forEach(b => b.onclick = () => {
       Sfx.play('click', 0.6);
       if (b.dataset.m === 'settings') UI.toggleMenu(true); else this.open(b.dataset.m);
@@ -80,19 +83,18 @@ const Menus = {
       else if (G.uiOpen === 'loginpop') this.closeLogin();
       else if (G.uiOpen === 'ubres') Unbox.closeResults();
     });
-    document.addEventListener('pointerdown', e => { if (!e.target.closest('#mbar')) $('mb-modes').classList.add('hidden'); });
   },
 
   // ------------------------------------------------------------ bar
   /** every frame: the bar shows in the lobby when nothing is open; its dots count what you can claim */
   update(dt) {
     this.updateSearch(dt);
+    if (this.screen === 'shop' && this.tab === 'daily') this.dailyTick();
     // (not on a queue pad either: its VS bar has the bottom of the screen)
     const show = G.state === 'lobby' && !G.uiOpen && $('vsbar').classList.contains('hidden');
     if (show !== this.barOn) {
       this.barOn = show;
       $('mbar').classList.toggle('hidden', !show);
-      if (!show) $('mb-modes').classList.add('hidden');
     }
     if (!show || (this.dotT = (this.dotT || 0) - dt) > 0) return;
     this.dotT = 0.5;
@@ -110,7 +112,6 @@ const Menus = {
      playing with the people in your own server. */
   search: null,          // { st, t: seconds, n: searching, need, net }
   play(id) {
-    $('mb-modes').classList.add('hidden');
     Sfx.play('click', 0.7);
     if (G.state !== 'lobby' || G.uiOpen) return;
     if (id === 'range') { this.stopSearch(true); Range.enter(); return; }
@@ -170,8 +171,8 @@ const Menus = {
     else if (G.uiOpen === 'avatar') UI.closeAvatar();
     else if (G.uiOpen === 'servers') UI.closeServers();
     else if (G.uiOpen === 'armory') Armory.close(true);
+    else if (G.uiOpen === 'play') PlayMenu.close(true);
     else if (G.uiOpen === 'menu' && !onPad) UI.toggleMenu(false);
-    $('mb-modes').classList.add('hidden');            // (PLAY's list of modes)
     Social.closePop();                                 // (View Avatar, Send Gift)
     if (!onPad) Social.closeCard();                    // (a player's card doesn't come into the match either)
   },
@@ -232,7 +233,9 @@ const Menus = {
     cr.classList.toggle('hidden', !showCr);
     if (showCr) cr.querySelector('span').textContent = cents(Account.credit());
     const top = body.scrollTop;
+    if (this.lz) this.lz.q.length = 0;           // (only what this draw still shows)
     body.innerHTML = this['draw_' + this.screen](this.tab);
+    this.runLazy();
     body.classList.toggle('fresh', !!fresh);
     if (fresh) { body.scrollTop = 0; void body.offsetWidth; } else body.scrollTop = top;
     body.querySelectorAll('.pop').forEach((el, i) => el.style.setProperty('--i', Math.min(i, 14)));
@@ -247,6 +250,7 @@ const Menus = {
       case 'tab': if (d.tab !== this.tab) { this.tab = d.tab; Sfx.play('click', 0.5); this.render(true); } return;
       case 'goto': { const m = d.m, t = d.tab; this.confirmClose(true); this.screen = null; G.uiOpen = null; this.open(m, t); return; }
       case 'buy-wrap': { const w = WRAP_BY_ID[d.id]; this.confirm(`Buy the ${w.name} wrap?`, `It's for the ${WEAPON_DEFS[w.w].name}: put it on in the Weapons menu.`, w.price, () => Progress.buyWrap(d.id)); return; }
+      case 'dly-refresh': this.confirm('Refresh the Daily Shop?', 'Every featured wrap, finisher, wrap and charm in it changes now (they would at midnight anyway).', DAILY_REFRESH, () => { if (Progress.refreshDaily()) { Sfx.play('equip', 0.6); this.render(true); } return false; }); return;
       case 'buy-paint': { const p = PAINT_BY_ID[d.id]; this.confirm('Buy ' + p.name + '?', 'Your name in the lobby and the chat, in this colour.', p.price, () => Progress.buyPaint(d.id)); return; }
       case 'buy-real': Account.buy(d.id); return;
       case 'spend': {            // Buy, in the Credit box: yours at once (not done: the box again, as it is now)
@@ -379,7 +383,7 @@ const Menus = {
     const own = Progress.hasItem(cat, it.id), kind = cat === 'charm' ? 'Charm' : 'Finisher';
     const foot = own ? `<span class="wc-ck">${svgI('check')}</span>` : this.price('buy-item', it.id, it.price, ` data-cat="${cat}"`);
     return `<div class="wcard pop" style="--rc:${RARITIES[it.r].color}" title="${escapeHtml(it.name)} · ${kind} · ${WEAPON_DEFS[it.w].name} · ${RARITIES[it.r].name}">`
-      + `<img class="wc-pic${cat === 'fin' ? ' fin' : ''}" src="${Charms.pic(cat, it.id)}" alt=""><div class="wc-wpn"><img src="${UI.icons[it.w]}" alt=""></div>`
+      + `<img class="wc-pic${cat === 'fin' ? ' fin' : ''}" ${cat === 'fin' ? `src="${Charms.pic(cat, it.id)}"` : this.lazy('c:' + it.look, () => Charms.pic(cat, it.id))} alt=""><div class="wc-wpn"><img src="${UI.icons[it.w]}" alt=""></div>`
       + `<div class="wc-n">${escapeHtml(it.name)}</div>${foot}</div>`;
   },
   /** a box's card: its picture, what's in it, View (its contents) and its price, or Open (yours: how
@@ -439,8 +443,42 @@ const Menus = {
     const own = Progress.hasWrap(w.id);
     const foot = own ? `<span class="wc-ck">${svgI('check')}</span>` : this.price('buy-wrap', w.id, w.price);
     return `<div class="wcard pop" style="--rc:${RARITIES[w.r].color}" title="${escapeHtml(w.name)} · ${WEAPON_DEFS[w.w].name} · ${RARITIES[w.r].name}">`
-      + `<img class="wc-roll" src="${Wraps.roll(w)}" alt=""><div class="wc-wpn"><img src="${UI.icons[w.w]}" alt=""></div>`
+      + `<img class="wc-roll" ${this.lazy('r:' + w.look, () => Wraps.roll(w))} alt=""><div class="wc-wpn"><img src="${UI.icons[w.w]}" alt=""></div>`
       + `<div class="wc-n">${escapeHtml(w.name)}</div>${foot}</div>`;
+  },
+  /** a picture that may not be drawn yet (the Daily Shop's 40-odd took 1.5 s cold, the tab frozen
+      till they were): drawn already, its src; else a blank one, drawn after the tab shows, one a
+      frame from the top (runLazy) -> the img's src attribute */
+  lazy(key, fn) {
+    const L = this.lz || (this.lz = { done: new Map(), q: [] });
+    if (L.done.has(key)) return `src="${L.done.get(key)}"`;
+    if (!L.q.some(j => j.key === key)) L.q.push({ key, fn });
+    return `src="${BLANK_IMG}" data-lz="${key}"`;
+  },
+  runLazy() {
+    const L = this.lz;
+    if (!L || L.run || !L.q.length) return;
+    L.run = true;
+    const step = () => {
+      const t = performance.now();
+      while (L.q.length && performance.now() - t < 12) {
+        const j = L.q.shift();
+        let src = BLANK_IMG;
+        try { src = j.fn() || BLANK_IMG; } catch (e) { console.warn('picture', j.key, e); }
+        L.done.set(j.key, src);
+        document.querySelectorAll(`#mscreen img[data-lz="${j.key}"]`).forEach(im => { im.src = src; im.removeAttribute('data-lz'); im.classList.add('lz-in'); });
+      }
+      if (L.q.length && this.screen) requestAnimationFrame(step); else L.run = false;
+    };
+    requestAnimationFrame(step);
+  },
+  /** a featured wrap (the Daily Shop's top row, where Rivals has its skins): its name over the weapon
+      wearing it, drawn big and spilling out of the card, the price hanging off the bottom */
+  featCard(w) {
+    const own = Progress.hasWrap(w.id), wn = WEAPON_DEFS[w.w].name;
+    const foot = own ? `<span class="wc-ck">${svgI('check')}</span>` : this.price('buy-wrap', w.id, w.price);
+    return `<div class="dfc pop" style="--rc:${RARITIES[w.r].color}" title="${escapeHtml(w.name)} · ${wn} · ${RARITIES[w.r].name}">`
+      + `<img class="dfc-pic" ${this.lazy('f:' + w.w + ':' + w.look, () => Progress.wrapIcon(w.w, w.look, 'feat'))} alt=""><div class="dfc-n">${escapeHtml(w.name)}</div><div class="dfc-s">${wn}</div>${foot}</div>`;
   },
   /** a name colour's card (the Shop: its Name Colors and Home's picks; their ask, 2026-12-10: the
       Backpack has none, so they go on here): the price, or Use / Take off (yours) */
@@ -460,9 +498,15 @@ const Menus = {
     while (out.length < 2 && a.length) out.push(a.splice(Math.floor(rnd() * a.length), 1)[0]);
     return out;
   },
-  untilMidnight() {
-    const now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), m = Math.max(0, Math.floor((next - now) / 60000));
-    return `${Math.floor(m / 60)}h ${m % 60}m`;
+  untilMidnight(secs) {
+    const now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), t = Math.max(0, Math.floor((next - now) / 1000)), m = Math.floor(t / 60);
+    return `${Math.floor(m / 60)}h ${m % 60}m` + (secs ? ` ${t % 60}s` : '');
+  },
+  /** the Daily Shop's clock, every second it's open; at midnight, the new shop */
+  dailyTick() {
+    if (this.dlyDay && this.dlyDay !== Tasks.today()) { this.render(); return; }
+    const el = document.querySelector('#mscreen .dly-t'), t = this.untilMidnight(true);
+    if (el && el.textContent !== t) el.textContent = t;
   },
   storeItem(id) { const s = Account.store || STORE_DEFAULT; return s.items.find(x => x.id === id) || STORE_DEFAULT.items.find(x => x.id === id); },
   /** a real-money button: the price, or why it can't be bought here */
@@ -497,20 +541,27 @@ const Menus = {
           + `<div class="pk-n">${p.cubes.toLocaleString()}</div><div class="pk-s">cubes</div>${this.realBtn(p.id)}</div>`).join('')}</div>${this.storeNote()}`;
     }
     if (tab === 'daily') {
-      // (their ask, from their Rivals video: rows of finishers, wraps and charms, each for a different
-      // weapon, new every day; the login rewards under them)
-      const D = Progress.daily(), row = (h, sub, cards) => `<div class="sec-h pop">${h}<span class="sub">${sub}</span></div><div class="drow">${cards}</div>`;
-      return `<div class="dly-h pop"><b>Daily Shop</b><span>new items in ${this.untilMidnight()}</span></div>`
-        + row('Finishers', 'how the ones you eliminate with it go', D.fins.map(x => this.itemCard('fin', x)).join(''))
-        + row('Wraps', 'a weapon\'s colours: the only place to buy them', D.wraps.map(x => this.wrapCard(x)).join(''))
-        + row('Charms', 'hangs off the side of the weapon', D.charms.map(x => this.itemCard('charm', x)).join(''))
-        + this.loginHtml(true);
+      // (their ask, from their Rivals video: finishers, wraps and charms, each for a weapon, new every
+      // day, the login rewards under them; laid out as their Rivals screenshots, 2026-12-10: a bar
+      // with "refresh shop now" and the time left, the featured wraps big, then each kind 7 across
+      // under its own heading. A card's name shows when you point at it, as Rivals')
+      const D = Progress.daily(), sec = (ic, h) => `<div class="dly-sec pop">${svgI(ic, 'dly-ic')}<span>${h}</span></div>`;
+      const grid = cards => `<div class="dly-grid">${cards.join('')}</div>`;
+      this.dlyDay = Tasks.today();
+      return `<div class="dly"><div class="dly-bar pop">${this.price('dly-refresh', '', DAILY_REFRESH)}<span class="dly-rf">refresh shop now</span>`
+        + `<span class="dly-in">shop will refresh in</span><b class="dly-t">${this.untilMidnight(true)}</b>${svgI('watch', 'dly-w')}</div>`
+        + `<div class="dly-feat">${D.feat.map(w => this.featCard(w)).join('')}</div>`
+        + sec('fin', 'Finishers') + grid(D.fins.map(x => this.itemCard('fin', x)))
+        + sec('wrap', 'Wraps') + grid(D.wraps.map(x => this.wrapCard(x)))
+        + sec('charm', 'Charms') + grid(D.charms.map(x => this.itemCard('charm', x)))
+        + this.loginHtml(true) + '</div>';
     }
     return '';
   },
   /** the 7 login days (inShop: the Daily tab; else the popup) */
   loginHtml(inShop) {
     const n = Progress.loginDay(), ready = Progress.loginReady();
+    if (inShop) return this.loginDays(n, ready);
     const day = i => {
       // claimed: the days before the next one; claimed today with the week just finished (n back to 0): all seven
       const got = ready ? i < n : n === 0 || i < n;
@@ -521,6 +572,21 @@ const Menus = {
     return `<div class="sec-h pop">Login Rewards<span class="sub">${ready ? 'today\'s reward is ready' : 'next one in ' + this.untilMidnight()}</span></div>`
       + `<div class="ldays">${LOGIN_REWARDS.map((_, i) => day(i)).join('')}</div>`
       + `<div class="ld-row">${ready ? `<button class="btn big" data-act="claim-login">Claim Day ${n + 1}</button>` : '<span class="muted">Come back tomorrow for the next one.</span>'}${inShop ? '' : '<button class="btn dark" data-act="login-close">Later</button>'}</div>`;
+  },
+
+  /** the Daily Shop's login rewards (their Rivals screenshots): Days 1-6 three across in two rows,
+      Day 7 big beside them. Claimed: green under a big check; today's: click it to claim */
+  loginDays(n, ready) {
+    const last = LOGIN_REWARDS.length - 1;
+    const day = i => {
+      const got = ready ? i < n : n === 0 || i < n, today = !got && ready && i === n, next = !got && !ready && i === n;
+      return `<div class="ld pop${got ? ' got' : today ? ' today' : ''}${i === last ? ' big' : ''}"${today ? ' data-act="claim-login"' : ''}>`
+        + `<div class="ld-d">Day ${i + 1}</div><div class="ld-c">${CUBE_ICON.repeat(i === last ? 3 : 1)}</div><div class="ld-n">×${LOGIN_REWARDS[i]}</div>`
+        + (i === last ? '<div class="ld-gp">Grand prize!</div>' : '')
+        + (got ? `<div class="ld-ok"><svg viewBox="0 0 24 24"><path d="${CHECK_PATH}"/></svg></div>` : '')
+        + (today ? '<span class="ld-go">Claim</span>' : next ? '<span class="ld-go off">Tomorrow</span>' : '') + '</div>';
+    };
+    return `<div class="dly-sec pop">${svgI('cal', 'dly-ic')}<span>Login Rewards</span></div><div class="dly-days">${LOGIN_REWARDS.map((_, i) => day(i)).join('')}</div>`;
   },
 
   // ------------------------------------------------------------ Pass

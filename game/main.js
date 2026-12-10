@@ -124,7 +124,7 @@ const Boot = {
       UI.init();
       Tasks.init();
       Progress.init();
-      Menus.init();
+      Menus.init(); PlayMenu.init();
       Pad.init(); Mobile.init();            // (a controller, the touch buttons: pad.js, mobile.js)
       UI.keyHints(); Input.onScheme.push(() => UI.keyHints());
       Social.init();

@@ -13,6 +13,12 @@
 // ---- settings --------------------------------------------------------------------------------
 const CHARM_PRICES = [3, 4, 8, 15, 25];         // cubes, by rarity (the Daily Shop; Rivals' 3-4 keys)
 const FIN_PRICES = [8, 12, 20, 35, 60];
+/* the Daily Shop (their Rivals screenshots, 2026-12-10): each row DAILY_N (two rows of 7, Rivals'
+   14), the featured wraps on top DAILY_FEAT (Rivals' skins row), and "refresh shop now" for
+   DAILY_REFRESH cubes (Rivals: 3 keys) */
+const DAILY_N = 14;
+const DAILY_FEAT = 5;
+const DAILY_REFRESH = 3;
 /* a charm's size (their ask, 2026-12-10: "too big for the weapon"; Rivals' are small, a ring and a
    trinket about a twentieth of a rifle): the two together CHARM_SIZE of the AK's length, the same on
    every weapon. In the charm's own units (it's 1 tall): the ring (its radius, its thickness) and the
@@ -125,17 +131,42 @@ const Charms = {
     return of[Math.floor(Math.random() * of.length)];
   },
   /** the Daily Shop (their ask, from their Rivals video: rows of finishers, wraps and charms, each
-      for a different weapon; new every day, and each player's own): one of each for every weapon */
+      for a different weapon; new every day, and each player's own): DAILY_N of each, every weapon
+      once and then some of them a second (a different one), cheapest first as Rivals' rows; and
+      feat, DAILY_FEAT more wraps for the top, each for a weapon with a model (Epic or better where
+      it has one) */
   daily(day, who) {
     let h = 2166136261 >>> 0;
     for (const ch of day + '|' + String(who || '').toLowerCase()) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
     const rnd = () => { h = (Math.imul(h, 1664525) + 1013904223) >>> 0; return h / 4294967296; };
     const pickOf = list => list[Math.floor(rnd() * list.length)];
     const order = list => { const a = list.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const fill = (weapons, all) => {
+      const out = [], ws = order(weapons);
+      // (a look not in the row yet where there is one: the same balloon on three weapons read as the
+      // same thing three times)
+      const fresh = list => { const f = list.filter(x => !out.some(o => o.look === x.look)); return f.length ? f : list; };
+      for (let added = true; out.length < DAILY_N && added;) {
+        added = false;
+        for (const w of ws) {
+          if (out.length >= DAILY_N) break;
+          const left = all.filter(x => x.w === w && !out.includes(x));
+          if (left.length) { out.push(pickOf(fresh(left))); added = true; }
+        }
+      }
+      return out.sort((a, b) => a.r - b.r || a.price - b.price);
+    };
+    const wraps = fill(WRAP_WEAPONS, WRAPS.filter(x => x.shop)), feat = [];
+    for (const w of order(WRAP_WEAPONS.filter(k => WEAPON_DEFS[k].model))) {
+      if (feat.length >= DAILY_FEAT) break;
+      const of = WRAPS.filter(x => x.w === w && x.shop && !wraps.includes(x) && !feat.some(f => f.look === x.look)), hi = of.filter(x => x.r >= 2);
+      if (of.length) feat.push(pickOf(hi.length ? hi : of));
+    }
     return {
-      fins: order(FIN_WEAPONS).map(w => pickOf(FINS.filter(f => f.w === w && !f.pass))),
-      wraps: order(WRAP_WEAPONS).map(w => pickOf(WRAPS.filter(x => x.w === w && x.shop))),
-      charms: order(CHARM_WEAPONS).map(w => pickOf(CHARMS.filter(c => c.w === w && !c.pass)))
+      fins: fill(FIN_WEAPONS, FINS.filter(f => !f.pass)),
+      wraps,
+      charms: fill(CHARM_WEAPONS, CHARMS.filter(c => !c.pass)),
+      feat: feat.sort((a, b) => a.r - b.r || a.price - b.price)
     };
   },
 
@@ -816,12 +847,21 @@ const Charms = {
       if (!top.isScene) { this.live.delete(c); continue; }           // (its weapon was put away)
       c.hang.updateMatrixWorld(true);
       c.hang.getWorldPosition(v);
-      if (!c.init) { c.prev.copy(v); c.pv.set(0, 0, 0); c.init = true; }
+      // first person: where that is in the world, through your eyes (the first-person camera never moves, so
+      // its scene is what you see). Turning the camera carries it round, so it swings as you turn (their
+      // ask, 2026-12-10), and as you run, stop and jump; the arms' own moves still count too
+      if (c.vm) v.applyQuaternion(World.camera.quaternion).add(World.camera.position);
+      // (a jump of the camera, not a move: a respawn, a teleport. No fling from it)
+      if (!c.init || v.distanceToSquared(c.prev) > 9) { c.prev.copy(v); c.pv.set(0, 0, 0); c.init = true; }
       a.copy(v).sub(c.prev).divideScalar(dt);                          // its speed now
       const acc = c.pv.clone().sub(a).divideScalar(-dt).clampLength(0, 70);   // (and how that changed)
       c.pv.copy(a); c.prev.copy(v);
       const g = this._d.set(0, -1, 0);
-      if (c.vm) g.applyQuaternion(q.copy(World.camera.quaternion).invert());
+      // (first person: down, and that push, as the camera sees them)
+      // A turn swings it out away from you (round the turn), which you barely see from behind it: that
+      // part counts a fifth, so a turn reads as a swing to the side, then back as you stop (tested
+      // 2026-12-10: turning hard it had leaned 73% straight away from the camera)
+      if (c.vm) { q.copy(World.camera.quaternion).invert(); g.applyQuaternion(q); acc.applyQuaternion(q); acc.z *= 0.22; acc.x *= 1.25; }
       // where it's pulled: down, minus the push of the weapon speeding up (a scale to the hand's size)
       const want = g.multiplyScalar(9.8).addScaledVector(acc, -0.55).normalize();
       c.vel.addScaledVector(want.sub(c.dir), 70 * dt);
@@ -830,7 +870,9 @@ const Charms = {
       c.root.getWorldQuaternion(q2);
       if (c.out) {
         const n = this._n.copy(c.out).applyQuaternion(q2), d = c.dir.dot(n), min = c.min;
-        if (d < min) { c.dir.addScaledVector(n, min - d).normalize(); const vn = c.vel.dot(n); if (vn < 0) c.vel.addScaledVector(n, -vn); }
+        // (it knocks against the weapon's side and bounces back a little: it used to stop dead there, so
+        // turning one way swung it and the other way it hardly moved)
+        if (d < min) { c.dir.addScaledVector(n, min - d).normalize(); const vn = c.vel.dot(n); if (vn < 0) c.vel.addScaledVector(n, -vn * 1.45); }
       }
       // hang that way, as its weapon sees it (so it keeps facing out of the weapon's side as that turns)
       c.hang.quaternion.setFromUnitVectors(this._d.set(0, -1, 0), this._a.copy(c.dir).applyQuaternion(q2.invert()));

@@ -119,6 +119,7 @@ const Progress = {
     if (!d.pass || typeof d.pass !== 'object') d.pass = {};
     d.pass = { xp: +d.pass.xp >= 0 ? +d.pass.xp : 0, prem: !!d.pass.prem, got: Array.isArray(d.pass.got) ? d.pass.got.filter(s => typeof s === 'string') : [] };
     if (!d.login || typeof d.login !== 'object') d.login = { last: '', n: 0 };
+  if (!d.dailyRoll || typeof d.dailyRoll !== 'object') d.dailyRoll = { day: '', n: 0 };      // (the Daily Shop refreshed today: how often)
     // (the old three-at-a-time contracts: any done and not claimed are paid, then they're gone)
     if (Array.isArray(d.contracts)) { d.cubes = (d.cubes || 0) + d.contracts.filter(c => c && c.p >= c.goal).reduce((a, c) => a + (c.pay | 0), 0); delete d.contracts; }
     if (!d.wcon || typeof d.wcon !== 'object') d.wcon = {};              // weapon -> { e, t }: steps claimed
@@ -291,8 +292,8 @@ const Progress = {
   /** the moving wraps (rainbow, breathing glow) */
   update() { Wraps.update(); },
   /** a picture of a weapon in a wrap (cached): 'side' (side on, 256 x 128), 'big' (side on, 512 x
-      256, wrapped or not) or 'hot' (the hotbar's angle, 256 x 256). The Fists have no model to wrap:
-      their usual picture */
+      256, wrapped or not), 'hot' (the hotbar's angle, 256 x 256) or 'feat' (that angle, 384 x 384:
+      the Daily Shop's featured wraps). The Fists have no model to wrap: their usual picture */
   wrapIcon(weaponId, spec, kind) {
     const def = WEAPON_DEFS[weaponId], p = Wraps.parse(spec), wear = p ? Wraps.spec(p.w.look, p.inv) : null;
     if (!def || (!p && (kind !== 'big' || !def.model))) return (kind === 'hot' ? UI.hotIcons : UI.icons)[weaponId];
@@ -313,11 +314,11 @@ const Progress = {
     if (p) Wraps.apply({ id: weaponId, objects: grp.children }, wear);
     scene.add(grp);
     let src;
-    if (kind === 'hot') {
+    if (kind === 'hot' || kind === 'feat') {
       const rim = new THREE.DirectionalLight(0xdfe8ff, 0.9); rim.position.set(-3, 2.5, -3); scene.add(rim);
-      const tilt = def.cls === 'knife' ? 0.75 : def.slot === 0 ? 0.62 : 0.2;
+      const tilt = def.cls === 'knife' ? 0.75 : def.slot === 0 ? 0.62 : 0.2, sz = kind === 'feat' ? 384 : 256;
       grp.rotation.set(nade ? 0.2 : 0.15, nade ? 0.5 : Math.PI / 2 - 0.35, nade ? -0.1 : -tilt, 'XZY');
-      src = UI.shoot(scene, grp, 256, 256, nade ? 1.2 : 1.04);
+      src = UI.shoot(scene, grp, sz, sz, nade ? 1.2 : 1.04);
     } else {
       grp.rotation.set(0, nade ? 0.4 : -Math.PI / 2, def.cls === 'knife' ? 0.5 : 0);
       src = kind === 'big' ? UI.shoot(scene, grp, 512, 256, 0) : UI.shoot(scene, grp, 256, 128, 0);
@@ -354,11 +355,21 @@ const Progress = {
   },
   /** today's Daily Shop (each player's own): { fins, wraps, charms } */
   daily() {
-    const day = Tasks.today(), who = (Account.user && Account.user.name) || Settings.data.name || '';
-    if (!this._daily || this._daily.day !== day || this._daily.who !== who) this._daily = { day, who, list: Charms.daily(day, who) };
+    const day = Tasks.today(), who = (Account.user && Account.user.name) || Settings.data.name || '', n = this.dailyRolls();
+    if (!this._daily || this._daily.day !== day || this._daily.who !== who || this._daily.n !== n) this._daily = { day, who, n, list: Charms.daily(n ? day + '#' + n : day, who) };
     return this._daily.list;
   },
-  inDaily(cat, id) { const l = this.daily()[cat === 'wrap' ? 'wraps' : cat === 'charm' ? 'charms' : 'fins']; return l.some(x => x.id === id); },
+  inDaily(cat, id) { const D = this.daily(), l = cat === 'wrap' ? D.wraps.concat(D.feat) : cat === 'charm' ? D.charms : D.fins; return l.some(x => x.id === id); },
+  /** how often you've refreshed today's Daily Shop */
+  dailyRolls() { const r = Settings.data.dailyRoll; return r && r.day === Tasks.today() ? r.n || 0 : 0; },
+  /** "refresh shop now" (Rivals'): every row of the Daily Shop new at once, for DAILY_REFRESH cubes */
+  refreshDaily() {
+    const n = this.dailyRolls();
+    if (!this.spend(DAILY_REFRESH)) return false;
+    Settings.data.dailyRoll = { day: Tasks.today(), n: n + 1 };
+    Settings.save();
+    return true;
+  },
   /** the charm (an id) on a weapon, or null */
   charmOf(w) { return Settings.data.charmOn[w] || null; },
   finOf(w) { return Settings.data.finOn[w] || null; },

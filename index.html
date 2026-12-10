@@ -877,9 +877,9 @@
     animation-delay: calc(var(--i, 0) * 35ms); }
   .mb .i { width: 28px; height: 28px; fill: #fff; filter: drop-shadow(0 1px 1px #000); }
   .mb:hover { background: rgba(80,80,80,.62); } .mb:active { scale: .92; }
-  .mb::after, .mb-play::after, .mm::after, .pbtn::after, .chip::after, .mt::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: 0;
+  .mb::after, .mb-play::after, .pbtn::after, .chip::after, .mt::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: 0;
     pointer-events: none; transition: opacity .35s var(--sine); border-radius: inherit; }
-  .mb:active::after, .mb-play:active::after, .mm:active::after, .pbtn:active::after, .chip:active::after, .mt:active::after { opacity: .5; transition: none; }
+  .mb:active::after, .mb-play:active::after, .pbtn:active::after, .chip:active::after, .mt:active::after { opacity: .5; transition: none; }
   .mb .dot { position: absolute; right: 4px; top: 4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: rgb(255,85,127); color: #fff;
     font: 800 11px/18px Montserrat, Inter, sans-serif; font-style: normal; text-shadow: none; box-shadow: 0 0 8px rgba(255,85,127,.6); animation: pop .3s var(--back); }
   .mb-play { position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 9px 46px 9px 38px; border-radius: 12px; border: 2px solid var(--line);
@@ -887,11 +887,6 @@
     transition: scale .1s var(--sine), filter .15s var(--sine); animation: cardIn .3s var(--back) backwards; }
   .mb-play .i { width: 24px; height: 24px; fill: #fff; filter: drop-shadow(0 1px 1px #000); }
   .mb-play:hover { filter: brightness(1.12); } .mb-play:active { scale: .94; }
-  .mb-modes { display: flex; gap: 8px; padding: 8px; border-radius: 14px; background: rgba(0,0,0,.62); box-shadow: var(--glow); animation: pop .25s var(--back); }
-  .mm { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 96px; padding: 8px 12px; border-radius: 10px;
-    border: 2px solid var(--line); background: rgba(60,60,60,.5); color: #fff; text-shadow: var(--outline); transition: scale .1s var(--sine), background .15s var(--sine); }
-  .mm b { font: 800 17px Montserrat, Inter, sans-serif; } .mm span { font: 700 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.8); }
-  .mm:hover { background: rgba(85,255,127,.4); } .mm:active { scale: .94; }
   /* PLAY searching: the button says so (a click stops it), and a pill at the top stays over the menus */
   .mb-play.searching { background: rgba(60,60,60,.7); padding-left: 26px; padding-right: 30px; font-size: 18px; }
   .sp { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 3px solid rgba(255,255,255,.28); border-top-color: #fff; animation: mbSpin .8s linear infinite; }
@@ -1117,12 +1112,55 @@
   .wc-pic { position: absolute; left: 15%; top: 9%; width: 70%; height: 64%; object-fit: contain; filter: drop-shadow(0 5px 5px rgba(0,0,0,.45)); pointer-events: none; }
   .wc-pic.fin { left: 22%; top: 14%; width: 56%; height: 52%; }
   .wcard.dim .wc-pic { filter: saturate(.6) brightness(.75); }
-  /* the Daily Shop (their Rivals video's rows, in their style): a title, then a row each */
-  .dly-h { display: flex; align-items: baseline; gap: 12px; margin: 2px 0 4px; }
-  .dly-h b { font: 800 24px Montserrat, Inter, sans-serif; text-shadow: var(--tglow); }
-  .dly-h span { padding: 3px 10px; border-radius: 8px; background: rgba(60,60,60,.6); font: 800 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.85); }
-  .drow { display: grid; grid-auto-flow: column; grid-auto-columns: 112px; gap: 12px; overflow-x: auto; overflow-y: hidden; padding: 4px 4px 24px; margin: 0 -4px 6px; }
-  .drow .wc-n { font-size: 13px; }
+  /* the Daily Shop, laid out as their Rivals screenshots (2026-12-10), in their style: a bar (refresh
+     now, the time left), the featured wraps big and spilling out of their cards, each kind 7 across
+     under a heading that fades out, then the login days (1-6 three across in two rows, 7 big) */
+  img.lz-in { animation: fadeIn .2s var(--sine); }
+  .dly-bar { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px 0 6px; margin-bottom: 20px; border-radius: 6px; background: rgba(0,0,0,.5); box-shadow: var(--glow); }
+  .dly-bar .pbtn { padding: 3px 14px 3px 8px; }
+  .dly-rf { font: 700 18px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.6); }
+  .dly-in { margin-left: auto; font: 700 13px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); }
+  .dly-t { font: 800 26px Montserrat, Inter, sans-serif; text-shadow: var(--outline); font-variant-numeric: tabular-nums; }
+  .dly-w { width: 28px; height: 28px; flex: none; fill: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .dly-feat { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding-bottom: 26px; }
+  .dfc { position: relative; aspect-ratio: 258 / 197; border-radius: 8px; border: 3px solid var(--rc); box-shadow: var(--glow); transition: border-color .15s var(--sine);
+    background: radial-gradient(circle at 30% 18%, color-mix(in srgb, var(--rc) 55%, #fff) 0%, transparent 55%),
+      linear-gradient(170deg, var(--rc) 0%, color-mix(in srgb, var(--rc) 78%, #000) 60%, color-mix(in srgb, var(--rc) 45%, #000) 100%); }
+  .dfc:hover { border-color: #fff; }
+  .dfc-pic { position: absolute; left: -10%; top: -4%; width: 120%; height: 118%; object-fit: contain; z-index: 1; pointer-events: none; filter: drop-shadow(0 8px 8px rgba(0,0,0,.45)); }
+  .dfc-n { position: absolute; left: 4px; right: 4px; top: 6px; z-index: 2; text-align: center; font: 900 21px Montserrat, Inter, sans-serif; text-shadow: var(--outline);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  .dfc-s { position: absolute; left: 4px; right: 4px; top: 32px; z-index: 2; text-align: center; font: 700 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.85); text-shadow: var(--outline); pointer-events: none; }
+  .dfc .pbtn, .dfc .wc-ck { position: absolute; left: 50%; bottom: 0; translate: -50% 52%; z-index: 3; }
+  .dly-sec { display: flex; align-items: center; gap: 14px; width: 58%; height: 56px; margin: 30px 0 22px; padding: 0 16px; border-radius: 6px 0 0 6px;
+    background: linear-gradient(90deg, rgba(0,0,0,.6) 0%, rgba(0,0,0,.6) 72%, rgba(0,0,0,0) 100%); font: 800 32px Montserrat, Inter, sans-serif; text-shadow: var(--tglow); }
+  .dly-ic { width: 38px; height: 38px; flex: none; fill: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .dly-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 36px 32px; padding: 0 18px 22px; }
+  .dly .wc-n { opacity: 0; transition: opacity .15s var(--sine); } .dly .wcard:hover .wc-n { opacity: 1; }
+  .dly .wc-ck { width: 46px; height: 46px; background: none; border: 0; translate: -50% 42%; }
+  .dly .wc-ck .i { width: 46px; height: 46px; fill: #fff; filter: drop-shadow(0 0 2px #000) drop-shadow(0 2px 3px rgba(0,0,0,.8)); }
+  .dly-days { display: grid; grid-template-columns: 1fr 1fr 1fr 2.06fr; grid-template-rows: 216px 216px; gap: 14px; padding: 0 4px 30px; }
+  .dly-days .ld { justify-content: flex-start; gap: 0; padding: 12px 6px; border-radius: 8px; border: 2px solid rgba(195,195,195,.3); background: linear-gradient(180deg, rgba(14,14,18,.84), rgba(14,14,18,.62)); }
+  .dly-days .ld.big { grid-column: 4; grid-row: 1 / 3; justify-content: center; }
+  .dly-days .ld-d { font: 900 28px Montserrat, Inter, sans-serif; text-shadow: var(--outline); }
+  .dly-days .ld-c { flex: 1; display: flex; align-items: center; justify-content: center; }
+  .dly-days .ld-c img.cube { width: 88px; height: 88px; filter: drop-shadow(0 4px 5px rgba(0,0,0,.5)); }
+  .dly-days .ld-n { margin: -26px 0 14px; font: 900 38px Montserrat, Inter, sans-serif; text-shadow: var(--outline); }
+  .dly-days .ld.big .ld-d { font-size: 62px; }
+  .dly-days .ld.big .ld-c { flex: none; margin: 14px 0 0; }
+  .dly-days .ld.big .ld-c img.cube { width: 150px; height: 150px; margin: 0 -36px; }
+  .dly-days .ld.big .ld-c img.cube:nth-child(2) { translate: 0 -30px; z-index: 1; }
+  .dly-days .ld.big .ld-n { font-size: 58px; margin: -44px 0 6px; z-index: 2; }
+  .dly-days .ld-gp { font: 900 40px Montserrat, Inter, sans-serif; color: #fff; text-shadow: var(--outline); }
+  .dly-days .ld.got { background: linear-gradient(180deg, rgb(85,255,127) 0%, rgb(44,168,82) 58%, rgb(24,86,46) 100%); border-color: rgba(85,255,127,.65); }
+  .dly-days .ld.got > :not(.ld-ok) { opacity: .3; }
+  .dly-days .ld-ok { background: none; }
+  .dly-days .ld-ok svg { width: 112px; height: 112px; fill: #fff; filter: drop-shadow(0 0 3px rgba(0,0,0,.9)) drop-shadow(0 4px 4px rgba(0,0,0,.6)); }
+  .dly-days .ld.today { cursor: pointer; } .dly-days .ld.today:hover { filter: brightness(1.12); }
+  .ms-body.fresh .dly-days .ld.today { animation: cardIn .32s var(--back) backwards, ldGlow 1.6s ease-in-out .32s infinite; }
+  .ld-go { position: absolute; left: 50%; bottom: 0; translate: -50% 50%; padding: 5px 18px; border-radius: 10px; border: 2px solid var(--line); background: rgba(85,255,127,.85);
+    font: 800 17px Montserrat, Inter, sans-serif; text-shadow: var(--outline); box-shadow: var(--glow); white-space: nowrap; }
+  .ld-go.off { background: rgba(60,60,60,.9); font-size: 14px; }
   /* boxes: their picture, how many you have, what's in them */
   .card.bx .it-pic { height: 96px; } .card.bx .it-pic img { max-height: 96px; }
   .bx-n { position: absolute; right: 4px; top: 0; padding: 2px 8px; border-radius: 8px; background: rgba(0,0,0,.7); font: 800 13px Montserrat, Inter, sans-serif; border: 2px solid var(--line); }
@@ -1445,6 +1483,51 @@
   #t-edit .te-panel em { font-style: normal; min-width: 38px; }
   #t-edit .te-panel .st-sl { width: 150px; margin: 0; }
   #t-edit .btn { white-space: nowrap; }
+
+  /* PLAY: every way to play as a big picture card (playmenu.js: their ask, 2026-12-10, Rivals' play screen
+     as the layout, in their style). A column down the middle, a little right of centre like theirs */
+  #playscr { position: fixed; inset: 0; z-index: 46; color: #fff; }
+  #playscr .ps-bg { position: absolute; inset: 0; background: rgba(8,10,18,.6); backdrop-filter: blur(9px); }
+  #playscr.in .ps-bg { animation: fadeIn .18s var(--sine); }
+  #playscr.in .ps-grid, #playscr.in .ps-sec { animation: cardIn .34s var(--back) backwards; animation-delay: calc(var(--i, 0) * 60ms); }
+  #playscr.in .ps-x { animation: pop .3s var(--back) backwards; }
+  #playscr.out .ps-bg, #playscr.out .ps-col, #playscr.out .ps-x { animation: fadeOut .17s var(--sine) forwards; }
+  .ps-col { position: absolute; top: 0; bottom: 0; left: calc(50% - 494px); width: 1010px; overflow-y: auto; overflow-x: hidden; padding: 66px 12px 46px 6px;
+    touch-action: pan-y; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.35) transparent; }
+  .ps-col::-webkit-scrollbar { width: 6px; } .ps-col::-webkit-scrollbar-thumb { background: rgba(255,255,255,.35); border-radius: 3px; }
+  .ps-x { position: absolute; top: 66px; left: calc(50% + 540px); width: 62px; height: 38px; }
+  .ps-grid { display: grid; grid-template-columns: repeat(3, 1fr) 1.3fr; grid-template-rows: 196px 196px; gap: 5px; }
+  .ps-card, .ps-ban { position: relative; overflow: hidden; display: grid; place-items: center; align-content: center; gap: 2px; border-radius: 6px; border: 2px solid transparent;
+    background: linear-gradient(160deg, #3a4a7a, #6a4a8a); color: #fff; text-align: center; padding: 0;
+    transition: scale .12s var(--sine), filter .15s var(--sine), border-color .15s var(--sine); }
+  .ps-card:hover, .ps-ban:hover { filter: brightness(1.1); border-color: rgba(255,255,255,.9); }
+  .ps-card:active, .ps-ban:active { scale: .97; }
+  .ps-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s var(--sine); pointer-events: none; }
+  .ps-pic.on { opacity: 1; }
+  .ps-t { position: relative; font: 900 54px/1 Montserrat, Inter, sans-serif; letter-spacing: -.5px; text-shadow: var(--outline), 0 3px 10px rgba(0,0,0,.45); }
+  .ps-s { position: relative; font: 700 16px Montserrat, Inter, sans-serif; text-shadow: var(--outline); padding: 0 20px; }
+  .ps-wide { grid-column: 1 / 4; } .ps-wide .ps-t { font-size: 50px; }
+  .ps-tall { grid-column: 4; grid-row: 1 / 3; align-content: stretch; grid-template-rows: auto 1fr auto; place-items: stretch; }
+  .ps-tall .ps-top { position: relative; display: grid; gap: 4px; padding-top: 26px; } .ps-tall .ps-t { font-size: 46px; }
+  .ps-tall .ps-foot { position: relative; grid-row: 3; display: grid; gap: 2px; padding: 0 12px 22px 56px; text-align: center; }
+  .ps-foot b { font: italic 800 23px Montserrat, Inter, sans-serif; text-shadow: var(--outline); } .ps-foot span { font: italic 700 13px Montserrat, Inter, sans-serif; text-shadow: var(--outline); }
+  /* how many play: bottom left, where Rivals puts its badge */
+  .ps-n { position: absolute; left: 10px; bottom: 10px; display: flex; align-items: center; gap: 3px; height: 30px; padding: 0 10px 0 6px; border-radius: 15px;
+    background: rgba(0,0,0,.55); font: 800 16px Montserrat, Inter, sans-serif; text-shadow: none; }
+  .ps-n .i { width: 18px; height: 18px; fill: #fff; }
+  .ps-sec { margin-top: 40px; }
+  .ps-h { display: flex; align-items: center; gap: 14px; height: 50px; padding: 0 12px 0 16px; border-radius: 6px; background: linear-gradient(90deg, rgba(0,0,0,.75), rgba(0,0,0,.55));
+    font: 700 24px Montserrat, Inter, sans-serif; }
+  .ps-h .i { width: 30px; height: 30px; fill: #fff; }
+  .ps-info { margin-left: auto; width: 28px; height: 28px; border-radius: 5px; border: 0; background: #fff; color: #111; font: 900 19px/28px Montserrat, Inter, sans-serif;
+    transition: scale .1s var(--sine); } .ps-info:active { scale: .9; }
+  .ps-more { display: none; margin-top: 6px; padding: 10px 16px; border-radius: 6px; background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195);
+    font: 700 14px/1.45 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.92); }
+  .ps-sec.open .ps-more { display: block; animation: dropIn .2s var(--sine); }
+  .ps-ban { width: 100%; height: 248px; margin-top: 10px; }
+  .ps-ban .ps-t { font-size: 70px; } .ps-ban .ps-s { font-size: 24px; color: rgba(255,255,255,.92); }
+  .ps-pill { position: absolute; top: 12px; right: 12px; padding: 6px 18px; border-radius: 4px; background: #fff; color: #111; font: 800 17px Montserrat, Inter, sans-serif; }
+  .ps-pill.off { background: rgba(60,60,60,.85); color: rgba(255,255,255,.75); }
 </style>
 </head>
 <body>
@@ -1527,6 +1610,7 @@
 <div id="mbar" class="hidden"></div>
 <div id="mb-search" class="hidden"></div>
 <div id="mscreen" class="hidden"></div>
+<div id="playscr" class="hidden"></div>
 <div id="armory" class="hidden"></div>
 <div id="loginpop" class="hidden"><div class="lp-bg"></div><div class="lp-box"></div></div>
 <div id="ubres" class="hidden"><div class="ur-bg"></div><div class="ur-box"></div></div>
@@ -1645,6 +1729,7 @@
 <script src="game/charms.js"></script>
 <script src="game/progress.js"></script>
 <script src="game/menus.js"></script>
+<script src="game/playmenu.js"></script>
 <script src="game/unbox.js"></script>
 <script src="game/armory.js"></script>
 <script src="game/chat.js"></script>
