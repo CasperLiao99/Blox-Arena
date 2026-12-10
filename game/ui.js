@@ -51,7 +51,8 @@ const UI = {
       if (r && G.state === 'lobby' && !G.uiOpen && e.button === 0) { e.preventDefault(); Social.openCard(r); this.plistT = 0; }
     });
     this.el.picker.addEventListener('mousedown', e => { if (e.target === this.el.picker && this.picker && this.picker.closable) this.closePicker(false); });
-    $('btn-gear').onclick = () => this.toggleMenu(true);
+    // (on touch the gear opens its pill first, as their Rivals video's: close, Settings, edit the button layout. mobile.js)
+    $('btn-gear').onclick = () => { if (Input.scheme === 'touch' && typeof Mobile !== 'undefined') Mobile.gear(!Mobile.gearOn); else this.toggleMenu(true); };
     $('btn-leave').onclick = () => { if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); };
     // weapon stats count in matches only (range dummies don't count)
     Combat.onKill.push((v, k, w) => {
@@ -326,6 +327,7 @@ const UI = {
     const p = G.player;
     this.el.hotbar.innerHTML = p.loadout.map((id, i) => `<div class="slot" data-s="${i}"><img src="${Progress.wrapIcon(id, Progress.wearOf(id), 'hot') || this.icons[id]}" alt=""><span class="c"></span><span class="clip"><span class="cd"></span></span></div>`).join('');
     this.el.hotbar.querySelectorAll('.slot').forEach(s => s.onclick = () => G.player.equip(+s.dataset.s));
+    if (typeof Mobile !== 'undefined') Mobile.placeSlots();         // (touch: a slot your Button Layout moved)
     this.last.slot = -1;
   },
   onWeaponChanged() {
@@ -411,12 +413,16 @@ const UI = {
     this.el.hotbar.querySelectorAll('.slot').forEach((s, i) => {
       const d = WEAPON_DEFS[p.loadout[i]];
       const c = s.querySelector('.c'), cd = s.querySelector('.cd');
-      let txt = '', cdTxt = '', cdFrac = 0;
+      let txt = '', cdTxt = '', cdFrac = 0, html = '';
       if (d.throwable && G.state !== 'range') {
         if (d.recharge) { const t = p.utilCd[d.id] || 0; if (t > 0) { cdTxt = Math.ceil(t) + ''; cdFrac = t / d.recharge; } }
         else txt = 'x' + (p.nades[d.id] || 0);
       }
-      if (c.textContent !== txt) c.textContent = txt;
+      // (touch, Show Weapon Ammo: a gun's rounds and its reserve in its slot, as their Rivals video's)
+      if (!txt && d.mag && Input.scheme === 'touch' && Settings.data.touchAmmo !== false && p.ammo[d.id] != null)
+        html = `${p.ammo[d.id]}<small>${p.reserve[d.id] != null ? p.reserve[d.id] : d.reserve || 0}</small>`;
+      if (html) { if (c._h !== html) { c._h = html; c.innerHTML = html; } }
+      else { if (c._h) c._h = ''; if (c.textContent !== txt) c.textContent = txt; }
       if (cd.textContent !== cdTxt) cd.textContent = cdTxt;
       const h = Math.round(cdFrac * 100) + '%';
       if (cd.style.height !== h) cd.style.height = h;

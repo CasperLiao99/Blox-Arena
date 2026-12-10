@@ -1451,14 +1451,14 @@
   .st-row.dim { opacity: .45; }
 
   /* the touch buttons (mobile.js): the joystick under the HUD (the hotbar stays tappable), the buttons over
-     it and over a scope */
+     it and over a scope. As big as in their Rivals video (2026-12-10): mobile.js sizes and places them */
   #touch { display: contents; }
   #t-pad { position: fixed; inset: 0; z-index: 9; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #t-btns { position: fixed; inset: 0; z-index: 13; pointer-events: none; }
   .t-b { position: absolute; translate: -50% -50%; border-radius: 50%; padding: 0; pointer-events: auto; touch-action: none; display: grid; place-items: center;
     background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195); color: #fff; opacity: var(--a, .85); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
     transition: background .08s var(--sine), scale .08s var(--sine); }
-  .t-b svg { width: 46%; height: 46%; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .t-b svg { width: 50%; height: 50%; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
   .t-b[data-b="fire"], .t-b[data-b="fire2"] { border-color: rgba(255,85,127,.9); }
   .t-b.on { background: rgba(255,255,255,.38); scale: .92; }
   .t-b.off, .t-b.gone { display: none; }
@@ -1466,23 +1466,80 @@
     border: 2px solid rgba(195,195,195,.8); background: rgba(60,60,60,.3); opacity: .3; transition: opacity .15s var(--sine); }
   #t-stick.on { opacity: 1; }
   #t-stick i { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px; border-radius: 50%; background: rgba(235,235,235,.85); border: 2px solid rgba(0,0,0,.45); }
-  body.touch #keystrip [data-hk] { pointer-events: auto; cursor: pointer; }
-  /* the editor (Settings, Game, Button Layout) */
-  #touch.editing #t-pad { z-index: 12; background: rgba(6,8,12,.6); }
-  #touch.editing .t-b { cursor: grab; }
-  .t-b.hid { opacity: .3 !important; border-style: dashed; }
-  .t-b.sel { outline: 3px solid rgb(85,255,127); outline-offset: 3px; }
-  #t-edit { position: fixed; inset: 0; z-index: 14; pointer-events: none; }
-  #t-edit .te-bar, #t-edit .te-panel { pointer-events: auto; position: absolute; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 12px; padding: 10px 14px;
-    background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195); border-radius: 6px; font: 800 13px Montserrat, sans-serif; text-shadow: var(--outline); animation: dropIn .3s var(--back) backwards; }
-  #t-edit .te-bar { top: 14px; }
-  #t-edit .te-bar b { font: 900 20px Montserrat, sans-serif; white-space: nowrap; }
-  #t-edit .te-bar span { font-weight: 700; font-size: 12px; max-width: 380px; opacity: .9; }
-  #t-edit .te-panel { top: 86px; }
-  #t-edit .te-panel label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-  #t-edit .te-panel em { font-style: normal; min-width: 38px; }
-  #t-edit .te-panel .st-sl { width: 150px; margin: 0; }
-  #t-edit .btn { white-space: nowrap; }
+  /* the HUD on touch, as in the video: the top buttons twice the size; the hotbar round slots under the
+     top right ones, each on its own spot (mobile.js), a gun's rounds inside them (Show Weapon Ammo); the
+     ammo in the bottom right corner under the jump button, the health bar in the bottom left one; no key
+     strip (each of its keys has a button) */
+  body.touch #topbar { gap: 12px; }
+  body.touch .tb { width: 80px; height: 80px; border-radius: 20px; }
+  body.touch .tb svg { width: 40px; height: 40px; }
+  body.touch #acct { height: 80px; border-radius: 20px; padding: 0 20px; font-size: 20px; }
+  body.touch #tr { gap: 12px; }
+  body.touch #tr-info { font-size: 15px; }
+  body.touch .rb { width: 80px; height: 80px; }
+  body.touch .rb svg { width: 38px; height: 38px; }
+  body.touch #chat { top: 102px; }
+  body.touch #plist { top: 102px; }
+  body.touch #score { transform: none; translate: -50% 0; scale: 1.3; transform-origin: 50% 0; }   /* (the match bar, up with the top buttons) */
+  body.touch #killfeed { top: 262px; }
+  body.touch #keystrip { display: none; }
+  body.touch #hotbar .slot.t-own { position: fixed; translate: -50% -50%; width: 76px; height: 76px; border-radius: 50%; }
+  body.touch #hotbar .slot.gone { display: none; }
+  body.touch #hotbar .slot img { width: 80px; height: 80px; translate: -50% -60%; }
+  body.touch #hotbar .slot .c { left: 0; right: 0; bottom: 5px; text-align: center; font-size: 17px; font-weight: 900; line-height: 1; }
+  body.touch #hotbar .slot .c small { margin-left: 2px; font-size: 10px; color: rgba(255,255,255,.8); }
+  body.touch #ammo { right: 16px; bottom: 6px; }
+  body.touch #ammo .cur { font-size: 50px; }
+  body.touch #ammo .wn { font-size: 22px; }
+  body.touch #hpbox { left: 12px; bottom: 10px; width: 330px; }
+  body.touch #hpbox .bar { height: 28px; }
+  body.touch #hp-num { font-size: 17px; }
+  /* the gear's pill (touch), in the gear's place: close, Settings, edit the button layout */
+  #t-gear { display: flex; align-items: center; gap: 4px; height: 80px; padding: 0 8px; border-radius: 999px; background: rgba(0,0,0,.7); border: 2px solid var(--line);
+    box-shadow: var(--glow); animation: pop .22s var(--back) backwards; }
+  #t-gear button { width: 64px; height: 64px; border: 0; border-radius: 50%; padding: 0; background: none; display: grid; place-items: center; -webkit-tap-highlight-color: transparent; }
+  #t-gear button:active { background: rgba(255,255,255,.22); }
+  #t-gear svg { width: 36px; height: 36px; fill: #fff; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  body.gear-on #btn-gear { display: none; }
+  /* the editor, laid out as in the video: the screen veiled in stripes, the joystick's side and the double
+     tap's named; little arrows on each button's top left to size it; a hidden one red; its bar of
+     buttons in the top right where the gear is; the share panel under it */
+  #touch.editing #t-pad { z-index: 12; background: repeating-linear-gradient(-45deg, rgba(255,255,255,.16) 0 7px, rgba(0,0,0,.1) 7px 14px), rgba(60,60,60,.38); }
+  body.tedit #hotbar, body.tedit #tr, body.tedit #topbar, body.tedit #chat, body.tedit #plist { visibility: hidden; }   /* (its bar takes the top right's place) */
+  #touch.editing .t-b { cursor: grab; transition: none; }
+  #touch.editing .t-b.drag { cursor: grabbing; }
+  .t-b.hid { opacity: 1 !important; border-color: rgb(120,16,24); background: repeating-linear-gradient(-45deg, rgba(255,59,59,.92) 0 6px, rgba(170,22,30,.92) 6px 12px); }
+  .t-b.hid > svg, .t-b.hid > img { opacity: .5; }
+  .t-rs { position: absolute; left: 15%; top: 15%; width: clamp(34px, 36%, 52px); height: clamp(34px, 36%, 52px); translate: -50% -50%; z-index: 2;
+    display: grid; place-items: center; font-style: normal; touch-action: none; }
+  .t-b .t-rs svg { width: 24px; height: 24px; fill: #fff; stroke: none; filter: drop-shadow(0 0 2px #000) drop-shadow(0 1px 1px #000); }
+  .t-b.t-slot img { position: absolute; left: 50%; top: 50%; width: 105%; height: 105%; translate: -50% -60%; pointer-events: none; }
+  .t-b.t-slot b { position: absolute; bottom: 3px; font: 900 15px Montserrat, Inter, sans-serif; text-shadow: var(--outline); pointer-events: none; }
+  #t-edit { position: fixed; inset: 0; z-index: 14; pointer-events: none; color: #fff; }
+  #t-edit .te-zone { position: absolute; top: 0; bottom: 0; }
+  #t-edit .te-zone.l { left: 0; width: 42%; background: rgba(255,255,255,.07); }
+  #t-edit .te-zone.r { left: 42%; right: 0; }
+  #t-edit .te-zone span { position: absolute; left: 50%; top: 50%; translate: -50% -50%; white-space: nowrap; font: 900 36px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.6); text-shadow: var(--outline); }
+  #t-edit .te-zone.l span { top: 74%; }
+  #t-edit .te-pill { pointer-events: auto; position: absolute; top: 10px; right: 12px; display: flex; align-items: center; gap: 4px; height: 80px; padding: 0 8px;
+    border-radius: 999px; background: rgba(0,0,0,.7); border: 2px solid var(--line); box-shadow: var(--glow); animation: dropIn .3s var(--back) backwards; }
+  #t-edit .te-pill button { width: 64px; height: 64px; border: 0; border-radius: 50%; padding: 0; background: none; display: grid; place-items: center;
+    color: #fff; font: 900 28px Montserrat, Inter, sans-serif; -webkit-tap-highlight-color: transparent; transition: background .12s var(--sine), color .12s var(--sine); }
+  #t-edit .te-pill button:active { background: rgba(255,255,255,.22); }
+  #t-edit .te-pill svg { width: 36px; height: 36px; fill: #fff; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  #t-edit .te-pill .te-n.on { background: #fff; color: #111; }
+  #t-edit .te-tip { position: absolute; top: 100px; right: 24px; padding: 8px 18px; border-radius: 999px; background: rgba(0,0,0,.7); font: 800 18px Montserrat, Inter, sans-serif;
+    text-shadow: var(--outline); animation: pop .2s var(--back) backwards; }
+  #t-edit .te-share { pointer-events: auto; position: absolute; top: 100px; right: 12px; width: 640px; display: grid; gap: 12px; padding: 16px; border-radius: 6px;
+    background: rgba(40,40,40,.88); border: 2px solid var(--line); box-shadow: var(--glow); animation: dropIn .25s var(--back) backwards; }
+  #t-edit .te-share .ts-in, #t-edit .te-share .ts-out { display: flex; align-items: center; gap: 10px; }
+  #t-edit .te-share input { flex: 1; min-width: 0; border: 2px solid var(--line); border-radius: 6px; padding: 0 14px; background: rgba(0,0,0,.45); color: #fff; outline: 0; }
+  #t-edit .ts-in input { height: 58px; font: 700 22px Montserrat, Inter, sans-serif; }
+  #t-edit .ts-in input::placeholder { color: rgba(255,255,255,.6); }
+  #t-edit .ts-out span { font: 800 17px Montserrat, Inter, sans-serif; white-space: nowrap; text-shadow: var(--outline); }
+  #t-edit .ts-out input { height: 44px; font: 600 14px ui-monospace, Consolas, monospace; color: rgba(255,255,255,.85); }
+  #t-edit .te-share .btn { height: 58px; padding: 0 24px; font-size: 22px; white-space: nowrap; }
+  #t-edit .ts-out .btn { height: 44px; padding: 0 16px; font-size: 16px; }
 
   /* PLAY: every way to play as a big picture card (playmenu.js: their ask, 2026-12-10, Rivals' play screen
      as the layout, in their style). A column down the middle, a little right of centre like theirs */

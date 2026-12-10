@@ -112,6 +112,7 @@ const Settings = {
       // touch controls (touch.js): 'auto' (a touch screen), 'on', 'off'; the layout: null = the default
       ctrlScheme: 'auto', padSens: 1.0, padDead: 0.15, aimAssist: 1.0, autoShoot: 'dynamic', autoShootMs: 100,     // (controller, aim assist, auto shoot: pad.js, assist.js)
       touchSens: 1.0, touchShoot2: true, touchSink: true, touchLeft: false, touchDead: 0.15, touchLayout: null, binds: null,
+      touchOpaque: false, touchAlpha: 0.15, touchAmmo: true, touchSlot: 0,     // (mobile.js: their Rivals video's Layout Editor settings; touchLayouts, its three layouts, made there)
       setProfile: 0, setProfiles: [null, null, null],     // (three sets of settings: settings_ui.js)
       skin: '#f5cd30', shirt: '#f4f5f7', pants: '#2b3445',
       loadout: DEFAULT_LOADOUT.slice(),

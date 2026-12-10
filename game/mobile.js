@@ -6,9 +6,15 @@
    crouching (running: a slide), reloading, quick melee and utility, and a second shoot button on the
    left; tap the hotbar for a weapon, the key hints along the bottom do what they say. Settings (Game):
    Touch Sensitivity, Double Tap to Shoot (tap twice, keep the finger down: it shoots while it turns),
-   Turn While Holding Buttons (Rivals' "camera sinking"), Left Handed, Joystick Deadzone; Button Layout:
-   the editor (drag each button where you like, its size, how see-through, hide it), one layout to each
-   of the three sets of settings (settings_ui.js). Shown with the touch control scheme (Input.scheme)
+   Buttons Camera Sinking (turn while holding a button), Left Handed Mode, Opaque Buttons, Buttons
+   Transparency, Show Weapon Ammo, Joystick Deadzone. Their second ask (2026-12-10, with a video of
+   Rivals on a phone: "the mobile buttons are too small ... the top UI too ... edit their button layout
+   like in the video"): the buttons as big as the video's, a share of the screen's height; the top of
+   the HUD bigger and the hotbar a row of round slots under the top right buttons (index.html, body.touch);
+   the gear's pill (close, Settings, edit the layout) and the video's editor: the screen striped, drag
+   a button to move it, its corner to size it, tap it to hide it (red) or show it, the hotbar's slots
+   each on their own; its bar: close, settings, reset (a double tap), share / import a code, and three
+   layouts of your own (1, 2, 3). Shown with the touch control scheme (Input.scheme)
    ===================================================================== */
 'use strict';
 
@@ -22,31 +28,51 @@ const MOB_ICONS = {
   util: '<circle cx="11" cy="14" r="6.5"/><path d="M13 7.5V5h4v3M17 5l2.5-2"/>',
   emote: '<circle cx="12" cy="12" r="9"/><path d="M8 14.5a4.5 4.5 0 0 0 8 0M9 9.5h.01M15 9.5h.01"/>',
   inspect: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  board: '<path d="M4 20v-7.5h4.5V20M9.75 20V5h4.5v15M15.5 20v-5H20v5"/>',
   pick: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/>'
 };
-/* each button: where its middle is (a share of the screen's width and height), its size (pixels of
-   the 1366 x 768 layout), what it does: 'lmb' / 'rmb' the mouse buttons, 'crouch', 'pick', or a key.
-   when: 'fight' in the range or a match, alive with a weapon; 'move' those and the lobby */
+/* each button: where its middle goes and its size (pixels of the 1366 x 768 layout). Where: x, y a share
+   of the screen's width and height (the thumbs' cluster, as their Rivals video has it: sizes a share of
+   its height, shoot, aim and crouch 17%, jump 19%, reload 12%), or lx / rx and ty: layout pixels from
+   the left / right edge and from the top (the ones by the top buttons, and under the hotbar's slots 3
+   and 4 as the video's). What it does: 'lmb' / 'rmb' the mouse buttons, 'crouch', 'pick', or a key.
+   when: 'fight' in the range or a match, alive with a weapon; 'move' those and the lobby. off: hidden
+   until you show it in Button Layout (the video has no left shoot button out) */
 const MOB_BTNS = [
-  { id: 'fire', n: 'Shoot', i: 'fire', x: 0.865, y: 0.54, s: 104, act: 'lmb', when: 'fight' },
-  { id: 'fire2', n: 'Shoot (Left)', i: 'fire', x: 0.075, y: 0.56, s: 74, act: 'lmb', when: 'fight' },
-  { id: 'aim', n: 'Aim', i: 'aim', x: 0.955, y: 0.41, s: 70, act: 'rmb', when: 'aim' },
-  { id: 'jump', n: 'Jump', i: 'jump', x: 0.955, y: 0.66, s: 80, act: 'Space', when: 'move' },
-  { id: 'crouch', n: 'Crouch / Slide', i: 'crouch', x: 0.865, y: 0.73, s: 64, act: 'crouch', when: 'move' },
-  { id: 'reload', n: 'Reload', i: 'reload', x: 0.775, y: 0.41, s: 56, act: 'KeyR', when: 'gun' },
-  { id: 'melee', n: 'Quick Melee', i: 'melee', x: 0.765, y: 0.58, s: 56, act: 'KeyF', when: 'fight' },
-  { id: 'util', n: 'Quick Utility', i: 'util', x: 0.775, y: 0.74, s: 56, act: 'KeyG', when: 'fight' },
-  { id: 'inspect', n: 'Inspect', i: 'inspect', x: 0.955, y: 0.24, s: 46, act: 'KeyV', when: 'fight' },
-  { id: 'emote', n: 'Emote', i: 'emote', x: 0.895, y: 0.24, s: 46, act: 'KeyY', when: 'move', lobby: [0.79, 0.66] },     // (the lobby's player list covers the top right)
-  { id: 'pick', n: 'Change Weapons', i: 'pick', x: 0.835, y: 0.24, s: 46, act: 'pick', when: 'pick' }
+  { id: 'fire', n: 'Shoot', i: 'fire', x: 0.82, y: 0.634, s: 130, act: 'lmb', when: 'fight' },
+  { id: 'aim', n: 'Aim', i: 'aim', x: 0.898, y: 0.55, s: 130, act: 'rmb', when: 'aim' },
+  { id: 'jump', n: 'Jump', i: 'jump', x: 0.898, y: 0.779, s: 146, act: 'Space', when: 'move' },
+  { id: 'crouch', n: 'Crouch / Slide', i: 'crouch', x: 0.792, y: 0.816, s: 130, act: 'crouch', when: 'move' },
+  { id: 'reload', n: 'Reload', i: 'reload', x: 0.742, y: 0.683, s: 92, act: 'KeyR', when: 'gun' },
+  { id: 'fire2', n: 'Shoot (Left)', i: 'fire', x: 0.085, y: 0.6, s: 100, act: 'lmb', when: 'fight', off: true },
+  { id: 'melee', n: 'Quick Melee', i: 'melee', rx: 138, ty: 216, s: 60, act: 'KeyF', when: 'fight' },
+  { id: 'util', n: 'Quick Utility', i: 'util', rx: 52, ty: 216, s: 60, act: 'KeyG', when: 'fight' },
+  { id: 'inspect', n: 'Inspect', i: 'inspect', lx: 72, ty: 150, s: 74, act: 'KeyV', when: 'fight' },
+  { id: 'pick', n: 'Change Weapons', i: 'pick', lx: 162, ty: 150, s: 74, act: 'pick', when: 'pick' },
+  { id: 'board', n: 'Leaderboard', i: 'board', lx: 252, ty: 150, s: 74, act: 'Tab', when: 'board' },
+  { id: 'emote', n: 'Emote', i: 'emote', lx: 342, ty: 150, s: 74, act: 'KeyY', when: 'move' }
 ];
-const MOB_BY_ID = Object.fromEntries(MOB_BTNS.map(b => [b.id, b]));
+/* the hotbar's four weapons: on touch a row of round slots under the top right buttons (index.html),
+   each movable on its own in Button Layout as the video's are; s: a slot's size */
+const MOB_SLOTS = [0, 1, 2, 3].map(i => ({ id: 'slot' + i, n: 'Weapon ' + (i + 1), slot: i, rx: 52 + (3 - i) * 86, ty: 136, s: 76 }));
+const MOB_EDIT = MOB_BTNS.concat(MOB_SLOTS);
+const MOB_BY_ID = Object.fromEntries(MOB_EDIT.map(b => [b.id, b]));
 const MOB_STICK_R = 56;          // how far the joystick's knob goes (layout pixels)
 const MOB_STICK_AREA = 0.42;     // the joystick's side: this much of the screen's width
 const MOB_LOOK = 360;            // a swipe across the whole screen: mouse pixels (sensitivity 1, about 180°)
 
+const MOB_UI = {
+  close: 'M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z',
+  gear: 'M10.3 2h3.4l.5 2.6 1.8.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.8 2.6.5v3.4l-2.6.5-.8 1.8 1.5 2.2-2.4 2.4-2.2-1.5-1.8.8-.5 2.6h-3.4l-.5-2.6-1.8-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.8L2 13.7v-3.4l2.6-.5.8-1.8-1.5-2.2 2.4-2.4 2.2 1.5 1.8-.8zM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+  reset: 'M12 5V1.5L7.5 6l4.5 4.5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
+  share: 'M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 19h14v2H5z',
+  layout: 'M3 4h18v8.5h-2V6H5v8h8v2H3zm5 15h6v2H8zm11.6-6.2 1.6 1.6-5.4 5.4H14.2v-1.6z',
+  size: 'M3 3h7v2.2H6.8l4.4 4.4-1.6 1.6-4.4-4.4V10H3zm18 18h-7v-2.2h3.2l-4.4-4.4 1.6-1.6 4.4 4.4V14H21z'
+};
+const mobI = (k, cls) => `<svg${cls ? ` class="${cls}"` : ''} viewBox="0 0 24 24"><path d="${MOB_UI[k]}"/></svg>`;
+
 const Mobile = {
-  el: null, btnEl: {}, fingers: new Map(), holds: {}, pulses: [], shown: null, editing: false, sel: null, tapT: -1, tapAt: null,
+  el: null, btnEl: {}, fingers: new Map(), holds: {}, pulses: [], shown: null, editing: false, tapT: -1, tapAt: null,
 
   init() {
     const root = this.el = document.createElement('div');
@@ -76,49 +102,103 @@ const Mobile = {
       const s = e.target.closest('[data-hk]'), a = s && BIND_BY[s.dataset.hk];
       if (a && Input.scheme === 'touch') this.pulse(a.g);
     });
+    // the gear's pill: a tap anywhere else shuts it
+    addEventListener('pointerdown', e => { if (this.gearOn && !e.target.closest('#t-gear, #btn-gear')) this.gear(false); }, true);
     Input.onScheme.push(() => this.apply());
     addEventListener('resize', () => this.place());
     this.apply();
   },
 
   // ------------------------------------------------------------ the layout
-  /** a button's place, size, see-through and hidden: yours (Button Layout), else its own */
+  /** where a button goes (x, y shares of the screen), its size and hidden: yours (Button Layout),
+      else its own */
   spot(b) {
-    const L = Settings.data.touchLayout, o = L && L[b.id], lb = !o && b.lobby && G.state === 'lobby' && !this.editing ? b.lobby : null;
-    const x = o ? o.x : lb ? lb[0] : b.x;
-    return { x: Settings.data.touchLeft ? 1 - x : x, y: o ? o.y : lb ? lb[1] : b.y, s: o ? o.s : 1, a: o ? o.a : 0.85, h: !!(o && o.h) };
+    const L = Settings.data.touchLayout, o = L && L[b.id] || this.home(b), m = this.mirrored(b);
+    return { x: m ? 1 - o.x : o.x, y: o.y, s: o.s || 1, h: L && L[b.id] ? !!o.h : !!b.off };
   },
-  /** a layout from a save, a set of settings or a code, checked (null: none) */
+  /** Left Handed: the thumbs' buttons across the screen (a layout keeps them as right handed). Not the
+      ones by the top buttons or the hotbar's slots: those stay by them */
+  mirrored(b) { return !!Settings.data.touchLeft && b.x != null; },
+  /** its own spot: a share of the screen, or layout pixels from an edge, as shares */
+  home(b) {
+    const k = UI.scale || 1, W = innerWidth / k, H = innerHeight / k;
+    if (b.x != null) return { x: b.x, y: b.y };
+    return { x: b.lx != null ? b.lx / W : 1 - b.rx / W, y: b.ty / H };
+  },
+  /** a layout from a save or a code, checked (null: none) */
   cleanLayout(v) {
     if (!v || typeof v !== 'object') return null;
     const o = {};
     let n = 0;
-    for (const b of MOB_BTNS) {
+    for (const b of MOB_EDIT) {
       const e = v[b.id];
       if (!e || typeof e !== 'object') continue;
-      const x = +e.x, y = +e.y, s = +e.s, a = +e.a;
-      if (![x, y, s, a].every(isFinite)) continue;
-      o[b.id] = { x: clamp(x, 0, 1), y: clamp(y, 0, 1), s: clamp(s, 0.5, 1.8), a: clamp(a, 0.1, 1), h: !!e.h };
+      const x = +e.x, y = +e.y, s = +e.s;
+      if (![x, y, s].every(isFinite)) continue;
+      o[b.id] = { x: clamp(x, 0, 1), y: clamp(y, 0, 1), s: clamp(s, 0.5, 1.8), h: !!e.h };
       n++;
     }
     return n ? o : null;
   },
-  /** every button where it goes */
+  /** a layout as a code to share (Rivals' "share layout"), and back (null: not one) */
+  code(L) {
+    const o = {};
+    for (const k in L || {}) { const e = L[k]; o[k] = [Math.round(e.x * 1000), Math.round(e.y * 1000), Math.round(e.s * 100), e.h ? 1 : 0]; }
+    return 'WRL1-' + btoa(JSON.stringify(o)).replace(/=+$/, '');
+  },
+  uncode(str) {
+    const m = String(str || '').trim().match(/^WRL1-([A-Za-z0-9+/]+)$/);
+    if (!m) return null;
+    try {
+      const o = JSON.parse(atob(m[1])), L = {};
+      for (const k in o) { const e = o[k]; if (Array.isArray(e) && e.length >= 3) L[k] = { x: e[0] / 1000, y: e[1] / 1000, s: e[2] / 100, h: !!e[3] }; }
+      return this.cleanLayout(L) || {};
+    } catch (err) { return null; }
+  },
+  /** every button where it goes, and the hotbar's slots */
   place() {
-    for (const b of MOB_BTNS) {
-      const el = this.btnEl[b.id], p = this.spot(b), px = Math.round(b.s * p.s);
+    const d = Settings.data, alpha = d.touchOpaque ? 1 : clamp(1 - (d.touchAlpha == null ? 0.15 : d.touchAlpha), 0.1, 1);
+    for (const b of MOB_EDIT) {
+      const el = this.btnEl[b.id];
+      if (!el) continue;                  // (the slots: buttons only while you edit)
+      const p = this.spot(b), px = Math.round(b.s * p.s);
       el.style.left = (p.x * 100) + '%'; el.style.top = (p.y * 100) + '%';
       el.style.width = el.style.height = px + 'px';
-      el.style.setProperty('--a', p.a);
+      el.style.setProperty('--a', alpha);
       el.classList.toggle('gone', p.h && !this.editing);
       el.classList.toggle('hid', p.h && this.editing);
     }
+    this.placeSlots();
     this.stickRest();
   },
-  /** a setting changed (UI.applySetting), or the control scheme */
+  /** the hotbar's slots, on touch: each on its own spot (yours, else its place in the row), so moving
+      one leaves the rest where they are. Also when the hotbar's drawn again (ui.js) */
+  placeSlots() {
+    const touch = Input.scheme === 'touch';
+    $('hotbar').querySelectorAll('.slot').forEach((el, i) => {
+      const b = MOB_SLOTS[i];
+      if (!touch || !b) { el.style.left = el.style.top = el.style.scale = ''; el.classList.remove('t-own', 'gone'); return; }
+      const p = this.spot(b);
+      el.classList.add('t-own'); el.classList.toggle('gone', p.h);
+      el.style.left = (p.x * 100) + '%'; el.style.top = (p.y * 100) + '%'; el.style.scale = p.s === 1 ? '' : p.s;
+    });
+  },
+  /** a setting changed (UI.applySetting), or the control scheme. Your three layouts: the one in use is
+      touchLayout. The first time, the layout each set of settings had (each kept one before) goes in
+      the layout of its number */
   apply() {
-    Settings.data.touchLayout = this.cleanLayout(Settings.data.touchLayout);
-    if (Input.scheme !== 'touch' && !this.editing) this.letGo();
+    const d = Settings.data;
+    if (!Array.isArray(d.touchLayouts) || d.touchLayouts.length !== 3) {
+      const P = Array.isArray(d.setProfiles) ? d.setProfiles : [], cur = clamp(d.setProfile | 0, 0, 2);
+      d.touchLayouts = [0, 1, 2].map(i => i === cur ? d.touchLayout : P[i] && P[i].touchLayout);
+      d.touchSlot = cur;
+    }
+    d.touchLayouts = d.touchLayouts.map(l => this.cleanLayout(l));
+    d.touchSlot = clamp(d.touchSlot | 0, 0, 2);
+    d.touchLayout = d.touchLayouts[d.touchSlot];
+    if (Input.scheme !== 'touch' && !this.editing) { this.letGo(); this.gear(false); }
+    // (a phone's screen is small: the chat starts closed behind its button, as the video's)
+    if (Input.scheme === 'touch' && !this.chatSet && typeof Chat !== 'undefined' && Chat.wrap) { this.chatSet = true; if (!Chat.typing) Chat.wrap.classList.add('hidden'); }
     this.place();
     this.shown = null;
   },
@@ -135,7 +215,8 @@ const Mobile = {
     const when = {
       fight, move: play && p.alive, gun: fight && !!def.mag,
       aim: fight && (!def.melee && !def.throwable || def.cls === 'knife'),
-      pick: play && (st === 'range' || (st === 'match' && typeof Match.canRepick === 'function' && Match.canRepick()))
+      pick: play && (st === 'range' || (st === 'match' && typeof Match.canRepick === 'function' && Match.canRepick())),
+      board: play && st !== 'lobby'
     };
     for (const b of MOB_BTNS) {
       const on = !!when[b.when], el = this.btnEl[b.id];
@@ -158,7 +239,7 @@ const Mobile = {
     e.preventDefault();
     try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* (gone) */ }
     const f = { id: e.pointerId, b: id, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t0: performance.now(), moved: false };
-    if (this.editing) { this.editDown(f); this.fingers.set(e.pointerId, f); return; }
+    if (this.editing) { this.editDown(f, e); this.fingers.set(e.pointerId, f); return; }
     if (id) {
       // a button: what it does, held while the finger's down
       const b = MOB_BY_ID[id];
@@ -235,66 +316,147 @@ const Mobile = {
     this.stickEl.style.left = ((left ? 0.87 : 0.13) * 100) + '%'; this.stickEl.style.top = '75%';
   },
 
-  // ------------------------------------------------------------ the editor (Settings, Game, Button Layout)
-  edit() {
-    this.letGo();
-    this.editing = true; this.sel = null;
-    this.prevUi = G.uiOpen; G.uiOpen = 'touchedit';
-    Input.unlock();
-    this.draft = JSON.parse(JSON.stringify(Settings.data.touchLayout || {}));
-    this.el.classList.remove('hidden'); this.el.classList.add('editing');
-    for (const b of MOB_BTNS) this.btnEl[b.id].classList.remove('off');
-    const E = $('t-edit');
-    E.classList.remove('hidden');
-    E.innerHTML = '<div class="te-bar"><b>Button Layout</b><span>Drag a button to move it. Tap one to change its size, how see-through it is, or hide it.</span>'
-      + '<button class="btn sm dark" data-te="reset">RESET</button><button class="btn sm" data-te="done">DONE</button></div><div class="te-panel hidden" id="te-panel"></div>';
-    E.onclick = ev => { const t = ev.target.closest('[data-te]'); if (t) this.editAct(t.dataset.te); };
-    E.oninput = ev => this.editInput(ev);
-    this.place();
+  // ------------------------------------------------------------ the gear's pill (touch)
+  gear(on) {
+    let P = $('t-gear');
+    this.gearOn = !!on;
+    document.body.classList.toggle('gear-on', this.gearOn);
+    if (!on) { if (P) P.classList.add('hidden'); return; }
+    if (!P) {
+      P = document.createElement('div'); P.id = 't-gear';
+      $('btn-gear').after(P);
+      P.addEventListener('click', ev => {
+        const t = ev.target.closest('[data-g]');
+        if (!t) return;
+        const a = t.dataset.g;
+        this.gear(false);
+        if (a === 'set') UI.toggleMenu(true);
+        else if (a === 'edit') this.edit('gear');
+        Sfx.play('click', 0.5);
+      });
+    }
+    P.innerHTML = `<button data-g="x" aria-label="Close">${mobI('close')}</button><button data-g="set" aria-label="Settings">${mobI('gear')}</button>`
+      + `<button data-g="edit" aria-label="Edit your button layout">${mobI('layout')}</button>`;
+    P.classList.remove('hidden');
+    Sfx.play('click', 0.5);
   },
-  editLayout() { return this.draft; },
-  editSpot(b) { const o = this.draft[b.id]; return o || { x: b.x, y: b.y, s: 1, a: 0.85, h: false }; },
-  editDown(f) {
-    if (!f.b) { this.select(null); return; }
-    const b = MOB_BY_ID[f.b], o = this.editSpot(b);
-    this.draft[b.id] = Object.assign({}, o);
-    f.ox = o.x; f.oy = o.y;
-    this.select(b.id);
+
+  // ------------------------------------------------------------ the editor (the gear's pill, or Settings' Button Layout)
+  edit(from) {
+    this.letGo(); this.gear(false);
+    this.editing = true; this.editFrom = from || 'settings';
+    G.uiOpen = 'touchedit';
+    Input.unlock();
+    const d = Settings.data;
+    this.slotN = clamp(d.touchSlot | 0, 0, 2);
+    this.draft = JSON.parse(JSON.stringify(d.touchLayout || {}));
+    // the hotbar's slots, as buttons while you edit (the real ones hide)
+    const imgs = $('hotbar').querySelectorAll('.slot img');
+    for (const b of MOB_SLOTS) {
+      const el = document.createElement('button'), src = imgs[b.slot] ? imgs[b.slot].src : '';
+      el.className = 't-b t-slot'; el.dataset.b = b.id; el.setAttribute('aria-label', b.n);
+      el.innerHTML = (src ? `<img src="${src}" alt="">` : '') + `<b>${b.slot + 1}</b>`;
+      this.el.querySelector('#t-btns').appendChild(el);
+      this.btnEl[b.id] = el;
+    }
+    for (const b of MOB_EDIT) { const el = this.btnEl[b.id]; el.classList.remove('off'); el.insertAdjacentHTML('beforeend', `<i class="t-rs">${mobI('size')}</i>`); }
+    this.el.classList.remove('hidden'); this.el.classList.add('editing');
+    document.body.classList.add('tedit');
+    const E = $('t-edit'), tb = (a, i, n) => `<button data-te="${a}" aria-label="${n}" title="${n}">${mobI(i)}</button>`;
+    E.classList.remove('hidden');
+    E.innerHTML = '<div class="te-zone l"><span>Joystick</span></div>' + (d.touchShoot2 ? '<div class="te-zone r"><span>Double Tap To Attack</span></div>' : '')
+      + `<div class="te-pill">${tb('done', 'close', 'Close')}${tb('set', 'gear', 'Edit your settings')}${tb('reset', 'reset', 'Double tap to reset this layout')}${tb('share', 'share', 'Share & import this layout')}`
+      + [0, 1, 2].map(i => `<button class="te-n${i === this.slotN ? ' on' : ''}" data-te="slot" data-i="${i}" aria-label="Layout ${i + 1}">${i + 1}</button>`).join('') + '</div>'
+      + '<div class="te-tip hidden"></div><div class="te-share hidden"></div>';
+    E.onclick = ev => { const t = ev.target.closest('[data-te]'); if (t) this.editAct(t.dataset.te, t); };
+    this.place();
+    Sfx.play('click', 0.5);
+  },
+  /** the stored spot of a button (its own, if your layout hasn't one) */
+  editSpot(b) {
+    const o = this.draft[b.id];
+    if (o) return o;
+    const d = this.home(b);
+    return { x: d.x, y: d.y, s: 1, h: !!b.off };
+  },
+  editDown(f, e) {
+    if (!f.b) return;
+    const b = MOB_BY_ID[f.b], o = this.draft[b.id] = Object.assign({}, this.editSpot(b)), el = this.btnEl[b.id];
+    f.ox = o.x; f.oy = o.y; f.s0 = o.s;
+    f.rs = !!(e && e.target && e.target.closest && e.target.closest('.t-rs'));
+    if (f.rs) { const r = el.getBoundingClientRect(); f.cx = r.left + r.width / 2; f.cy = r.top + r.height / 2; f.d0 = Math.max(8, Math.hypot(f.x0 - f.cx, f.y0 - f.cy)); }
+    el.classList.add('drag');
   },
   editMove(f) {
     if (!f.b) return;
-    const o = this.draft[f.b], left = Settings.data.touchLeft;
-    const dx = (f.x - f.x0) / innerWidth, dy = (f.y - f.y0) / innerHeight;
-    o.x = clamp(f.ox + (left ? -dx : dx), 0.03, 0.97); o.y = clamp(f.oy + dy, 0.05, 0.95);
+    const o = this.draft[f.b];
+    if (f.rs) o.s = clamp(f.s0 * Math.hypot(f.x - f.cx, f.y - f.cy) / f.d0, 0.5, 1.8);
+    else {
+      const dx = (f.x - f.x0) / innerWidth, dy = (f.y - f.y0) / innerHeight;
+      o.x = clamp(f.ox + (this.mirrored(MOB_BY_ID[f.b]) ? -dx : dx), 0.02, 0.98); o.y = clamp(f.oy + dy, 0.03, 0.97);
+    }
     this.showDraft();
   },
-  editUp() { /* (it stays where it was let go) */ },
-  select(id) {
-    this.sel = id;
-    for (const b of MOB_BTNS) this.btnEl[b.id].classList.toggle('sel', b.id === id);
-    const P = $('te-panel');
-    if (!id) { P.classList.add('hidden'); return; }
-    const b = MOB_BY_ID[id], o = this.editSpot(b);
-    P.innerHTML = `<b>${b.n}</b><label>Size <input type="range" class="st-sl" min="50" max="180" step="5" value="${Math.round(o.s * 100)}" data-ti="s"><em>${Math.round(o.s * 100)}%</em></label>`
-      + `<label>See-Through <input type="range" class="st-sl" min="0" max="90" step="5" value="${Math.round((1 - o.a) * 100)}" data-ti="a"><em>${Math.round((1 - o.a) * 100)}%</em></label>`
-      + `<button class="btn sm ${o.h ? '' : 'dark'}" data-te="hide">${o.h ? 'SHOW IT' : 'HIDE IT'}</button>`;
+  editUp(f) {
+    if (!f.b) return;
+    const el = this.btnEl[f.b];
+    if (el) el.classList.remove('drag');
+    // a tap: hide it (red), or show it again
+    if (!f.moved && !f.rs) { const o = this.draft[f.b]; o.h = !o.h; Sfx.play('click', 0.5); this.showDraft(); }
+  },
+  /** a word over the bar for a moment */
+  tip(t) {
+    const T = $('t-edit').querySelector('.te-tip');
+    if (!T) return;
+    T.textContent = t; T.classList.remove('hidden');
+    clearTimeout(this.tipT); this.tipT = setTimeout(() => T.classList.add('hidden'), 1600);
+  },
+  editAct(a, t) {
+    if (a === 'done') { this.editClose(true); return; }
+    if (a === 'set') { this.editClose(true, true); return; }
+    if (a === 'reset') {
+      const now = performance.now();
+      if (now - (this.resetT || 0) < 1500) { this.resetT = 0; this.draft = {}; this.showDraft(); Sfx.play('click', 0.6); this.tip('Layout ' + (this.slotN + 1) + ' reset'); }
+      else { this.resetT = now; this.tip('Double tap to reset this layout'); }
+      return;
+    }
+    if (a === 'share') { this.sharePanel(); return; }
+    if (a === 'slot') { this.useSlot(+t.dataset.i); return; }
+    const P = $('t-edit').querySelector('.te-share');
+    if (a === 'import') {
+      const L = this.uncode(P.querySelector('.ts-in input').value);
+      if (!L) { this.tip('That isn\'t a layout code'); return; }
+      this.draft = JSON.parse(JSON.stringify(L)); this.showDraft();
+      P.classList.add('hidden'); this.tip('Layout imported into ' + (this.slotN + 1)); Sfx.play('pad', 0.5);
+      return;
+    }
+    if (a === 'copy') {
+      const inp = P.querySelector('.ts-out input');
+      inp.focus(); inp.select();
+      const done = () => this.tip('Copied!'), old = () => { try { document.execCommand('copy'); done(); } catch (e) { this.tip('Select it and copy it'); } };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(inp.value).then(done, old);
+      else old();
+    }
+  },
+  /** the share / import panel (the bar's download button), as the video's */
+  sharePanel(keep) {
+    const P = $('t-edit').querySelector('.te-share');
+    if (!keep && !P.classList.contains('hidden')) { P.classList.add('hidden'); return; }
+    P.innerHTML = '<div class="ts-in"><input type="text" placeholder="Paste someone else\'s layout here" spellcheck="false" autocomplete="off"><button class="btn" data-te="import">Import</button></div>'
+      + `<div class="ts-out"><span>Share layout #${this.slotN + 1} by copying this:</span><input type="text" readonly value="${this.code(this.cleanLayout(this.draft))}"><button class="btn dark" data-te="copy">Copy</button></div>`;
     P.classList.remove('hidden');
   },
-  editInput(ev) {
-    const t = ev.target, k = t.dataset.ti;
-    if (!k || !this.sel) return;
-    const o = this.draft[this.sel] || (this.draft[this.sel] = Object.assign({}, this.editSpot(MOB_BY_ID[this.sel])));
-    if (k === 's') o.s = +t.value / 100; else o.a = 1 - +t.value / 100;
-    t.nextElementSibling.textContent = t.value + '%';
+  /** one of your three layouts (the bar's 1, 2, 3): the one you were on keeps what you did to it */
+  useSlot(i) {
+    if (!(i >= 0 && i <= 2) || i === this.slotN) return;
+    const d = Settings.data;
+    d.touchLayouts[this.slotN] = this.cleanLayout(this.draft);
+    this.slotN = i;
+    this.draft = JSON.parse(JSON.stringify(d.touchLayouts[i] || {}));
+    $('t-edit').querySelectorAll('.te-n').forEach(b => b.classList.toggle('on', +b.dataset.i === i));
+    if (!$('t-edit').querySelector('.te-share').classList.contains('hidden')) this.sharePanel(true);
     this.showDraft();
-  },
-  editAct(a) {
-    if (a === 'done') { this.editClose(true); return; }
-    if (a === 'reset') { this.draft = {}; this.select(null); this.showDraft(); Sfx.play('click', 0.5); return; }
-    if (a === 'hide' && this.sel) {
-      const o = this.draft[this.sel] || (this.draft[this.sel] = Object.assign({}, this.editSpot(MOB_BY_ID[this.sel])));
-      o.h = !o.h; this.select(this.sel); this.showDraft();
-    }
+    Sfx.play('click', 0.5);
   },
   /** the layout being made, on the buttons */
   showDraft() {
@@ -303,16 +465,23 @@ const Mobile = {
     this.place();
     Settings.data.touchLayout = keep;
   },
-  editClose(save) {
-    if (save) { Settings.data.touchLayout = this.cleanLayout(this.draft); Settings.save(); Sfx.play('pad', 0.5); }
-    this.editing = false; this.sel = null;
-    for (const b of MOB_BTNS) { this.btnEl[b.id].classList.remove('sel'); this.btnEl[b.id]._on = undefined; }
-    this.el.classList.remove('editing');
+  editClose(save, toSettings) {
+    const d = Settings.data;
+    if (save) {
+      d.touchLayouts[this.slotN] = this.cleanLayout(this.draft);
+      d.touchSlot = this.slotN; d.touchLayout = d.touchLayouts[this.slotN];
+      Settings.save(); Sfx.play('pad', 0.5);
+    }
+    this.editing = false;
+    clearTimeout(this.tipT);
+    for (const b of MOB_SLOTS) { const el = this.btnEl[b.id]; if (el) el.remove(); delete this.btnEl[b.id]; }
+    for (const b of MOB_BTNS) { const el = this.btnEl[b.id]; el.classList.remove('drag'); el._on = undefined; const rs = el.querySelector('.t-rs'); if (rs) rs.remove(); }
+    this.el.classList.remove('editing'); document.body.classList.remove('tedit');
     $('t-edit').classList.add('hidden'); $('t-edit').innerHTML = '';
     this.fingers.clear();
     G.uiOpen = null;
     this.shown = null;
     this.place();
-    UI.toggleMenu(true);                  // (back to the settings it was opened from)
+    if (toSettings || this.editFrom === 'settings') UI.toggleMenu(true);       // (back to the settings, if that's where you came from)
   }
 };

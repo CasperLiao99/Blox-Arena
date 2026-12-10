@@ -139,16 +139,21 @@ const SET_TABS = [
       { id: 'k-pad', x: true, t: 'keys', n: 'Buttons', i: 'game', keys: ['RT shoot', 'LT aim', 'A jump', 'B crouch'],
         d: 'Left stick: move. Right stick: turn. RT: shoot. LT: aim. A: jump. B: crouch (running: slide). X: reload. Y: last weapon. LB / RB: weapons. Left stick in: slide. Right stick in: quick melee. D-pad: up inspect, right emote, down quick utility, left scoreboard. View: change weapons. Menu: settings.' }]],
     ['Touch Controls', [
+      // (their Rivals video's Layout Editor, 2026-12-10: the editor, then its settings, in its order)
       { id: 'touchEdit', x: true, t: 'button', n: 'Button Layout', i: 'layout', b: () => 'EDIT',
-        act: () => { if (typeof Mobile !== 'undefined') { UI.toggleMenu(false); Mobile.edit(); } },
-        d: 'Move each button on the screen, make it bigger or smaller, more see-through, or hide it. Each set of settings (1, 2, 3) has its own layout.' },
+        act: () => { if (typeof Mobile !== 'undefined') { UI.toggleMenu(false); Mobile.edit('settings'); } },
+        d: 'Drag a button to move it, drag its corner to make it bigger or smaller, tap it to hide it (red) or show it again. The hotbar\'s weapons move one by one too. Three layouts of your own to switch between (1, 2, 3), and a code to share one or to use someone else\'s. Also in the game: the gear, then the layout button.' },
+      { k: 'touchLeft', t: 'toggle', n: 'Left Handed Mode', i: 'hand', sub: true, d: 'The joystick and the buttons swap sides.' },
+      { k: 'touchOpaque', t: 'toggle', n: 'Opaque Buttons', i: 'touch', sub: true, d: 'The buttons not see-through at all.' },
+      { k: 'touchAlpha', t: 'num', n: 'Buttons Transparency', i: 'eye', sub: true, min: 0, max: 0.9, step: 0.05, u: '%', dim: () => Settings.data.touchOpaque,
+        d: 'How see-through the buttons are.' },
+      { k: 'touchSink', t: 'toggle', n: 'Buttons Camera Sinking', i: 'horiz', sub: true,
+        d: 'Dragging a finger that\'s holding a button (shoot, aim...) turns the camera as well.' },
+      { k: 'touchAmmo', t: 'toggle', n: 'Show Weapon Ammo', i: 'nums', sub: true, d: 'Each gun\'s rounds (and the rest it carries) in its hotbar slot.' },
       { k: 'touchSens', t: 'num', n: 'Touch Sensitivity', i: 'touch', sub: true, min: 0.1, max: 3, step: 0.05, u: '.',
         d: 'How fast the camera turns as you drag your finger across the screen.' },
       { k: 'touchShoot2', t: 'toggle', n: 'Double Tap to Shoot', i: 'tap2', sub: true,
         d: 'Tap the screen twice quickly and keep your finger down: you shoot while you turn, anywhere on the screen.' },
-      { k: 'touchSink', t: 'toggle', n: 'Turn While Holding Buttons', i: 'horiz', sub: true,
-        d: 'Dragging a finger that\'s holding a button (shoot, aim...) turns the camera as well.' },
-      { k: 'touchLeft', t: 'toggle', n: 'Left Handed', i: 'hand', sub: true, d: 'The joystick and the buttons swap sides.' },
       { k: 'touchDead', t: 'num', n: 'Joystick Deadzone', i: 'stick', sub: true, min: 0, max: 0.5, step: 0.01, u: '%',
         d: 'How far you push the joystick before you start to move.' }]],
     // (Rivals' "Handicaps": a controller and the touch buttons only. assist.js)
@@ -438,12 +443,12 @@ const SetUI = {
     $('st-prof').innerHTML = [0, 1, 2].map(i => `<button class="st-pf${i === cur ? ' on' : ''}" data-pf="${i}" title="Settings ${i + 1}">${i + 1}</button>`).join('')
       + `<button class="st-pf sh" data-share title="Share settings">${stIcon('share')}</button>`;
   },
-  /** every setting in a set: the rows' settings, and the touch buttons' layout */
-  keys() { return Object.keys(this.byKey).concat(['touchLayout', 'binds']); },
+  /** every setting in a set: the rows' settings and the key binds (the touch buttons' layouts have
+      their own three now, in the editor, as their Rivals video's: mobile.js) */
+  keys() { return Object.keys(this.byKey).concat(['binds']); },
   snapshot() { const d = Settings.data, o = {}; for (const k of this.keys()) o[k] = JSON.parse(JSON.stringify(d[k] === undefined ? null : d[k])); return o; },
   /** a value for a setting from a set or a code, checked: undefined if it isn't one */
   check(k, v) {
-    if (k === 'touchLayout') return typeof Mobile !== 'undefined' ? Mobile.cleanLayout(v) : null;
     if (k === 'binds') return Binds.clean(v);
     const r = this.byKey[k];
     if (!r) return undefined;
