@@ -164,7 +164,7 @@ class Agent {
       this.weaponAtt.parts.body.add(this.flash);
       this.muzzle = this.flash;
     }
-    for (const o of this.weaponAtt.objects) o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+    for (const o of this.weaponAtt.objects) o.traverse(m => { if (m.isMesh && !m.userData.ring) { m.castShadow = true; m.receiveShadow = true; } });     // (a charm's glass ring casts no shadow)
     this.anim.play('upper', WEAPON_CLIPS[def.id].tp, { fade: instant ? 0 : 0.18 });
     this.speedMul = def.speedMul || 1;
     // the weapon put away takes its sounds with it: a shot still ringing (the sniper's is long), a
@@ -475,7 +475,8 @@ class Agent {
     const heavy = this.meleeHeavy;
     const range = heavy ? def.stabRange : def.range;
     const eye = _v1.set(this.pos.x, this.pos.y + this.height * 0.75, this.pos.z);
-    let best = null, bestD = range, head = false;
+    let best = null, bestD = range;
+    const head = false;               // (a melee hit is never a headshot: their ask, 2026-12-10. The Knife's backstab still is its big hit)
     for (const o of G.agents) {
       if (o === this || !o.alive || !Combat.canHurt(this, o)) continue;
       const c = _v2.set(o.pos.x, o.pos.y + o.height * 0.6, o.pos.z);
@@ -485,7 +486,7 @@ class Agent {
       to.normalize();
       if (to.dot(this.meleeDir) < (heavy ? 0.55 : 0.45)) continue;
       if (World.raycast(eye, to, d) < d - 0.4) continue;
-      best = o; bestD = d; head = this.meleeDir.y > 0.2;
+      best = o; bestD = d;
     }
     if (!best) return false;
     let dmg = def.damage * (head ? def.head : 1), tag = null;
@@ -1025,12 +1026,17 @@ const Combat = {
         if (d > def.radius) continue;
         to.normalize();
         if (d > 0.5 && World.raycast(eye, to, d) < d - 0.3) continue;
-        // as in Rivals (their ask, 2026-12-09: a longer flash; it was 2.6 s at most, less unless you
-        // looked right at it): in view it blinds you the full 3 s, out of view a quarter of that
-        // (Rivals took 75% off the off-screen blind); far off, a little less. Then it clears (UI)
-        const facing = a.isPlayer ? lookDir(G.cam.yaw, G.cam.pitch, _v3).dot(to) : lookDir(a.yaw, a.pitch, _v3).dot(to);
-        const inView = clamp((facing - 0.2) / 0.4, 0, 1);       // in view within ~53 degrees, out past ~78
-        const amt = (0.25 + 0.75 * inView) * clamp(1.25 - d / def.radius * 0.5, 0.75, 1);
+        // in view it blinds you the full 3 s (their ask, 2026-12-09), far off a little less. Not looking at
+        // it: nothing at all (their ask, 2026-12-10; it was a quarter, as Rivals'). Yours: is it on your
+        // screen (the camera's own view: all of it out to near the edges, fading to nothing just past
+        // them). A bot: within ~40 degrees of where it looks, nothing past 60. Then it clears (UI)
+        let inView;
+        if (a.isPlayer) {
+          const v = _v3.copy(p).project(World.camera), m = Math.max(Math.abs(v.x), Math.abs(v.y));
+          inView = v.z < 1 ? clamp((1.05 - m) / 0.3, 0, 1) : 0;
+        } else inView = clamp((lookDir(a.yaw, a.pitch, _v3).dot(to) - 0.5) / 0.26, 0, 1);
+        if (inView <= 0) continue;
+        const amt = inView * clamp(1.25 - d / def.radius * 0.5, 0.75, 1);
         a.flashT = Math.max(a.flashT, def.flash * amt + FLASH_FADE * 0.5);     // (a bot sees again halfway through the fade)
         // (yours blinding an enemy in a match: the Flashbang's contract)
         if (g.owner && g.owner.isPlayer && G.state === 'match' && !Net.ps && amt >= 0.35 && a.kind !== 'dummy' && this.canHurt(g.owner, a)) { UI.wst(g.id).k++; Progress.conTick(g.id, 'e'); }

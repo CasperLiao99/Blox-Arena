@@ -41,6 +41,8 @@ const ARM_RISE_S = 0.65;        // a newly picked weapon's rise into the middle
 const ARM_HOLD_S = 2.5;         // turned by you: stays like that this long...
 const ARM_BACK_S = 1.2;         // ...then takes this long to turn back
 const armAngle = a => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));      // (the short way round)
+// (the weapon's turn is a quaternion: about the screen's upright and its across, each as far as you like)
+const ARM_AX = new THREE.Vector3(1, 0, 0), ARM_AY = new THREE.Vector3(0, 1, 0), ARM_DQ = new THREE.Quaternion(), ARM_QI = new THREE.Quaternion();
 /* Turning it (their ask, 2026-12-09: "like when ur in touch screen ... scroll ur finger, finger
    leave screen, scrollbar slowly stop", and the mouse wheel zooms, Rivals' way): it follows the drag,
    and let go while it's moving it keeps turning at that speed and slows to a stop, as a flicked list
@@ -63,7 +65,7 @@ const Armory = {
   on: false, mode: 'main', kind: 'wrap', panel: null, sel: null, filter: 'all', pv: undefined, search: '', confirmFn: null, att: null, parts: null,
   // the 3D view
   r: null, scene: null, cam: null, holder: null, inner: null, fists: null, camK: 0, camFrom: 0, camTo: 0, camT: 1,
-  rise: 1, drag: null, spin: { x: 0, y: 0 }, holdT: 0, back: null, rollQ: [], t: 0,
+  rise: 1, drag: null, spin: { x: 0, y: 0 }, q: new THREE.Quaternion(), qv: new THREE.Quaternion(), holdT: 0, back: null, rollQ: [], t: 0,
   view: { x: 0, y: 0 }, vel: { x: 0, y: 0 }, zoom: 1, zoomTo: 1, ptrs: new Map(), pinch: null,
   foc: 0, focAt: null,                     // the charm close-up (0-1) and where
   stage: null, stageOn: false, stageSwap: 0, stageT: 0, stageWait: null, dummy: null, dummyAn: null, dummyK: 1, sfx: null,
@@ -117,7 +119,7 @@ const Armory = {
       if (!d || d.id !== e.pointerId) return;
       const dx = e.clientX - d.x, dy = e.clientY - d.y, now = performance.now();
       d.x = e.clientX; d.y = e.clientY;
-      this.spin.y += dx * ARM_TURN; this.spin.x = clamp(this.spin.x + dy * ARM_TILT, -0.8, 0.8);
+      this.turn(dx, dy);
       // (where it was over the last tenth of a second: how fast it's going when you let go)
       d.s.push({ t: now, x: e.clientX, y: e.clientY });
       while (d.s.length > 2 && now - d.s[0].t > 100) d.s.shift();
@@ -131,8 +133,9 @@ const Armory = {
       const now = performance.now(), s = d.s.filter(q => now - q.t <= 100), a = s[0], b = s[s.length - 1];
       if (e.type === 'pointerup' && s.length >= 2 && now - b.t < 60) {
         const sec = Math.max(0.016, (b.t - a.t) / 1000);
-        this.vel.y = clamp((b.x - a.x) / sec * ARM_TURN, -ARM_FLING_MAX, ARM_FLING_MAX);
-        this.vel.x = clamp((b.y - a.y) / sec * ARM_TILT, -ARM_FLING_MAX / 3, ARM_FLING_MAX / 3);
+        const most = ARM_FLING_MAX / ARM_TURN;                     // (pixels a second)
+        this.vel.y = clamp((b.x - a.x) / sec, -most, most);
+        this.vel.x = clamp((b.y - a.y) / sec, -most, most);
       }
       this.drag = null; this.holdT = ARM_HOLD_S;
       cv.classList.remove('drag');
@@ -243,7 +246,7 @@ const Armory = {
     this.att = { id, parts: this.parts || {}, rig: this.fists };       // (for its charm: Charms.put)
     this.dress();
     this.rise = quick ? 1 : 0;
-    this.spin.x = this.spin.y = this.view.x = this.view.y = this.vel.x = this.vel.y = 0; this.back = null; this.holdT = 0;
+    this.spin.x = this.spin.y = this.view.x = this.view.y = this.vel.x = this.vel.y = 0; this.q.identity(); this.qv.identity(); this.back = null; this.holdT = 0;
   },
   /** the wrap on the weapon on show: the one you're looking at in the picker, else yours */
   dress() {
@@ -280,32 +283,31 @@ const Armory = {
     const vel = this.vel;
     if (!this.drag && (vel.x || vel.y)) {
       const kk = Math.exp(-dt / ARM_FLING_TAU), go = ARM_FLING_TAU * (1 - kk);
-      this.spin.y += vel.y * go;
-      const nx = this.spin.x + vel.x * go;
-      this.spin.x = clamp(nx, -0.8, 0.8);
-      vel.x = nx === this.spin.x ? vel.x * kk : 0;              // (tilted as far as it goes: that stops)
-      vel.y *= kk;
-      if (Math.abs(vel.x) < 0.06 && Math.abs(vel.y) < 0.06) vel.x = vel.y = 0;
+      this.turn(vel.y * go, vel.x * go);
+      vel.x *= kk; vel.y *= kk;
+      if (Math.abs(vel.x) < 0.06 / ARM_TURN && Math.abs(vel.y) < 0.06 / ARM_TURN) vel.x = vel.y = 0;
       this.holdT = ARM_HOLD_S;                                   // (the moment to look at it starts when it's still)
     }
     // turned by you and let go: it stays like that a moment, then slowly turns back the short way
-    if (!this.drag && !vel.x && !vel.y && (this.spin.x || this.spin.y) && (this.holdT -= dt) <= 0) {
+    if (!this.drag && !vel.x && !vel.y && (this.spin.x || this.spin.y || Math.abs(this.q.w) < 1 - 1e-9) && (this.holdT -= dt) <= 0) {
       if (!this.back) {
         const y = armAngle(this.spin.y);
         this.view.y += y - this.spin.y;                          // (whole turns off both: nothing moves)
-        this.back = { x: this.spin.x, y, t: 0 };
+        this.back = { x: this.spin.x, y, q: this.q.clone(), t: 0 };
       }
       this.back.t = Math.min(1, this.back.t + dt / ARM_BACK_S);
-      const k = 1 - ARM_EASE_SINE(this.back.t);
+      const e = ARM_EASE_SINE(this.back.t), k = 1 - e;
       this.spin.x = this.back.x * k; this.spin.y = this.back.y * k;
-      if (this.back.t >= 1) { this.spin.x = this.spin.y = 0; this.back = null; }
+      this.q.copy(this.back.q).slerp(ARM_QI, e);                 // (a slerp goes the short way round by itself)
+      if (this.back.t >= 1) { this.spin.x = this.spin.y = 0; this.q.identity(); this.back = null; }
     }
     // what's shown follows a hair behind (the pointer's steps don't show)
     const sm = 1 - Math.exp(-dt / ARM_SMOOTH);
     this.view.x += (this.spin.x - this.view.x) * sm; this.view.y += (this.spin.y - this.view.y) * sm;
+    this.qv.slerp(this.q, sm);
     const h = this.holder;
     h.position.set(0, -1.05 * f + Math.sin(this.t * 0.9) * 0.012, 0);
-    h.rotation.set(this.view.x, this.view.y + Math.sin(this.t * 0.5) * 0.05, 0);
+    h.quaternion.setFromAxisAngle(ARM_AY, Math.sin(this.t * 0.5) * 0.05).multiply(this.qv);     // (a slow sway, round the upright)
     if (this.stageOn) this.stageStep(dt);
     this.aim(dt);
     this.r.render(this.scene, this.cam);
@@ -343,6 +345,16 @@ const Armory = {
     cam.lookAt(x, y, z);
   },
   /** where the charm is (or would hang) on the weapon on show: { p: its middle, h: its height } */
+  /** dragged (or flicked) dx, dy pixels: the weapon turns about the screen's upright and its across, as far
+      as you like either way (their ask, 2026-12-10: over and over, no top or bottom to it); the finisher
+      stage's camera goes round, and tips only so far */
+  turn(dx, dy) {
+    this.spin.y += dx * ARM_TURN;
+    this.spin.x = clamp(this.spin.x + dy * ARM_TILT, -0.8, 0.8);
+    ARM_DQ.setFromAxisAngle(ARM_AY, dx * ARM_TURN); this.q.premultiply(ARM_DQ);
+    ARM_DQ.setFromAxisAngle(ARM_AX, dy * ARM_TURN); this.q.premultiply(ARM_DQ);
+    this.q.normalize();
+  },
   charmView() {
     const v = this._cv || (this._cv = new THREE.Vector3()), s = this._cs || (this._cs = new THREE.Vector3()), c = this.att && this.att.charm;
     let h;
@@ -361,7 +373,7 @@ const Armory = {
   /** the stage on (the weapon off), or off */
   setStage(on) {
     this.stageOn = on;
-    this.spin.x = this.spin.y = this.view.x = this.view.y = this.vel.x = this.vel.y = 0; this.back = null; this.zoom = this.zoomTo = 1;
+    this.spin.x = this.spin.y = this.view.x = this.view.y = this.vel.x = this.vel.y = 0; this.q.identity(); this.qv.identity(); this.back = null; this.zoom = this.zoomTo = 1;
     // (the stage in the world's light (world.js), so the dummy and the finishers look as they do in a match)
     const L = this.lights, w = on ? [0.5, 2.2, 0.12, 0, 0.68] : [1.05, 1.15, 0.85, 0.3, 1.0];
     L.hemi.intensity = w[0]; L.key.intensity = w[1]; L.rim.intensity = w[2]; L.low.intensity = w[3]; this.r.toneMappingExposure = w[4];

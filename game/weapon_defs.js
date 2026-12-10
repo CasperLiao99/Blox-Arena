@@ -56,12 +56,12 @@ const WEAPON_DEFS = {
   },
   fists: {
     id: 'fists', name: 'Fists', slot: 2, cls: 'fists', model: null, melee: true, auto: true, equip: 0.55,
-    cooldown: 0.35, damage: 30, head: 1.35, range: 3.0, speedMul: 1.05, airJump: true, sound: 'fist',
+    cooldown: 0.35, damage: 30, head: 1, range: 3.0, speedMul: 1.05, airJump: true, sound: 'fist',
     blurb: 'Fast jabs. Grants a mid-air double jump.'
   },
   knife: {
     id: 'knife', name: 'Knife', slot: 2, cls: 'knife', model: 'knife', melee: true, auto: false, equip: 0.45,
-    cooldown: 0.6, damage: 40, head: 1.3, range: 3.0, speedMul: 1.1, sound: 'knife',
+    cooldown: 0.6, damage: 40, head: 1, range: 3.0, speedMul: 1.1, sound: 'knife',
     // the stab (right-click / F): 40 damage, or 150 (a kill) from behind. backstabDot: how far
     // round their back counts (-0.15 = anywhere behind their shoulders)
     backstab: 150, backstabDot: -0.15, stabCooldown: 1.25, stabRange: 3.5,

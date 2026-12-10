@@ -75,7 +75,7 @@ const VM = {
     this.attFor = this.owner();
     Progress.applyWrap(this.att, Progress.wrapFor(this.attFor, id));
     Charms.put(this.att, Progress.charmFor(this.attFor, id), true);
-    for (const o of this.att.objects) o.traverse(m => { if (m.isMesh) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; } });
+    for (const o of this.att.objects) o.traverse(m => { if (m.isMesh && !m.userData.charm) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; } });     // (its charm keeps its own: no shadows in first person)
     const def = WEAPON_DEFS[id];
     if (this.flash.parent) this.flash.parent.remove(this.flash);
     if (this.att.parts.body && def.mag) {
@@ -178,7 +178,8 @@ const VM = {
     if (!this.rig) return;
     const a = this.anim;
     const busy = a.current('act');
-    const canAds = !!this.adsClip && !agent.rl;
+    // (Aiming Animation off, Settings: the gun stays where it is, unless it has a scope: their ask, 2026-12-10)
+    const def = WEAPON_DEFS[this.weaponId], canAds = !!this.adsClip && !agent.rl && (Settings.data.aimAnim !== false || !!(def && def.scope));
     this.ads = damp(this.ads, canAds ? adsTarget : 0, 18, dt);
     a.layer('ads').weight = this.ads;
     if (this.ads > 0.4 && busy && busy.clip.name === this.clips().inspect) a.stop('act', 0.1);

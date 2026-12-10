@@ -195,6 +195,7 @@
   textarea { width: 100%; min-height: 96px; resize: vertical; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--line); background: var(--field);
     color: var(--fg); font: 600 14px/1.45 Montserrat, sans-serif; outline: none; }
   label.f { display: grid; gap: 6px; font-weight: 700; text-shadow: var(--ts); }
+  label.f em { font-style: normal; font-weight: 600; color: var(--fg2); }
   .err { color: var(--ink-red); font-weight: 700; text-shadow: var(--ts); min-height: 18px; }
   /* a switch (Allow Joining, Friends Allowed) */
   .sw { position: relative; width: 52px; height: 28px; border-radius: 999px; border: 2px solid var(--line); background: var(--sw-off); cursor: pointer; flex: none;
@@ -533,15 +534,23 @@
   }
 
   // ---------------------------------------------------------------- /signup
-  /* Sign up on the website (their ask, 2026-12-10), as on Roblox's: a username and a password, then
-     you're logged in (here and in the game: the same login). The rules are the server's (badName,
-     badPass), said as you type */
+  /* Sign up on the website (their ask, 2026-12-10), then you're logged in (here and in the game: the
+     same login). The same boxes as the game's own sign-up (their ask, 2026-12-10: "can't just be
+     username and password"): a username, a display name (empty: the username), a password and the
+     password again. The rules are the server's (badName, badDisplayName, badPass), said as you type */
   function checkName(n) {
     if (!n) return '';
     if (n.length < 3 || n.length > 20) return 'Usernames must be 3 to 20 characters.';
     if (!/^[A-Za-z0-9_]+$/.test(n)) return 'Only letters, numbers and _ are allowed.';
     if (n[0] === '_' || n[n.length - 1] === '_') return 'Usernames can\'t start or end with _.';
     if ((n.match(/_/g) || []).length > 1) return 'Usernames can have at most one _.';
+    return '';
+  }
+  function checkDn(n) {
+    if (!n) return '';
+    if (n.length < 3 || n.length > 20) return 'Display names must be 3 to 20 characters.';
+    if (!/^[A-Za-z0-9_ ]+$/.test(n)) return 'Display names can only have letters, numbers, _ and spaces.';
+    if (!/[A-Za-z0-9]/.test(n)) return 'A display name needs a letter or a number.';
     return '';
   }
   function checkPass(p, n) {
@@ -554,27 +563,34 @@
   function signupForm(head) {
     return `<form class="panel login su" autocomplete="on" novalidate><h1>${esc(head || 'Sign Up')}</h1>`
       + `<label class="f">Username<input type="text" name="u" maxlength="20" autocomplete="username" spellcheck="false" placeholder="Don't use your real name"><span class="hint" data-for="u">3 to 20 letters, numbers and one _. It can't be changed later.</span></label>`
+      + `<label class="f"><span>Display Name <em>(optional)</em></span><input type="text" name="dn" maxlength="20" autocomplete="nickname" spellcheck="false" placeholder="What everyone sees in the game"><span class="hint" data-for="dn">3 to 20 letters, numbers, _ or spaces. Empty: your username. You can change it later.</span></label>`
       + `<label class="f">Password<input type="password" name="p" maxlength="200" autocomplete="new-password" placeholder="At least 8 characters"><span class="hint" data-for="p"></span></label>`
+      + `<label class="f">Confirm Password<input type="password" name="p2" maxlength="200" autocomplete="new-password" placeholder="The same password again"><span class="hint" data-for="p2"></span></label>`
       + `<label class="chk"><input type="checkbox" name="k" checked> Keep me logged in</label>`
       + `<div class="err"></div><button class="btn big" type="submit">SIGN UP</button>`
-      + `<div class="muted">Your display name is your username until you change it (Account). Already have an account? <a href="/login${location.search}">Log in</a>.</div></form>`;
+      + `<div class="muted">Already have an account? <a href="/login${location.search}">Log in</a>.</div></form>`;
   }
   function wireSignup(f, back) {
     const btn = $('button', f), hint = k => $(`.hint[data-for="${k}"]`, f);
-    const nameHint = hint('u').textContent;
+    const nameHint = hint('u').textContent, dnHint = hint('dn').textContent;
+    const dnOf = () => f.dn.value.trim().replace(/\s+/g, ' ');           // (as the server takes it)
     const show = () => {
-      const en = checkName(f.u.value.trim()), ep = checkPass(f.p.value, f.u.value.trim());
+      const en = checkName(f.u.value.trim()), ed = checkDn(dnOf()), ep = checkPass(f.p.value, f.u.value.trim());
+      const e2 = f.p2.value && f.p2.value !== f.p.value ? "The passwords don't match." : '';
       hint('u').textContent = en || nameHint; hint('u').classList.toggle('bad', !!en);
+      hint('dn').textContent = ed || dnHint; hint('dn').classList.toggle('bad', !!ed);
       hint('p').textContent = ep; hint('p').classList.toggle('bad', !!ep);
-      return !en && !ep && f.u.value.trim() && f.p.value;
+      hint('p2').textContent = e2; hint('p2').classList.toggle('bad', !!e2);
+      return !en && !ed && !ep && !e2 && f.u.value.trim() && f.p.value;
     };
-    f.u.oninput = f.p.oninput = show;
+    f.u.oninput = f.dn.oninput = f.p.oninput = f.p2.oninput = show;
     f.onsubmit = busy(btn, async () => {
       $('.err', f).textContent = '';
       if (!f.u.value.trim()) { $('.err', f).textContent = 'Pick a username.'; f.u.focus(); return; }
       if (!f.p.value) { $('.err', f).textContent = 'Pick a password.'; f.p.focus(); return; }
+      if (!f.p2.value) { $('.err', f).textContent = 'Type your password again to confirm it.'; f.p2.focus(); return; }
       if (!show()) return;
-      const r = await call('signup', { name: f.u.value.trim(), pass: f.p.value });
+      const r = await call('signup', { name: f.u.value.trim(), dn: dnOf(), pass: f.p.value });
       if (!r.ok || !r.token) { $('.err', f).textContent = r.error || 'That didn\'t work.'; return; }
       tok.set(r.token, f.k.checked);
       setWho(r);

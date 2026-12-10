@@ -107,6 +107,12 @@ const Settings = {
       cameraShake: true, fovEffects: true, toggleAim: false, toggleCrouch: false, easySlide: false,
       damageNumbers: true, hideMuzzleFlash: false, staticCrosshair: false, crosshairWhileAiming: false,
       chColor: '#ffffff', chSize: 9, chGap: 5, chThick: 2, chDot: true, chOutline: true, dynRes: true,
+      // (Settings' camera rows, 2026-12-10: aiming as a share of the sensitivity, each way on its own)
+      aimAnim: true, aimSens: 1.0, sensX: 1.0, sensY: 1.0, invertX: false, invertY: false, lowLatency: false,
+      // touch controls (touch.js): 'auto' (a touch screen), 'on', 'off'; the layout: null = the default
+      ctrlScheme: 'auto', padSens: 1.0, padDead: 0.15, aimAssist: 1.0, autoShoot: 'dynamic', autoShootMs: 100,     // (controller, aim assist, auto shoot: pad.js, assist.js)
+      touchSens: 1.0, touchShoot2: true, touchSink: true, touchLeft: false, touchDead: 0.15, touchLayout: null, binds: null,
+      setProfile: 0, setProfiles: [null, null, null],     // (three sets of settings: settings_ui.js)
       skin: '#f5cd30', shirt: '#f4f5f7', pants: '#2b3445',
       loadout: DEFAULT_LOADOUT.slice(),
       stats: { matches: 0, wins: 0, kills: 0, deaths: 0 },
@@ -157,35 +163,42 @@ const Settings = {
 const Input = {
   keys: {}, pressedKeys: {}, releasedKeys: {},
   mouse: { x: 0, y: 0, dx: 0, dy: 0, lmb: false, rmb: false, lmbPressed: false, rmbPressed: false, lmbReleased: false, rmbReleased: false, wheel: 0 },
-  locked: false, dragLock: false, skipMoves: 0, ema: 0.75, moveT: 0, raw: false, rawMoves: false, rawT: 0,
+  look: { x: 0, y: 0 },
+  // (a stick's or the touch joystick's push, held: x right, y forward, -1..1. pad.js, mobile.js)
+  stick: { x: 0, y: 0 },          // (not "move": that name is the mouse handler below)
+  // the controls in use: 'mkb' mouse and keyboard, 'touch' the touch buttons (mobile.js), 'pad' a controller
+  // (pad.js). Settings' Control Scheme; Automatic: whichever you used last
+  scheme: 'mkb', last: (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ? 'touch' : 'mkb', onScheme: [],          // (a touch screen's turn this frame, touch.js: as mouse pixels at sensitivity 1)
+  held: {}, locked: false, dragLock: false, skipMoves: 0, ema: 0.75, moveT: 0, raw: false, rawMoves: false, rawT: 0,
   canvas: null,
   init(canvas) {
     this.canvas = canvas;
+    this.setScheme();
+    // (what you touched last: Automatic's control scheme)
+    addEventListener('pointerdown', e => this.used(e.pointerType === 'touch' ? 'touch' : e.pointerType === 'mouse' ? 'mkb' : this.last), true);
+    addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY) && this.last !== 'mkb') this.used('mkb'); }, true);
     addEventListener('keydown', e => {
       if (Chat.isTyping() || (e.target && e.target.tagName === 'INPUT')) return;
       if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-      if (!this.keys[e.code]) this.pressedKeys[e.code] = true;
-      this.keys[e.code] = true;
+      if (!e.repeat) this.phys(e.code, true);
+      if (this.last !== 'mkb') this.used('mkb');
     });
-    addEventListener('keyup', e => { this.keys[e.code] = false; this.releasedKeys[e.code] = true; });
+    addEventListener('keyup', e => this.phys(e.code, false));
     addEventListener('blur', () => {
-      this.keys = {};
+      this.keys = {}; this.held = {};
       this.mouse.lmb = this.mouse.rmb = false;
       if (this.dragLock) { this.dragLock = false; this.unlock(); }
     });
     canvas.addEventListener('mousedown', e => {
-      if (e.button === 0) { this.mouse.lmb = true; this.mouse.lmbPressed = true; }
-      if (e.button === 2) { this.mouse.rmb = true; this.mouse.rmbPressed = true; }
+      this.phys('Mouse' + e.button, true);
+      if (e.button > 2) e.preventDefault();
       if (G.uiOpen || Chat.isTyping()) return;
-      if (G.cam.mode === 'fp') { if (!this.locked) this.lock(); }
-      else if (e.button === 2) { this.dragLock = true; this.lock(); }
+      if (G.cam.mode === 'fp') { if (!this.locked && this.scheme === 'mkb') this.lock(); }
+      else if (e.button === 2) { this.dragLock = true; this.lock(); }       // (the lobby: the right button turns the camera, whatever it's bound to)
     });
     addEventListener('mouseup', e => {
-      if (e.button === 0) { this.mouse.lmb = false; this.mouse.lmbReleased = true; }
-      if (e.button === 2) {
-        this.mouse.rmb = false; this.mouse.rmbReleased = true;
-        if (this.dragLock) { this.dragLock = false; if (G.cam.mode === 'tp') this.unlock(); }
-      }
+      this.phys('Mouse' + e.button, false);
+      if (e.button === 2 && this.dragLock) { this.dragLock = false; if (G.cam.mode === 'tp') this.unlock(); }
     });
     // A locked mouse's moves come in as they happen where the browser can (pointerrawupdate:
     // Chrome / Edge, on https or localhost) instead of gathered up once per screen refresh, so with
@@ -240,12 +253,48 @@ const Input = {
     else this.raw = false;
   },
   unlock() { if (document.pointerLockElement) document.exitPointerLock(); },
+  /** a key, mouse button ('Mouse0'...) or controller button ('Pad0'...) of yours down or up: what it's
+      bound to (Hotkeys, binds.js) goes down or up */
+  phys(code, down) { for (const g of Binds.of(code)) this.src(g, code, down); },
+  /** a game code ('Space', 'lmb', 'Act:swap'...) held by a source (a key, a button, 'touch'): down while
+      any of them holds it (a key and a controller button both on Jump: letting go of one keeps it) */
+  src(g, from, down) {
+    const s = this.held[g] || (this.held[g] = new Set()), was = s.size > 0;
+    if (down) s.add(from); else s.delete(from);
+    const now = s.size > 0;
+    if (now !== was) { if (g === 'lmb' || g === 'rmb') this.vbtn(g, now); else this.vkey(g, now); }
+  },
+  /** let go of everything held (the keys changed: Hotkeys. A key held across it mustn't stay down) */
+  clearHeld() {
+    for (const g in this.held) if (this.held[g].size) { this.held[g].clear(); if (g === 'lmb' || g === 'rmb') this.vbtn(g, false); else this.vkey(g, false); }
+    if (typeof Pad !== 'undefined') { Pad.on = []; Pad.cr = []; }
+  },
+  /** (a game code straight down or up: phys and src's own) */
+  vkey(code, down) {
+    if (down) { if (!this.keys[code]) this.pressedKeys[code] = true; this.keys[code] = true; }
+    else if (this.keys[code]) { this.keys[code] = false; this.releasedKeys[code] = true; }
+  },
+  vbtn(b, down) {
+    const m = this.mouse;
+    if (down) { if (!m[b]) m[b + 'Pressed'] = true; m[b] = true; }
+    else if (m[b]) { m[b] = false; m[b + 'Released'] = true; }
+  },
+  used(kind) { if (kind !== this.last) { this.last = kind; this.setScheme(); } },
+  /** the control scheme: the setting's, or (Automatic) the last used */
+  setScheme() {
+    const s = Settings.data.ctrlScheme, v = s === 'mkb' || s === 'pad' || s === 'touch' ? s : this.last;
+    if (v === this.scheme) return;
+    this.scheme = v;
+    if (v !== 'mkb' && this.locked) this.unlock();
+    document.body.classList.toggle('touch', v === 'touch');
+    for (const f of this.onScheme) f(v);
+  },
   down(code) { return !!this.keys[code]; },
   pressed(code) { return !!this.pressedKeys[code]; },
   released(code) { return !!this.releasedKeys[code]; },
   endFrame() {
     this.pressedKeys = {}; this.releasedKeys = {};
-    this.mouse.dx = 0; this.mouse.dy = 0; this.mouse.wheel = 0;
+    this.mouse.dx = 0; this.mouse.dy = 0; this.mouse.wheel = 0; this.look.x = this.look.y = 0;
     this.mouse.lmbPressed = false; this.mouse.rmbPressed = false; this.mouse.lmbReleased = false; this.mouse.rmbReleased = false;
   }
 };

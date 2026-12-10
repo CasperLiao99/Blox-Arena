@@ -272,6 +272,7 @@ const Menus = {
       case 'buy-box': { const b = BOXES[d.id]; if (b) this.confirm(`Buy a ${b.name}?`, 'It goes in your Backpack: open it there.', b.price, () => Progress.buyBox(d.id)); return; }
       case 'box-view': this.boxView(d.id); return;
       case 'box-use': this.boxUse(d.id); return;
+      case 'bv-row': el.classList.toggle('open'); Sfx.play('click', 0.35); return;
       case 'open-box': {             // opened in the lobby, in front of you: the menu goes
         if (!Progress.boxCount(d.id)) return;
         this.confirmClose(true);
@@ -403,17 +404,30 @@ const Menus = {
       + '<button class="btn dark" data-act="no">Cancel</button>';
     this.showBox(mc, true);
   },
-  /** what's in a box (View): the odds of each rarity, and everything it can give */
+  /** what's in a box (View; their ask, 2026-12-10, set out as Rivals' "Your Odds"): the box, then a row
+      for everything it can give, best first: its picture on its rarity's colour, its name in that
+      colour, what it is, and its chance in one box (by the odds of its rarity, then one of that rarity:
+      Charms.roll). A row opens to the weapons it can come for */
   boxView(id) {
     const b = BOXES[id], mc = $('mscreen').querySelector('.mc'), n = Progress.boxCount(id);
     if (!b) return;
-    const seen = new Map();
-    for (const x of Charms.pool(id)) { const it = Charms.info(x.cat, x.id); if (!seen.has(it.look)) seen.set(it.look, { cat: x.cat, look: it.look, name: it.name, r: it.r }); }
-    const looks = [...seen.values()].sort((p, q) => q.r - p.r || p.name.localeCompare(q.name)), tot = b.odds.reduce((t, o) => t + o, 0);
-    mc.querySelector('.mc-t').textContent = b.name;
-    mc.querySelector('.mc-s').innerHTML = `<div class="bv-odds">${b.odds.map((o, r) => o ? `<span style="--rc:${RARITIES[r].color}"><b>${RARITIES[r].name}</b>${Math.round(o / tot * 100)}%</span>` : '').join('')}</div>`
-      + `<div class="bv-grid">${looks.map(x => `<div class="bv-it" style="--rc:${RARITIES[x.r].color}" title="${escapeHtml(x.name)} · ${RARITIES[x.r].name}"><img src="${this.lookPic(x.cat, x.look)}" alt=""><span>${escapeHtml(x.name)}</span></div>`).join('')}</div>`
-      + `<div class="mc-fine">One of these, for a weapon you own first, then for the others: never one you already have. Have them all and you get your cubes back.</div>`;
+    const byLook = new Map(), all = Charms.pool(id);
+    for (const x of all) {
+      const it = Charms.info(x.cat, x.id);
+      if (!byLook.has(it.look)) byLook.set(it.look, { cat: x.cat, look: it.look, name: it.name, r: it.r, ws: [] });
+      byLook.get(it.look).ws.push(it.w);
+    }
+    const looks = [...byLook.values()].sort((p, q) => q.r - p.r || p.name.localeCompare(q.name));
+    const tot = b.odds.reduce((t, o, r) => t + (looks.some(x => x.r === r) ? o : 0), 0) || 1;
+    const chance = x => b.odds[x.r] / tot * x.ws.length / all.filter(y => y.r === x.r).length * 100;
+    const pct = v => (v >= 10 ? v.toFixed(1) : v.toFixed(2)) + '%';
+    const kind = { wrap: 'wrap', charm: 'charm', fin: 'finisher' }[b.kind];
+    mc.querySelector('.mc-t').textContent = 'Your Odds';
+    mc.querySelector('.mc-s').innerHTML = `<div class="bv-box"><img src="${Unbox.icon(id)}" alt=""><b>${escapeHtml(b.name)}</b><span>One ${kind} for a random weapon</span></div>`
+      + `<div class="bv-list">${looks.map(x => `<div class="bv-row" data-act="bv-row" style="--rc:${RARITIES[x.r].color}"><i class="bv-tri"></i>`
+        + `<span class="bv-pic"><img src="${this.lookPic(x.cat, x.look)}" alt=""></span><span class="bv-n"><b>${escapeHtml(x.name)}</b><small>${RARITIES[x.r].name} ${kind} for a random weapon</small></span>`
+        + `<em>${pct(chance(x))}</em></div><div class="bv-ws">${x.ws.map(w => `<span title="${escapeHtml(WEAPON_DEFS[w].name)}"><img src="${UI.icons[w]}" alt=""></span>`).join('')}</div>`).join('')}</div>`
+      + `<div class="mc-fine">For a weapon you own first, then for the others: never one you already have. Have them all and you get your cubes back.</div>`;
     mc.querySelector('.mc-b').innerHTML = '<button class="btn dark" data-act="no">Close</button>'
       + (n ? `<button class="btn" data-act="box-use" data-id="${id}">Open (${n} left)</button>` : `<button class="btn" data-act="buy-box" data-id="${id}">Buy ${CUBE_ICON}<b>${b.price}</b></button>`);
     mc.classList.add('wide');

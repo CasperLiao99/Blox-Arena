@@ -20,7 +20,15 @@ const World = {
   init() {
     const q = QUALITY[Settings.data.quality] || QUALITY.medium;
     const canvas = $('game-canvas');
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: q.aa, powerPreference: 'high-performance', stencil: false });
+    // Low Latency Mode (Settings, 2026-12-10, after their "without any bit of delay"): the browser
+    // puts each frame on screen as soon as it's drawn instead of through its compositor (Chrome's
+    // "desynchronized" canvas). Only when the context is made: switching it takes a reload
+    let context;
+    if (Settings.data.lowLatency) {
+      const a = { alpha: false, depth: true, stencil: false, antialias: q.aa, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance', desynchronized: true };
+      try { context = canvas.getContext('webgl2', a) || canvas.getContext('webgl', a) || undefined; } catch (e) { context = undefined; }
+    }
+    this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: q.aa, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputEncoding = THREE.sRGBEncoding;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     // under 1: lit white walls stay off pure white (ACES scales by exposure / 0.6), closer to Roblox

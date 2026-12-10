@@ -108,6 +108,7 @@ const Boot = {
       await Account.init();               // (online: asks the server whether you're still logged in)
       Settings.load();
       World.init();
+      Binds.init();                         // (your keys: binds.js, before anything reads one)
       Input.init($('game-canvas'));
       $('load-s').textContent = 'Unpacking models and animations…';
       this.progress(0.3);
@@ -124,13 +125,15 @@ const Boot = {
       Tasks.init();
       Progress.init();
       Menus.init();
+      Pad.init(); Mobile.init();            // (a controller, the touch buttons: pad.js, mobile.js)
+      UI.keyHints(); Input.onScheme.push(() => UI.keyHints());
       Social.init();
       Lobby.enter();
       World.prewarm();
       addEventListener('pointerdown', () => Sfx.init());
       addEventListener('keydown', () => Sfx.init(), { once: true });
       await Loop.measure();
-      UI.bindSettings();
+      UI.refreshSettings();
       // the game runs behind the title from here (its first frames' hitches stay hidden); nothing
       // takes your keys until it's gone
       G.uiOpen = 'boot';
@@ -208,7 +211,7 @@ const Boot = {
     VM.setColors(p.colors);
     p.loadout = d.loadout.slice();
     World.applyQuality();
-    UI.bindSettings(); UI.renderAccount();
+    UI.refreshSettings(); UI.renderAccount();
     Lobby.refreshStats();
     Tasks.refresh();
     Net.sendMe();
@@ -235,6 +238,7 @@ const Boot = {
     dt = Math.min(dt, 0.05);
     if (G.testTimeScale !== undefined) dt *= G.testTimeScale;
     G.dt = dt; G.t += dt; G.frame++;
+    Pad.poll(dt); Mobile.update(dt);    // (a controller's state, the touch buttons: into Input before anything reads it)
     Net.update(dt);                     // online: send yours, place the others (before the lobby animates them)
     if (G.state === 'lobby') {
       if (G.uiOpen === 'vote' && Match.vote) Match.updateVote(dt);

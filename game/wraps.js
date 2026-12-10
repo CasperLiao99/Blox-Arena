@@ -131,6 +131,12 @@ const WRAP_GLSL = `
   if (vWrapPart < 2.5) wrapA = abs(step(vWrapPart, 0.5) - uWrapInv);
   wrapM *= 1.0 - step(1.5, vWrapPart) * step(vWrapPart, 2.5);
 #endif
+#ifdef WRAP_HANDS
+  // (the Fists' on a body: the arms wear the other side of it from the fists, their ask 2026-12-10;
+  // a see-through one leaves the arms their own colours)
+  wrapA = mix(wrapA, 1.0 - wrapA, vWrapArm);
+  wrapM *= 1.0 - uWrapArmClear * vWrapArm * (1.0 - wrapA);
+#endif
   // (a see-through one, the one-colour commons: the second colour's parts keep their own colours)
   wrapM *= 1.0 - uWrapClear * (1.0 - wrapA);
   vec3 wrapC = mix(wrapBc, wrapT, wrapA);
@@ -143,7 +149,8 @@ const WRAP_GLSL = `
   totalEmissiveRadiance += wrapC * (wrapG * wrapM);
 `;
 const WRAP_GLOW = 0.6;
-const WRAP_ONE = { cut: -1, flip: 0 };        // a one-colour thing (the hands): all of it is the body
+const WRAP_ONE = { cut: -1, flip: 0 };        // a one-colour thing (the fists): all of it is the body
+const WRAP_ARM = { cut: 9, flip: 0 };         // (the Fists' arms: all of it the other parts, the second colour)
 
 const Wraps = {
   canvases: {}, textures: {}, rolls: {}, looks: {}, splits: {}, px: {}, mats: new Map(), live: [], laid: {},
@@ -207,15 +214,17 @@ const Wraps = {
     });
   },
   /** the Fists' wrap: the fists and the arms (their ask, 2026-12-10: "fists has wrap and also arms
-      can have wrap"). First person and the pictures: the hand and arm meshes (one colour: the
-      pattern, Inverted the second colour); a body: the arms and hands of its one skinned mesh */
+      can have wrap"), each its own side of it (their ask, 2026-12-10: "the arm's wrap should be
+      different from the fist's"): the fists the pattern, the arms the second colour; Inverted, the
+      other way round (a see-through one-colour wrap: on the fists only). First person and the
+      pictures: the hand and arm meshes; a body: the arms and hands of its one skinned mesh */
   hands(rig, spec) {
     if (!rig) return;
     const p = this.parse(spec);
     if (rig.skin) { rig.skin.material = p ? this.handsMaterial(rig, p.w, p.inv) : Assets.skinMat; return; }
     for (const role of ['Skin', 'Shirt']) for (const o of (rig.roles && rig.roles[role]) || []) {      // (first person: the hands are Skin, the arms Shirt)
       if (!o.userData.baseMat || !o.material.userData.wrapU) o.userData.baseMat = o.material;
-      o.material = p ? this.material(o.userData.baseMat, 'fists', p.w, p.inv, WRAP_ONE) : o.userData.baseMat;
+      o.material = p ? this.material(o.userData.baseMat, 'fists', p.w, p.inv, role === 'Skin' ? WRAP_ONE : WRAP_ARM) : o.userData.baseMat;
     }
   },
   /** a body's material with the Fists' wrap on its arms and hands (the vertices on those joints) */
@@ -225,14 +234,15 @@ const Wraps = {
     if (m) return m;
     const ix = rig.jointIndex || {}, u = this.uniforms(w, WRAP_ONE, inv);
     u.uArmJ = { value: ['LeftHand', 'RightHand', 'LeftLowerArm', 'RightLowerArm', 'LeftUpperArm', 'RightUpperArm'].map(n => ix[n] !== undefined ? ix[n] : -9) };
+    u.uWrapArmClear = { value: w.clear ? 1 : 0 };
     m = Assets.skinMat.clone();
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'uniform float uArmJ[6];\nvarying float vWrapHand;\nvarying vec3 vWrapP;\nvarying vec3 vWrapN;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\n\tvWrapP = position;\n\tvWrapN = normal;\n\tvWrapHand = 0.0;\n\tfor (int i = 0; i < 6; i++) if (abs(skinIndex.x - uArmJ[i]) < 0.5) vWrapHand = 1.0;');
-      sh.fragmentShader = '#define WRAP_HANDS\nvarying float vWrapHand;\n' + WRAP_GLSL_HEAD + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + WRAP_GLSL);
+      sh.vertexShader = 'uniform float uArmJ[6];\nvarying float vWrapHand;\nvarying float vWrapArm;\nvarying vec3 vWrapP;\nvarying vec3 vWrapN;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n\tvWrapP = position;\n\tvWrapN = normal;\n\tvWrapHand = 0.0;\n\tvWrapArm = 0.0;\n\tfor (int i = 0; i < 6; i++) if (abs(skinIndex.x - uArmJ[i]) < 0.5) { vWrapHand = 1.0; vWrapArm = i < 2 ? 0.0 : 1.0; }');
+      sh.fragmentShader = '#define WRAP_HANDS\nvarying float vWrapHand;\nvarying float vWrapArm;\nuniform float uWrapArmClear;\n' + WRAP_GLSL_HEAD + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + WRAP_GLSL);
     };
-    m.customProgramCacheKey = () => 'wrap4a';
+    m.customProgramCacheKey = () => 'wrap4a2';
     m.userData.wrapU = u;
     m.needsUpdate = true;
     if (w.anim) this.live.push({ u, w });

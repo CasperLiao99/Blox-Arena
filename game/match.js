@@ -498,7 +498,7 @@ const Match = {
     // M: change weapons between rounds (applies at the next spawn; right away during the countdown)
     const canPick = this.canRepick();
     UI.swapBtn(canPick && !G.uiOpen);
-    if (canPick && !G.uiOpen && !Chat.isTyping() && Input.pressed('KeyM')) UI.openPicker({ mode: 'repick', key: 'KeyM' });
+    if (canPick && !G.uiOpen && !Chat.isTyping() && Input.pressed('Act:swap')) UI.openPicker({ mode: 'repick', key: 'Act:swap' });
     const frozen = this.phase === 'countdown' || this.phase === 'pick' || this.phase === 'results';
     p.frozen = frozen || G.uiOpen === 'picker';      // set before the controls read Space this frame (jump() checks it)
     PlayerCtl.update(dt);
@@ -506,8 +506,8 @@ const Match = {
     for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen);
     if (!p.alive) {
       if (!this.spectate || !this.spectate.alive || this.spectate.netHidden) this.spectate = this.nextSpectate(0);
-      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('KeyE'))) this.spectate = this.nextSpectate(1);
-      if (!G.uiOpen && Input.pressed('KeyQ')) this.spectate = this.nextSpectate(-1);
+      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('Act:specNext'))) this.spectate = this.nextSpectate(1);
+      if (!G.uiOpen && Input.pressed('Act:specPrev')) this.spectate = this.nextSpectate(-1);
     } else if (VM.watching) VM.watch(null);
     UI.spectating(p.alive ? null : this.spectate);      // every frame, so it goes once you're back in
     // your body: only in third person (emote); someone online who isn't in the arena yet: not at all

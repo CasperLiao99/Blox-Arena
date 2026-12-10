@@ -24,7 +24,7 @@ const UI = {
       'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub',
       'menu', 'results', 'r-title', 'r-sub', 'r-score', 'r-card', 'r-t', 'nametags', 'bubbles', 'cook', 'toast',
       'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body',
-      'lowhp', 'dmgdir', 'roundbox', 'mpoint', 'killer', 'swap', 'curtain', 'boardbg', 'pkblur', 'spec-keys'];
+      'lowhp', 'adsvig', 'dmgdir', 'roundbox', 'mpoint', 'killer', 'swap', 'curtain', 'boardbg', 'pkblur', 'spec-keys'];
     for (const id of ids) this.el[id] = $(id);
     // the whole UI scales with the window, keeping its shape, like Roblox's Scale (their ask,
     // 2026-12-09): laid out for 1366 x 768, the page's zoom (--ui, index.html) fits it to yours.
@@ -61,8 +61,9 @@ const UI = {
     $('m-leave').onclick = () => { this.toggleMenu(false); if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); };
     $('r-again').onclick = () => Match.playAgain();
     $('r-lobby').onclick = () => Match.backToLobby();
-    this.el.swap.onclick = () => { if (G.state === 'match' && Match.canRepick() && !G.uiOpen) this.openPicker({ mode: 'repick', key: 'KeyM' }); };
-    this.bindSettings();
+    this.el.swap.onclick = () => { if (G.state === 'match' && Match.canRepick() && !G.uiOpen) this.openPicker({ mode: 'repick', key: 'Act:swap' }); };
+    SetUI.init();                                  // (Settings: settings_ui.js)
+    $('tr-fps').classList.toggle('hidden', !Settings.data.showFps);
     addEventListener('keydown', e => {
       if (Chat.isTyping() || G.uiOpen === 'auth') return;
       if (e.code === 'Escape') {
@@ -72,10 +73,11 @@ const UI = {
         else if (G.uiOpen === 'menu') this.toggleMenu(false);
         else if (!G.uiOpen) this.toggleMenu(true);
       }
-      if (G.uiOpen === 'picker' && this.picker) {
-        const m = /^Digit([1-4])$/.exec(e.code);
+      // (what the key is bound to, Hotkeys: binds.js)
+      if (G.uiOpen === 'picker' && this.picker && !e.repeat) for (const g of Binds.of(e.code)) {
+        const m = /^Digit([1-4])$/.exec(g);
         if (m) this.pickSlot(+m[1] - 1);
-        if (this.picker.closable && e.code === this.picker.key) this.closePicker(false);
+        if (this.picker && this.picker.closable && g === this.picker.key) { this.closePicker(false); break; }
       }
     });
     document.querySelectorAll('button').forEach(b => b.addEventListener('mouseenter', () => Sfx.play('hover', 0.5)));
@@ -329,7 +331,8 @@ const UI = {
   onWeaponChanged() {
     const p = G.player;
     if (!p) return;
-    this.el.hotbar.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('on', i === p.slot));
+    this.el.hotbar.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('on', i === p.slot && !p.unarmed));
+    this.el.ammo.classList.toggle('bare', !!p.unarmed);          // (empty hands: no weapon's name or rounds)
     const ks = $('keystrip');
     ks.classList.toggle('on-melee', p.weapon.slot === 2);
     ks.classList.toggle('on-util', p.weapon.slot === 3);
@@ -917,11 +920,12 @@ const UI = {
     this.picker.filled = [false, false, false, false];
     G.uiOpen = 'picker';
     Input.unlock();
+    this.pickBare(true);
     // a match's first pick is headed with the map, as in their video ("Map: Arena")
     const titles = { range: 'SHOOTING RANGE', rangeChange: 'SHOOTING RANGE', match: 'Map: ' + (Match.map ? Match.map.name : ''), repick: 'CHANGE WEAPONS' };
-    const keyName = opts.key === 'KeyB' ? 'B' : 'M';
+    const keyName = Binds.label(opts.key === 'Act:weapons' ? 'weapons' : 'swap');      // (yours: Hotkeys, binds.js)
     const subs = {
-      range: 'Pick a weapon for each slot. In the range: B = change weapons, M = back to the lobby.',
+      range: `Pick a weapon for each slot. In the range: ${Binds.label('weapons')} = change weapons, ${Binds.label('leave')} = back to the lobby.`,
       match: '',
       rangeChange: `Weapons cleared: pick one for each slot. ${keyName} or Esc closes (unpicked slots keep theirs).`,
       repick: `Weapons cleared: pick one for each slot (used when the round starts). ${keyName} or Esc closes.`
@@ -956,7 +960,7 @@ const UI = {
     if (G.uiOpen !== 'picker' || !this.picker) return;
     this.picker.closable = true;
     this.setText('pk-timer', '');
-    this.el['pk-sub'].textContent = `The round has started: close this (${this.picker.key === 'KeyB' ? 'B' : 'M'} or Esc) to fight with what you picked.`;
+    this.el['pk-sub'].textContent = `The round has started: close this (${Binds.label(this.picker.key === 'Act:weapons' ? 'weapons' : 'swap')} or Esc) to fight with what you picked.`;
   },
   pickSlot(s) { if (!this.picker || this.picker.done) return; this.picker.slot = s; this.renderPicker(); Sfx.play('click', 0.5); },
   /** the four the picker fills: the range's own, or your match loadout */
@@ -1031,6 +1035,16 @@ const UI = {
       img.animate([{ transform: 'scale(1.4)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }).onfinish = () => { if (landed) landed(); };
     };
   },
+  /** while you pick weapons (their ask, 2026-12-10: a new match, and every time the picker opens),
+      nothing in your hands: not in first person, not on your body (others see you empty-handed too:
+      net.js). You're still there to be seen and hit (picking only stops you moving: match.js frozen).
+      They come back when it shuts. Only where you carry weapons: a match, the range */
+  pickBare(on) {
+    const p = G.player;
+    if (!p || (G.state !== 'match' && G.state !== 'range') || !!p.unarmed === on) return;
+    p.setUnarmed(on);
+    this.onWeaponChanged();
+  },
   /** silent = closed by the game (timer / round start), not by the player */
   closePicker(silent) {
     if (G.uiOpen !== 'picker') return;
@@ -1044,6 +1058,7 @@ const UI = {
     G.uiOpen = null;
     this.picker = null;
     const p = G.player;
+    this.pickBare(false);
     if (G.state === 'range') { p.setLoadout(Settings.data.rangeLoadout); this.renderHotbar(); this.onWeaponChanged(); }
     else if (G.state === 'match') Match.applyPicks();
     if (pk && pk.onDone) pk.onDone();
@@ -1116,81 +1131,33 @@ const UI = {
   toggleMenu(on) {
     const open = on === undefined ? G.uiOpen !== 'menu' : on;
     if (open && G.uiOpen && G.uiOpen !== 'menu') return;
-    this.el.menu.classList.toggle('hidden', !open);
+    // (their ask, 2026-12-10: it animates. Opening: the screen fades in, its parts come in from their
+    // sides, its rows rise in turn; shutting: a quick fade. CSS #menu.opening / .closing, .st-list.in)
+    const m = this.el.menu;
+    clearTimeout(m._t);
+    if (open) {
+      if (m.classList.contains('hidden') || m.classList.contains('closing')) {
+        m.classList.remove('hidden', 'closing'); m.classList.add('opening');
+        m._t = setTimeout(() => m.classList.remove('opening'), 450);
+      }
+    } else if (!m.classList.contains('hidden')) {
+      m.classList.remove('opening'); m.classList.add('closing');
+      m._t = setTimeout(() => { m.classList.add('hidden'); m.classList.remove('closing'); }, 170);
+    }
     G.uiOpen = open ? 'menu' : null;
-    if (open) { Input.unlock(); this.renderAccount(); }
-    else if (G.state !== 'lobby' && G.state !== 'spec') Input.lock();     // (watching a match keeps the cursor: clicks pick who you watch)
+    if (open) { Input.unlock(); this.renderAccount(); SetUI.opened(); }
+    else { SetUI.closed(); if (G.state !== 'lobby' && G.state !== 'spec') Input.lock(); }     // (watching a match keeps the cursor: clicks pick who you watch)
     Sfx.play('click', 0.6);
   },
-  /* Settings, grouped the way shooter settings menus usually are.
-     [type, key, label, ...] — range: min, max, step, fmt; select: options; toggle; color */
-  SETTINGS_TABS: [
-    ['camera', 'Camera', [
-      ['range', 'sens', 'Sensitivity', 0.05, 4, 0.05, v => v.toFixed(2)],
-      ['range', 'scopedSens', 'Scoped sensitivity', 0.1, 2, 0.05, v => v.toFixed(2) + 'x'],
-      ['range', 'fov', 'Field of view', 60, 110, 1, v => v + '°'],
-      ['toggle', 'cameraShake', 'Camera shake'],
-      ['toggle', 'fovEffects', 'Gameplay effects (FOV changes)']]],
-    ['game', 'Game', [
-      ['toggle', 'toggleAim', 'Toggle aim (click instead of hold)'],
-      ['toggle', 'toggleCrouch', 'Toggle crouch'],
-      ['toggle', 'easySlide', 'Easy slide (crouch while running slides)'],
-      ['range', 'volume', 'Volume', 0, 1, 0.05, v => Math.round(v * 100) + '%']]],
-    ['hud', 'HUD', [
-      ['toggle', 'damageNumbers', 'Damage numbers'],
-      ['toggle', 'hideMuzzleFlash', 'Hide muzzle flashes'],
-      ['toggle', 'showFps', 'Show FPS']]],
-    ['crosshair', 'Crosshair', [
-      ['color', 'chColor', 'Colour'],
-      ['range', 'chSize', 'Length', 2, 20, 1, v => v + 'px'],
-      ['range', 'chGap', 'Gap', 0, 20, 1, v => v + 'px'],
-      ['range', 'chThick', 'Thickness', 1, 6, 1, v => v + 'px'],
-      ['toggle', 'chDot', 'Centre dot'],
-      ['toggle', 'chOutline', 'Outline'],
-      ['toggle', 'staticCrosshair', 'Static crosshair'],
-      ['toggle', 'crosshairWhileAiming', 'Show crosshair while aiming']]],
-    ['perf', 'Performance', [
-      ['select', 'quality', 'Graphics', [['low', 'Low (fastest)'], ['medium', 'Medium'], ['high', 'High']]],
-      ['select', 'fpsCap', 'Max FPS', [[0, 'VSync (monitor)'], [60, '60'], [120, '120'], [144, '144'], [165, '165'], [240, '240']]],
-      ['toggle', 'dynRes', 'Dynamic resolution (keeps FPS up)']]],
-    ['account', 'Account', null],
-    ['keys', 'Controls', null]
-  ],
-  settingsTab: 'camera',
-  bindSettings() {
-    const tabs = $('m-tabs');
-    tabs.innerHTML = this.SETTINGS_TABS.map(([id, label]) => `<button class="tab ${id === this.settingsTab ? 'on' : ''}" data-t="${id}">${label}</button>`).join('');
-    tabs.querySelectorAll('.tab').forEach(b => b.onclick = () => { this.settingsTab = b.dataset.t; this.bindSettings(); Sfx.play('click', 0.5); });
-    this.renderSettingsTab();
-    $('tr-fps').classList.toggle('hidden', !Settings.data.showFps);
+  /** the settings were loaded again (a login, the monitor measured): the menu and the FPS show them */
+  /** the keys in the hints on the screen: yours (Hotkeys, binds.js); a controller's with a controller */
+  keyHints() {
+    document.querySelectorAll('[data-hk]').forEach(el => { const k = el.querySelector('kbd'); if (k) k.textContent = Binds.label(el.dataset.hk); });
   },
-  renderSettingsTab() {
-    const d = Settings.data, body = this.el['m-body'];
-    const tab = this.SETTINGS_TABS.find(t => t[0] === this.settingsTab);
-    if (tab[0] === 'account') { body.innerHTML = '<div id="m-acct"></div>'; this.renderAccount(); return; }
-    if (tab[0] === 'keys') { body.innerHTML = $('keys-tpl').innerHTML; return; }
-    body.innerHTML = tab[2].map((row, i) => {
-      const [type, key, label] = row;
-      let ctl = '', val = '';
-      if (type === 'range') { ctl = `<input type="range" data-i="${i}" min="${row[3]}" max="${row[4]}" step="${row[5]}" value="${d[key]}">`; val = row[6](d[key]); }
-      else if (type === 'toggle') ctl = `<label class="sw-toggle"><input type="checkbox" data-i="${i}" ${d[key] ? 'checked' : ''}><span></span></label>`;
-      else if (type === 'select') ctl = `<select data-i="${i}">${row[3].map(([v, t]) => `<option value="${v}" ${String(d[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
-      else if (type === 'color') ctl = `<input type="color" data-i="${i}" value="${d[key]}">`;
-      return `<div class="field"><span>${label}</span>${ctl}<span class="v" id="sv-${i}">${val}</span></div>`;
-    }).join('');
-    body.querySelectorAll('[data-i]').forEach(el => {
-      const row = tab[2][+el.dataset.i];
-      const [type, key] = row;
-      const apply = () => {
-        if (type === 'range') { d[key] = +el.value; $('sv-' + el.dataset.i).textContent = row[6](d[key]); }
-        else if (type === 'toggle') d[key] = el.checked;
-        else if (type === 'select') d[key] = key === 'fpsCap' ? parseInt(el.value, 10) : el.value;
-        else if (type === 'color') d[key] = el.value;
-        Settings.save();
-        this.applySetting(key);
-      };
-      el.addEventListener(type === 'range' || type === 'color' ? 'input' : 'change', apply);
-    });
+  refreshSettings() {
+    SetUI.clean();
+    $('tr-fps').classList.toggle('hidden', !Settings.data.showFps);
+    if (G.uiOpen === 'menu') SetUI.render();
   },
   applySetting(key) {
     const d = Settings.data;
@@ -1199,6 +1166,9 @@ const UI = {
     if (key === 'showFps') $('tr-fps').classList.toggle('hidden', !d.showFps);
     if (key.startsWith('ch')) this.buildCrosshair();
     if (key === 'staticCrosshair' || key === 'crosshairWhileAiming') this.last.ch = null;
+    if (key === 'ctrlScheme') Input.setScheme();
+    if (key === 'binds') { Input.clearHeld(); Binds.build(); this.keyHints(); }
+    if (key.startsWith('touch') && typeof Mobile !== 'undefined') Mobile.apply();      // (touch controls: mobile.js. Not "Touch": the browser has one)
   },
   /** the account chip (top), and Settings, Account: your Display Name (CHANGE), @Username and User ID,
       as Roblox's (account.js) */
@@ -1377,7 +1347,8 @@ const UI = {
     const move = Math.min(8, Math.hypot(cw.vel.x, cw.vel.z) * 0.5);
     const gap = S.staticCrosshair ? S.chGap : Math.round((S.chGap + this.spread + move + (cw.grounded ? 0 : 6)) * (1 - cw.ads * 0.7));
     // no crosshair while emoting; the Uzi aims over its sights, so it keeps the crosshair
-    const hideCh = VM.scoped() || (cw.ads > 0.5 && !S.crosshairWhileAiming && !cw.weapon.adsCross) || (!wch && G.cam.mode !== 'fp');
+    // (Aiming Animation off: no sights come up, so the crosshair stays)
+    const hideCh = VM.scoped() || (cw.ads > 0.5 && !S.crosshairWhileAiming && !cw.weapon.adsCross && (S.aimAnim !== false || cw.weapon.scope)) || (!wch && G.cam.mode !== 'fp');
     const key = gap + ':' + (hideCh ? 1 : 0);
     if (key !== this.last.ch) {
       this.last.ch = key;
@@ -1387,6 +1358,10 @@ const UI = {
       l.style.transform = `translate(${-gap - L}px, ${-h}px)`; r.style.transform = `translate(${gap}px, ${-h}px)`;
       this.el.crosshair.style.opacity = hideCh ? 0 : 1;
     }
+    // aiming a gun: the screen's edge darkens a little as the view zooms in (their ask, 2026-12-10, measured
+    // on their Rivals video: nothing in the middle, about a tenth at the sides, a fifth in the corners)
+    const vig = G.cam.mode === 'fp' && !VM.scoped() && (cw.alive || cw === wch) ? Math.round(clamp(cw.ads || 0, 0, 1) * 20) / 20 : 0;
+    if (vig !== this.last.adsvig) { this.last.adsvig = vig; this.el.adsvig.style.opacity = vig; }
     // speed lines: in above run speed (slide, slide jump, blast), redrawn 20 times a second
     const fast = p.alive && G.cam.mode === 'fp' ? clamp((Math.hypot(p.vel.x, p.vel.z, p.vel.y * 0.5) - RUN_SPEED * 1.3) / 12, 0, 1) : 0;
     this.slK = damp(this.slK || 0, fast, 8, dt);
@@ -1394,8 +1369,8 @@ const UI = {
       if ((this.slT = (this.slT || 0) - dt) <= 0) { this.slT = 0.05; this.drawSpeedLines(this.slK); this.slOn = true; }
     } else if (this.slOn) { this.slOn = false; this.drawSpeedLines(0); }
     this.updateWeaponStats(dt);
-    // crosshair turns to an X while sliding, easing with the camera tilt
-    const rot = Math.round(clamp((PlayerCtl.slideRoll || 0) / PlayerCtl.SLIDE_ROLL, 0, 1) * 45);
+    // crosshair turns to an X while sliding, easing with the camera tilt (Static: it doesn't, their ask 2026-12-10)
+    const rot = S.staticCrosshair ? 0 : Math.round(clamp((PlayerCtl.slideRoll || 0) / PlayerCtl.SLIDE_ROLL, 0, 1) * 45);
     if (this.last.chRot !== rot) { this.last.chRot = rot; this.el.crosshair.style.rotate = rot + 'deg'; }
     this.updateReload(p);
     if (this.hmT > 0) { this.hmT -= dt; if (this.hmT <= 0) this.el.hitmarker.style.opacity = 0; }
@@ -1423,7 +1398,7 @@ const UI = {
     if (this.hurtT > 0) { this.hurtT = Math.max(0, this.hurtT - dt); this.el.hurt.style.opacity = Math.min(1, this.hurtT * 2.5).toFixed(2); }
     if (this.flashT > 0) { this.flashT = Math.max(0, this.flashT - dt); this.el.flash.style.opacity = Math.min(1, this.flashT / FLASH_FADE).toFixed(2); this.last.flash = 1; }
     else if (this.last.flash !== 0) { this.el.flash.style.opacity = 0; this.last.flash = 0; }
-    const hint = G.cam.mode === 'fp' && G.state !== 'lobby' && !Input.locked && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results';
+    const hint = G.cam.mode === 'fp' && G.state !== 'lobby' && !Input.locked && Input.scheme === 'mkb' && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results';
     if (this.last.lock !== hint) { this.last.lock = hint; this.el.lockhint.classList.toggle('hidden', !hint); }
     this.updatePlayerList(dt);
     // Tab: the board, the world blurred behind it (also on the results screen)

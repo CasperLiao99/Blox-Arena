@@ -62,15 +62,25 @@ const PlayerCtl = {
     // before the round starts (picking, the countdown): weapons stay down. Switching and
     // inspecting still work; no shooting, aiming, stabbing, throwing or reloading
     const hold = G.state === 'match' && Match.holdFire();
-    // ---- look (fp: whenever locked; tp: only while right-dragging, which also locks)
-    if (!typing && Input.locked) {
+    // ---- look (fp: whenever locked; tp: only while right-dragging, which also locks; a touch
+    // screen: a finger dragging, touch.js). Aiming turns slower (While Aiming, While Scoped), each
+    // way has its own share and can be turned round (Settings: Horizontal, Vertical, Invert)
+    const touchLook = Input.look.x !== 0 || Input.look.y !== 0;
+    if (!typing && (Input.locked || touchLook)) {
       const S = Settings.data;
-      const adsK = p.weapon.scope ? lerp(1, p.weapon.adsFov * S.scopedSens, p.ads) : (1 - p.ads * 0.35);
-      const sens = S.sens * ROBLOX_RAD_PER_PX * adsK;
-      c.yaw -= Input.mouse.dx * sens;
-      c.pitch = clamp(c.pitch - Input.mouse.dy * sens * 0.77, -PITCH_LIMIT, PITCH_LIMIT);
-      if (Input.mouse.dy > 0) this.recoilBack = Math.max(0, this.recoilBack - Input.mouse.dy * sens * 0.77);   // (you pulled it down yourself)
+      const adsK = p.weapon.scope ? lerp(1, p.weapon.adsFov * S.scopedSens, p.ads) : lerp(1, 0.65 * S.aimSens, p.ads);
+      // (on an enemy with the touch buttons or a controller: their turning slows a little, aim assist: assist.js)
+      const fr = Input.scheme !== 'mkb' ? Assist.fr : 1;
+      const yawPx = (Input.locked ? Input.mouse.dx * S.sens : 0) + Input.look.x * fr, pitchPx = (Input.locked ? Input.mouse.dy * S.sens : 0) + Input.look.y * fr;
+      c.yaw -= yawPx * ROBLOX_RAD_PER_PX * adsK * S.sensX * (S.invertX ? -1 : 1);
+      const down = pitchPx * ROBLOX_RAD_PER_PX * adsK * 0.77 * S.sensY * (S.invertY ? -1 : 1);
+      c.pitch = clamp(c.pitch - down, -PITCH_LIMIT, PITCH_LIMIT);
+      if (down > 0) this.recoilBack = Math.max(0, this.recoilBack - down);   // (you pulled it down yourself)
     }
+    // aim assist (the touch buttons, a controller): drawn toward the enemy in the cone
+    const eye = this._eye || (this._eye = new THREE.Vector3());
+    eye.set(p.pos.x, p.pos.y + this.eyeHeight, p.pos.z);
+    if (!typing) Assist.look(dt, p, c, eye, touchLook || !!(Input.stick.x || Input.stick.y) || Input.mouse.lmb || this.adsHeld);
     // recoil: each shot lifts the view (and the aim with it). Once you stop shooting it comes back
     // down by what the shots lifted it, less what you pulled down yourself: you end up back on what
     // you were aiming at, as in Rivals
@@ -85,7 +95,8 @@ const PlayerCtl = {
       const back = Math.min(this.recoilBack, this.recoilBack * Math.min(1, dt * 9) + dt * 0.01);
       c.pitch = clamp(c.pitch - back, -PITCH_LIMIT, PITCH_LIMIT); this.recoilBack -= back;
     }
-    // ---- wheel: zoom in the lobby, weapon cycle in first person
+    // ---- wheel: zoom in the lobby, weapon cycle in first person (and Equip Next / Previous Weapon, Hotkeys)
+    if (mode === 'fp') Input.mouse.wheel += (Input.pressed('Act:next') ? 1 : 0) - (Input.pressed('Act:prev') ? 1 : 0);
     if (!typing && Input.mouse.wheel !== 0) {
       if (mode === 'tp') {
         c.targetDist = clamp(c.targetDist * Math.pow(1.2, Input.mouse.wheel), 2.5, 20);
@@ -103,6 +114,7 @@ const PlayerCtl = {
       if (Input.down('KeyS') || Input.down('ArrowDown')) p.wish.sub(f);
       if (Input.down('KeyD') || Input.down('ArrowRight')) p.wish.add(r);
       if (Input.down('KeyA') || Input.down('ArrowLeft')) p.wish.sub(r);
+      if (Input.stick.x || Input.stick.y) p.wish.addScaledVector(f, Input.stick.y).addScaledVector(r, Input.stick.x);    // (a stick, the touch joystick)
       if (p.wish.lengthSq() > 0) p.wish.normalize();
       if (Input.pressed('Space')) p.jump(true);
       else if (Input.down('Space')) p.jump(false);          // hold Space: hop again on every landing
@@ -137,7 +149,7 @@ const PlayerCtl = {
       p.nadeHeld = !typing && (p.nadeQuick ? Input.down('KeyG') : Input.mouse.lmb);
     }
     // ---- aim down sights / knife stab on the right button (first person)
-    const fpLook = mode === 'fp' && Input.locked && !typing;
+    const fpLook = mode === 'fp' && (Input.locked || Input.scheme !== 'mkb') && !typing;     // (touch and a controller: no mouse to lock)
     const canAim = p.alive && !p.unarmed && !p.weapon.melee && !p.weapon.throwable && !p.nadeState && !hold;
     if (Settings.data.toggleAim) {
       if (fpLook && Input.mouse.rmbPressed) this.aimToggled = !this.aimToggled;
@@ -163,7 +175,11 @@ const PlayerCtl = {
     if (fpLook && p.alive && !p.unarmed && !hold) {
       if (Input.mouse.lmbPressed) this.fire(false);
       else if (Input.mouse.lmb && p.weapon.auto) this.fire(true);
-    }
+      // auto shoot (the touch buttons, a controller; assist.js): an enemy under the crosshair long enough
+      else if (!Input.mouse.lmb && Assist.autoFire(dt, p, eye, lookDir(G.cam.yaw + this.shY, G.cam.pitch + this.imP + this.shP, this._adir || (this._adir = new THREE.Vector3())))) {
+        this.fire(!!p.weapon.auto && this.autoWas); this.autoWas = true;
+      } else this.autoWas = false;
+    } else { this.autoWas = false; Assist.onT = 0; }
   },
 
   /** a shot goes exactly where the screen's middle (the crosshair, the sights) is looking: with the

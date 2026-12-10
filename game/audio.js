@@ -23,7 +23,11 @@ const SOUND_TABLE = {
   g17: 'Handgun/Handgun Shoot',
   'g17:magout': 'Handgun/Handgun Mag Out',
   'g17:magin': 'Handgun/Handgun Mag In',
-  'g17:rack': 'Handgun/Handgun Cock',
+  // the slide: their Pull and Release (2026-12-10, in place of the one "Handgun Cock" file), each started so
+  // its own click lands where the reload clip moves the slide: fully back 0.142 s after the "rack" marker,
+  // snapping forward at 0.255 s (anim_build.py; the old file's clicks, sound_marks.json). Measured in
+  // the files: the Pull's click 0.094 s in, the Release's 0.072 s in
+  'g17:rack': { seq: [['Handgun/Handgun Slide Pull', 0.048], ['Handgun/Handgun Slide Release', 0.183]] },
   mp: 'Uzi/Uzi Shoot',
   'mp:magout': 'Uzi/Uzi Mag Out',
   'mp:magin': 'Uzi/Uzi Mag In',

@@ -1,8 +1,10 @@
 /* =====================================================================
    unbox.js — opening a box in the lobby (their ask, 2026-12-09, from their two Rivals videos; our
-   own models): what you open drops on the floor beside you, ahead and to the right. A Wrap Box (or
-   a Finisher Pack, 1 or 2) is a taped cardboard box: a cutter runs along the tape, the flaps open and
-   what was in it rises out on a card. A Charm Capsule wobbles, harder and harder, and pops its lid.
+   own models): what you open drops on the floor beside you, ahead and to the right. A Wrap Box is a
+   taped cardboard box: a cutter runs along the tape, the flaps open and what was in it rises out on a
+   card. A Charm Capsule wobbles, harder and harder, and pops its lid. A Finisher Pack (1 or 2) is a
+   foil pack (their ask, 2026-12-10, from their Rivals video): it stands up, shakes, puffs out of its
+   top and tears in two, and the halves fall away.
    The card floats a moment, then flies to you and a ring of its rarity's colour goes out from your
    feet. Open many at once (their ask, 2026-12-10, Rivals' way) and they drop side by side, in rows,
    one after another, and a panel lists all you got at the end. Only you see it; what you got is
@@ -29,8 +31,7 @@ const Unbox = {
     const lin = v => new THREE.Color(v).convertSRGBToLinear();          // (colours as written: the output is sRGB)
     return this.mats[k] || (this.mats[k] = new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.85, metalness: 0 }, o, { color: lin(c) })));
   },
-  /** a taped box: { group, flaps: [[pivot, axis, sign]], tape, slit, cutter }; look: its colours by box
-      (the finisher packs: dark, their tape purple and orange) */
+  /** a taped box: { group, flaps: [[pivot, axis, sign]], tape, slit, cutter }; look: its colours by box */
   boxModel(boxId) {
     const fp = BOXES[boxId] && BOXES[boxId].kind === 'fin';
     const tapeC = { box1: '#4fe6ff', box2: '#ff557f', box3: '#ffc23d', fpack: '#b45cff', fpack2: '#ff8a2a' }[boxId] || '#4fe6ff', cb = this.mat(fp ? '#3a3346' : '#c9a36b');
@@ -94,15 +95,115 @@ const Unbox = {
     body.add(bot, top, band, btn, inner);
     return { group: g, body, top, inner, R };
   },
+  /** a finisher pack (their ask, 2026-12-10, from their Rivals video: a foil pack that stands up,
+      shakes, puffs and tears in two; our own art): { group, body, halves: [left, right], W, H }. Two
+      halves from the start, along a zigzag tear down its middle; each: the foil, its front picture,
+      the crimped seals at its top and bottom. It stands on its bottom, its front to +z */
+  packModel(boxId) {
+    const two = BOXES[boxId] && BOXES[boxId].pack === 2;
+    const W = 0.62, H = 0.9, C = 0.075, D = 0.016, bt = 0.024, bs = 0.012, A = 0.018, P = 0.075;
+    const g = new THREE.Group(), body = new THREE.Group();
+    g.add(body);
+    // the tear: a zigzag down the middle, the same for both halves (so they fit), y from -H/2 to H/2
+    const tear = [];
+    for (let k = 0, n = Math.round(H / P); k <= n; k++) tear.push([k % 2 ? A : -A, -H / 2 + k * H / n]);
+    const tx = y => { const n = tear.length - 1, f = (y + H / 2) * n / H, i = clamp(Math.floor(f), 0, n - 1), k = f - i; return tear[i][0] + (tear[i + 1][0] - tear[i][0]) * k; };
+    // a half's outline between y0 and y1 (side: -1 the left, 1 the right); teeth: a crimped edge at
+    // the top (1) or the bottom (-1)
+    const outline = (side, y0, y1, teeth, gap) => {
+      const s = new THREE.Shape(), pts = [];
+      pts.push([side * W / 2, y0]);
+      if (teeth === 1) { for (let x = W / 2, i = 0; x > 0.02; x -= 0.03, i++) pts.push([side * x, i % 2 ? y1 - 0.016 : y1]); }
+      else pts.push([side * W / 2, y1]);
+      pts.push([tx(y1) + side * gap, y1]);
+      for (let i = tear.length - 1; i >= 0; i--) { const [x, y] = tear[i]; if (y < y1 - 1e-6 && y > y0 + 1e-6) pts.push([x + side * gap, y]); }
+      pts.push([tx(y0) + side * gap, y0]);
+      if (teeth === -1) { const row = []; for (let x = W / 2, i = 0; x > 0.02; x -= 0.03, i++) row.push([side * x, i % 2 ? y0 + 0.016 : y0]); pts.push(...row.reverse()); }
+      s.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1]);
+      return s;
+    };
+    const foil = this.mat(two ? '#ff8a2a' : '#8f45f2', { roughness: 0.26, metalness: 0.2 });
+    const seal = this.sealMat || (this.sealMat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#ffcf4a').convertSRGBToLinear(), roughness: 0.3, metalness: 0.35, map: this.ridges() }));
+    const art = this.packArt(boxId);
+    const front = new THREE.MeshStandardMaterial({ map: art, roughness: 0.32, metalness: 0.08, polygonOffset: true, polygonOffsetFactor: -2 });
+    const halves = [];
+    for (const side of [-1, 1]) {
+      const half = new THREE.Group(), cx = side * W / 4, cy = H / 2;
+      half.position.set(cx, cy, 0);
+      const into = (geo, m, z) => { geo.translate(-cx, 0, z); const o = new THREE.Mesh(geo, m); o.castShadow = o.receiveShadow = true; half.add(o); return o; };
+      // (the foil's rounded edge reaches the tear; its picture meets the other half's right on it, no gap)
+      const shape = outline(side, -H / 2 + C, H / 2 - C, 0, bs);
+      const eg = new THREE.ExtrudeGeometry(shape, { depth: D, bevelEnabled: true, bevelThickness: bt, bevelSize: bs, bevelSegments: 2, curveSegments: 1 });
+      into(eg, foil, -D / 2);
+      into(new THREE.ShapeGeometry(outline(side, -H / 2 + C, H / 2 - C, 0, 0)), front, D / 2 + bt + 0.0012);
+      for (const top of [1, -1]) {
+        const sg = new THREE.ExtrudeGeometry(outline(side, top > 0 ? H / 2 - C - 0.01 : -H / 2, top > 0 ? H / 2 : -H / 2 + C + 0.01, top, 0.002), { depth: 0.012, bevelEnabled: false, curveSegments: 1 });
+        into(sg, seal, -0.006);
+      }
+      body.add(half);
+      halves.push(half);
+    }
+    return { group: g, body, halves, W, H };
+  },
+  /** the seals' crimp: fine ridges across them (a texture, repeated along x) */
+  ridges() {
+    if (this.ridgeTex) return this.ridgeTex;
+    const cv = document.createElement('canvas'); cv.width = 16; cv.height = 4;
+    const x = cv.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 16, 4);
+    x.fillStyle = '#b8a06a'; x.fillRect(11, 0, 5, 4);
+    const t = this.ridgeTex = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / 0.022, 1); t.encoding = THREE.sRGBEncoding;
+    return t;
+  },
+  /** a finisher pack's front (our own art): foil in its colour, a starburst and a round badge with a
+      spark, FINISHER over it and PACK (PACK 2) under it. Mapped by the pack's own x, y */
+  packArt(boxId) {
+    this.packArts = this.packArts || {};
+    if (this.packArts[boxId]) return this.packArts[boxId];
+    const two = BOXES[boxId] && BOXES[boxId].pack === 2, W = 0.62, H = 0.9, C = 0.075;
+    const cv = document.createElement('canvas'); cv.width = 310; cv.height = 450;
+    const x = cv.getContext('2d'), w = 310, h = 450, top = C / H * h;
+    const [c0, c1, c2] = two ? ['#c2420f', '#ff8a2a', '#ffc46b'] : ['#3d1488', '#8f45f2', '#d39bff'];
+    const gr = x.createLinearGradient(0, 0, w, h); gr.addColorStop(0, c2); gr.addColorStop(0.45, c1); gr.addColorStop(1, c0);
+    x.fillStyle = gr; x.fillRect(0, 0, w, h);
+    // the starburst behind the badge
+    x.save(); x.translate(w / 2, h * 0.47);
+    for (let i = 0; i < 18; i++) { x.rotate(Math.PI * 2 / 18); x.beginPath(); x.moveTo(0, 0); x.lineTo(-18, -260); x.lineTo(18, -260); x.closePath(); x.fillStyle = i % 2 ? 'rgba(255,255,255,.13)' : 'rgba(255,255,255,.04)'; x.fill(); }
+    x.restore();
+    // foil streaks
+    x.save(); x.globalCompositeOperation = 'lighter';
+    for (const [o, a, s] of [[-60, 0.16, 46], [70, 0.1, 26], [170, 0.12, 36]]) { x.beginPath(); x.moveTo(o, 0); x.lineTo(o + s, 0); x.lineTo(o + s + 240, h); x.lineTo(o + 240, h); x.closePath(); x.fillStyle = `rgba(255,255,255,${a})`; x.fill(); }
+    x.restore();
+    // the badge: a white ring, dark inside, a four-point spark in the middle
+    const bx = w / 2, by = h * 0.47, R = 74;
+    x.beginPath(); x.arc(bx, by, R + 10, 0, Math.PI * 2); x.fillStyle = 'rgba(0,0,0,.35)'; x.fill();
+    x.beginPath(); x.arc(bx, by, R, 0, Math.PI * 2); x.fillStyle = '#fff'; x.fill();
+    x.beginPath(); x.arc(bx, by, R - 11, 0, Math.PI * 2); const bg = x.createRadialGradient(bx, by - 20, 5, bx, by, R); bg.addColorStop(0, c1); bg.addColorStop(1, c0); x.fillStyle = bg; x.fill();
+    x.beginPath();
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 - Math.PI / 2, r = i % 2 ? 13 : 50; x.lineTo(bx + Math.cos(a) * r, by + Math.sin(a) * r); }
+    x.closePath(); x.fillStyle = '#ffe066'; x.fill(); x.lineWidth = 5; x.strokeStyle = 'rgba(0,0,0,.45)'; x.stroke();
+    // the words
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+    const say = (t, y, px) => { x.font = `900 ${px}px Montserrat, Arial, sans-serif`; x.lineWidth = 9; x.strokeStyle = 'rgba(0,0,0,.55)'; x.strokeText(t, w / 2, y, w - 30); x.fillStyle = '#fff'; x.fillText(t, w / 2, y, w - 30); };
+    say('FINISHER', top + 46, 44);
+    say(two ? 'PACK 2' : 'PACK', h - top - 50, 50);
+    const t = new THREE.CanvasTexture(cv);
+    t.encoding = THREE.sRGBEncoding;
+    // (the shapes' own x, y as the picture's place: x -W/2..W/2, y -H/2..H/2)
+    t.repeat.set(1 / W, 1 / H); t.offset.set(0.5, 0.5);
+    return (this.packArts[boxId] = t);
+  },
   /** a box's picture for the menus (cached) */
   icon(boxId) {
     if (this.icons[boxId]) return this.icons[boxId];
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.0));
     const dl = new THREE.DirectionalLight(0xffffff, 0.9); dl.position.set(2, 3, 4); scene.add(dl);
-    const m = BOXES[boxId] && BOXES[boxId].kind === 'charm' ? this.capsuleModel() : this.boxModel(boxId);
+    const kind = BOXES[boxId] && BOXES[boxId].kind, m = kind === 'charm' ? this.capsuleModel() : kind === 'fin' ? this.packModel(boxId) : this.boxModel(boxId);
     if (m.inner) m.inner.material = new THREE.MeshBasicMaterial({ color: '#ffe066' });
-    m.group.rotation.set(0.42, -0.6, 0);
+    if (kind === 'fin') m.group.rotation.set(0.1, -0.45, 0.07); else m.group.rotation.set(0.42, -0.6, 0);
     scene.add(m.group);
     return (this.icons[boxId] = UI.shoot(scene, m.group, 160, 160, 1.1));
   },
@@ -157,13 +258,13 @@ const Unbox = {
     const eye = new THREE.Vector3(p.pos.x, p.pos.y + 0.6 * K, p.pos.z);
     const hit = World.raycast(eye, dir, want + K);
     const base = new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z).addScaledVector(dir, hit < want + K ? Math.max(1.2 * K, hit - 0.7 * K) : want);
-    const capsule = BOXES[boxId].kind === 'charm';
+    const capsule = BOXES[boxId].kind === 'charm', pack = BOXES[boxId].kind === 'fin';
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols), inRow = Math.min(cols, n - row * cols), col = i % cols;
       const at = base.clone().addScaledVector(right, (col - (inRow - 1) / 2) * UNBOX_GAP * K).addScaledVector(fwd, row * UNBOX_GAP * 1.15 * K);
       const down = World.raycast(new THREE.Vector3(at.x, p.pos.y + 2 * K, at.z), new THREE.Vector3(0, -1, 0), 4 * K);
       at.y = down < 4 * K ? p.pos.y + 2 * K - down : p.pos.y;
-      const m = capsule ? this.capsuleModel() : this.boxModel(boxId), root = new THREE.Group();
+      const m = capsule ? this.capsuleModel() : pack ? this.packModel(boxId) : this.boxModel(boxId), root = new THREE.Group();
       root.position.copy(at); root.rotation.y = yaw - 0.4 + (n > 1 ? rand(-0.2, 0.2) : 0); root.scale.setScalar(K);       // (its front turned a little toward you)
       root.visible = false;
       m.group.position.y = 3.2;
@@ -174,7 +275,7 @@ const Unbox = {
       World.scene.add(root);
       if (capsule) m.inner.material.color.set(card.color);
       // (many: smaller cards, the back row's higher; each one a moment after the one before)
-      R.list.push({ capsule, m, card, res: results[i], at, root, K, t: -i * UNBOX_STAGGER, marks: {}, lead: i === 0,
+      R.list.push({ capsule, pack, m, card, res: results[i], at, root, K, t: -i * UNBOX_STAGGER, marks: {}, lead: i === 0,
         cardK: n > 1 ? 0.72 : 1, cardY: UNBOX_CARD_Y + row * 0.5, one: results.length === 1 });
     }
     this.run = R;
@@ -233,6 +334,8 @@ const Unbox = {
     c.gone = true;
     if (c.root.parent) c.root.parent.remove(c.root);
     if (c.lid && c.lid.parent) c.lid.parent.remove(c.lid);
+    c.root.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
+    if (c.bits) for (const B of c.bits) B.h.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
     c.card.mesh.material.map.dispose();
   },
   /** once: true the first time a moment is passed */
@@ -257,11 +360,11 @@ const Unbox = {
     if (t < 0.5) g.position.y = 3.2 * (1 - (t / 0.5) * (t / 0.5));
     else {
       g.position.y = 0;
-      if (this.once(c, 'land')) { Sfx.play(c.capsule ? 'bounce' : 'land', c.lead ? 0.8 : 0.3, at); FX.dust(at); FX.dust(at); }
+      if (this.once(c, 'land')) { Sfx.play(c.capsule ? 'bounce' : 'land', (c.lead ? 0.8 : 0.3) * (c.pack ? 0.6 : 1), at); FX.dust(at); FX.dust(at); }
       const k = (t - 0.5) / 0.25;
       if (k < 1) { const s = Math.sin(Math.PI * k) * 0.12; g.scale.set(1 + s * 0.5, 1 - s, 1 + s * 0.5); } else if (!c.marks.card) g.scale.set(1, 1, 1);
     }
-    const open = c.capsule ? 2.3 : 2.5;         // (the card comes out)
+    const open = c.capsule ? 2.3 : c.pack ? 2.45 : 2.5;         // (the card comes out)
     if (c.capsule) {
       const b = c.m.body;
       if (t > 0.8 && t < open) {          // wobbling, harder and faster
@@ -287,6 +390,55 @@ const Unbox = {
         c.lid.rotation.x += c.lidW.x * dt; c.lid.rotation.y += c.lidW.y * dt; c.lid.rotation.z += c.lidW.z * dt;
         c.lid.material.opacity = Math.max(0, 0.55 * (1 - (t - open) / 0.7));
         if (t - open > 0.7) c.lid.parent.remove(c.lid);
+      }
+    } else if (c.pack) {
+      // a finisher pack (their Rivals video's way): it shakes on its bottom, harder and faster, turning
+      // and tipping; a puff out of its top; it tears down the middle and the halves fly apart and fall
+      const m = c.m, b = m.body;
+      if (t > 0.75 && t < 2.3) {
+        const k = clamp((t - 0.75) / 1.45, 0, 1), A = 0.1 + 0.42 * k * k, w = 9 + 17 * k;
+        b.rotation.y = Math.sin(t * w) * A;
+        b.rotation.z = Math.sin(t * w * 0.77 + 1) * A * 0.3;
+        b.position.y = Math.max(0, Math.sin(t * w * 0.5)) * 0.05 * k;
+        if (this.once(c, 'tk' + Math.floor(t * 5))) snd('tick', 0.2 + 0.35 * k, at);
+      }
+      if (t >= 2.2 && this.once(c, 'puff')) {
+        const top = c.root.localToWorld(new THREE.Vector3(0, m.H * 0.92, 0));
+        for (let i = 0; i < 4; i++) FX.dust(top);
+        FX.particles(top, 0xffffff, 22, 2.4, 0.5, 0, 0.6);
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 10), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false }));
+        puff.position.set(0, m.H * 0.94, 0.03);
+        c.root.add(puff); c.puff = puff;
+        snd('pin', 0.7, at);
+      }
+      if (c.puff) {
+        const pt = clamp((t - 2.2) / 0.42, 0, 1);
+        c.puff.scale.setScalar(1 + 2.4 * out(pt)); c.puff.material.opacity = 0.85 * (1 - pt);
+        if (pt >= 1) { c.root.remove(c.puff); c.puff.geometry.dispose(); c.puff.material.dispose(); c.puff = null; }
+      }
+      if (t >= 2.3 && this.once(c, 'tear')) {
+        g.updateMatrixWorld(true);
+        c.bits = m.halves.map((h, i) => {
+          g.attach(h);                 // (out of the shaking, where it is now)
+          const s = i ? 1 : -1;        // (the left one comes your way a little)
+          return { h, v: new THREE.Vector3(s * rand(1.1, 1.7), rand(1.7, 2.5), i ? rand(-0.3, 0.2) : rand(0.3, 0.6)), w: new THREE.Vector3(rand(-3, 3), rand(-4, 4), s * rand(3, 6)) };
+        });
+        b.rotation.set(0, 0, 0); b.position.y = 0;
+        snd('backstabSwing', 0.8, at);
+        const mid = c.root.localToWorld(new THREE.Vector3(0, m.H * 0.55, 0));
+        FX.particles(mid, c.card.color, 34, 6, 0.8, GRAVITY * 0.3); FX.particles(mid, 0xffffff, 14, 5, 0.5, GRAVITY * 0.3);
+      }
+      if (c.bits) {
+        const bt = t - 2.3;
+        for (const B of c.bits) {
+          B.v.y -= 9.8 * dt;
+          B.h.position.addScaledVector(B.v, dt);
+          B.h.rotation.x += B.w.x * dt; B.h.rotation.y += B.w.y * dt; B.h.rotation.z += B.w.z * dt;
+          if (B.h.position.y < 0.05) { B.h.position.y = 0.05; B.v.y = Math.abs(B.v.y) * 0.25; B.v.x *= 0.6; B.v.z *= 0.6; B.w.multiplyScalar(0.5); }
+          const f = clamp((bt - 1.1) / 0.4, 0, 1);
+          if (f > 0) B.h.scale.setScalar(Math.max(0.001, 1 - f));
+        }
+        if (bt > 1.55) { for (const B of c.bits) g.remove(B.h); c.bits = null; }
       }
     } else {
       const m = c.m, cu = m.cutter, half = m.D / 2 + 0.06;

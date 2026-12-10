@@ -158,14 +158,6 @@
   .rld-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 4px; }
   #rld.cool .rld-bar i { background: #dfe6f0; }
   #rld.cool #rld-ring { stroke: #fff; }
-  .sw-toggle { position: relative; width: 44px; height: 24px; }
-  .sw-toggle input { opacity: 0; width: 0; height: 0; }
-  .sw-toggle span { position: absolute; inset: 0; border-radius: 12px; background: #3a4252; cursor: pointer; transition: background .15s; }
-  .sw-toggle span:before { content: ''; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
-  .sw-toggle input:checked + span { background: var(--good); }
-  .sw-toggle input:checked + span:before { transform: translateX(20px); }
-  .field input[type=color] { width: 54px; height: 30px; border: 0; background: none; padding: 0; }
-  .field .v { text-align: right; color: var(--muted); }
   .tab { padding: 8px 14px; border-radius: 10px; border: 0; background: #2c3446; font: 700 14px Fredoka; color: #fff; }
   .tab.on { background: var(--accent); color: #121620; }
   .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
@@ -271,9 +263,6 @@
   .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
   .sw { width: 34px; height: 34px; border-radius: 9px; border: 3px solid rgba(0,0,0,.35); }
   .sw.on { outline: 3px solid #fff; outline-offset: 2px; }
-  .field { display: grid; grid-template-columns: 160px 1fr 70px; align-items: center; gap: 10px; margin: 10px 0; }
-  .field input[type=range] { width: 100%; accent-color: var(--accent); }
-  .field select { background: #1d2331; color: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; }
   #results table, #board table { width: 100%; border-collapse: collapse; margin: 10px 0 16px; }
   #results th, #board th { text-align: left; color: var(--muted); font: 700 11px Inter; letter-spacing: 1px; padding: 6px 8px; }
   #results td, #board td { padding: 7px 8px; border-top: 1px solid var(--line); }
@@ -330,8 +319,6 @@
   #loading .t { font: 700 56px Fredoka; color: var(--accent); text-shadow: 0 5px 0 rgba(0,0,0,.4); text-align: center; }
   #loading .s { color: var(--muted); text-align: center; margin-top: 8px; }
   #loading .err { color: #ff9b95; max-width: 600px; text-align: center; margin-top: 12px; font-size: 13px; }
-  .keys { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 18px; font: 500 13px Inter; color: #cfd6e2; }
-  .keys b { color: #fff; }
   @media (max-width: 760px) { #vote .maps { grid-template-columns: 1fr 1fr; } .pk-grid { max-width: calc(2 * 140px + 12px); } .pk-tile { width: 140px; height: 140px; } .slot { width: 70px; } #hpbox { width: 180px; } #ammo { right: 14px; bottom: 90px; } }
 
   /* ===== the owner's UI style (from their OVER Wars / ARENA Roblox UIModule):
@@ -721,6 +708,9 @@
   #lowhp { position: fixed; inset: 0; pointer-events: none; z-index: 9; opacity: 0; transition: opacity .4s var(--sine);
     background: radial-gradient(ellipse at center, transparent 48%, rgba(200,10,40,.3) 74%, rgba(160,0,30,.78) 100%); }
   #lowhp::after { content: ''; position: absolute; inset: 0; background: inherit; opacity: 0; }
+  /* aiming a gun: the edge of the screen darker (ui.js: as the view zooms in; their Rivals video, measured) */
+  #adsvig { position: fixed; inset: 0; pointer-events: none; z-index: 8; opacity: 0;
+    background: radial-gradient(ellipse closest-side at center, transparent 62%, rgba(0,0,0,.035) 80%, rgba(0,0,0,.075) 90%, rgba(0,0,0,.095) 100%, rgba(0,0,0,.21) 117%, rgba(0,0,0,.4) 141%); }
   #lowhp.crit::after { animation: lowBeat 1.1s ease-in-out infinite; }
   @keyframes lowBeat { 0%, 100% { opacity: 0; } 18% { opacity: .75; } 40% { opacity: .1; } 55% { opacity: .5; } }
   /* the weapon HUD fades instead of blinking */
@@ -1139,9 +1129,132 @@
   .bx-s { position: relative; font: 700 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.72); text-align: center; }
   .card.bx .it-b { gap: 8px; }
   .mc.wide .mc-box { max-width: min(640px, 92%); }
-  .bv-odds { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
-  .bv-odds span { display: inline-flex; gap: 6px; padding: 3px 10px; border-radius: 8px; background: rgba(60,60,60,.6); border: 2px solid var(--rc); font: 800 12px Montserrat, Inter, sans-serif; }
-  .bv-odds b { color: var(--rc); }
+  /* Settings (settings_ui.js; laid out as Rivals', their style): tabs on top, the three sets on the left, the
+     list in the middle, what the one under the pointer does on the right */
+  #menu { padding: 0; background: rgba(6,8,12,.74); backdrop-filter: blur(7px); }
+  /* (opening: the screen fades in, the tabs drop in, the sets and the right side slide in, the rows rise in
+     turn (.st-list.in, a new tab too); shutting: a quick fade. ui.js toggleMenu) */
+  #menu.opening { animation: fadeIn .2s var(--sine) backwards; }
+  #menu.opening .st-top { animation: dropIn .3s var(--back) backwards; }
+  #menu.opening .st-prof { animation: stFromL .3s var(--back) .04s backwards; }
+  #menu.opening .st-side { animation: stFromR .3s var(--back) .04s backwards; }
+  .st-list.in > * { animation: riseIn .24s var(--back) backwards; animation-delay: calc(var(--i, 0) * 10ms); }
+  #menu.closing { animation: fadeOut .17s var(--sine) forwards; pointer-events: none; }
+  #menu.closing .stg { animation: popOut .17s var(--sine) forwards; }
+  @keyframes stFromL { from { opacity: 0; translate: -18px 0; } }
+  @keyframes stFromR { from { opacity: 0; translate: 18px 0; } }
+  #st-info > * { animation: fadeIn .15s var(--sine); }
+  #menu .stg { width: 1010px; height: 700px; display: grid; grid-template-rows: 62px minmax(0, 1fr); gap: 10px; font-family: Montserrat, Inter, sans-serif; color: #fff; }
+  .st-top { display: flex; align-items: stretch; justify-content: space-between; padding-left: 56px; }
+  .st-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 6px; background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195); box-shadow: var(--glow); }
+  .st-tab { width: 80px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; border-radius: 5px; background: none; color: #fff;
+    font: 800 11px Montserrat, sans-serif; text-shadow: var(--outline); cursor: pointer; transition: background .15s var(--sine); }
+  .st-tab svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .st-tab:hover { background: rgba(255,255,255,.14); }
+  .st-tab.on { background: rgba(255,255,255,.92); color: #1b1b1f; text-shadow: none; }
+  .st-tab.on svg { filter: none; }
+  .st-x { width: 64px; border-radius: 6px; border: 2px solid rgb(195,195,195); background: rgba(255,85,127,.8); color: #fff; display: grid; place-items: center; cursor: pointer; box-shadow: var(--glow); }
+  .st-x svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+  .st-x:hover { filter: brightness(1.12); } .st-x:active { scale: .94; }
+  .st-main { display: grid; grid-template-columns: 44px 560px minmax(0, 1fr); gap: 12px; min-height: 0; }
+  .st-prof { align-self: start; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-radius: 22px; background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195); box-shadow: var(--glow); }
+  .st-pf { width: 30px; height: 30px; border-radius: 50%; border: 0; background: none; color: #fff; font: 900 15px Montserrat, sans-serif; text-shadow: var(--outline); cursor: pointer; display: grid; place-items: center; padding: 0; }
+  .st-pf.on { background: #fff; color: #1b1b1f; text-shadow: none; }
+  .st-pf:hover:not(.on) { background: rgba(255,255,255,.16); }
+  .st-pf svg { width: 20px; height: 20px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .st-mid { position: relative; min-height: 0; }
+  .st-list { height: 100%; overflow-y: auto; padding-right: 8px; display: flex; flex-direction: column; gap: 6px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.55) transparent; }
+  .st-h { margin-top: 8px; padding: 6px 14px; border-radius: 6px; background: rgba(0,0,0,.62); font: 900 24px Montserrat, sans-serif; text-shadow: var(--outline); flex: none; }
+  .st-h:first-child { margin-top: 0; }
+  .st-row { flex: none; }
+  .st-row.sub { padding-left: 26px; }
+  .st-rs { display: none; flex: none; width: 30px; height: 28px; border-radius: 6px; border: 2px solid rgba(255,255,255,.75); background: rgba(255,85,127,.9); color: #fff; place-items: center; cursor: pointer; padding: 0; animation: pop .25s var(--back); }
+  .st-rs svg { width: 17px; height: 17px; }
+  .st-rs:hover { filter: brightness(1.12); } .st-rs:active { scale: .9; }
+  .st-row.ch .st-rs { display: grid; }
+  .st-box { border-radius: 6px; background: rgba(0,0,0,.42); padding: 0 10px; transition: background .12s var(--sine); }
+  .st-row:hover .st-box { background: rgba(0,0,0,.6); }
+  .st-in { height: 42px; display: flex; align-items: center; gap: 9px; }
+  .st-ic { flex: none; }
+  .st-ic svg { width: 22px; height: 22px; display: block; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .st-n { flex: 1; min-width: 0; font: 800 16px Montserrat, sans-serif; text-shadow: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-tg { width: 56px; height: 28px; flex: none; border-radius: 6px; border: 2px solid rgba(0,0,0,.6); background: #ececec; position: relative; cursor: pointer; padding: 0; transition: background .15s var(--sine); }
+  .st-tg:after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 4px; background: #111; transition: left .15s var(--sine); }
+  .st-tg.on { background: rgb(85,255,127); }
+  .st-tg.on:after { left: 31px; }
+  .st-sel { height: 28px; min-width: 132px; flex: none; border-radius: 6px; border: 2px solid rgba(0,0,0,.6); color: #111; font: 800 13px Montserrat, sans-serif; padding: 0 26px 0 10px; appearance: none; cursor: pointer;
+    background: #f2f2f2 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23111'/%3E%3C/svg%3E") no-repeat right 9px center / 10px 6px; }
+  .st-num { display: flex; align-items: center; gap: 5px; flex: none; }
+  .st-step { display: flex; flex-direction: column; width: 22px; height: 28px; border-radius: 5px; overflow: hidden; border: 2px solid rgba(0,0,0,.6); background: #f2f2f2; }
+  .st-step button { flex: 1; border: 0; background: none; padding: 0; display: grid; place-items: center; cursor: pointer; touch-action: none; }
+  .st-step button:hover { background: #fff; } .st-step button:active { background: rgb(85,255,127); }
+  .st-step i { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; }
+  .st-step .up i { border-bottom: 5px solid #111; } .st-step .dn i { border-top: 5px solid #111; }
+  .st-val { width: 66px; height: 28px; border-radius: 6px; border: 2px solid rgba(0,0,0,.6); background: #f2f2f2; color: #111; font: 800 13px Montserrat, sans-serif; text-align: center; padding: 0 4px; }
+  .st-val:focus { outline: 2px solid rgb(85,255,127); outline-offset: 0; }
+  .st-sl { width: calc(100% - 20px); margin: -2px 0 9px 10px; height: 16px; display: block; appearance: none; -webkit-appearance: none; background: none; cursor: pointer; }
+  .st-sl::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.35); }
+  .st-sl::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 18px; margin-top: -7px; border-radius: 3px; background: #f2f2f2; border: 2px solid rgba(0,0,0,.65); }
+  .st-sl::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.35); }
+  .st-sl::-moz-range-thumb { width: 12px; height: 16px; border-radius: 3px; background: #f2f2f2; border: 2px solid rgba(0,0,0,.65); }
+  .st-col { width: 56px; height: 28px; flex: none; border-radius: 6px; border: 2px solid rgba(0,0,0,.6); background: var(--c); position: relative; cursor: pointer; }
+  .st-col input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .st-act { flex: none; min-width: 96px; }
+  .st-keys { display: flex; gap: 4px; flex: none; }
+  .st-keys kbd { min-width: 28px; height: 26px; padding: 0 7px; border-radius: 5px; background: #f2f2f2; color: #111; border: 2px solid rgba(0,0,0,.6); font: 800 12px Montserrat, sans-serif; display: grid; place-items: center; }
+  .st-rrow { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 10px 8px 14px; border-radius: 6px; background: rgba(0,0,0,.42); }
+  .st-rt { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .st-rt b { display: flex; align-items: center; gap: 6px; font: 900 18px Montserrat, sans-serif; text-shadow: var(--outline); }
+  .st-rt b svg { width: 18px; height: 18px; }
+  .st-rt span { font: 700 11px Montserrat, sans-serif; color: rgba(255,255,255,.75); text-shadow: var(--outline); }
+  .st-rbtn { width: 64px; height: 32px; border-radius: 6px; border: 2px solid rgba(255,255,255,.75); background: rgba(255,85,127,.9); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; transition: filter .15s; }
+  .st-rbtn svg { width: 20px; height: 20px; } .st-rbtn:active { scale: .94; }
+  .st-rbtn.armed { background: rgb(255,60,90); animation: stArm .5s var(--sine) infinite alternate; }
+  @keyframes stArm { to { filter: brightness(1.35); } }
+  .st-acct { padding: 10px 12px; border-radius: 6px; background: rgba(0,0,0,.42); }
+  .st-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .st-info { flex: 1; min-height: 0; overflow: hidden; border-radius: 6px; background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195); padding: 14px 16px; box-shadow: var(--glow); }
+  .st-it { display: flex; align-items: center; gap: 10px; font: 900 26px Montserrat, sans-serif; text-shadow: var(--outline); line-height: 1.1; }
+  .st-it svg { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .st-id { margin-top: 8px; font: 700 14px Montserrat, sans-serif; color: rgba(255,255,255,.9); text-shadow: var(--outline); line-height: 1.38; }
+  .st-pv { height: 180px; margin-bottom: 12px; border-radius: 6px; position: relative; overflow: hidden; border: 2px solid rgba(255,255,255,.65);
+    background: linear-gradient(#7fbcf5 0%, #cde6ff 52%, #a3abb5 52%, #737b86 100%); }
+  .st-pv .pv-ch { position: absolute; left: 50%; top: 50%; }
+  .st-pv .pv-ch i { position: absolute; display: block; }
+  .st-foot { display: flex; flex-direction: column; gap: 8px; }
+  .st-ver { text-align: right; font: 700 11px Montserrat, sans-serif; color: rgba(255,255,255,.6); text-shadow: var(--outline); }
+  .st-share { position: absolute; left: 0; top: 0; width: 470px; z-index: 2; padding: 12px 14px 14px; border-radius: 6px; background: rgba(40,40,44,.96); border: 2px solid rgb(195,195,195); box-shadow: var(--glow); animation: pop .3s var(--back); }
+  .st-sh-t { display: flex; align-items: center; gap: 8px; font: 900 20px Montserrat, sans-serif; text-shadow: var(--outline); margin-bottom: 6px; }
+  .st-sh-t svg { width: 22px; height: 22px; } .st-sh-t b { flex: 1; }
+  .st-sh-x { width: 34px; height: 30px; border-radius: 6px; border: 2px solid rgb(195,195,195); background: rgba(255,85,127,.85); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+  .st-sh-x svg { width: 16px; height: 16px; }
+  .st-sh-l { font: 700 12px Montserrat, sans-serif; color: rgba(255,255,255,.8); margin: 8px 0 4px; }
+  .st-sh-r { display: flex; gap: 6px; }
+  .st-sh-r input { flex: 1; min-width: 0; height: 32px; border-radius: 6px; border: 2px solid rgba(0,0,0,.6); background: #f2f2f2; color: #111; font: 700 12px Montserrat, sans-serif; padding: 0 8px; }
+  .st-sh-e { min-height: 16px; margin-top: 8px; font: 700 12px Montserrat, sans-serif; color: rgb(85,255,127); }
+  .st-sh-e.bad { color: rgb(255,120,140); }
+  #ammo.bare { visibility: hidden !important; }          /* (picking weapons: empty hands) */
+  /* a box's View (Your Odds): the box, then a row for each thing in it */
+  .bv-box { display: grid; grid-template-columns: 52px 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; margin: 2px 0 8px; padding: 6px 10px; border-radius: 6px; background: rgba(0,0,0,.35); }
+  .bv-box img { grid-row: span 2; width: 52px; height: 52px; object-fit: contain; }
+  .bv-box b { font: 800 17px Montserrat, Inter, sans-serif; text-shadow: var(--outline); align-self: end; }
+  .bv-box span { font: 700 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.7); align-self: start; }
+  .bv-list { max-height: 330px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px; text-align: left; }
+  .bv-row { display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 6px; border-radius: 6px; background: rgba(0,0,0,.28); cursor: pointer; transition: background .15s var(--sine); }
+  .bv-row:hover { background: rgba(255,255,255,.1); }
+  .bv-tri { width: 0; height: 0; border-left: 7px solid #fff; border-top: 5px solid transparent; border-bottom: 5px solid transparent; transition: transform .2s var(--sine); flex: none; }
+  .bv-row.open .bv-tri { transform: rotate(90deg); }
+  .bv-pic { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 6px; border: 2px solid var(--rc);
+    background: linear-gradient(155deg, color-mix(in srgb, var(--rc) 60%, transparent), color-mix(in srgb, var(--rc) 20%, transparent)); }
+  .bv-pic img { width: 32px; height: 32px; object-fit: contain; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+  .bv-n { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.1; }
+  .bv-n b { font: 800 16px Montserrat, Inter, sans-serif; color: var(--rc); text-shadow: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bv-n small { font: 700 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.85); }
+  .bv-row em { font: 800 16px Montserrat, Inter, sans-serif; font-style: normal; text-shadow: var(--outline); flex: none; }
+  .bv-ws { display: none; flex-wrap: wrap; gap: 4px; padding: 2px 6px 6px 66px; }
+  .bv-row.open + .bv-ws { display: flex; }
+  .bv-ws span { width: 46px; height: 30px; display: grid; place-items: center; border-radius: 5px; background: rgba(255,255,255,.2); }
+  .bv-ws img { max-width: 42px; max-height: 26px; object-fit: contain; }
   .bv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 300px; overflow-y: auto; padding: 2px; }
   .bv-it { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border-radius: 10px; border: 2px solid var(--rc);
     background: linear-gradient(155deg, color-mix(in srgb, var(--rc) 55%, transparent), color-mix(in srgb, var(--rc) 18%, transparent)); }
@@ -1287,6 +1400,51 @@
   .acs-g { color: rgba(255,255,255,.85); } .acs-r { display: flex; align-items: center; gap: 6px; min-width: 0; } .acs-r span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acs-r img.cube { width: 20px; height: 20px; } .acs-r img.ti.sq { width: 30px; height: 30px; object-fit: contain; }
   .acs-ok svg { width: 20px; height: 20px; fill: rgb(85,255,127); } .acs-lk .lk { width: 16px; height: 16px; }
+  /* Hotkeys (binds.js): each row's key box and controller box, as the other settings' controls */
+  .st-h .st-cols { float: right; display: flex; gap: 6px; margin-top: 9px; }
+  .st-cols span { width: 112px; text-align: center; font: 800 11px Montserrat, sans-serif; opacity: .8; }
+  .st-bind { display: flex; gap: 6px; flex: none; }
+  .st-kb { width: 112px; height: 28px; padding: 0 6px; border-radius: 6px; border: 2px solid rgba(0,0,0,.6); background: #f2f2f2; color: #111; font: 800 13px Montserrat, sans-serif;
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .12s var(--sine); }
+  .st-kb:hover { background: #fff; }
+  .st-kb.wait { background: rgb(85,255,127); animation: stWait .7s var(--sine) infinite alternate; }
+  .st-kb.fixed { background: rgba(242,242,242,.35); color: rgba(17,17,17,.75); cursor: default; }
+  @keyframes stWait { from { filter: brightness(1); } to { filter: brightness(.78); } }
+  .st-row.dim { opacity: .45; }
+
+  /* the touch buttons (mobile.js): the joystick under the HUD (the hotbar stays tappable), the buttons over
+     it and over a scope */
+  #touch { display: contents; }
+  #t-pad { position: fixed; inset: 0; z-index: 9; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #t-btns { position: fixed; inset: 0; z-index: 13; pointer-events: none; }
+  .t-b { position: absolute; translate: -50% -50%; border-radius: 50%; padding: 0; pointer-events: auto; touch-action: none; display: grid; place-items: center;
+    background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195); color: #fff; opacity: var(--a, .85); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+    transition: background .08s var(--sine), scale .08s var(--sine); }
+  .t-b svg { width: 46%; height: 46%; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .t-b[data-b="fire"], .t-b[data-b="fire2"] { border-color: rgba(255,85,127,.9); }
+  .t-b.on { background: rgba(255,255,255,.38); scale: .92; }
+  .t-b.off, .t-b.gone { display: none; }
+  #t-stick { position: fixed; z-index: 13; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; pointer-events: none;
+    border: 2px solid rgba(195,195,195,.8); background: rgba(60,60,60,.3); opacity: .3; transition: opacity .15s var(--sine); }
+  #t-stick.on { opacity: 1; }
+  #t-stick i { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px; border-radius: 50%; background: rgba(235,235,235,.85); border: 2px solid rgba(0,0,0,.45); }
+  body.touch #keystrip [data-hk] { pointer-events: auto; cursor: pointer; }
+  /* the editor (Settings, Game, Button Layout) */
+  #touch.editing #t-pad { z-index: 12; background: rgba(6,8,12,.6); }
+  #touch.editing .t-b { cursor: grab; }
+  .t-b.hid { opacity: .3 !important; border-style: dashed; }
+  .t-b.sel { outline: 3px solid rgb(85,255,127); outline-offset: 3px; }
+  #t-edit { position: fixed; inset: 0; z-index: 14; pointer-events: none; }
+  #t-edit .te-bar, #t-edit .te-panel { pointer-events: auto; position: absolute; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+    background: rgba(60,60,60,.5); border: 2px solid rgb(195,195,195); border-radius: 6px; font: 800 13px Montserrat, sans-serif; text-shadow: var(--outline); animation: dropIn .3s var(--back) backwards; }
+  #t-edit .te-bar { top: 14px; }
+  #t-edit .te-bar b { font: 900 20px Montserrat, sans-serif; white-space: nowrap; }
+  #t-edit .te-bar span { font-weight: 700; font-size: 12px; max-width: 380px; opacity: .9; }
+  #t-edit .te-panel { top: 86px; }
+  #t-edit .te-panel label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  #t-edit .te-panel em { font-style: normal; min-width: 38px; }
+  #t-edit .te-panel .st-sl { width: 150px; margin: 0; }
+  #t-edit .btn { white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -1295,6 +1453,7 @@
 <div id="bubbles"></div>
 <div id="damage-layer"></div>
 <div id="hurt"></div>
+<div id="adsvig"></div>
 <div id="lowhp"></div>
 <div id="scope" class="hidden"></div>
 <div id="flash"></div>
@@ -1342,12 +1501,12 @@
   <div id="roundbox" class="hidden"><div class="rbx"><div class="t"></div><div class="b"></div></div></div>
   <div id="mpoint" class="hidden"><div>MATCH POINT</div></div>
   <div id="killer" class="hidden"></div>
-  <div id="swap" class="hidden">Switch Weapons <kbd>M</kbd></div>
+  <div id="swap" class="hidden" data-hk="swap">Switch Weapons <kbd>M</kbd></div>
   <div id="spec" class="panel hidden"><div class="hint">SPECTATING</div><div class="who" id="spec-who"></div><div class="hint" id="spec-keys">Click / E next · Q previous</div></div>
 </div>
 <div id="hint-range" class="hidden"></div>
 <!-- bottom-right key strip under the hotbar, as in Rivals: the quick key of whatever you're holding hides -->
-<div id="keystrip"><span class="ks-range">Leave Shooting Range <kbd>M</kbd></span><span>Emote <kbd>Y</kbd></span><span class="ks-melee">Quick Melee <kbd>F</kbd></span><span class="ks-util">Quick Utility <kbd>G</kbd></span></div>
+<div id="keystrip"><span class="ks-range" data-hk="leave">Leave Shooting Range <kbd>M</kbd></span><span data-hk="emote">Emote <kbd>Y</kbd></span><span class="ks-melee" data-hk="melee">Quick Melee <kbd>F</kbd></span><span class="ks-util" data-hk="util">Quick Utility <kbd>G</kbd></span></div>
 <!-- top-left under the chat (shooting range): the held weapon's eliminations and playtime -->
 <div id="wstat" class="hidden"><div class="wh"><img id="ws-ic" alt=""><span id="ws-name"></span></div>
   <div class="wr"><span class="l">Eliminations</span><span class="v" id="ws-k">0</span><span class="g" id="ws-kg">/ 10</span><div class="wb"><i id="ws-kb"></i></div></div>
@@ -1406,17 +1565,16 @@
   <div id="sv-list" style="margin-top:14px"></div>
 </div></div>
 
-<div id="menu" class="ov hidden"><div class="box panel" style="width:min(720px,calc(96vw / var(--ui, 1)))">
-  <div class="row-between"><h2>Settings</h2><button class="btn" id="m-resume">RESUME</button></div>
-  <div class="tabs" id="m-tabs" style="margin-top:10px;flex-wrap:wrap"></div>
-  <div id="m-body"></div>
-  <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap"><button class="btn dark hidden" id="m-leave">LEAVE MATCH</button></div>
+<!-- Settings (settings_ui.js): laid out as Rivals' (their ask, 2026-12-10), in our own style -->
+<div id="menu" class="ov hidden"><div class="stg">
+  <div class="st-top"><div class="st-tabs" id="st-tabs"></div><button class="st-x" id="m-resume" title="Close (Esc)"></button></div>
+  <div class="st-main">
+    <div class="st-prof" id="st-prof"></div>
+    <div class="st-mid"><div class="st-list" id="m-body"></div><div class="st-share hidden" id="st-share"></div></div>
+    <div class="st-side"><div class="st-info" id="st-info"></div>
+      <div class="st-foot"><button class="btn dark hidden" id="m-leave">LEAVE MATCH</button><div class="st-ver" id="st-ver"></div></div></div>
+  </div>
 </div></div>
-<template id="keys-tpl">
-  <div class="keys"><div><b>WASD</b> move</div><div><b>Space</b> jump (hold: keep hopping)</div><div><b>Shift</b> slide · <b>C</b> crouch</div><div><b>Mouse</b> aim · <b>Right</b> aim down sights</div>
-    <div><b>1-4 / Wheel</b> weapons · <b>Q</b> last weapon</div><div><b>R</b> reload · <b>V</b> inspect</div><div><b>F</b> quick melee (knife: stab)</div><div><b>G</b> quick utility (hold, let go to throw)</div>
-    <div><b>Knife right-click</b> stab, kills from behind</div><div><b>Grenades</b> hold to pull the pin and cook</div><div><b>M</b> change weapons between rounds</div><div><b>Tab</b> scoreboard · <b>/</b> chat</div><div><b>Lobby</b> hold right-click to turn the camera</div><div><b>Range</b> B weapons · M lobby</div></div>
-</template>
 
 <!-- match over (their video's end screen, our look): the winner dances in the middle (match.js resultsCamera) -->
 <div id="results" class="hidden">
@@ -1477,6 +1635,11 @@
 <script src="game/range.js"></script>
 <script src="game/match.js"></script>
 <script src="game/ui.js"></script>
+<script src="game/binds.js"></script>
+<script src="game/settings_ui.js"></script>
+<script src="game/assist.js"></script>
+<script src="game/pad.js"></script>
+<script src="game/mobile.js"></script>
 <script src="game/tasks.js"></script>
 <script src="game/wraps.js"></script>
 <script src="game/charms.js"></script>

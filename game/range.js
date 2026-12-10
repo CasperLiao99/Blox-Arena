@@ -46,7 +46,7 @@ const Range = {
       G.agents.push(a);
     }
     UI.enterRange();
-    Chat.system('Shooting range: M = back to the lobby, B = change weapons.');
+    Chat.system('Shooting range: ' + Binds.label('leave') + ' = back to the lobby, ' + Binds.label('weapons') + ' = change weapons.');     // (yours: Hotkeys)
     UI.openPicker({ mode: 'range' });
   },
 
@@ -66,8 +66,8 @@ const Range = {
   update(dt) {
     const p = G.player;
     if (!G.uiOpen && !Chat.isTyping()) {
-      if (Input.pressed('KeyM')) { this.backToLobby(); return; }
-      if (Input.pressed('KeyB')) UI.openPicker({ mode: 'rangeChange', key: 'KeyB' });
+      if (Input.pressed('Act:leave')) { this.backToLobby(); return; }     // (Hotkeys: binds.js)
+      if (Input.pressed('Act:weapons')) UI.openPicker({ mode: 'rangeChange', key: 'Act:weapons' });
     }
     PlayerCtl.update(dt);
     p.update(dt, !!G.uiOpen);

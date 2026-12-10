@@ -136,7 +136,7 @@ const Spec = {
       if (f && f.alive && !f.netHidden) { this.target = f; this.first = 0; } else this.target = this.next(0);
     }
     if (!G.uiOpen && !Chat.isTyping()) {
-      const fwd = Input.mouse.lmbPressed || Input.pressed('KeyE'), back = Input.pressed('KeyQ');
+      const fwd = Input.mouse.lmbPressed || Input.pressed('Act:specNext'), back = Input.pressed('Act:specPrev');
       if (fwd || back) {
         this.first = 0;
         const n = this.next(fwd ? 1 : -1);

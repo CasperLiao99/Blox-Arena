@@ -381,7 +381,8 @@ const Net = {
   state() {
     const p = G.player, r = v => Math.round(v * 100) / 100;
     // (32: aiming down sights, so the others' games can show a scoped sniper's glint)
-    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0);
+    // (64: empty-handed, picking weapons: ui.js pickBare)
+    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0) | (p.unarmed ? 64 : 0);
     // (the last: where you look, which the body only turns toward; someone watching you sees through it)
     return [r(p.pos.x), r(p.pos.y), r(p.pos.z), r(p.vel.x), r(p.vel.y), r(p.vel.z), r(p.bodyYaw), Math.round(p.pitch * 1000) / 1000, f, p.slot | 0,
       Math.round(Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)) * 1000) / 1000];
@@ -500,7 +501,8 @@ const Net = {
     // the weapon in their hands, from their newest update (a shot or a swing shows it at once and
     // holds it a moment: see Agent.remoteHold)
     const N = b[b.length - 1].d;
-    if (inMatch && !(a.slotHold > 0) && N.length > 9) {
+    if (inMatch && N.length > 8 && !!(N[8] & 64) !== !!a.unarmed) a.setUnarmed(!!(N[8] & 64));     // (picking weapons: empty hands)
+    if (inMatch && !a.unarmed && !(a.slotHold > 0) && N.length > 9) {
       const s = N[9] | 0;
       if (s >= 0 && s <= 3 && s !== a.slot) a.equip(s, true);
     }

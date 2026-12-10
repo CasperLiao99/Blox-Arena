@@ -259,7 +259,7 @@ const Assets = {
 
   setShadows(rig, cast) {
     // (they take shadows too: someone walking into a wall's shadow goes dark with it; the face as well)
-    rig.root.traverse(o => { if (o.isMesh) { o.receiveShadow = true; if (o !== rig.face) o.castShadow = cast; } });
+    rig.root.traverse(o => { if (o.isMesh) { o.receiveShadow = true; if (o !== rig.face && !o.userData.ring) o.castShadow = cast; } });     // (a charm's glass ring casts none: clear glass)
   },
 
   /** Weapon parts as fresh Object3Ds keyed by part name (body, mag, slide, pump, pin, spoon). */

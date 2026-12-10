@@ -419,10 +419,10 @@ const Lobby = {
     const near = Math.hypot(p.pos.x - (k.x + 1), p.pos.z - k.z) < 4.5;
     if (this.myPad && Net.online && this.onIt(this.myPad) < 0) UI.prompt(this.count(this.myPad) >= this.myPad.def.size ? 'This side is full' : 'Joining…');
     else if (this.myPad) UI.prompt(null);          // the VS bar at the bottom says it all
-    else if (near) UI.prompt('<b>E</b> Edit avatar');
+    else if (near) UI.prompt('<b>' + escapeHtml(Binds.label('use')) + '</b> Edit avatar');
     else UI.prompt(null);
     UI.vsBar(G.uiOpen ? null : this.vsInfo());
-    if (!G.uiOpen && !Chat.isTyping() && near && Input.pressed('KeyE')) UI.openAvatar();
+    if (!G.uiOpen && !Chat.isTyping() && near && Input.pressed('Act:use')) UI.openAvatar();
     for (const a of G.agents) a.animate(dt, a !== p || PlayerCtl.showBody());
     PlayerCtl.placeCamera(dt);
     p.rig.root.visible = p.alive && PlayerCtl.showBody();
