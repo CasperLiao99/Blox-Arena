@@ -736,9 +736,11 @@
       if (md.can) h += (md.ing ? B('kick', 'orange', 'KICK') : '') + (md.ban ? B('banedit', 'blue', 'CHANGE BAN') + B('unban', '', 'UNBAN') : B('ban', 'red', 'BAN'));
       if (md.me === 'owner') h += B('admin', 'gold', md.r === 'admin' ? 'REMOVE ADMIN' : 'MAKE ADMIN') + B('cubes', 'purple', 'SEND CUBES');
     }
+    // (the Owner's own page: Send Cubes to themselves, server.js gift)
+    if (md && rel === 'self' && md.me === 'owner') h += B('cubes', 'purple', 'SEND CUBES');
     el.innerHTML = h;
     const redo = async (res, ok) => { if (said(res, ok)) profile(c.id ? { id: c.id } : { name: c.n }); };
-    const again = () => profile(c.id ? { id: c.id } : { name: c.n }), t = { name: c.n, dn: nameOf(c) };
+    const again = () => profile(c.id ? { id: c.id } : { name: c.n }), t = { name: c.n, dn: nameOf(c), self: rel === 'self' };
     const act = {
       add: () => call('freq', { name: c.n }).then(x => redo(x, 'Friend request sent')),
       acc: () => call('facc', { name: c.n }).then(x => redo(x, 'You\'re friends now!')),
@@ -843,7 +845,7 @@
   }
   /** the Owner's Send Cubes: free, to anyone (the game's Send Gift, server.js gift) */
   function cubesBox(t) {
-    const box = modal(`<h2>Send ${esc(t.dn)} Cubes</h2><div class="sub">As the Owner, yours are free. They get them the next time they're in the game.</div>`
+    const box = modal(`<h2>Send ${t.self ? 'Yourself' : esc(t.dn)} Cubes</h2><div class="sub">As the Owner, yours are free. ${t.self ? 'You get them the next time you\'re' : 'They get them the next time they\'re'} in the game.</div>`
       + `<div class="mamt"><input type="text" inputmode="numeric" maxlength="7" value="100" autocomplete="off"></div>`
       + `<div class="mq">${[10, 100, 500, 1000, 10000, 100000].map(q => `<button class="btn sm dark" data-q="${q}">${q.toLocaleString()}</button>`).join('')}</div>`
       + `<div class="err"></div><div class="macts"><button class="btn dark" data-x>CANCEL</button><button class="btn purple" data-go>SEND</button></div>`);
@@ -858,7 +860,7 @@
       if (r.out) { goLogin(); return; }
       if (!r.ok) { err.textContent = r.error || 'That didn\'t work.'; return; }
       closeModal();
-      toast(`Sent ${t.dn} ${k.toLocaleString()} cubes`);
+      toast(`Sent ${t.self ? 'yourself' : t.dn} ${k.toLocaleString()} cubes`);
     });
     inp.focus(); inp.select();
   }

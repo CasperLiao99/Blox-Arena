@@ -62,6 +62,7 @@ const Admin = {
     pop.addEventListener('keydown', e => { if (e.code !== 'Escape') e.stopPropagation(); });
     pop.addEventListener('keyup', e => e.stopPropagation());
     $('btn-admin').onclick = () => { if (this.view && this.view.kind === 'list') this.close(); else this.openBans(); };
+    AdminTools.init();                             // (the bug by the gear: below)
     this.sync();
   },
   /** the top bar's shield: only for the Owner and admins, online */
@@ -69,6 +70,7 @@ const Admin = {
     const on = Account.isAdmin() && Net.enabled;
     $('btn-admin').classList.toggle('hidden', !on);
     if (!on && this.view) this.close();
+    if (AdminTools.el) AdminTools.sync();
   },
 
   // ---------------------------------------------------------------- the box
@@ -248,5 +250,186 @@ const Admin = {
       UI.toast(`${b ? b.dn || b.n || 'Guest' : 'They'} can play again.`);
       this.openBans();
     });
+  }
+};
+
+/* ===== the admin tools (their ask, 2026-12-14, with two Rivals screenshots: its layout, not its look): a bug
+   button by the gear, for the Owner and admins wherever they are in the game (not the website), opens a panel
+   of what they can do to their own game, two to a row: a switch or a number (an arrow box and a slider), put
+   into effect with its green tick; or a tick that does it at once. What's on is lit. Invincibility and OHKO
+   are kept by the server online (server.js 'adm'), the rest by this game. Nothing works for anyone who isn't
+   an admin (any more): get(). Hooked in: character.js (ammo, the reserve, Octo, Explosive Hands, speed,
+   Invincibility, OHKO), projectiles.js (Explosive Hands), assist.js (Handicaps), net.js ('boom') */
+const ADM_TOOLS = [
+  { k: 'octo', n: 'Octo Mode', s: 'Fire this many of the weapon you hold at once', t: 'num', min: 1, max: 8, step: 1, d: 1 },
+  { k: 'ammo', n: 'Infinite Ammo', s: 'No need to worry about ammo anymore', t: 'tog' },
+  { k: 'reserve', n: 'Infinite Ammo Reserve', s: 'Reloads for days', t: 'tog' },
+  { k: 'god', n: 'Invincibility', s: 'You can no longer die', t: 'tog', net: 1 },
+  { k: 'ohko', n: 'OHKO', s: 'Every hit takes them down', t: 'tog', net: 1 },
+  { k: 'boom', n: 'Explosive Hands', s: 'Everything blows up', t: 'tog' },
+  { k: 'speed', n: 'Move Speed Boost', s: 'How much faster you run (%)', t: 'num', min: 0, max: 300, step: 10, d: 0 },
+  { k: 'assist', n: 'Handicaps', s: 'Aim assist and auto shoot, as on a phone or a controller', t: 'tog' },
+  { k: 'equip', n: 'Equip Weapon', s: 'Any weapon, yours or not, into its slot', t: 'pick' },
+  { k: 'clear', n: 'Delete My Weapons', s: 'Clears your hotbar of weapons', t: 'act' },
+  { k: 'leave', n: 'Leave Current Match', s: 'So you don\'t have to rejoin the server', t: 'act' }
+];
+const ADM_BUG = 'M9 4.2 7.6 2.8l1.2-1 1.5 1.7A4 4 0 0 1 12 3a4 4 0 0 1 1.7.5l1.5-1.7 1.2 1L15 4.2A4 4 0 0 1 16 7H8a4 4 0 0 1 1-2.8zM6 9h12v6a6 6 0 0 1-12 0zm5.2 1.6v9.3h1.6v-9.3zM2 10h3v1.7H2zm17 0h3v1.7h-3zM2 15h3.4v1.7H2zm16.6 0H22v1.7h-3.4zM2.6 20.4l3.2-2.2 1 1.3-3.2 2.3zm18.8 0-3.2-2.2-1 1.3 3.2 2.3z';
+const ADM_TICK = 'M9.5 16.2 4.8 11.5l-1.6 1.6 6.3 6.3L21 7.9l-1.6-1.6z';
+const admBug = () => `<svg class="at-bug" viewBox="0 0 24 24"><path fill-rule="evenodd" d="${ADM_BUG}"/></svg>`;
+
+const AdminTools = {
+  el: null,
+  on: {},          // what's in effect
+  pend: {},        // what the panel shows, not yet ticked
+  init() {
+    for (const t of ADM_TOOLS) if (t.t === 'tog') this.on[t.k] = false; else if (t.t === 'num') this.on[t.k] = t.d;
+    this.on.equip = 'ak';
+    this.pend = Object.assign({}, this.on);
+    const el = this.el = document.createElement('div');
+    el.id = 'admtools'; el.className = 'hidden';
+    document.body.appendChild(el);
+    // (typing in it is for it only; Esc shuts it; a click off the panel too)
+    el.addEventListener('keydown', e => { if (e.code !== 'Escape') e.stopPropagation(); });
+    el.addEventListener('keyup', e => e.stopPropagation());
+    addEventListener('keydown', e => {
+      if (e.code !== 'Escape' || G.uiOpen !== 'admtools') return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      this.close();
+    }, true);
+    el.addEventListener('mousedown', e => { this.downOff = e.target === el; });
+    el.addEventListener('click', e => { if (e.target === el && this.downOff) this.close(); this.downOff = false; });
+    $('btn-adtools').onclick = () => { if (G.uiOpen === 'admtools') this.close(); else this.open(); };
+    this.sync();
+  },
+  /** what's in effect for k (nothing, for anyone who isn't an admin) */
+  get(k) {
+    if (Account.isAdmin()) return this.on[k];
+    return k === 'octo' ? 1 : k === 'speed' ? 0 : false;
+  },
+  /** Octo Mode: how many fire at once */
+  octo() { return clamp(Math.round(+this.get('octo') || 1), 1, 8); },
+  /** Move Speed Boost: what your running speed is multiplied by */
+  boost() { return 1 + clamp(+this.get('speed') || 0, 0, 300) / 100; },
+  /** the bug: only for the Owner and admins (social.js tells the role; Admin.sync calls this) */
+  sync() {
+    const ok = Account.isAdmin();
+    $('btn-adtools').classList.toggle('hidden', !ok);
+    if (!ok && G.uiOpen === 'admtools') this.close();
+  },
+  /** after a reconnect: the server's switches again (net.js welcome) */
+  resend() {
+    if (!Account.isAdmin()) return;
+    for (const t of ADM_TOOLS) if (t.net && this.on[t.k]) Net.send({ t: 'adm', k: t.k, on: true });
+  },
+
+  // ---------------------------------------------------------------- the panel
+  open() {
+    if (!Account.isAdmin()) return;
+    if (G.uiOpen && G.uiOpen !== 'admtools') { UI.toast('Close what\'s open first.'); return; }
+    G.uiOpen = 'admtools';
+    Input.unlock();
+    if (Chat.isTyping()) Chat.blur();
+    this.pend = Object.assign({}, this.on);
+    this.render();
+    this.el.classList.remove('hidden', 'fading');
+    Sfx.play('click', 0.6);
+  },
+  close() {
+    if (G.uiOpen === 'admtools') G.uiOpen = null;
+    if (this.el.classList.contains('hidden')) return;
+    this.el.classList.add('fading');
+    clearTimeout(this.hideT);
+    this.hideT = setTimeout(() => { this.el.classList.add('hidden'); this.el.classList.remove('fading'); }, 160);
+    if (G.state === 'match' || G.state === 'range') Input.lock();
+    Sfx.play('click', 0.5);
+  },
+  row(t) {
+    const v = this.pend[t.k], lit = t.t === 'tog' ? !!this.on[t.k] : t.t === 'num' ? this.on[t.k] !== t.d : false;
+    const tick = `<button class="at-ok${t.t === 'act' ? ' wide' : ''}" data-ok="${t.k}" title="${t.t === 'act' ? 'Do it' : 'Put it into effect'}"><svg viewBox="0 0 24 24"><path d="${ADM_TICK}"/></svg></button>`;
+    let ctl = '';
+    if (t.t === 'tog') ctl = `<button class="at-tog${v ? ' on' : ''}" data-tog="${t.k}"><i></i></button>`;
+    else if (t.t === 'num') ctl = `<div class="at-num"><span class="at-ud"><button data-up="${t.k}">&#9650;</button><button data-dn="${t.k}">&#9660;</button></span><input data-num="${t.k}" value="${v}" inputmode="numeric"></div>`;
+    else if (t.t === 'pick') ctl = `<select class="at-sel" data-pick="${t.k}">${Object.values(WEAPON_DEFS).map(d => `<option value="${d.id}"${d.id === v ? ' selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}</select>`;
+    return `<div class="at-row ${t.t}${lit ? ' lit' : ''}" data-k="${t.k}"><div class="at-t"><b>${admBug()}${escapeHtml(t.n)}</b><span>${escapeHtml(t.s)}</span></div>${ctl}${tick}`
+      + (t.t === 'num' ? `<input type="range" class="at-sl" data-sl="${t.k}" min="${t.min}" max="${t.max}" step="${t.step}" value="${v}">` : '') + `</div>`;
+  },
+  render() {
+    const el = this.el;
+    el.innerHTML = `<div class="at-panel"><button class="at-x" data-x title="Close"><svg viewBox="0 0 24 24"><path d="${ADM_ICONS.x}"/></svg></button>`
+      + `<div class="at-h">${admBug()}Admin Tools</div><div class="at-grid">${ADM_TOOLS.map(t => this.row(t)).join('')}</div></div>`;
+    el.querySelector('[data-x]').onclick = () => this.close();
+    const num = (k, v) => {
+      const t = ADM_TOOLS.find(x => x.k === k);
+      v = clamp(Math.round((+v || 0) / t.step) * t.step, t.min, t.max);
+      this.pend[k] = v;
+      const row = el.querySelector(`.at-row[data-k="${k}"]`);
+      row.querySelector('[data-num]').value = v; row.querySelector('[data-sl]').value = v;
+    };
+    el.querySelectorAll('[data-tog]').forEach(b => b.onclick = () => { const k = b.dataset.tog; this.pend[k] = !this.pend[k]; b.classList.toggle('on', this.pend[k]); Sfx.play('click', 0.5); });
+    el.querySelectorAll('[data-up]').forEach(b => b.onclick = () => { const k = b.dataset.up; num(k, this.pend[k] + ADM_TOOLS.find(x => x.k === k).step); Sfx.play('click', 0.4); });
+    el.querySelectorAll('[data-dn]').forEach(b => b.onclick = () => { const k = b.dataset.dn; num(k, this.pend[k] - ADM_TOOLS.find(x => x.k === k).step); Sfx.play('click', 0.4); });
+    el.querySelectorAll('[data-num]').forEach(i => i.onchange = () => num(i.dataset.num, i.value));
+    el.querySelectorAll('[data-sl]').forEach(i => i.oninput = () => num(i.dataset.sl, i.value));
+    el.querySelectorAll('[data-pick]').forEach(s => s.onchange = () => { this.pend[s.dataset.pick] = s.value; });
+    el.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => {
+      b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash');
+      this.apply(b.dataset.ok);
+    });
+    el.querySelectorAll('button').forEach(b => b.addEventListener('mouseenter', () => Sfx.play('hover', 0.4)));
+  },
+  /** the tick: k into effect (a switch, a number), or done (Equip Weapon, Delete My Weapons, Leave) */
+  apply(k) {
+    const t = ADM_TOOLS.find(x => x.k === k);
+    if (!t || !Account.isAdmin()) return;
+    if (k === 'equip') return this.equip(this.pend.equip);
+    if (k === 'clear') return this.clearWeapons();
+    if (k === 'leave') return this.leave();
+    this.on[k] = this.pend[k];
+    if (t.net) Net.send({ t: 'adm', k, on: !!this.on[k] });
+    const row = this.el.querySelector(`.at-row[data-k="${k}"]`);
+    if (row) row.classList.toggle('lit', t.t === 'tog' ? !!this.on[k] : this.on[k] !== t.d);
+    Sfx.play('equip', 0.6);
+  },
+  /** where weapons are carried: a match, the range */
+  armed() {
+    const p = G.player;
+    if (p && p.alive && (G.state === 'match' || G.state === 'range')) return p;
+    UI.toast('Only in a match or the Shooting Range.');
+    return null;
+  },
+  /** Equip Weapon: into its own slot (any one, yours or not), in your hands. A match's next round, or your
+      next life, gives you your picks again */
+  equip(id) {
+    const p = this.armed(), def = WEAPON_DEFS[id];
+    if (!p || !def) return;
+    const s = [0, 1, 2, 3].find(i => WEAPONS_BY_SLOT[i].some(d => d.id === id));
+    if (s === undefined) return;
+    const l = p.loadout.slice(); l[s] = id;
+    if (p.unarmed) p.setUnarmed(false);
+    p.setLoadout(l); p.equip(s, true);
+    UI.renderHotbar(); UI.onWeaponChanged();
+    if (G.state === 'match' && Match.net) Net.send({ t: 'load', l: p.loadout.slice() });
+    Sfx.play('equip', 0.8);
+  },
+  /** Delete My Weapons: empty hands (the others see it too) till you equip one, or your next pick */
+  clearWeapons() {
+    const p = this.armed();
+    if (!p || p.unarmed) return;
+    p.setUnarmed(true);
+    UI.renderHotbar(); UI.onWeaponChanged();
+    Sfx.play('click', 0.7);
+  },
+  /** Leave Current Match: back to the lobby, in the same server (the range and watching someone too) */
+  leave() {
+    if (G.state === 'match') Match.leave();
+    else if (G.state === 'range') Range.backToLobby();
+    else if (G.state === 'spec') Spec.stop();
+    else { UI.toast('You\'re not in a match.'); return; }
+    this.close();
+  },
+  /** Explosive Hands: a blast where it hit (yours: it hurts; the others see it: net.js 'boom') */
+  boom(at, owner, id) {
+    Combat.detonate({ owner, id, def: { radius: 8, damage: 50 }, pos: at.clone() });
+    if (owner && owner.isPlayer) Net.fx({ k: 'boom', w: id, o: Net.vec(at), f: 8 });
   }
 };

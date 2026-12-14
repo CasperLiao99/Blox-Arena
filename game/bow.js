@@ -79,13 +79,6 @@ const Bow = {
     if (!b || !pin) return;
     const d = clamp(pin.position.length() / I.D, 0, 1);
     const f = d * BOW_TABLE_N, i = Math.min(BOW_TABLE_N - 1, Math.floor(f)), th = I.table[i] + (I.table[i + 1] - I.table[i]) * (f - i);
-    // (a charm hangs off the upper limb (charms.js): where it hangs goes with the limb; every frame, as a
-    // charm put on it mid-draw starts where the limb is)
-    const c = att.charm;
-    if (c && c.root.parent === b.body) {
-      if (!c.bowRest) c.bowRest = c.root.position.clone();
-      this.bend(I, c.bowRest, th, c.root.position);
-    }
     if (Math.abs(d - b.draw) < 0.002) return;
     b.draw = d;
     const v = _bw1, n = _bw2, o = _bw3, no = _bw4;
@@ -101,17 +94,20 @@ const Bow = {
     }
     g.attributes.position.needsUpdate = true;
     g.attributes.normal.needsUpdate = true;
-    // the string: from each bent tip to the nock, drawn back by d (its thickness carried along as it was)
+    // the string: from each bent tip to the nock, drawn back by d (its thickness carried along as it was).
+    // The arrow lies on the bow's left side (on its rest), its nock that far off the string's line: drawn, the
+    // string goes over to it (w)
     if (b.string) {
       const tT = this.bend(I, I.tipT, th, _bw5), tB = this.bend(I, I.tipB, th, _bw6);
       const nk = _bw7.copy(I.nock); nk.z += d * I.D;
+      const w = Math.min(1, d * 8), side = I.nock.x - I.tipT.x;
       const SP = b.string.geometry.attributes.position, A = SP.array, R = b.rest.string.attributes.position.array;
       for (let j = 0; j < R.length; j += 3) {
         const up = R[j + 1] >= I.nock.y, tip0 = up ? I.tipT : I.tipB, tip1 = up ? tT : tB;
         const u = (R[j + 1] - I.nock.y) / (tip0.y - I.nock.y);
         // (the rest string's line at that height; what's off it is the string's thickness)
         const ox = R[j] - (I.nock.x + (tip0.x - I.nock.x) * u), oy = R[j + 1] - (I.nock.y + (tip0.y - I.nock.y) * u), oz = R[j + 2] - (I.nock.z + (tip0.z - I.nock.z) * u);
-        A[j] = nk.x + (tip1.x - nk.x) * u + ox;
+        A[j] = nk.x + (tip1.x - nk.x) * u + ox + w * (1 - u) * side;
         A[j + 1] = nk.y + (tip1.y - nk.y) * u + oy;
         A[j + 2] = nk.z + (tip1.z - nk.z) * u + oz;
       }

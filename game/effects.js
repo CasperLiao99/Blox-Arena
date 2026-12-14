@@ -54,30 +54,79 @@ function makeDotTexture(ring) {
   return new THREE.CanvasTexture(c);
 }
 
-/** the scope glint's star: a warm halo (so it still shows against the white maps, where pure
-    white would vanish), four long rays and four short ones, and a white-hot core */
+/** the scope glint (their picture, 2026-12-14, a Rivals screenshot: the look, not its art): a white-hot core
+    in a faint cool halo, one long thin streak out either side of it, a short faint one up and down. Drawn
+    GLINT_W times as wide as it is tall (updateGlints), level: it doesn't turn */
+const GLINT_W = 6;
 function makeGlintTexture() {
+  const H = 128, W = H * GLINT_W, mx = W / 2, my = H / 2, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.globalCompositeOperation = 'lighter';
+  const halo = g.createRadialGradient(mx, my, 0, mx, my, my * 0.92);
+  halo.addColorStop(0, 'rgba(205,230,255,0.6)'); halo.addColorStop(0.4, 'rgba(165,208,255,0.22)'); halo.addColorStop(1, 'rgba(140,190,255,0)');
+  g.fillStyle = halo; g.fillRect(0, 0, W, H);
+  // a thin diamond along x (hw: half its length, hh: half its height), brightest in its middle
+  const streak = (hw, hh, a) => {
+    const lg = g.createLinearGradient(mx - hw, 0, mx + hw, 0);
+    lg.addColorStop(0, 'rgba(160,210,255,0)'); lg.addColorStop(0.3, `rgba(190,225,255,${a * 0.45})`); lg.addColorStop(0.5, `rgba(255,255,255,${a})`);
+    lg.addColorStop(0.7, `rgba(190,225,255,${a * 0.45})`); lg.addColorStop(1, 'rgba(160,210,255,0)');
+    g.fillStyle = lg;
+    g.beginPath(); g.moveTo(mx - hw, my); g.lineTo(mx, my - hh); g.lineTo(mx + hw, my); g.lineTo(mx, my + hh); g.closePath(); g.fill();
+  };
+  streak(mx, 3.5, 1);
+  streak(mx * 0.45, 10, 0.32);
+  const vg = g.createLinearGradient(0, 0, 0, H);
+  vg.addColorStop(0, 'rgba(190,225,255,0)'); vg.addColorStop(0.5, 'rgba(255,255,255,0.75)'); vg.addColorStop(1, 'rgba(190,225,255,0)');
+  g.fillStyle = vg;
+  g.beginPath(); g.moveTo(mx, 0); g.lineTo(mx + 3, my); g.lineTo(mx, H); g.lineTo(mx - 3, my); g.closePath(); g.fill();
+  const core = g.createRadialGradient(mx, my, 0, mx, my, my * 0.34);
+  core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(0.45, 'rgba(255,255,255,0.85)'); core.addColorStop(1, 'rgba(230,242,255,0)');
+  g.fillStyle = core; g.fillRect(0, 0, W, H);
+  return new THREE.CanvasTexture(c);
+}
+/** an explosion's flash: white-hot in the middle, then yellow, orange, gone */
+function makeFireTexture() {
+  const S = 128, m = S / 2, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(m, m, 0, m, m, m);
+  gr.addColorStop(0, 'rgba(255,255,240,1)'); gr.addColorStop(0.18, 'rgba(255,236,170,0.95)'); gr.addColorStop(0.42, 'rgba(255,170,70,0.6)');
+  gr.addColorStop(0.7, 'rgba(230,90,30,0.22)'); gr.addColorStop(1, 'rgba(200,60,20,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  return new THREE.CanvasTexture(c);
+}
+/** a tracer's strip: across it (u) a soft glow round a bright thin middle; along it (v) nothing at its tail,
+    full at its head (the canvas's top row: v = 1) */
+function makeTracerTexture() {
+  const W = 32, H = 128, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d'), img = g.createImageData(W, H), d = img.data;
+  for (let y = 0; y < H; y++) {
+    const along = Math.pow(1 - y / (H - 1), 1.4);
+    for (let x = 0; x < W; x++) {
+      const s = Math.abs(x - (W - 1) / 2) / ((W - 1) / 2), i = (y * W + x) * 4;
+      d[i] = d[i + 1] = d[i + 2] = 255;
+      d[i + 3] = Math.round(255 * along * Math.exp(-s * s * 5.5));
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return new THREE.CanvasTexture(c);
+}
+/** a scorch left on the ground: soft-edged, a little uneven */
+function makeScorchTexture() {
   const S = 128, m = S / 2, c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d');
-  g.globalCompositeOperation = 'lighter';
-  const gr = g.createRadialGradient(m, m, 0, m, m, m * 0.62);
-  gr.addColorStop(0, 'rgba(255,210,110,0.75)'); gr.addColorStop(0.45, 'rgba(255,170,60,0.32)'); gr.addColorStop(1, 'rgba(255,150,40,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, S, S);
-  const ray = (ang, len, w) => {
-    g.save(); g.translate(m, m); g.rotate(ang);
-    const lg = g.createLinearGradient(0, 0, len, 0);
-    lg.addColorStop(0, 'rgba(255,236,170,0.95)'); lg.addColorStop(1, 'rgba(255,200,90,0)');
-    g.fillStyle = lg; g.beginPath(); g.moveTo(0, -w); g.lineTo(len, 0); g.lineTo(0, w); g.closePath(); g.fill();
-    g.restore();
-  };
-  for (let i = 0; i < 4; i++) ray(i * Math.PI / 2, m * 0.98, 3.6);
-  for (let i = 0; i < 4; i++) ray(Math.PI / 4 + i * Math.PI / 2, m * 0.5, 2.4);
-  const core = g.createRadialGradient(m, m, 0, m, m, m * 0.16);
-  core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = core; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * 6.28, d = Math.random() * m * 0.3, x = m + Math.cos(a) * d, y = m + Math.sin(a) * d, r = m * (0.4 + Math.random() * 0.4);
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(18,14,11,0.5)'); gr.addColorStop(1, 'rgba(18,14,11,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  }
   return new THREE.CanvasTexture(c);
 }
+const _ex1 = new THREE.Vector3(), _ex2 = new THREE.Vector3(), _tr1 = new THREE.Vector3(), _tr2 = new THREE.Vector3(), _trm = new THREE.Matrix4();
+const _hsl = { h: 0, s: 0, l: 0 }, _white = new THREE.Color(1, 1, 1), _upY = new THREE.Vector3(0, 1, 0), _axX = new THREE.Vector3(1, 0, 0);
 const _gl1 = new THREE.Vector3(), _gl2 = new THREE.Vector3(), _gl3 = new THREE.Vector3();
 
 /* finishers (charms.js FIN_LOOKS; their ask, 2026-12-08, our own designs): how a body goes. mode:
@@ -241,15 +290,23 @@ const FX = {
   init() {
     this.group = new THREE.Group();
     World.scene.add(this.group);
-    // bullet streak: a unit box from z=0 to z=+1; Object3D.lookAt points +Z at the target,
-    // so the streak always runs from its tail toward where the bullet is going
-    this.tracerGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.tracerGeo.translate(0, 0, 0.5);
+    // bullet streaks (their ask, 2026-12-14: a better bullet trail): a flat strip from z = 0 (its tail) to
+    // z = 1 (its head), turned about its line to face the camera (updateTracer): a soft glow in the shot's
+    // colour round a thin bright middle (a child strip, drawn after it), fading from the head back
+    const tg = new THREE.BufferGeometry();
+    tg.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.5, 0, 1, 0.5, 0, 1], 3));
+    tg.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
+    tg.setIndex([0, 2, 1, 1, 2, 3]);
+    this.tracerGeo = tg;
+    const tt = makeTracerTexture();
     for (let i = 0; i < 48; i++) {
-      const m = new THREE.Mesh(this.tracerGeo, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, depthWrite: false, toneMapped: false }));
-      m.visible = false; m.frustumCulled = false;
+      const mk = () => { const s = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ map: tt, color: 0xfff1a8, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); s.frustumCulled = false; return s; };
+      const m = mk(), core = mk();
+      core.scale.set(0.3, 1, 1); core.renderOrder = 1;
+      m.add(core);
+      m.visible = false;
       this.group.add(m);
-      this.tracers.push({ mesh: m, life: 0, a: new THREE.Vector3(), dir: new THREE.Vector3(), len: 0, d: 0, trail: 2.5, w: 0.035 });
+      this.tracers.push({ mesh: m, core, life: 0, a: new THREE.Vector3(), dir: new THREE.Vector3(), len: 0, d: 0, trail: 2.5, w: 0.035 });
     }
     const rg = new THREE.RingGeometry(0.34, 0.6, 28);
     rg.rotateX(-Math.PI / 2);
@@ -259,13 +316,15 @@ const FX = {
       this.group.add(m);
       this.rings.push({ mesh: m, life: 0, max: 1 });
     }
-    const sg = new THREE.SphereGeometry(1, 16, 10);
-    for (let i = 0; i < 4; i++) {
-      const m = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, depthWrite: false, toneMapped: false }));
-      m.visible = false;
-      this.group.add(m);
-      this.booms.push({ mesh: m, life: 0, max: 1, r: 1 });
+    // an explosion's flash (explosion): a fire glow facing you, growing fast, gone in a moment
+    const ft = makeFireTexture();
+    for (let i = 0; i < 6; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: ft, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+      s.visible = false; s.renderOrder = 6;
+      this.group.add(s);
+      this.booms.push({ mesh: s, life: 0, max: 1, r: 1 });
     }
+    this.scorchTex = makeScorchTexture();
     const N = 420;
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
@@ -290,7 +349,8 @@ const FX = {
     this.pred = { N: PN, geo: pgeo, dots, ring, s: { pos: new THREE.Vector3(), vel: new THREE.Vector3() }, t: 0 };
   },
 
-  /** a bright streak (length `trail`) that flies from the muzzle a to the hit point b */
+  /** a bright streak (length `trail`) that flies from the muzzle a to the hit point b. Its glow: the colour
+      made deeper (it shows on the white maps); its middle: the colour made paler */
   tracer(a, b, color, width, trail) {
     const t = this.tracers.find(x => x.life <= 0) || this.tracers[0];
     const len = a.distanceTo(b);
@@ -298,9 +358,10 @@ const FX = {
     t.a.copy(a);
     t.dir.copy(b).sub(a).divideScalar(len);
     t.len = len; t.d = 0;
-    t.trail = trail || 2.5; t.w = width || 0.035;
-    t.mesh.material.color.set(color || 0xfff1a8);
-    t.mesh.material.opacity = 0.95;
+    t.trail = (trail || 2.5) * 1.4; t.w = (width || 0.035) * 4.2;
+    const glow = t.mesh.material.color.set(color || 0xfff1a8), hsl = glow.getHSL(_hsl);
+    glow.setHSL(hsl.h, Math.min(1, hsl.s + 0.45), Math.max(0.5, hsl.l - 0.14));
+    t.core.material.color.set(color || 0xfff1a8).lerp(_white, 0.6);
     t.mesh.visible = false;
     t.life = 1;
   },
@@ -309,12 +370,18 @@ const FX = {
     const head = Math.min(t.d, t.len);
     const tail = Math.max(0, Math.min(t.d - t.trail, t.len));
     if (tail >= t.len - 0.01) { t.life = 0; t.mesh.visible = false; return; }
-    const m = t.mesh;
+    const m = t.mesh, L = Math.max(0.01, head - tail);
     m.position.copy(t.a).addScaledVector(t.dir, tail);
-    _nd.copy(t.a).addScaledVector(t.dir, head);
-    m.lookAt(_nd);
-    m.scale.set(t.w, t.w, Math.max(0.01, head - tail));
-    m.material.opacity = 0.95 * (t.d < t.len ? 1 : clamp(1 - (t.d - t.len) / t.trail, 0, 1));
+    // turned about its line, its face to the camera: y (the strip's face) the way to the camera, square to the line
+    const c = _tr1.copy(World.camera.position).sub(m.position).addScaledVector(t.dir, -L / 2);
+    c.addScaledVector(t.dir, -c.dot(t.dir));
+    if (c.lengthSq() < 1e-10) c.crossVectors(t.dir, Math.abs(t.dir.y) < 0.9 ? _upY : _axX);
+    c.normalize();
+    _trm.makeBasis(_tr2.crossVectors(c, t.dir), c, t.dir);
+    m.quaternion.setFromRotationMatrix(_trm);
+    m.scale.set(t.w, 1, L);
+    const f = t.d < t.len ? 1 : clamp(1 - (t.d - t.len) / t.trail, 0, 1);
+    m.material.opacity = 0.85 * f; t.core.material.opacity = f;
     m.visible = true;
   },
 
@@ -343,18 +410,42 @@ const FX = {
     r.scale = scale || 3.8;
   },
 
+  /** an explosion (their ask, 2026-12-14: "more high quality"): a flash, a fireball of rolling fire going
+      from white-hot to dark red, thick smoke rising and spreading after it, sparks, embers and bits thrown
+      out, a shock ring along the ground and a scorch left on it (Proj's puffs: projectiles.js). flash: a
+      flashbang's: white, no fire */
   explosion(p, radius, flash) {
     const b = this.booms.find(x => x.life <= 0) || this.booms[0];
     b.mesh.position.copy(p);
-    b.mesh.material.color.set(flash ? 0xffffff : 0xffa640);
+    b.mesh.material.color.set(flash ? 0xffffff : 0xfff0d0);
     b.mesh.visible = true;
-    b.life = b.max = flash ? 0.25 : 0.45;
-    b.r = radius;
-    if (!flash) {
-      this.particles(p, 0xff8a2a, 40, 12, 0.6, GRAVITY * 0.3);
-      this.particles(p, 0x555555, 26, 5, 1.1, 2);
-    } else {
-      this.particles(p, 0xffffff, 26, 9, 0.4, 0);
+    b.life = b.max = flash ? 0.3 : 0.22;
+    b.r = radius * (flash ? 3.2 : 2.6);
+    if (flash) { this.particles(p, 0xffffff, 30, 10, 0.45, 0); this.ring(p, 0xffffff, 0.3, radius * 1.2); return; }
+    if (!Proj.group) Proj.init();
+    const R = radius, P = Proj;
+    for (let i = 0; i < 14; i++) {        // the fireball
+      const d = _ex1.set(rand(-1, 1), rand(-0.6, 1), rand(-1, 1)).normalize(), at = _ex2.copy(p).addScaledVector(d, R * rand(0, 0.35)), sp = rand(2, 6);
+      P.puff(P.blaze, at, d.x * sp, d.y * sp + 1, d.z * sp, rand(0.6, 0.95), R * 0.55, R * rand(1.0, 1.4), 0.95, 0xffffff, 4, 1.5, true);
+    }
+    for (let i = 0; i < 8; i++) {         // its white-hot middle
+      const d = _ex1.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize();
+      P.puff(P.flames, p, d.x * 3, d.y * 3, d.z * 3, rand(0.14, 0.26), R * 0.5, R * rand(0.9, 1.2), 0.9, 0xffffff, 5, 0, true);
+    }
+    for (let i = 0; i < 18; i++) {        // the smoke
+      const d = _ex1.set(rand(-1, 1), rand(-0.3, 1), rand(-1, 1)).normalize(), at = _ex2.copy(p).addScaledVector(d, R * rand(0.1, 0.5)), sp = rand(2, 5);
+      P.puff(P.smoke, at, d.x * sp, d.y * sp + 0.6, d.z * sp, rand(1.5, 2.6), R * 0.5, R * rand(1.3, 1.9), 0.62, [0x2f2c2a, 0x45413d, 0x5c5752][i % 3], 1.6, 1.1);
+    }
+    this.particles(p, 0xffd15a, 34, 16, 0.5, GRAVITY * 0.45);      // sparks
+    this.particles(p, 0xff6a1a, 20, 8, 1.1, GRAVITY * 0.3);        // embers
+    this.particles(p, 0x2b2622, 18, 11, 1.0, GRAVITY * 0.9);       // bits
+    // on the ground (or just over it): a shock ring along it, a scorch left on it
+    const down = World.raycast(p, _ex1.set(0, -1, 0), 3), gy = down < 3 ? p.y - down : p.y < 3 ? 0 : null;
+    if (gy !== null) {
+      this.ring(_ex2.set(p.x, gy, p.z), 0xffe2b0, 0.45, R * 1.3);
+      const m = new THREE.Mesh(this.discGeo || (this.discGeo = new THREE.CircleGeometry(1, 28)), new THREE.MeshBasicMaterial({ map: this.scorchTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      m.rotation.x = -Math.PI / 2; m.position.set(p.x, gy + 0.03, p.z); m.scale.setScalar(R * 0.62); m.rotation.z = Math.random() * 6.28;
+      this.prop(m, 9, (q, k) => { if (q.gone) return; q.mesh.material.opacity = Math.min(1, (1 - k) / 0.3); if (k > 0.97) { q.gone = true; q.mesh.visible = false; q.mesh.material.dispose(); } });
     }
   },
 
@@ -507,10 +598,10 @@ const FX = {
         sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glintTex, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
         this.group.add(sp); this.glints.set(a, sp);
       }
-      const size = clamp(dist * 0.085, 0.8, 9) * (0.55 + 0.45 * I) * (1 + 0.15 * Math.sin(G.t * 11 + a.id * 1.7));
-      sp.scale.set(size, size, 1);
+      // (level, as their picture: the streak lies across, breathing a little longer and shorter)
+      const size = clamp(dist * 0.085, 0.8, 9) * (0.55 + 0.45 * I) * (1 + 0.12 * Math.sin(G.t * 11 + a.id * 1.7)) * 0.62;
+      sp.scale.set(size * GLINT_W * 0.8 * (0.85 + 0.15 * I) * (1 + 0.1 * Math.sin(G.t * 7.3 + a.id)), size, 1);
       sp.material.opacity = Math.min(1, I * 1.15);
-      sp.material.rotation = G.t * 0.6 + a.id;
       sp.position.copy(at).addScaledVector(to, Math.min(0.4, dist * 0.5));   // just in front of the gun
       sp.visible = true;
       now.add(a);
@@ -540,8 +631,8 @@ const FX = {
       b.life -= dt;
       if (b.life <= 0) { b.mesh.visible = false; continue; }
       const k = 1 - b.life / b.max;
-      b.mesh.scale.setScalar(b.r * (0.25 + k * 0.85));
-      b.mesh.material.opacity = (1 - k) * 0.85;
+      b.mesh.scale.setScalar(b.r * (0.35 + 0.65 * Math.min(1, k * 3)));
+      b.mesh.material.opacity = k < 0.25 ? 1 : (1 - k) / 0.75;
     }
     const P = this.P;
     let n = 0;
@@ -646,6 +737,7 @@ const FX = {
     if (this.props) { for (const p of this.props) this.group.remove(p.mesh); this.props.length = 0; }
     if (this.laters) this.laters.length = 0;
     for (const t of this.tracers) { t.life = 0; t.mesh.visible = false; }
+    for (const b of this.booms) { b.life = 0; b.mesh.visible = false; }
     this.hidePredict();
     Proj.clear();
   }

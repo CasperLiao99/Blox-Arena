@@ -112,7 +112,11 @@ const Bots = {
       if (want !== b.slot && b.equipT <= 0 && !b.nadeState && (b.reloadT <= 0 || d < 6)) b.equip(want);
       // aim
       const aimY = t.pos.y + t.height * (Math.random() < ai.skill * 0.12 ? 0.86 : 0.55);
-      const aimV = _b2.set(t.pos.x - eye.x, aimY - eye.y, t.pos.z - eye.z);   // no leading: bots aim where you were
+      // (no leading: bots aim where you were. A shot that drops, an arrow's or a dagger's, they aim that much
+      // higher, as a player learns to)
+      const P = b.weapon && b.weapon.proj, far = Math.hypot(t.pos.x - eye.x, t.pos.z - eye.z);
+      const drop = P && P.gravity ? 0.5 * P.gravity * (far / P.speed) * (far / P.speed) : 0;
+      const aimV = _b2.set(t.pos.x - eye.x, aimY + drop - eye.y, t.pos.z - eye.z);
       const yawT = Math.atan2(-aimV.x, -aimV.z);
       const pitchT = Math.atan2(aimV.y, Math.hypot(aimV.x, aimV.z));
       const turn = lerp(2.6, 5.5, ai.skill) * dt;
@@ -162,7 +166,7 @@ const Bots = {
       else if (dxz < pref - 5) move.addScaledVector(fwd, -0.6).addScaledVector(right, ai.strafe * 0.8);
       else move.addScaledVector(right, ai.strafe);
       if (def.melee && dxz < 9 && b.grounded && Math.random() < dt * 0.8) b.trySlide();
-      if (!b.grounded && def.airJump && b.hasAirJump && b.vel.y < 1 && Math.random() < dt * 3) b.jump(true);
+      if (b.canAirJump() && b.vel.y < 1 && Math.random() < dt * 3) b.jump(true);
     } else {
       // roam: chase the last seen spot, then waypoints
       if (!ai.wp || ai.wpT <= 0 || Math.hypot(ai.wp.x - b.pos.x, ai.wp.z - b.pos.z) < 2.2) {

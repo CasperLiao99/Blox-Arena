@@ -522,7 +522,7 @@ const fxVec = v => (Array.isArray(v) && v.length === 3 ? v.map(fxNum) : [0, 0, 0
 const weaponId = w => (typeof w === 'string' && /^\w{1,16}$/.test(w) ? w : '');
 /** only the fields the games use, in their shapes */
 function cleanFx(m) {
-  if (!['shot', 'melee', 'nade', 'rl', 'proj', 'draw'].includes(m.k)) return null;     // (proj: a rocket, an arrow, a dagger; draw: a Bow drawn / let down)
+  if (!['shot', 'melee', 'nade', 'rl', 'proj', 'draw', 'boom'].includes(m.k)) return null;    // (boom: an admin's Explosive Hands)     // (proj: a rocket, an arrow, a dagger; draw: a Bow drawn / let down)
   return { k: m.k, w: weaponId(m.w), h: m.h ? 1 : 0, o: fxVec(m.o), v: fxVec(m.v), f: Math.min(10, Math.max(0, fxNum(m.f))),
     e: Array.isArray(m.e) ? m.e.slice(0, 4).map(fxVec) : [] };
 }
@@ -715,7 +715,8 @@ function onMessage(p, text) {
       const me = mt.players.get(p.id), v = mt.players.get(+m.v);
       if (!me || !v || me === v || me.gone || !v.alive || v.gone || (!mt.ffa && me.team === v.team)) return;
       if (!me.alive && now - me.diedAt > LATE_HIT_MS) return;
-      const n = Math.min(300, Math.max(0, +m.n || 0));
+      if (v.p.god) return;                                 // (an admin's Invincibility: 'adm')
+      const n = p.ohko && +m.n > 0 ? v.hp : Math.min(300, Math.max(0, +m.n || 0));      // (an admin's OHKO: everything they have)
       if (!(n > 0)) return;
       const w = weaponId(m.w), h = m.h ? 1 : 0, g = m.g === 'backstab' ? 'backstab' : null;
       v.hp = Math.max(0, Math.round((v.hp - n) * 100) / 100);
@@ -730,6 +731,13 @@ function onMessage(p, text) {
       break;
     }
     case 'mleave': leaveMatch(p); break;
+    case 'adm': {    // the Owner's or an admin's own switches kept here (admin.js AdminTools): k 'god' (Invincibility:
+                     // no hurt to them), 'ohko' (their hits take everything); on: true or false
+      if (p.role !== 'owner' && p.role !== 'admin') return;
+      if (m.k === 'god') p.god = !!m.on;
+      else if (m.k === 'ohko') p.ohko = !!m.on;
+      break;
+    }
     case 'spec': spec(p, +m.id); break;              // watch the match player {id} is in
     case 'unspec': unspec(p); break;
     case 'duel': duelAsk(p, +m.id).catch(e => log('challenge: ' + e.message)); break;     // challenge player {id} to a 1v1
@@ -2162,12 +2170,13 @@ const SOCIAL = {
   },
   /** send cubes ({name, cubes}): cubes only (their ask, 2026-12-13: a wrap given as a gift skipped the
       Daily Shop and the Wrap Boxes). Yours come out of your own cubes, to a friend (your game takes
-      them too once this says ok); the Owner's are made for them, to anyone. They go into the other
-      game when it's next in (gifts, giftok) */
+      them too once this says ok); the Owner's are made for them, to anyone, the Owner too (their ask,
+      2026-12-14: "make the owner be able to give owner himself cubes"). They go into the other game when
+      it's next in (gifts, giftok) */
   async gift(me, m) {
     const t = await byName(m.name), n = Math.floor(+m.cubes), own = roleOf(me) === 'owner';
     if (!t) return no('No player has that username.', 404);
-    if (t.key === me.key) return no('That\'s you!');
+    if (t.key === me.key && !own) return no('That\'s you!');
     if (!(n >= 1 && n <= (own ? GIFT_MAX_OWNER : GIFT_MAX))) return no(`Send 1 to ${(own ? GIFT_MAX_OWNER : GIFT_MAX).toLocaleString('en-US')} cubes.`);
     const ts = soc(t), d = me.data && typeof me.data === 'object' ? me.data : null;
     if (!own) {
@@ -2263,6 +2272,7 @@ const SOCIAL = {
     await putAccount(t);
     for (const o of online.get(t.key) || []) {
       o.role = roleOf(t);
+      if (!o.role) o.god = o.ohko = false;                  // (an admin's switches go with it: 'adm')
       o.conn.send({ t: 'soc', role: o.role, note: o.role ? 'admin' : 'unadmin', from: me.name, dn: shownName(me) });
       if (o.room) toRoom(o.room, Object.assign({ t: 'me' }, info(o)));
     }

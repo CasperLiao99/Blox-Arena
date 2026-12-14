@@ -1163,6 +1163,9 @@
   .ld-go.off { background: rgba(60,60,60,.9); font-size: 14px; }
   /* boxes: their picture, how many you have, what's in them */
   .card.bx .it-pic { height: 96px; } .card.bx .it-pic img { max-height: 96px; }
+  .card.bx .it-pic .wc-wpn { width: 34%; } .card.bx .it-pic .wc-wpn img { max-height: none; }
+  .bx-n.l { right: auto; left: 4px; }
+  .ti-bx { position: relative; display: inline-block; line-height: 0; } .ti-bx .wc-wpn { width: 52%; border-radius: 0 6px 0 7px; }
   .bx-n { position: absolute; right: 4px; top: 0; padding: 2px 8px; border-radius: 8px; background: rgba(0,0,0,.7); font: 800 13px Montserrat, Inter, sans-serif; border: 2px solid var(--line); }
   .bx-s { position: relative; font: 700 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.72); text-align: center; }
   .card.bx .it-b { gap: 8px; }
@@ -1323,7 +1326,9 @@
      3D over the blurred lobby; the list left, its card right, round buttons at the bottom; the
      wrap picker brings the camera in while the panels step out and the row of wraps comes up */
   #armory { position: fixed; inset: 0; z-index: 46; overflow: hidden; user-select: none; color: #fff; }
-  #armory .ar-bg { position: absolute; inset: 0; background: radial-gradient(ellipse 46% 42% at 50% 46%, rgba(255,255,255,.13), transparent 72%), rgba(8,10,18,.55); backdrop-filter: blur(10px); }
+  /* (the lobby behind it: a still, blurred picture, armory.js snap; a live backdrop-filter blinked) */
+  #armory .ar-snap { position: absolute; inset: 0; width: 100%; height: 100%; background: #10131c; }
+  #armory .ar-bg { position: absolute; inset: 0; background: radial-gradient(ellipse 46% 42% at 50% 46%, rgba(255,255,255,.13), transparent 72%), rgba(8,10,18,.55); }
   #armory .ar-cv { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
   #armory .ar-cv.drag { cursor: grabbing; }
   #armory .ar-fade { position: absolute; inset: 0; z-index: 9; background: #000; opacity: 0; pointer-events: none; transition: opacity .12s var(--sine); }
@@ -1600,6 +1605,53 @@
      the screen (the reason, a ban's length years to seconds, Cancel and Kick / Ban, an X at its top right),
      and the Bans list. The player card's Make Admin is gold; Send Gift is cubes (social.js) ===== */
   #admpop { z-index: 60; }
+  /* ===== the admin tools (admin.js AdminTools, their ask 2026-12-14, Rivals' layout): the bug by the gear opens
+     it; two to a row, each with its switch or number and its green tick; what's on is lit green ===== */
+  #admtools { position: fixed; inset: 0; z-index: 58; display: grid; place-items: center; background: rgba(0,0,0,.3); }
+  #admtools.hidden { display: none; }
+  #admtools:not(.hidden) { animation: fadeIn .16s var(--sine); }
+  #admtools.fading { animation: fadeOut .16s var(--sine) forwards; pointer-events: none; }
+  #admtools .at-panel { position: relative; width: 1000px; max-width: calc(96vw / var(--ui, 1)); max-height: calc(92vh / var(--ui, 1)); overflow-y: auto;
+    padding: 16px 18px 18px; border-radius: 12px; background: rgba(10,14,28,.84); border: 2px solid var(--line); box-shadow: var(--glow);
+    backdrop-filter: blur(6px); color: #fff; animation: atPop .3s cubic-bezier(.34,1.56,.64,1); }
+  @keyframes atPop { from { scale: .9; opacity: 0; } to { scale: 1; opacity: 1; } }
+  .at-h { display: flex; align-items: center; gap: 8px; margin: 2px 60px 12px 4px; font: 800 24px Montserrat, Inter, sans-serif; text-shadow: var(--outline); }
+  .at-h .at-bug { width: 26px; height: 26px; }
+  .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .at-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 78px; padding: 10px 12px; border-radius: 8px;
+    background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.08); transition: border-color .2s var(--sine), background .2s var(--sine); }
+  .at-row.lit { border-color: rgba(85,255,127,.55); background: rgba(85,255,127,.08); }
+  .at-row .at-sl { grid-column: 1 / -1; margin: 0; }
+  .at-t { min-width: 0; }
+  .at-t b { display: flex; align-items: center; gap: 7px; font: 800 20px Montserrat, Inter, sans-serif; text-shadow: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .at-t span { display: block; margin-top: 3px; font: 600 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .at-bug { width: 21px; height: 21px; flex: none; fill: #fff; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); transition: fill .2s var(--sine); }
+  .at-row.lit .at-bug { fill: rgb(85,255,127); }
+  .at-tog { position: relative; width: 66px; height: 36px; padding: 0; border-radius: 8px; border: 2px solid var(--line); background: rgba(255,255,255,.92); cursor: pointer;
+    transition: background .15s var(--sine), scale .1s var(--sine); }
+  .at-tog i { position: absolute; left: 4px; top: 4px; width: 24px; height: 24px; border-radius: 5px; background: #111; transition: left .15s var(--sine); }
+  .at-tog.on { background: rgb(85,255,127); }
+  .at-tog.on i { left: 34px; }
+  .at-tog:active, .at-ok:active, .at-ud button:active, .at-x:active { scale: .92; }
+  .at-ok { width: 56px; height: 42px; padding: 0; border-radius: 8px; border: 2px solid var(--line); background: rgba(85,255,127,.6); display: grid; place-items: center; cursor: pointer;
+    box-shadow: var(--glow); transition: scale .1s var(--sine), filter .2s var(--sine); }
+  .at-ok.wide { width: 120px; }
+  .at-ok:hover, .at-tog:hover, .at-x:hover { filter: brightness(1.15); }
+  .at-ok svg { width: 26px; height: 26px; fill: #fff; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .at-ok.flash { animation: atFlash .35s var(--sine); }
+  @keyframes atFlash { from { background: #fff; } }
+  .at-num { display: flex; align-items: center; gap: 4px; }
+  .at-ud { display: grid; }
+  .at-ud button { width: 28px; height: 18px; padding: 0; border: 2px solid var(--line); background: rgba(255,255,255,.92); color: #111; font-size: 9px; line-height: 1; cursor: pointer; transition: scale .1s var(--sine); }
+  .at-ud button:first-child { border-radius: 6px 6px 0 0; } .at-ud button:last-child { border-radius: 0 0 6px 6px; border-top: 0; }
+  .at-num input { width: 68px; height: 38px; border-radius: 6px; border: 2px solid var(--line); background: rgba(255,255,255,.92); color: #111; text-align: center;
+    font: 800 18px Montserrat, Inter, sans-serif; outline: none; }
+  .at-sl { width: 100%; height: 18px; accent-color: rgb(85,255,127); cursor: pointer; }
+  .at-sel { height: 40px; max-width: 190px; padding: 0 8px; border-radius: 6px; border: 2px solid var(--line); background: rgba(255,255,255,.92); color: #111;
+    font: 800 15px Montserrat, Inter, sans-serif; outline: none; cursor: pointer; }
+  .at-x { position: absolute; top: 12px; right: 14px; width: 48px; height: 40px; padding: 0; border-radius: 8px; border: 2px solid var(--line); background: rgba(232,46,62,.85);
+    display: grid; place-items: center; cursor: pointer; box-shadow: var(--glow); transition: scale .1s var(--sine), filter .2s var(--sine); }
+  .at-x svg { width: 22px; height: 22px; fill: #fff; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
   #admpop:not(.hidden) { animation: fadeIn .16s var(--sine); }
   #admpop.fading { animation: fadeOut .16s var(--sine) forwards; pointer-events: none; }
   #admpop .adm-box { position: relative; width: 460px; max-width: calc(96vw / var(--ui, 1)); max-height: calc(94vh / var(--ui, 1)); overflow-y: auto; padding: 20px 22px 18px;
@@ -1800,6 +1852,7 @@
 <!-- top-right: tiny server / fps text, round leave and settings buttons -->
 <div id="tr"><div id="tr-info"><span id="tr-server">Singleplayer</span><span id="tr-fps">0 FPS</span></div>
   <button class="rb hidden" id="btn-leave" title="Leave"><svg viewBox="0 0 24 24"><path d="M10 3h9a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-9v-2.5h8.5v-13H10zM8 7.5l1.8 1.8-1.5 1.5H15v2.4H8.3l1.5 1.5L8 16.5 3.5 12z"/></svg></button>
+  <button class="rb hidden" id="btn-adtools" title="Admin tools"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M9 4.2 7.6 2.8l1.2-1 1.5 1.7A4 4 0 0 1 12 3a4 4 0 0 1 1.7.5l1.5-1.7 1.2 1L15 4.2A4 4 0 0 1 16 7H8a4 4 0 0 1 1-2.8zM6 9h12v6a6 6 0 0 1-12 0zm5.2 1.6v9.3h1.6v-9.3zM2 10h3v1.7H2zm17 0h3v1.7h-3zM2 15h3.4v1.7H2zm16.6 0H22v1.7h-3.4zM2.6 20.4l3.2-2.2 1 1.3-3.2 2.3zm18.8 0-3.2-2.2-1 1.3 3.2 2.3z"/></svg></button>
   <button class="rb" id="btn-gear" title="Settings (Esc)"><svg viewBox="0 0 24 24"><path d="M10.3 2h3.4l.5 2.6 1.8.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.8 2.6.5v3.4l-2.6.5-.8 1.8 1.5 2.2-2.4 2.4-2.2-1.5-1.8.8-.5 2.6h-3.4l-.5-2.6-1.8-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.8L2 13.7v-3.4l2.6-.5.8-1.8-1.5-2.2 2.4-2.4 2.2 1.5 1.8-.8zM12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z"/></svg></button></div>
 <div id="lockhint" class="panel hidden">Click to play</div>
 <div id="boardbg"></div>

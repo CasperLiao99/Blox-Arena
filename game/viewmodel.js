@@ -120,7 +120,7 @@ const VM = {
         else if (this.ads > 0.3 && !WEAPON_DEFS[this.weaponId].scope) { this.kick += WEAPON_DEFS[this.weaponId].cls === 'pistol' ? 0.03 : 0.035; this.kickRot += 0.012; }
         else this.anim.play('act', c.fire, { fade: 0.02, restart: true, onEnd: end });
         { const d = WEAPON_DEFS[this.weaponId]; PlayerCtl.impact(0.006 + d.recoil * 0.5, (Math.random() - 0.5) * (0.006 + d.recoil * 0.35)); }
-        if (!Settings.data.hideMuzzleFlash) { this.flash.visible = true; this.flashT = 0.045; this.flash.material.rotation = Math.random() * 6.28; }
+        if (!Settings.data.hideMuzzleFlash) { this.flash.visible = true; this.flashT = 0.045; flashLook(this.flash); }
         break;
       case 'reload': {
         const clip = AnimLib.get(c.reload);
@@ -213,7 +213,7 @@ const VM = {
     a.apply();
     // (the RPG's rocket, the arrow, the Daggers: in hand by what's left: ammoLook; the Bow bent: bow.js)
     if (def && def.proj) {
-      ammoLook(this.att, def, agent.ammo[def.id] || 0, !!agent.rl);
+      ammoLook(this.att, def, agent.ammo[def.id] || 0, agent.rl);
       if (def.charge) Bow.pose(this.att, this.rig.joints.VM_Pin);
     }
     const sp = Math.hypot(agent.vel.x, agent.vel.z);

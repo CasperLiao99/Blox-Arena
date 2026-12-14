@@ -349,10 +349,11 @@ const Match = {
     this.placeAll();
     this.phase = 'countdown';
     this.phaseT = 3;
-    // the match's first pick shuts when its time is up (their report, 2026-12-14: whoever hadn't
-    // picked never came into the match). A slot left empty keeps the weapon it had last time. One
-    // opened between rounds stays open through the countdown: beginFight shuts it
-    if (G.uiOpen === 'picker' && UI.picker && UI.picker.mode === 'match') UI.closePicker(true);
+    // a picker still open stays open into the round (their ask, 2026-12-14: "keep the weapon pick menu on
+    // even if the round start"; it had shut here): you're in the round, empty-handed till it shuts (the
+    // others see you so: net.js), and once the fight's on you can walk about while you pick (update). Shut
+    // early, the slots not picked keep their weapons (UI.pickerLive)
+    if (G.uiOpen === 'picker') UI.pickerLive();
     this.roundTime = Combat.ffa ? FFA_TIME : 100;
     this.spectate = null;
     UI.spectating(null);
@@ -448,9 +449,8 @@ const Match = {
     UI.updateScore(this);
   },
   beginFight() {
-    // a picker still open shuts as the fight starts (it kept you frozen and empty-handed): what you
-    // picked in it counts, the slots you didn't keep their weapons
-    if (G.uiOpen === 'picker') { UI.closePicker(true); if (!Input.locked) Input.lock(); }
+    // (a picker still open stays open: startRound)
+    if (G.uiOpen === 'picker') UI.pickerLive();
     // no "FIGHT!" (their video): the round box goes, the clock pulses and runs; MATCH POINT stays a
     // moment longer
     this.phase = 'fight'; Sfx.play('go', 0.8); UI.phasePill(null);
@@ -502,7 +502,9 @@ const Match = {
     UI.swapBtn(canPick && !G.uiOpen);
     if (canPick && !G.uiOpen && !Chat.isTyping() && Input.pressed('Act:swap')) UI.openPicker({ mode: 'repick', key: 'Act:swap' });
     const frozen = this.phase === 'countdown' || this.phase === 'pick' || this.phase === 'results';
-    p.frozen = frozen || G.uiOpen === 'picker';      // set before the controls read Space this frame (jump() checks it)
+    // (set before the controls read Space this frame: jump() checks it. Picking stops you only till the fight's
+    // on: then you can walk while you pick, PlayerCtl)
+    p.frozen = frozen || (G.uiOpen === 'picker' && this.phase !== 'fight');
     PlayerCtl.update(dt);
     p.update(dt, p.frozen);
     for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen);
@@ -598,9 +600,10 @@ const Match = {
     if (a && !a.alive) this.respawn(a);
   },
 
-  /** called by the picker when the player confirms new weapons */
-  applyPicks() {
-    if (this.phase === 'countdown' || this.phase === 'pick') {
+  /** called by the picker when the player confirms new weapons (pk: the picker that shut). One kept open
+      into the fight (UI.pickerLive) gives you what you picked there and then */
+  applyPicks(pk) {
+    if (this.phase === 'countdown' || this.phase === 'pick' || (pk && pk.live && this.phase === 'fight' && G.player.alive)) {
       const p = G.player;
       p.setLoadout(matchLoadout());
       UI.renderHotbar(); UI.onWeaponChanged();

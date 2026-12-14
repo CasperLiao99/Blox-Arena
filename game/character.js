@@ -9,26 +9,45 @@ const _fr = new THREE.Vector3(), _fu = new THREE.Vector3();
 const _tp = new THREE.Vector3(), _tv = new THREE.Vector3(), _td = new THREE.Vector3(), _tr = new THREE.Vector3(), _te = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const AXIS_X = new THREE.Vector3(1, 0, 0);
+const _octoD = new THREE.Vector3(), _octoUp = new THREE.Vector3(0, 1, 0);
 let _agentId = 0;
 
-const FLASH_TEX = (() => {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
+/* the muzzle flash (their ask, 2026-12-14: "high quality fire"): three looks, one picked as it shows
+   (flashLook). Each a soft orange glow, flame tongues of uneven length out of a yellow middle, a white-hot
+   core */
+const FLASH_TEXS = [0, 1, 2].map(k => {
+  const S = 128, m = S / 2, c = document.createElement('canvas');
+  c.width = c.height = S;
   const g = c.getContext('2d');
-  const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
-  gr.addColorStop(0, 'rgba(255,255,230,1)'); gr.addColorStop(0.35, 'rgba(255,214,110,0.9)'); gr.addColorStop(1, 'rgba(255,140,40,0)');
-  g.fillStyle = gr;
-  g.beginPath();
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2, r = i % 2 ? 12 : 31;
-    g.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r);
+  const glow = g.createRadialGradient(m, m, 0, m, m, m * 0.62);
+  glow.addColorStop(0, 'rgba(255,190,90,0.55)'); glow.addColorStop(1, 'rgba(255,120,30,0)');
+  g.fillStyle = glow; g.fillRect(0, 0, S, S);
+  const n = 5 + k;
+  for (let i = 0; i < n; i++) {
+    const a = k * 0.7 + (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.5, len = m * (0.55 + Math.random() * 0.42), w = m * (0.09 + Math.random() * 0.07);
+    g.save(); g.translate(m, m); g.rotate(a);
+    const lg = g.createLinearGradient(0, 0, len, 0);
+    lg.addColorStop(0, 'rgba(255,250,215,1)'); lg.addColorStop(0.35, 'rgba(255,205,95,0.95)'); lg.addColorStop(0.75, 'rgba(255,135,40,0.55)'); lg.addColorStop(1, 'rgba(255,90,20,0)');
+    g.fillStyle = lg;
+    g.beginPath(); g.moveTo(0, -w); g.quadraticCurveTo(len * 0.45, -w * 0.9, len, 0); g.quadraticCurveTo(len * 0.45, w * 0.9, 0, w); g.closePath(); g.fill();
+    g.restore();
   }
-  g.closePath(); g.fill();
+  const core = g.createRadialGradient(m, m, 0, m, m, m * 0.3);
+  core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(0.5, 'rgba(255,246,200,0.9)'); core.addColorStop(1, 'rgba(255,220,140,0)');
+  g.fillStyle = core; g.fillRect(0, 0, S, S);
   return new THREE.CanvasTexture(c);
-})();
+});
+const FLASH_TEX = FLASH_TEXS[0];
+/** a muzzle flash's new look as it shows: one of the three, turned any way, a little bigger or smaller */
+function flashLook(s) {
+  s.material.map = FLASH_TEXS[(Math.random() * FLASH_TEXS.length) | 0];
+  s.material.rotation = Math.random() * 6.28;
+  s.scale.setScalar((s.userData.size || 0.5) * (0.82 + Math.random() * 0.36));
+}
 function makeFlashSprite(size) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: FLASH_TEX, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
   s.scale.setScalar(size || 0.5);
+  s.userData.size = size || 0.5;
   s.visible = false;
   return s;
 }
@@ -54,7 +73,7 @@ class Agent {
     this.grounded = true; this.airTime = 0; this.landSpeed = 0; this.hitWall = false; this.snapDY = 0;
     this.crouching = false; this.sliding = false; this.slideDir = new THREE.Vector3(); this.slideSpeed = 0; this.slideTimer = 0; this.slideCooldown = 0; this.dustT = 0;
     this.wantCrouch = false;
-    this.hasAirJump = true;
+    this.airUsed = new Set();       // the weapons whose air jump is used up till you land: each has its own (Agent.jump)
     this.hp = 150; this.maxHp = 150; this.alive = true; this.deadT = 0;
     this.loadout = (o.loadout || DEFAULT_LOADOUT).slice();
     this.slot = 0; this.lastSlot = 1;
@@ -124,7 +143,7 @@ class Agent {
     this.pitch = 0;
     this.hp = this.maxHp; this.alive = true; this.deadT = 0;
     this.height = STAND_HEIGHT; this.crouching = this.sliding = false;
-    this.grounded = true; this.hasAirJump = true; this.snapDY = 0;
+    this.grounded = true; this.airUsed.clear(); this.snapDY = 0;
     this.reloadT = 0; this.rl = null; this.fireCd = 0; this.meleeT = 0; this.stabWin = 0; this.stabCd = 0; this.inspecting = 0; this.flashT = 0;
     this.nadeState = null; this.quickBackT = 0; this.drawing = false; this.drawT = 0; this.burstLeft = 0;
     this.hitters.clear();
@@ -188,12 +207,12 @@ class Agent {
       never run dry, and in the range an empty reserve fills straight back up. */
   spareAmmo(def) {
     if (!this.isPlayer || !def.reserve) return Infinity;
-    if (this.reserve[def.id] <= 0 && G.state === 'range') this.reserve[def.id] = def.reserve;
+    if (this.reserve[def.id] <= 0 && (G.state === 'range' || AdminTools.get('reserve'))) this.reserve[def.id] = def.reserve;     // (Infinite Ammo Reserve: admin.js)
     return this.reserve[def.id] || 0;
   }
   takeAmmo(def, n) {
     const got = Math.min(n, this.spareAmmo(def));
-    if (this.isPlayer && def.reserve) this.reserve[def.id] -= got;
+    if (this.isPlayer && def.reserve && !AdminTools.get('reserve')) this.reserve[def.id] -= got;
     return got;
   }
 
@@ -272,7 +291,9 @@ class Agent {
     const from = !held ? null : VM.of(this) ? VM.launchWorld(_fm, !!left) : launchPoint(this.weaponAtt, def, !!left, _fm);
     Proj.fire(this, id, O, V, { mult: clamp(+mult || 1, 1, 2), from, back: held && def.blast ? this.tubeBack(_fe) : null, remote: true });
     if (!held) return;
+    if (this.rl) { this.rl = null; this.reloadT = 0; }       // (their reload was over: its end is a moment late here)
     this.ammo[id] = Math.max(0, (this.ammo[id] || 0) - 1);
+    this.ammoFxT = 0.5;                    // (their updates may still say it's loaded a moment: Net.place)
     if (left) { Sfx.play(def.sound, 0.45, this.pos); return; }          // (the Daggers' second: the first played their throw)
     const drawn = this.drawing;
     this.drawing = false;
@@ -289,7 +310,12 @@ class Agent {
     const def = this.weapon, c = WEAPON_CLIPS[def.id];
     if (!def.mag || def.shells || !c || !c.tpReload) return;
     if (VM.of(this)) VM.play('reload', def.reload);
-    this.ammo[def.id] = def.mag;            // (what shows in their hands: ammoLook. Its clip shows it going in)
+    // a reload of its own here, timed as theirs: what shows in their hands (ammoLook) goes in when their
+    // clip puts it in, and a switch of theirs (seen here as an equip) cuts it short, leaving it empty as theirs
+    // is (their bug, 2026-12-14: an RPG fired, switched away and back, showed its rocket till they reloaded,
+    // when this filled it as their reload began). Net.place runs it
+    this.rl = { kind: 'mag', t: 0, dur: def.reload, magAt: def.reload * magInFraction(def.id), loaded: false };
+    this.reloadT = def.reload;
     const dur = AnimLib.get(c.tpReload).dur;
     this.anim.play('upper', c.tpReload, { fade: 0.12, restart: true, speed: dur / def.reload,
       onEnd: () => { if (this.weapon === def) this.anim.play('upper', c.tp, { fade: 0.15 }); } });
@@ -384,12 +410,14 @@ class Agent {
       this.fireCd = def.cooldown;
       return false;
     }
-    this.ammo[def.id]--;
+    if (!(this.isPlayer && AdminTools.get('ammo'))) this.ammo[def.id]--;      // (Infinite Ammo: admin.js)
     this.fireCd = def.cooldown;
     this.inspecting = 0;
     if (def.proj) return this.fireProj(origin, dir);
-    const pellets = def.pellets || 1;
+    const octo = this.isPlayer ? AdminTools.octo() : 1, pellets = (def.pellets || 1) * octo;     // (Octo Mode: admin.js)
     let spreadDeg = lerp(def.spread, def.adsSpread, this.ads) * (this.crouching ? 0.75 : 1) * (this.grounded ? 1 : 1.5);
+    if (octo > 1) spreadDeg = Math.max(spreadDeg, 1 + octo * 0.35);
+    let boomAt = null;
     if (this.kind === 'bot') spreadDeg = Math.max(spreadDeg, 1.2) * (this.ai.spreadMul || 2.5);
     const tanS = Math.tan(spreadDeg * Math.PI / 180);
     const o = _fo.copy(origin), aim = _fa.copy(dir);
@@ -422,13 +450,15 @@ class Agent {
       const endDist = hits ? hits.wall : res.dist;
       const end = _fe.copy(o).addScaledVector(d, endDist);
       if (!list.length && endDist < def.range - 0.5) FX.sparks(end, 0xf1f5f9, 3);
-      if (p < 4 || pellets === 1) {
+      if (p === 0 && this.isPlayer && AdminTools.get('boom')) boomAt = end.clone();     // (Explosive Hands: admin.js)
+      if (p < 4 * octo || pellets === 1) {
         const sn = def.id === 'sniper';
         FX.tracer(muzzlePos, end, sn ? 0xcdebff : 0xfff1a8, sn ? 0.06 : 0.035, sn ? 5 : 2.6);
         if (relay) relay.push(Net.vec(end));
       }
     }
     if (relay) Net.fx({ k: 'shot', w: def.id, e: relay });
+    if (boomAt) AdminTools.boom(boomAt, this, def.id);
     this.muzzleT = 0.05;
     this.recoilKick = Math.min(1, this.recoilKick + 0.6);
     Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);   // (cut if it's put away)
@@ -458,6 +488,8 @@ class Agent {
       if (this.isPlayer) Net.fx({ k: 'draw', w: def.id, h: 0 });
     }
     this.launch(origin, dir, mult, false);
+    // (Octo Mode, admin.js: more of them at once, fanned out either side)
+    for (let i = 1, n = this.isPlayer ? AdminTools.octo() : 1; i < n; i++) this.launch(origin, _octoD.copy(dir).applyAxisAngle(_octoUp, Math.ceil(i / 2) * (i % 2 ? 0.07 : -0.07)), mult, false);
     if (def.burst) { this.burstLeft = Math.min(def.burst.n - 1, this.ammo[def.id]); this.burstT = def.burst.gap; }
     this.shotLook(def, drawn);
     if (this.isPlayer) { PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.blast ? 14 : 5); }
@@ -488,7 +520,9 @@ class Agent {
       const r = Math.tan(spreadDeg * Math.PI / 180) * Math.sqrt(Math.random()), th = Math.random() * Math.PI * 2;
       d.addScaledVector(right, r * Math.cos(th)).addScaledVector(up, r * Math.sin(th)).normalize();
     }
-    const vel = _tv.copy(d).multiplyScalar(def.proj.speed);
+    // (the Bow's charge: faster, up to the proj's `charged` speed at 200%)
+    const P = def.proj, speed = P.charged ? P.speed + (P.charged - P.speed) * clamp(mult - 1, 0, 1) : P.speed;
+    const vel = _tv.copy(d).multiplyScalar(speed);
     const fpv = this.isPlayer ? G.cam.mode === 'fp' : VM.of(this);
     const from = fpv ? VM.launchWorld(_fm, left) : launchPoint(this.weaponAtt, def, left, _fm);
     Proj.fire(this, def.id, origin, vel, { mult, from, back: def.blast ? this.tubeBack(_fe) : null });
@@ -643,6 +677,7 @@ class Agent {
     best.vel.x += this.meleeDir.x * 6; best.vel.z += this.meleeDir.z * 6;
     Combat.damage(best, dmg, this, head, hp.clone(), def.id, this.meleeDir.clone(), tag);
     FX.sparks(hp, tag ? 0xff4040 : 0xffffff, tag ? 12 : 6);
+    if (this.isPlayer && AdminTools.get('boom')) AdminTools.boom(hp, this, def.id);     // (Explosive Hands: admin.js)
     Sfx.play(tag ? 'backstab' : def.cls === 'knife' ? 'slashHit' : 'punchHit', this.isPlayer ? 1 : 0.5, this.isPlayer ? null : this.pos);
     if (tag && this.isPlayer) UI.toast('BACKSTAB!');
     return true;
@@ -806,7 +841,7 @@ class Agent {
       if (!fresh) return;
       if (!World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) return;
       this.sliding = false; this.crouching = false; this.slideCooldown = SLIDE_COOLDOWN; this.height = STAND_HEIGHT;
-      const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);   // heavy guns slide-jump slower, knife faster
+      const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1);   // heavy guns slide-jump slower, knife faster
       // jump early in the slide for the most (~155% of a run); late, the speed is mostly gone
       const boost = clamp(this.slideSpeed * 1.12, run * 1.15, run * SLIDE_JUMP_MAX);
       this.vel.x = this.slideDir.x * boost; this.vel.z = this.slideDir.z * boost; this.vel.y = JUMP_VEL * 1.04;
@@ -823,28 +858,29 @@ class Agent {
       if (this.isPlayer) Sfx.play('jump', 0.6);
       return;
     }
-    // the double jump: the Fists only, no other weapon jumps in the air, not even after a grenade
-    // blast (their rule, 2026-12-08). It keeps your speed, as in Rivals (their ask, 2026-12-09): you
-    // go on faster than you were going and never slower, 1.3x your speed (at least a run's), up to
-    // 2x a run; already past that (a big blast) it keeps your speed. The way: the keys you hold,
-    // else the way you were already going; standing still, straight up. Rising faster than a jump
-    // (a blast) keeps the climb. A blast gives the Fists their double jump back (Combat.detonate).
-    // The air (update) keeps the speed too, and landing from it doesn't cut it
-    if (fresh && !this.unarmed && this.weapon.airJump && this.hasAirJump) {
-      this.hasAirJump = false;
+    // the double jump: only a weapon that has one (the Fists, the Bow, the Daggers; nothing else jumps in the
+    // air, not even after a grenade blast: their rule, 2026-12-08), and each has its own, once till you land
+    // (their ask, 2026-12-14: "bow has one air jump dagger can also jump in the air once"; Rivals' way, where
+    // the three together make a quadruple jump): jump with one, switch to another and jump again. A blast
+    // never gives one back (their rule, 2026-12-14). It gives no speed: the speed you have, turned the way
+    // you face (their call, 2026-12-14: "double jump not just pure increase player's speed ... just keep
+    // player's speed in air and just change the direction to player's facing"). Holding keys, the way they
+    // point from where you face (W: straight where you look); none, straight where you look. Rising faster
+    // than a jump (a blast) keeps the climb. Landing from it doesn't cut the speed (update)
+    if (fresh && this.canAirJump()) {
+      this.airUsed.add(this.weapon.id);
       this.djAir = true;
       this.vel.y = Math.max(this.vel.y, AIR_JUMP_VEL);
-      const hs = Math.hypot(this.vel.x, this.vel.z), run = RUN_SPEED * this.speedMul, keys = this.wish.lengthSq() > 0.01;
-      if (keys || hs > 0.5) {
-        const b = Math.max(hs, Math.min(Math.max(hs, run) * AIR_JUMP_BOOST, run * AIR_JUMP_MAX));
-        const dx = keys ? this.wish.x : this.vel.x, dz = keys ? this.wish.z : this.vel.z, dl = Math.hypot(dx, dz) || 1;
-        this.vel.x = dx / dl * b; this.vel.z = dz / dl * b;
-        this.airSpeed = b;
-      }
+      const hs = Math.hypot(this.vel.x, this.vel.z), keys = this.wish.lengthSq() > 0.01;
+      const dx = keys ? this.wish.x : -Math.sin(this.yaw), dz = keys ? this.wish.z : -Math.cos(this.yaw), dl = Math.hypot(dx, dz) || 1;
+      this.vel.x = dx / dl * hs; this.vel.z = dz / dl * hs;
       FX.ring(this.pos, 0xffffff, 0.36, 3.8);
       Sfx.play('airjump', this.isPlayer ? 0.9 : 0.35, this.isPlayer ? null : this.pos);
     }
   }
+
+  /** in the air: the weapon in hand still has its air jump (Agent.jump) */
+  canAirJump() { return !this.grounded && !this.unarmed && !!this.weapon.airJump && !this.airUsed.has(this.weapon.id); }
 
   /** slide on the ground. Running, it goes the way you're going. Given faceYaw (the slide key; not
       bots, not the easy-slide crouch key) it also starts from standing still (2026-12-08, their
@@ -860,7 +896,7 @@ class Agent {
     this.slideKeys = keys;
     // ~1.4x a run; a slide started right as you land carries the speed you came down with
     // (landing alone loses it), up to the slide-jump top speed
-    const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);
+    const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1);
     const carry = this.landT > 0 ? Math.max(hs, this.landHs) : hs;
     this.slideSpeed = clamp(carry * 1.05, run * SLIDE_BOOST, run * SLIDE_JUMP_MAX);
     this.slideTimer = 0.72;
@@ -933,7 +969,7 @@ class Agent {
         else { this.crouching = true; this.height = CROUCH_HEIGHT; }
       }
     } else if (!frozen) {
-      const sp = (this.crouching ? CROUCH_SPEED : RUN_SPEED) * (this.unarmed ? 1 : this.speedMul) * (this.ads > 0.5 ? 0.72 : 1);
+      const sp = (this.crouching ? CROUCH_SPEED : RUN_SPEED) * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1) * (this.ads > 0.5 ? 0.72 : 1);
       const hs = Math.hypot(this.vel.x, this.vel.z);
       if (this.grounded) {
         // faster than a run (landed from a slide-jump / blast): bleed it off instead of snapping,
@@ -962,12 +998,12 @@ class Agent {
     this.landSpeed = 0;
     const wasGrounded = this.grounded;
     World.stepCharacter(this, dt);
-    if (this.grounded) { this.hasAirJump = true; this.airTime = 0; this.airSpeed = 0; } else this.airTime += dt;
+    if (this.grounded) { if (this.airUsed.size) this.airUsed.clear(); this.airTime = 0; this.airSpeed = 0; } else this.airTime += dt;
     if (!wasGrounded && this.grounded && !this.sliding) {
       // landing loses most of the speed above a run, so hopping doesn't keep a slide jump's
       // speed going; sliding straight away carries it on (trySlide reads landHs). Down from a double
       // jump it isn't cut: the ground bleeds it off over a moment (update), so it carries on
-      const hs = Math.hypot(this.vel.x, this.vel.z), sp = RUN_SPEED * (this.unarmed ? 1 : this.speedMul);
+      const hs = Math.hypot(this.vel.x, this.vel.z), sp = RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1);
       this.landHs = hs; this.landT = 0.15;
       if (hs > sp && !this.djAir) { const k = (sp + (hs - sp) * 0.35) / hs; this.vel.x *= k; this.vel.z *= k; }
     }
@@ -1027,7 +1063,7 @@ class Agent {
     a.update(dt);
     a.apply();
     if (armed && def.proj && this.weaponAtt) {
-      ammoLook(this.weaponAtt, def, this.ammo[def.id] || 0, !!this.rl);
+      ammoLook(this.weaponAtt, def, this.ammo[def.id] || 0, this.rl);
       if (def.charge) Bow.pose(this.weaponAtt, this.rig.joints.GunPin);
     }
     if (armed) {
@@ -1044,7 +1080,7 @@ class Agent {
     }
     if (this.flash) {
       this.flash.visible = this.muzzleT > 0;
-      if (this.flash.visible) this.flash.material.rotation = Math.random() * 6.28;
+      if (this.flash.visible) flashLook(this.flash);
     }
   }
 
@@ -1122,6 +1158,8 @@ const Combat = {
   },
   damage(victim, amount, attacker, head, hitPos, weaponId, dir, tag) {
     if (!victim.alive || amount <= 0) return;
+    if (victim.isPlayer && AdminTools.get('god')) return;                          // (Invincibility: admin.js)
+    if (attacker && attacker.isPlayer && victim !== attacker && AdminTools.get('ohko')) amount = Math.max(amount, victim.hp || 0, 1);   // (OHKO)
     if (G.state === 'spec') return;           // watching a match: the server says who's hurt (Spec.netDamage)
     if (G.state === 'match' && Match.phase !== 'fight') return;
     if (G.state === 'match' && Match.net) {
@@ -1225,7 +1263,8 @@ const Combat = {
         a.vel.x += to.x * 22 * k; a.vel.z += to.z * 22 * k;
         a.vel.y = Math.max(a.vel.y, 0) + 8 + 24 * k;
         a.grounded = false; a.airTime = 0.2;
-        a.hasAirJump = true;           // (only the Fists can use it: Agent.jump)
+        // (no air jump back: one used stays used till they land, blast or not. Their bug, 2026-12-14: "player
+        // can double jump again on same weapon if just get blow up in air")
         if (a.sliding) { a.sliding = false; a.height = STAND_HEIGHT; }
       }
       a.blastImpulse = (a.blastImpulse || new THREE.Vector3()).set(to.x * 16, 10 + 8 * k, to.z * 16);

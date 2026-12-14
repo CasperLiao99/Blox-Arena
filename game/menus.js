@@ -101,7 +101,7 @@ const Menus = {
     const claimPass = Array.from({ length: PASS_TIERS }, (_, i) => [0, 1].filter(t => Progress.passState(i, t) === 'ready').length).reduce((a, b) => a + b, 0);
     const claimCon = Progress.conReady();
     this.setDot('pass', claimPass); this.setDot('tasks', claimCon); this.setDot('weapons', claimCon + Progress.newCount()); this.setDot('shop', Progress.loginReady() ? 1 : 0);
-    this.setDot('backpack', BOX_IDS.reduce((n, id) => n + Progress.boxCount(id), 0));
+    this.setDot('backpack', BAG_IDS.reduce((n, id) => n + Progress.boxCount(id), 0));
   },
   setDot(k, n) { const d = this.dots[k]; if (!d) return; d.classList.toggle('hidden', !n); const t = n > 9 ? '9+' : String(n); if (d.textContent !== t) d.textContent = t; },
   // ------------------------------------------------------------ PLAY: the online queue
@@ -390,10 +390,11 @@ const Menus = {
       many at once). Every box in the same colour (BOX_RC) */
   boxCard(id, mode) {
     const b = BOXES[id], n = Progress.boxCount(id);
-    const what = { wrap: 'A wrap', charm: 'A charm', fin: 'A finisher' }[b.kind] + ' for a weapon';
+    const what = { wrap: 'A wrap', charm: 'A charm', fin: 'A finisher' }[b.kind] + (b.w ? ' for the ' + WEAPON_DEFS[b.w].name : ' for a weapon');
     const btns = `<button class="btn dark sm" data-act="box-view" data-id="${id}">View</button>`
       + (mode === 'mine' ? `<button class="btn sm" data-act="box-use" data-id="${id}">Open</button>` : this.price('buy-box', id, b.price));
-    return `<div class="card it bx pop" style="--rc:${BOX_RC}"><div class="it-pic"><img src="${Unbox.icon(id)}" alt="">${n ? `<span class="bx-n">×${n}</span>` : ''}</div>`
+    // (a weapon's own capsule, from its contract: the weapon on its top right, the count on its left)
+    return `<div class="card it bx pop" style="--rc:${BOX_RC}"><div class="it-pic"><img src="${Unbox.icon(id)}" alt="">${b.w ? `<div class="wc-wpn"><img src="${UI.icons[b.w]}" alt=""></div>` : ''}${n ? `<span class="bx-n${b.w ? ' l' : ''}">×${n}</span>` : ''}</div>`
       + `<div class="it-n">${escapeHtml(b.name)}</div><div class="bx-s">${what}</div><div class="it-b">${btns}</div></div>`;
   },
   /** Open: how many at once (their ask, 2026-12-10: many at a time, as Rivals) */
@@ -612,7 +613,7 @@ const Menus = {
       opened yet: your boxes, capsules and packs, no tabs. Wraps, charms and finishers go on in the
       Weapons menu, name colours in the Shop */
   draw_backpack() {
-    const have = BOX_IDS.filter(id => Progress.boxCount(id) > 0);
+    const have = BAG_IDS.filter(id => Progress.boxCount(id) > 0);
     if (!have.length) return '<div class="ms-empty pop">Nothing to open: the boxes, capsules and packs you get wait here until you open them.<button class="btn" data-act="goto" data-m="shop" data-tab="home">Visit the shop</button></div>';
     return '<div class="note top pop">Open some (one or many at once) and they land in the lobby in front of you.</div>'
       + `<div class="grid g6">${have.map(id => this.boxCard(id, 'mine')).join('')}</div>`;

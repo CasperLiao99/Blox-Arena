@@ -1111,6 +1111,16 @@ const UI = {
     p.setUnarmed(on);
     this.onWeaponChanged();
   },
+  /** the round has started with the picker still open (their ask, 2026-12-14: it stays open; you're in the
+      round empty-handed, seen so, and can walk about while you pick once the fight's on): it can be shut
+      now, as the one between rounds can (Esc, its key, a click outside it: the slots not picked keep what
+      they had) */
+  pickerLive() {
+    const pk = this.picker;
+    if (G.uiOpen !== 'picker' || !pk || pk.live) return;
+    pk.live = true; pk.closable = true;
+    if (!pk.done) this.el['pk-sub'].textContent = `The round's on: you can move while you pick. Esc shuts it (slots you haven't picked keep their weapons).`;
+  },
   /** silent = closed by the game (timer / round start), not by the player */
   closePicker(silent) {
     if (G.uiOpen !== 'picker') return;
@@ -1126,7 +1136,7 @@ const UI = {
     const p = G.player;
     this.pickBare(false);
     if (G.state === 'range') { p.setLoadout(Settings.data.rangeLoadout); this.renderHotbar(); this.onWeaponChanged(); }
-    else if (G.state === 'match') Match.applyPicks();
+    else if (G.state === 'match') Match.applyPicks(pk);
     if (pk && pk.onDone) pk.onDone();
     if (!silent && G.state !== 'lobby') Input.lock();   // a click on READY counts as the gesture for the lock
   },

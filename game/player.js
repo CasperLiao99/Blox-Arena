@@ -82,6 +82,9 @@ const PlayerCtl = {
     if (c.mode !== mode) { c.mode = mode; if (mode === 'tp' && G.state === 'lobby') Input.unlock(); if (this.tpFight) c.colDist = Math.min(c.colDist, 1.2); }
     const fpLike = mode === 'fp' || this.tpFight;        // (a fight: first person, or third with the eye button)
     const typing = Chat.isTyping() || !!G.uiOpen;
+    // (the weapon picker kept open into a fight: you can walk, jump, slide and crouch while you pick (their
+    // ask, 2026-12-14); the mouse is the picker's, so no looking or shooting)
+    const pickWalk = G.uiOpen === 'picker' && G.state === 'match' && Match.phase === 'fight' && !Chat.isTyping();
     // before the round starts (picking, the countdown): weapons stay down. Switching and
     // inspecting still work; no shooting, aiming, stabbing, throwing or reloading
     const hold = G.state === 'match' && Match.holdFire();
@@ -139,7 +142,7 @@ const PlayerCtl = {
     const f = this._f.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
     const r = this._r.set(Math.cos(c.yaw), 0, -Math.sin(c.yaw));
     p.wish.set(0, 0, 0);
-    if (!typing && p.alive) {
+    if ((!typing || pickWalk) && p.alive) {
       if (Input.down('KeyW') || Input.down('ArrowUp')) p.wish.add(f);
       if (Input.down('KeyS') || Input.down('ArrowDown')) p.wish.sub(f);
       if (Input.down('KeyD') || Input.down('ArrowRight')) p.wish.add(r);
@@ -201,16 +204,20 @@ const PlayerCtl = {
     if (aimNow !== !!this.aimWas) { this.aimWas = aimNow; if (p.alive) Sfx.play(aimNow ? 'aimIn' : 'aimOut', 0.8); }
     p.ads = damp(p.ads, this.adsHeld && p.reloadT <= 0 ? 1 : 0, 16, dt);
     if (fpLook && Input.mouse.rmbPressed && p.alive && !hold && p.weapon.cls === 'knife') p.heavyMelee(lookDir(c.yaw, c.pitch, this._dir));
-    // ---- the Bow: held, the right button draws it, charging the shot (100% -> 125% -> 150% -> 200%);
-    // a left click looses it, charged as far as it got. Let go of the right button and it's let down. It
-    // draws again by itself once the next arrow's on, while the button's still held (Toggle Aim: a click
-    // starts drawing, another stops)
+    // ---- the Bow: held, the right button draws it, charging the shot (100% -> 125% -> 150% -> 200%).
+    // Letting go of the button looses it, charged as far as it got (their ask, 2026-12-14: "right click
+    // release to shoot out the charged arrow"); so does a left click while it's drawn. Only the button does:
+    // a switch, a quick action, a menu or going down still lets it down unshot. It draws again by itself once
+    // the next arrow's on, while the button's still held (Toggle Aim: a click starts drawing, the next looses)
     if (p.weapon.charge) {
-      if (Settings.data.toggleAim) {
+      const toggle = !!Settings.data.toggleAim;
+      if (toggle) {
         if (fpLook && Input.mouse.rmbPressed) this.drawToggled = !this.drawToggled;
         if (!p.alive || this.lastDrawSlot !== p.slot) this.drawToggled = false;
       }
-      p.setDraw(fpLook && p.alive && !hold && (Settings.data.toggleAim ? !!this.drawToggled : Input.mouse.rmb));
+      const can = fpLook && p.alive && !hold, btn = toggle ? !!this.drawToggled : Input.mouse.rmb;
+      if (can && !btn && p.drawing && this.lastDrawSlot === p.slot) this.fire(false);
+      p.setDraw(can && btn);
     } else this.drawToggled = false;
     this.lastDrawSlot = p.slot;
     // ---- body facing

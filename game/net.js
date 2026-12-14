@@ -118,6 +118,7 @@ const Net = {
         const moved = this.online;
         this.clear();
         this.online = true; this.tries = 0;
+        setTimeout(() => AdminTools.resend(), 0);             // (an admin's Invincibility, OHKO: admin.js)
         this.id = m.id; this.room = m.room; this.max = m.max || 12;
         // a private server: its owner's, its name. What brings you back if the link drops: the link
         // you came by, else its owner's name (members and friends get in by it)
@@ -392,7 +393,9 @@ const Net = {
     const p = G.player, r = v => Math.round(v * 100) / 100;
     // (32: aiming down sights, so the others' games can show a scoped sniper's glint)
     // (64: empty-handed, picking weapons: ui.js pickBare)
-    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0) | (p.unarmed ? 64 : 0);
+    // (128: the RPG, the Bow or the Daggers in hand with nothing in it, so the others' games show it empty: place)
+    const w = !p.unarmed && p.weapon, none = !!(w && w.proj && !(p.ammo[w.id] > 0));
+    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0) | (p.unarmed ? 64 : 0) | (none ? 128 : 0);
     // (the last: where you look, which the body only turns toward; someone watching you sees through it)
     return [r(p.pos.x), r(p.pos.y), r(p.pos.z), r(p.vel.x), r(p.vel.y), r(p.vel.z), r(p.bodyYaw), Math.round(p.pitch * 1000) / 1000, f, p.slot | 0,
       Math.round(Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)) * 1000) / 1000];
@@ -459,13 +462,17 @@ const Net = {
   vec(v) { return [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100]; },
   onFx(m) {
     const p = this.players.get(m.id), a = p && p.agent;
-    if (!a || !(this.inMatch(p) || this.inWatch(p)) || a.netHidden || (!a.alive && m.k !== 'nade' && m.k !== 'proj')) return;   // (a grenade can land after its thrower died; so can a rocket)
+    if (!a || !(this.inMatch(p) || this.inWatch(p)) || a.netHidden || (!a.alive && m.k !== 'nade' && m.k !== 'proj' && m.k !== 'boom')) return;   // (a grenade can land after its thrower died; so can a rocket)
     if (m.k === 'shot') a.remoteShot(m.w, m.e);
     else if (m.k === 'melee') a.remoteMelee(m.w, !!m.h);
     else if (m.k === 'nade') a.remoteThrow(m.w, m.o, m.v, m.f);
     else if (m.k === 'rl') a.remoteReload();
     else if (m.k === 'proj') a.remoteProj(m.w, m.o, m.v, m.f, !!m.h);     // (the RPG, the Bow, the Daggers: projectiles.js)
     else if (m.k === 'draw') a.remoteDraw(m.w, !!m.h);
+    else if (m.k === 'boom' && Array.isArray(m.o)) {          // (an admin's Explosive Hands: only seen here, their game counts the hurt)
+      const at = new THREE.Vector3(+m.o[0] || 0, +m.o[1] || 0, +m.o[2] || 0);
+      FX.explosion(at, (+m.f || 8) * 0.55, false); Sfx.play('boom', 1, at);
+    }
   },
   place(p, rt, dt) {
     const inMatch = this.inMatch(p) || this.inWatch(p);
@@ -474,6 +481,9 @@ const Net = {
     if (!G.agents.includes(a)) G.agents.push(a);      // (entering the lobby or a match rebuilds G.agents)
     a.muzzleT -= dt; a.recoilKick = Math.max(0, a.recoilKick - dt * 6);
     a.slotHold -= dt;
+    // their reload, run here on its own clock (Agent.remoteReload): what's in their weapon goes in with it
+    if (a.rl) { a.updateReload(dt); if (!a.rl) a.ammoFxT = 0.4; }
+    a.ammoFxT = (a.ammoFxT || 0) - dt;
     // in your match but not in the arena yet (their game is a moment behind yours): kept for the
     // score bar, but not drawn and can't be hit
     a.netHidden = inMatch && (p.w !== 2 || !p.buf.length);
@@ -517,6 +527,15 @@ const Net = {
     if (inMatch && !a.unarmed && !(a.slotHold > 0) && N.length > 9) {
       const s = N[9] | 0;
       if (s >= 0 && s <= 3 && s !== a.slot) a.equip(s, true);
+    }
+    // what's in their weapon by their own game's count (bit 128: nothing left; the RPG's rocket, the Bow's
+    // arrow, the Daggers). It puts right what the shots and reloads seen here got wrong (a switch of theirs
+    // too quick to be seen, joining after their shot), never while a reload or a shot of theirs is still on
+    // its way here (ammoFxT), and only for the weapon the update is about
+    if (inMatch && !a.unarmed && a.weapon && a.weapon.proj && !a.rl && !(a.ammoFxT > 0) && N.length > 9 && (N[9] | 0) === a.slot) {
+      const id = a.weapon.id, none = !!(N[8] & 128);
+      if (none && a.ammo[id] > 0) a.ammo[id] = 0;
+      else if (!none && !(a.ammo[id] > 0)) a.ammo[id] = a.weapon.mag;
     }
   },
   /** out of the lobby (theirs or yours): not drawn, no name tag */

@@ -263,7 +263,8 @@ const Social = {
       + `<div class="pc-btns">${friend}${duel}`
       + b('profile', 'blue', 'View Profile', 'open', !u || !web, !u ? 'Guests have no profile' : '')
       + b('avatar', 'blue', 'View Avatar', 'shirt')
-      + (me ? '' : b('gift', 'purple', 'Send Gift', 'gift', !this.on || !u || (rel !== 'friend' && !owner), rel === 'friend' || owner ? 'Send them cubes' : 'You can send gifts to your friends'))
+      // (the Owner's own card too: the Owner can send themselves cubes, server.js gift)
+      + (me && !owner ? '' : b('gift', 'purple', 'Send Gift', 'gift', !this.on || !u || (rel !== 'friend' && !owner), me ? 'Send yourself cubes' : rel === 'friend' || owner ? 'Send them cubes' : 'You can send gifts to your friends'))
       + (me ? '' : b('block', 'red', rel === 'blocked' ? 'Unblock' : this.blockAsk ? 'Block? Click again' : 'Block', 'block', !u || !this.on))
       + adm + '</div>';
     if (this.cardEl.innerHTML !== c.html) {

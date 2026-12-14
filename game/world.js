@@ -47,7 +47,6 @@ const World = {
     this.hemi = new THREE.HemisphereLight(0xd6e6ff, 0x8a8478, 0.5);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
-    this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.04;
     this.sun.shadow.radius = 3;
     this.scene.add(this.sun, this.sun.target);
@@ -153,6 +152,11 @@ const World = {
       const r = this.shadowR = q.shadowR;
       s.camera.left = -r; s.camera.right = r; s.camera.top = r; s.camera.bottom = -r;
       s.camera.near = 1; s.camera.far = 80 + r * 3;
+      // the depth offset: a hundredth of a stud, whatever the box's depth. It was 0.0005 of the box's whole
+      // depth, about 0.15 studs, so the ground that near a wall's foot came out lit inside the wall's
+      // shadow: a bright, stepped strip along the foot of every wall (their screenshot, 2026-12-14: "fix the
+      // lighting"). Lit faces don't need more: three.js draws the far sides of things into the shadow map
+      s.bias = -0.01 / (s.camera.far - s.camera.near);
       s.camera.updateProjectionMatrix();
     }
     this.camera.far = q.far;
@@ -394,7 +398,6 @@ const World = {
     const faces = [[[0, -1, 0], [A, C, D, B], 0.72, false], [[1, 0, 0], [D, C, E, F], 0.9, false],
       [[-2 * hy / len, 2 * hl / len, 0], [B, F, E, A], 1.0, true], [[0, 0, 1], [B, D, F, B], 0.95, false], [[0, 0, -1], [C, A, A, E], 0.95, false]];
     for (const [n, vs, shade, top] of faces) {
-      if (n[1] === -1 && y - hy <= 0.001) continue;     // its underside on the ground: never seen
       const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind];
       target.push({ n: turn(n), v: vs.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; }),
         c: [col.r * shade, col.g * shade, col.b * shade], top, tile: kind === 'tile' });
@@ -469,7 +472,6 @@ const World = {
     for (let f = 0; f < 6; f++) {
       const top = f === 0, pieces = cuts && cuts[f];
       if (pieces && !pieces.length) continue;          // all of it under other boxes (zCuts)
-      if (f === 1 && y - hy <= 0.001) continue;         // an underside on the ground: never seen
       const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind];
       // subtle side shading baked into colour (cheap fake AO at the bottom; a ceiling's underside
       // is what you see of it, so it stays light)
@@ -731,6 +733,7 @@ const World = {
 
   render(showVM) {
     const r = this.renderer;
+    this.lastVM = showVM;
     r.info.autoReset = false;
     r.info.reset();
     r.clear();

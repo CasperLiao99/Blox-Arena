@@ -9,8 +9,6 @@ const GAME_TITLE = 'BLOX ARENA';
 const GRAVITY = -34.0;
 const JUMP_VEL = 13.4;
 const AIR_JUMP_VEL = 13.6;
-const AIR_JUMP_BOOST = 1.3;      // the Fists' double jump: x your speed toward where you look (at least a run's)...
-const AIR_JUMP_MAX = 2.0;        // ...up to this x a run (a faster launch keeps its own speed)
 // Movement follows Rivals' proportions (a RIVALS movement guide's estimates: slide ~130-140% of
 // a run, slide jump ~150-160%; landing without a new slide drops you back to a run). The base
 // was 24 studs/s, read as "pure fast"; their video put Rivals' run at about 20-22.

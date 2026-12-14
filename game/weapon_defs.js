@@ -37,17 +37,18 @@ const WEAPON_DEFS = {
   },
   // their ask (2026-12-14): the RPG, the Bow and the Daggers, from the same wikis (robloxrivals.fandom.com
   // and .miraheze.org): what they fire flies (projectiles.js). proj: its speed (units/s: the RPG's rocket is
-  // Rivals' 100 studs/s), how much it drops (the Daggers'; their ask: rockets and arrows "just straight
-  // forward"), how far round it hits (a wiki's hitboxes are generous), how long before it's gone
+  // Rivals' 100 studs/s), how much it drops (an arrow, a dagger; the rocket "just straight forward", their
+  // ask), how far round it hits (a wiki's hitboxes are generous), how long before it's gone
   rpg: {
     id: 'rpg', name: 'RPG', slot: 0, cls: 'launcher', model: 'rpg', auto: false,
     cooldown: 0.25, damage: 100, head: 1, mag: 1, reserve: 17, reload: 1.04, equip: 1.0,
     spread: 0, adsSpread: 0, range: 300, recoil: 0.06, adsFov: 0.85, speedMul: 0.85, sound: 'rpg',
     proj: { kind: 'rocket', speed: 50, gravity: 0, radius: 0.25, life: 5 },
-    // it goes off like a grenade (their ask, 2026-12-14): the same 100 to every enemy in the blast, whoever it
-    // hit included (it was Rivals' 100 on a hit and 50 round it); anyone in it is thrown: rocket jumps
-    blast: { radius: 8, damage: 100 },     // (16 studs, the Grenade's)
-    blurb: 'A rocket that goes off like a grenade: 100 to everyone in its blast. Rocket jump with it.'
+    // it goes off like a grenade (their asks, 2026-12-14): 100 to whoever it hits, the head no more, and 50 to
+    // every other enemy in the blast ("RPG explosion damage is 50 and bodyshot is 100": Rivals' numbers);
+    // anyone in it is thrown: rocket jumps
+    blast: { radius: 8, damage: 50 },      // (16 studs, the Grenade's)
+    blurb: 'A rocket: 100 on a hit, 50 to everyone else in its blast. Rocket jump with it.'
   },
   bow: {
     id: 'bow', name: 'Bow', slot: 0, cls: 'bow', model: 'bow', auto: true,
@@ -55,9 +56,12 @@ const WEAPON_DEFS = {
     spread: 0, adsSpread: 0, range: 300, recoil: 0.02, speedMul: 1.05, airJump: true, sound: 'bow', noFlash: true,
     // the right button draws it instead of aiming (player.js): 100% -> 125% -> 150% -> 200% over the time
     charge: { time: 2.3, steps: [1, 1.25, 1.5, 2] },
-    // (its hitbox: 3 studs, the Fandom wiki's since Update 17, so 0.75 units round it)
-    proj: { kind: 'arrow', speed: 90, gravity: 0, radius: 0.75, life: 4 },
-    blurb: 'Hold right-click to charge it, up to double. Hold left-click to loose fast. Double jump.'
+    // (its hitbox: 3 studs, the Fandom wiki's since Update 17, so 0.75 units round it). The arrow drops in an
+    // arc, and the charge makes it faster, so it goes further (their ask, 2026-12-14: "the arrow should have
+    // Parabola and charge will be shoot farther"; Rivals' arrows drop too): `speed` at 100%, `charged` at
+    // 200%, the steps between in proportion (Agent.launch)
+    proj: { kind: 'arrow', speed: 60, charged: 120, gravity: 18, radius: 0.75, life: 4 },
+    blurb: 'Hold right-click to charge it, up to double, and let go to shoot. Hold left-click to loose fast. Double jump.'
   },
   dagger: {
     id: 'dagger', name: 'Daggers', slot: 1, cls: 'daggers', model: 'dagger', auto: true,
@@ -190,11 +194,15 @@ function attachWeapon(rig, weaponId) {
   return out;
 }
 
+const RL_CLIP_IN = 0.07;      // (s) a reload clip's fade in (0.1-0.12) is past half by then: its own show/hide rules
 /** what's still in hand: the RPG's rocket, the Bow's arrow and the Daggers (the right one, then the left)
     go when they're fired and come back with the reload, whose clip shows them as they come in */
-function ammoLook(att, def, ammo, reloading) {
+function ammoLook(att, def, ammo, rl) {
   if (!att || !def || !def.proj || att.id !== def.id || att.stowed) return;
   const P = att.parts;
+  // reloading, the clip shows what goes in when it puts it in (it hides it till then), but only once it has
+  // faded in: its first moments would show an empty RPG's rocket for a few frames
+  const reloading = !!rl && !(rl.t < RL_CLIP_IN);
   if (def.burst) {
     if (P.body) P.body.visible = reloading || ammo >= 2;
     if (P.left) P.left.visible = reloading || ammo >= 1;

@@ -22,7 +22,7 @@ const Assist = {
   tgt: null, vy: 0, vp: 0, fr: 1, onT: 0, firing: false,
 
   /** the touch buttons or a controller: these are theirs (mouse and keyboard: never) */
-  on() { return Input.scheme === 'touch' || Input.scheme === 'pad'; },
+  on() { return Input.scheme === 'touch' || Input.scheme === 'pad' || !!AdminTools.get('assist'); },     // (Handicaps: admin.js)
   blind() { return UI.flashT > FLASH_FADE * 0.4; },
   /** the point on an enemy's body nearest the line you're looking along (their middle line, feet to
       head), and how far off it the line is, as an angle less their body's width; null: not in sight */

@@ -101,7 +101,12 @@ const BOXES = {
   fpack2: { name: 'Finisher Pack 2', kind: 'fin', price: 10, pack: 2 }
 };
 for (const id in BOXES) BOXES[id].odds = BOX_ODDS;
-const BOX_IDS = Object.keys(BOXES);
+const BOX_IDS = Object.keys(BOXES);       // (the ones sold: the Shop)
+/* a weapon contract's Charm Capsule (their ask, 2026-12-14: "can only be open for the weapon's charm and not
+   random weapon"): one for each weapon, only that weapon's charms in it, the weapon on its top right as on the
+   Daily Shop's cards (menus.js boxCard, Progress.conIcon). Not sold: the contracts give them */
+for (const w of CHARM_WEAPONS) BOXES['capsule_' + w] = { name: WEAPON_DEFS[w].name + ' Charm Capsule', kind: 'charm', price: 3, w, odds: BOX_ODDS };
+const BAG_IDS = Object.keys(BOXES);       // (every box you can have: the Backpack)
 
 const Charms = {
   models: {}, icons: {}, finSrcs: {}, points: {}, live: new Set(),
@@ -113,7 +118,7 @@ const Charms = {
     const b = BOXES[boxId];
     if (!b) return [];
     if (b.kind === 'wrap') return WRAPS.filter(w => w.shop && b.looks.includes(w.look)).map(w => ({ cat: 'wrap', id: w.id, r: w.r }));
-    if (b.kind === 'charm') return CHARMS.filter(c => !c.pass).map(c => ({ cat: 'charm', id: c.id, r: c.r }));
+    if (b.kind === 'charm') return CHARMS.filter(c => !c.pass && (!b.w || c.w === b.w)).map(c => ({ cat: 'charm', id: c.id, r: c.r }));
     return FINS.filter(f => !f.pass && FIN_LOOKS[f.look].p === b.pack).map(f => ({ cat: 'fin', id: f.id, r: f.r }));
   },
   /** one out of a box: one you don't own yet, for a weapon you own while the box has any of those
@@ -694,8 +699,9 @@ const Charms = {
       'pin' | 'thru' (the ring through the weapon itself), s: the charm's size there, sticks: [[depth, how far the weapon sticks out past p], ...] at
       depths under p (so it hangs clear of it) }. A gun: on its left side (the side you see in first
       person and in the menus), toward the back and up near the top, found on the model itself; the
-      Knife: through its guard, by the spine (mount 'thru': no hook); a grenade or a flashbang: from the bottom of the pin's pull
-      ring (their ask, 2026-12-10); the Fists: the right forearm. The same size on every weapon
+      Knife: through its guard, by the spine (mount 'thru': no hook); the Daggers: through the hole by the guard;
+      the Bow: the grip's right side, by the arrow's rest; a grenade or a flashbang: from the bottom of the pin's
+      pull ring (their ask, 2026-12-10); the Fists: the right forearm. The same size on every weapon
       (CHARM_SIZE of the AK's length) */
   pointFor(id) {
     if (this.points[id]) return this.points[id];
@@ -751,29 +757,23 @@ const Charms = {
         P = H ? H.addScaledVector(dir, CHARM_RING.r * Lc) : from.clone().addScaledVector(dir, L);
         mount = 'thru'; face = new THREE.Vector3(-1, 0, 0);
       } else if (def.cls === 'daggers') {
-        // (the Daggers, 2026-12-14: through the right dagger's guard, as the Knife's (their ask for the Knife:
-        // no extra thing to hang it from, and not at the handle): the ring's wire just inside the guard's left
-        // face by its top end. Not the ring on the pommel: a body's fist closes round that, and first person's
-        // is below the view. The guard: the highest part ahead of the grip, the blade being lower)
-        const v = new THREE.Vector3();
-        let top = -Infinity, zs = 0, n = 0;
-        const ahead = fn => body.traverse(m => { if (m.isMesh) { const a = m.geometry.attributes.position; for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); if (v.z < 0) fn(v); } } });
-        ahead(q => { top = Math.max(top, q.y); });
-        ahead(q => { if (q.y > top - 0.004) { zs += q.z; n++; } });
-        if (!n) return (this.points[id] = null);
-        dir = new THREE.Vector3(1, 0, 0);
-        from = new THREE.Vector3(bb.min.x - L, top - CHARM_RING.r * Lc - 0.004, zs / n);
-        const H = hitAt(from, dir);
-        P = H ? H.addScaledVector(dir, CHARM_RING.r * Lc) : from.clone().addScaledVector(dir, L);
-        mount = 'thru'; face = new THREE.Vector3(-1, 0, 0);
+        // (the Daggers, remodelled 2026-12-14: the ring through the hole in the right dagger's handle by its
+        // guard (their picture), its wire against that hole's end by the guard, in the handle's middle: the
+        // model's point (new_weapons.py), the wire's thickness back toward the fist from it. No hook, as the
+        // Knife's (their ask: no extra thing to hang it from). It leans out of the dagger's right side, the side
+        // first person sees (anim_new_weapons.py face_rot))
+        const c = Assets.points(def.model).charm;
+        if (!c) return (this.points[id] = null);
+        P = c.clone(); P.z += CHARM_RING.r * Lc;
+        dir = new THREE.Vector3(-1, 0, 0);
+        mount = 'thru'; face = new THREE.Vector3(1, 0, 0);
       } else if (def.cls === 'bow') {
-        // (the Bow, 2026-12-14: on the upper limb, 0.45 of the way from where it leaves the riser to its tip,
-        // above the hand that holds it, on its right side: first person holds the Bow on the left, that side
-        // to you. Bow.pose carries it along as the limb bends)
-        const pts = Assets.points(def.model), Y = pts.bone0.y + (pts.bone6.y - pts.bone0.y) * 0.45, v = new THREE.Vector3();
-        let z0 = Infinity, z1 = -Infinity;
-        body.traverse(m => { if (m.isMesh) { const a = m.geometry.attributes.position; for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); if (Math.abs(v.y - Y) < 0.012) { z0 = Math.min(z0, v.z); z1 = Math.max(z1, v.z); } } } });
-        from = new THREE.Vector3(bb.max.x + L, Y, isFinite(z0) ? (z0 + z1) / 2 : 0);
+        // (the Bow, 2026-12-14: by the arrow's rest (their picture; it had hung from the upper limb): from the
+        // grip's right side where the arrow crosses it on the left, the model's point on the grip's face. The
+        // grip doesn't bend as it's drawn (bow.js))
+        const c = Assets.points(def.model).charm;
+        if (!c) return (this.points[id] = null);
+        P = c.clone();
         dir = new THREE.Vector3(-1, 0, 0);
       } else {
         // (a gun: toward the middle, so first person sees it: from the back, 45% of the way for the long

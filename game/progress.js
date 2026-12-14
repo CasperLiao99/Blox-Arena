@@ -157,7 +157,7 @@ const Progress = {
     if (r.b) {
       if (!BOXES[r.b]) return;
       d.boxes[r.b] = Math.min(999, (d.boxes[r.b] || 0) + (r.k || 1)); Settings.save();
-      Tasks.toast(title || 'New Box', `<b>${escapeHtml(BOXES[r.b].name)}</b> is in your Backpack: open it there!`, `<img class="ti sq" src="${Unbox.icon(r.b)}" alt="">`);
+      Tasks.toast(title || 'New Box', `<b>${escapeHtml(BOXES[r.b].name)}</b> is in your Backpack: open it there!`, this.boxIcon(r.b));
       return;
     }
     if (r.rw || r.rc || r.rf) {          // that look for a random weapon of yours that hasn't got it
@@ -583,7 +583,7 @@ const Progress = {
     Settings.save();
     const title = WEAPON_DEFS[id].name + ' Contract', r = s.r;
     if (r.c) Tasks.give(r.c, title);
-    else if (r.b) this.grant({ b: r.b }, title);
+    else if (r.b) this.grant({ b: this.conBox(id, r.b) }, title);
     else if (r.look) this.grant({ w: id + '_' + r.look }, title);
     else {           // a wrap box: one of its wraps you don't have yet (all of them yours: cubes)
       const list = WRAPS.filter(w => w.w === id && w.shop && w.r <= r.box && !d.wraps.includes(w.id));
@@ -591,14 +591,21 @@ const Progress = {
     }
     return true;
   },
+  /** the box a contract's step gives: its Charm Capsule is that weapon's own (charms.js) */
+  conBox(id, b) { return b === 'capsule' && BOXES['capsule_' + id] ? 'capsule_' + id : b; },
+  /** a box's picture as a small icon; a weapon's own capsule with the weapon on its top right */
+  boxIcon(b) {
+    const w = BOXES[b] && BOXES[b].w;
+    return w ? `<span class="ti-bx"><img class="ti sq" src="${Unbox.icon(b)}" alt=""><span class="wc-wpn"><img src="${UI.icons[w]}" alt=""></span></span>` : `<img class="ti sq" src="${Unbox.icon(b)}" alt="">`;
+  },
   /** a reward's picture: cubes, a wrap box, or the wrap */
   conIcon(id, r) {
     if (r.c) return CUBE_ICON;
-    if (r.b) return `<img class="ti sq" src="${Unbox.icon(r.b)}" alt="">`;
+    if (r.b) return this.boxIcon(this.conBox(id, r.b));
     if (r.look) return `<img class="ti sq" src="${Wraps.roll(WRAP_BY_ID[id + '_' + r.look])}" alt="">`;
     return `<svg class="ti box" viewBox="0 0 24 24"><path d="${CON_BOX_PATH}"/></svg>`;
   },
-  conRewardText(id, r) { return r.c ? '×' + r.c : r.b ? BOXES[r.b].name : r.look ? WRAP_LOOKS[r.look].name + ' wrap' : r.box > 1 ? 'A wrap, up to Epic' : 'A wrap, up to Rare'; },
+  conRewardText(id, r) { return r.c ? '×' + r.c : r.b ? BOXES[this.conBox(id, r.b)].name : r.look ? WRAP_LOOKS[r.look].name + ' wrap' : r.box > 1 ? 'A wrap, up to Epic' : 'A wrap, up to Rare'; },
 
   // ------------------------------------------------------------ the others
   /** a bot's look at the game (kept for the session, by name): its level, streak, wraps, ping */

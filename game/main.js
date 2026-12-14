@@ -22,6 +22,20 @@ const Loop = {
     this.mc.port1.onmessage = e => this.fast(e.data);
     this.raf = t => this.tick(t);
     requestAnimationFrame(this.raf);
+    this.bgStart();
+  },
+  /** a hidden tab (the window minimised) gets no refreshes, so no frames: the game stood still, and a round
+      that started meanwhile never had your body in it for the others (their report, 2026-12-14). A worker's
+      clock keeps it going then, 20 frames a second, nothing drawn (Game.frame). (A worker's timers aren't
+      held back in a hidden tab as the page's own are; without workers, the page's) */
+  bgStart() {
+    const go = () => { if (document.hidden) this.run(performance.now()); };
+    try {
+      const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50);'], { type: 'text/javascript' })));
+      w.onmessage = go;
+      w.onerror = () => { w.terminate(); setInterval(go, 50); };
+      this.bgw = w;
+    } catch (e) { setInterval(go, 50); }
   },
   cap() { return Settings.data.fpsCap | 0; },
   /** a Max FPS above the screen's rate (never in a hidden tab: those stop drawing) */
@@ -235,7 +249,8 @@ const Boot = {
     let dt = (now - G.last) / 1000;
     G.last = now;
     if (!(dt > 0)) dt = 0.001;
-    World.adaptResolution(Math.min(dt, 0.1));
+    const shown = !document.hidden;     // (hidden: Loop.bgStart's frames, which draw nothing)
+    if (shown) World.adaptResolution(Math.min(dt, 0.1));
     dt = Math.min(dt, 0.05);
     if (G.testTimeScale !== undefined) dt *= G.testTimeScale;
     G.dt = dt; G.t += dt; G.frame++;
@@ -265,7 +280,7 @@ const Boot = {
     Armory.update(dt);
     Chat.update();
     World.updateSun(p.alive ? p.pos : World.camera.position, dt);
-    World.render(showVM);
+    if (shown && !Armory.hidesWorld()) World.render(showVM);     // (the Weapons menu shows a still of it instead)
     Input.endFrame();
   }
 };

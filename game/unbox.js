@@ -6,8 +6,9 @@
    foil pack (their ask, 2026-12-10, from their Rivals video): it stands up, shakes, puffs out of its
    top and tears in two, and the halves fall away.
    The card floats a moment, then flies to you and a ring of its rarity's colour goes out from your
-   feet. Open many at once (their ask, 2026-12-10, Rivals' way) and they drop side by side, in rows,
-   one after another, and a panel lists all you got at the end. Only you see it; what you got is
+   feet. Open many at once (their ask, 2026-12-10, Rivals' way) and they drop round you, one after
+   another (their ask, 2026-12-14: around you, not a block in front of you), and a panel lists all you
+   got at the end. Only you see it; what you got is
    yours the moment you open it (progress.js openBoxes), this is the show.
    ===================================================================== */
 'use strict';
@@ -17,7 +18,11 @@ const UNBOX_AHEAD = 2.4;        // where it lands: this far ahead of you...
 const UNBOX_SIDE = 1.5;         // ...and this far to your right (the camera behind you sees it beside you)
 const UNBOX_CARD_Y = 1.75;      // the card's height while it floats
 const UNBOX_MAX = 10;           // opened at once: at most this many shown (what the rest gave is yours all the same)
-const UNBOX_GAP = 1.05;         // side by side, this far apart
+const UNBOX_RING = 2.3;        // many: on a ring this far round you...
+const UNBOX_ARC = 4.71;         // ...over this much of it (270 degrees: your left, the front, your right; the camera's side open)...
+const UNBOX_STEP = 0.7;         // ...this far apart (radians) while it isn't full
+const UNBOX_CAM_DIST = 10.5;    // the camera, many: drawn back at least this far...
+const UNBOX_CAM_PITCH = -0.45;  // ...and looking down at least this much, to take them all in
 const UNBOX_STAGGER = 0.14;     // s between one landing and the next
 
 const Unbox = {
@@ -239,33 +244,49 @@ const Unbox = {
   },
 
   // ------------------------------------------------------------ playing it
-  /** open these boxes (boxId), that gave results ([{ cat, id }]): up to UNBOX_MAX of them land in a
-      row beside you (two rows, past five) and open together, a moment apart (their ask, 2026-12-10:
-      many at a time). More than one: everything they gave on one panel at the end (showResults) */
+  /** open these boxes (boxId), that gave results ([{ cat, id }]): up to UNBOX_MAX of them land round you
+      and open together, a moment apart (their ask, 2026-12-10: many at a time). More than one:
+      everything they gave on one panel at the end (showResults) */
   play(boxId, results) {
     this.clear();
     if (!Array.isArray(results)) results = [results];
     const p = G.player, R = { boxId, results, list: [] };
     if (!p || G.state !== 'lobby' || !World.scene) { this.done(R, true); return; }
     // (it's all sized for a person 1.8 tall: scaled to the player)
-    const K = (p.height || 5) / 1.8, n = Math.min(results.length, UNBOX_MAX), cols = Math.min(5, n);
+    const K = (p.height || 5) / 1.8, n = Math.min(results.length, UNBOX_MAX);
     const yaw = G.cam.yaw, fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-    // where they land: beside you, ahead and to the right, where the camera behind you sees them (many:
-    // a little further on, in a row across your view); a wall in the way: closer. Each one then down
-    // onto the floor
-    const dir = fwd.clone().multiplyScalar(n > 1 ? UNBOX_AHEAD + 0.8 : UNBOX_AHEAD).addScaledVector(right, n > 1 ? UNBOX_SIDE * 0.6 : UNBOX_SIDE), want = dir.length() * K;
-    dir.normalize();
     const eye = new THREE.Vector3(p.pos.x, p.pos.y + 0.6 * K, p.pos.z);
-    const hit = World.raycast(eye, dir, want + K);
-    const base = new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z).addScaledVector(dir, hit < want + K ? Math.max(1.2 * K, hit - 0.7 * K) : want);
+    // where they land, along dir from you (want: how far; a wall in the way: closer). One: beside you, ahead
+    // and to the right, where the camera behind you sees it. Many (their ask, 2026-12-14: "around player and
+    // not just a fixed square in front of the player"): on a ring round you, from your left round the front
+    // to your right, one after another, each turned to face you; the side toward the camera is left open
+    // (none comes between it and you), and the camera draws back and tips down a little to take them in
+    const land = (dir, want) => {
+      const hit = World.raycast(eye, dir, want + K);
+      return new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z).addScaledVector(dir, hit < want + K ? Math.max(1.2 * K, hit - 0.7 * K) : want);
+    };
+    const spots = [];
+    if (n === 1) {
+      const dir = fwd.clone().multiplyScalar(UNBOX_AHEAD).addScaledVector(right, UNBOX_SIDE), want = dir.length() * K;
+      spots.push({ at: land(dir.normalize(), want), ry: yaw - 0.4 });       // (its front turned a little toward you)
+    } else {
+      const span = Math.min(UNBOX_ARC, n * UNBOX_STEP);
+      for (let i = 0; i < n; i++) {
+        const a = -span / 2 + (i + 0.5) * span / n;                       // (0: straight ahead; below 0: your left)
+        const dir = fwd.clone().multiplyScalar(Math.cos(a)).addScaledVector(right, Math.sin(a));
+        spots.push({ at: land(dir, UNBOX_RING * K), ry: Math.atan2(-dir.x, -dir.z) + rand(-0.12, 0.12) });
+      }
+      const c = G.cam;
+      R.cam = { dist: c.targetDist, set: Math.max(c.targetDist, UNBOX_CAM_DIST), pitch: UNBOX_CAM_PITCH, t: 0 };
+      c.targetDist = R.cam.set;
+    }
     const capsule = BOXES[boxId].kind === 'charm', pack = BOXES[boxId].kind === 'fin';
     for (let i = 0; i < n; i++) {
-      const row = Math.floor(i / cols), inRow = Math.min(cols, n - row * cols), col = i % cols;
-      const at = base.clone().addScaledVector(right, (col - (inRow - 1) / 2) * UNBOX_GAP * K).addScaledVector(fwd, row * UNBOX_GAP * 1.15 * K);
+      const at = spots[i].at;
       const down = World.raycast(new THREE.Vector3(at.x, p.pos.y + 2 * K, at.z), new THREE.Vector3(0, -1, 0), 4 * K);
       at.y = down < 4 * K ? p.pos.y + 2 * K - down : p.pos.y;
       const m = capsule ? this.capsuleModel() : pack ? this.packModel(boxId) : this.boxModel(boxId), root = new THREE.Group();
-      root.position.copy(at); root.rotation.y = yaw - 0.4 + (n > 1 ? rand(-0.2, 0.2) : 0); root.scale.setScalar(K);       // (its front turned a little toward you)
+      root.position.copy(at); root.rotation.y = spots[i].ry; root.scale.setScalar(K);
       root.visible = false;
       m.group.position.y = 3.2;
       root.add(m.group);
@@ -274,9 +295,9 @@ const Unbox = {
       root.add(card.mesh);
       World.scene.add(root);
       if (capsule) m.inner.material.color.set(card.color);
-      // (many: smaller cards, the back row's higher; each one a moment after the one before)
+      // (many: smaller cards; each one a moment after the one before)
       R.list.push({ capsule, pack, m, card, res: results[i], at, root, K, t: -i * UNBOX_STAGGER, marks: {}, lead: i === 0,
-        cardK: n > 1 ? 0.72 : 1, cardY: UNBOX_CARD_Y + row * 0.5, one: results.length === 1 });
+        cardK: n > 1 ? 0.72 : 1, cardY: UNBOX_CARD_Y, one: results.length === 1 });
     }
     this.run = R;
     Sfx.play('click', 0.6);
@@ -325,6 +346,7 @@ const Unbox = {
     const R = this.run;
     if (!R) return;
     this.run = null;
+    this.camBack(R);
     for (const c of R.list) this.drop(c);
     this.done(R, true);
   },
@@ -345,8 +367,14 @@ const Unbox = {
     const R = this.run;
     if (!R) return;
     if (G.state !== 'lobby' || !G.player) { this.clear(); return; }
+    if (R.cam && (R.cam.t += dt) < 0.9 && G.cam.pitch > R.cam.pitch) G.cam.pitch = damp(G.cam.pitch, R.cam.pitch, 6, dt);
     for (const c of R.list) if (!c.gone) this.step(c, dt);
-    if (R.list.every(c => c.gone)) { this.run = null; this.done(R, false); }
+    if (R.list.every(c => c.gone)) { this.run = null; this.camBack(R); this.done(R, false); }
+  },
+  /** the camera back as far as it was (unless you've zoomed it since) */
+  camBack(R) {
+    if (R.cam && G.cam.targetDist === R.cam.set) G.cam.targetDist = R.cam.dist;
+    R.cam = null;
   },
   /** one of them. (Everything in it is in its own units, the root's: K world units each.) Only the
       first one makes the sounds of the opening (many at once would be a din) */

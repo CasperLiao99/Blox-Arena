@@ -72,7 +72,7 @@ const Armory = {
 
   init() {
     const el = this.el = $('armory');
-    el.innerHTML = '<div class="ar-bg"></div><canvas class="ar-cv"></canvas>'
+    el.innerHTML = '<canvas class="ar-snap"></canvas><div class="ar-bg"></div><canvas class="ar-cv"></canvas>'
       + `<div class="ar-cubes">${CUBE_ICON}<span></span></div>`
       + '<div class="ar-left"><div class="ar-box ar-me"></div><div class="ar-box ar-list"></div></div>'
       + '<div class="ar-right"></div>'
@@ -169,8 +169,10 @@ const Armory = {
     clearTimeout(this._t);
     el.classList.remove('hidden', 'wraps');
     fade.classList.add('on');
+    this.snapped = false;
     this._t = setTimeout(() => {
       if (!this.on) return;
+      this.snap();
       this.ensureGL();
       this.resize();
       this.camK = this.camFrom = this.camTo = 0; this.camT = 1;
@@ -180,6 +182,23 @@ const Armory = {
       fade.classList.remove('on');
     }, 130);
   },
+  /** the lobby behind it, blurred, as a still picture (their bug, 2026-12-14, "fix the flickering": the
+      live blur of the world behind it, CSS backdrop-filter over the world's canvas, blinked black or to
+      another blur for a frame as a weapon was picked, on their GPU). Taken as it opens; the world isn't
+      drawn again till it closes (hidesWorld: nothing of it shows) */
+  snap() {
+    const src = World.renderer.domElement, cv = this.el.querySelector('.ar-snap');
+    World.render(!!World.lastVM);                 // (drawn now: a WebGL canvas can only be copied as it's drawn)
+    const w = Math.max(16, Math.round(src.width / 4)), h = Math.max(16, Math.round(src.height / 4));
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d'), b = 10 * UI.scale * w / Math.max(1, innerWidth), m = Math.ceil(b * 2);
+    g.filter = 'blur(' + b.toFixed(2) + 'px)';     // (the 10 layout px the old live blur had)
+    g.drawImage(src, -m, -m, w + 2 * m, h + 2 * m);  // (a little past the edges, so they don't blur into nothing)
+    g.filter = 'none';
+    this.snapped = true;
+  },
+  /** open, with its still picture of the lobby over the world (main.js skips drawing it) */
+  hidesWorld() { return this.on && this.snapped; },
   close(quick) {
     if (!this.on) return;
     this.on = false;
