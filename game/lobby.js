@@ -68,9 +68,11 @@ const Lobby = {
     p.colors = { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
-    p.loadout = Settings.data.loadout.slice();
+    p.loadout = Settings.data.loadout.slice(); p.baseN = 4;
     p.setUnarmed(true);
     p.spawn(MAPS.lobby.spawn);
+    // (an admin's spawned weapons come back with them: just those, out, in first person. admin.js)
+    if (p.extra && p.extra.length && Account.isAdmin()) { p.loadout = p.extra.slice(); p.baseN = 0; p.refill(); p.slot = 0; p.setUnarmed(false); }
     G.agents = [p];
     G.cam.mode = 'tp';
     G.cam.yaw = 0; G.cam.pitch = -0.2;

@@ -78,7 +78,8 @@ const Match = {
     if (v.net) { UI.updateVote(v); return; }       // online the server picks the map (netVote)
     for (const b of v.bots) if (!b.done && VOTE_SECONDS - v.t >= b.at) { b.done = true; v.who.set(b.key, randInt(0, v.opts.length - 1)); Sfx.play('hover', 0.6); }
     UI.updateVote(v);
-    if (v.t <= 0) {
+    // (everyone's voted: no waiting out the clock. Their ask, 2026-12-14, as the weapon pick ends once all are ready)
+    if (v.t <= 0 || v.who.size >= v.people.length) {
       const n = new Map();
       for (const i of v.who.values()) n.set(i, (n.get(i) || 0) + 1);
       const top = Math.max(0, ...n.values()), best = top ? [...n.keys()].filter(i => n.get(i) === top) : [0];
@@ -209,7 +210,7 @@ const Match = {
     if (m.sc && typeof m.sc === 'object') for (const t of this.teams) this.scores[t] = m.sc[t] | 0;      // (FFA: the points it gave)
     if (!v || !v.alive) return;
     v.hp = 0;
-    Combat.kill(v, k, isWeaponId(m.w) ? m.w : null, !!m.h, null, m.g === 'backstab' ? 'backstab' : null);
+    Combat.kill(v, k, isWeaponId(m.w) ? m.w : null, !!m.h, null, m.g === 'backstab' || m.g === 'direct' ? m.g : null);
     if (k === G.player && v !== G.player) UI.hitmarker(!!m.h, true);
   },
   /** someone left your match */
@@ -298,7 +299,7 @@ const Match = {
     // picked: the round starts (online: once everyone has, or the server's clock runs out)
     UI.openPicker({ mode: 'match', timer: 15, onDone: () => {
       if (this.phase !== 'pick') return;
-      if (this.net) { this.ready = true; Net.send({ t: 'ready', l: matchLoadout().slice() }); }
+      if (this.net) { this.ready = true; Net.send({ t: 'ready', l: G.player.kit(matchLoadout()) }); }
       else this.startRound();
     } });
     if (net) this.netSync();
@@ -343,7 +344,7 @@ const Match = {
   startRound() {
     FX.clearAll();
     const p = G.player;
-    p.loadout = matchLoadout().slice();          // picks made between rounds apply now
+    p.loadout = p.kit(matchLoadout()); p.baseN = 4;   // picks made between rounds apply now (an admin's spawned ones kept: admin.js)
     if (this.net) Net.send({ t: 'load', l: p.loadout.slice() });   // so the others see what you hold
     Progress.rollWraps();                        // (a weapon on Random wrap: a new one each round)
     this.placeAll();
@@ -545,7 +546,7 @@ const Match = {
     if (a.isPlayer) {
       if (G.uiOpen === 'picker') UI.closePicker(true);     // (one opened while you were down: what you picked counts)
       const s = this.safeSpawn(a);
-      a.loadout = matchLoadout().slice();
+      a.loadout = a.kit(matchLoadout()); a.baseN = 4;
       Progress.rollWraps();                       // (a weapon on Random wrap: a new one each life)
       a.spawn(s);
       G.cam.yaw = s.yaw; G.cam.pitch = 0;

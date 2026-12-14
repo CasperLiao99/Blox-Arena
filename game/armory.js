@@ -59,7 +59,7 @@ const ARM_CHARM_DIST = 6.5, ARM_CHARM_EASE = 0.16;
 /* the finisher picker (their ask, 2026-12-10, from their Rivals video; our own floor and dummy): the
    dummy stands ARM_STAGE_STAND s, then goes; it's back when that's all over (at most ARM_STAGE_MAX s).
    The camera ARM_STAGE_DIST away, looking at ARM_STAGE_Y up (the dummy a little above the middle) */
-const ARM_STAGE_STAND = 0.9, ARM_STAGE_MAX = 4.5, ARM_STAGE_DIST = 10.5, ARM_STAGE_Y = 1.35;
+const ARM_STAGE_STAND = 0.9, ARM_STAGE_MAX = 5, ARM_STAGE_DIST = 10.5, ARM_STAGE_Y = 1.35;
 
 const Armory = {
   on: false, mode: 'main', kind: 'wrap', panel: null, sel: null, filter: 'all', pv: undefined, search: '', confirmFn: null, att: null, parts: null,
@@ -436,7 +436,7 @@ const Armory = {
     st.add(rig.root);
     // its own effects (effects.js FX's, in this scene; the world's carry on in the world)
     const fx = this.sfx = Object.create(FX);
-    Object.assign(fx, { tracers: [], rings: [], booms: [], gibs: [], nades: [], props: [], laters: [], glints: new Map(), cam: this.cam, updateGlints() {} });
+    Object.assign(fx, { tracers: [], rings: [], booms: [], gibs: [], nades: [], rags: [], props: [], laters: [], glints: new Map(), cam: this.cam, solid: false, updateGlints() {} });
     fx.init();
     st.add(fx.group);
     st.visible = false;
@@ -454,7 +454,7 @@ const Armory = {
       if ((this.stageT -= dt) <= 0) this.stageGo();
     } else {
       this.stageWait += dt;
-      const busy = fx.gibs.length || fx.props.length || fx.laters.length || fx.P.list.length;
+      const busy = fx.gibs.length || fx.rags.length || fx.props.length || fx.laters.length || fx.P.list.length;
       if ((!busy && this.stageWait > 0.8) || this.stageWait > ARM_STAGE_MAX) this.stageReset(ARM_STAGE_STAND);
     }
   },

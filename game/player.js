@@ -43,7 +43,8 @@ const PlayerCtl = {
   mode() {
     const p = G.player;
     this.tpFight = false;
-    if (G.state === 'lobby' || (G.state === 'match' && Match.phase === 'results') || (p && p.emote && p.alive)) return 'tp';
+    // (the lobby: third person, unless an admin's given themselves weapons there: admin.js)
+    if ((G.state === 'lobby' && (!p || p.unarmed)) || (G.state === 'match' && Match.phase === 'results') || (p && p.emote && p.alive)) return 'tp';
     // touch, the eye button: third person in the range and matches too. Aiming goes first person while it's
     // held (aimWant: the button, not the sniper's bolt), so sights and scopes work as ever
     if (Input.scheme === 'touch' && Settings.data.touchView === 'third' && (G.state === 'range' || G.state === 'match') && p && p.alive && !this.aimWant) { this.tpFight = true; return 'tp'; }
@@ -134,7 +135,7 @@ const PlayerCtl = {
       if (!fpLike) {
         c.targetDist = clamp(c.targetDist * Math.pow(1.2, Input.mouse.wheel), 2.5, 20);
       } else if (p.alive && !p.unarmed && !p.nadeState && (Settings.data.scrollEquip !== false || this.keyWheel)) {     // (Scroll Equip, Settings)
-        const s = ((p.slot + Input.mouse.wheel) % 4 + 4) % 4;   // (the utility slot too, recharging or not)
+        const n = Math.max(1, p.loadout.length), s = ((p.slot + Input.mouse.wheel) % n + n) % n;   // (the utility slot too, recharging or not)
         if (s !== p.slot) p.equip(s);
       }
     }
@@ -168,8 +169,10 @@ const PlayerCtl = {
       else if (p.emote && G.state !== 'lobby' && (Input.mouse.lmbPressed || Input.mouse.rmbPressed)) p.emote = null;
       if (!p.unarmed) {
         // (Easy Quick Attack, Settings: the melee's key, from another weapon, is a quick melee)
-        for (let i = 0; i < 4; i++) if (Input.pressed('Digit' + (i + 1))) {
-          if (i === 2 && p.slot !== 2 && Settings.data.easyQuick && !hold) p.quickMelee(lookDir(c.yaw, c.pitch, this._dir));
+        // (1-4, and 5-9 for an admin's spawned weapons: admin.js)
+        const ms = p.slotOf(2);
+        for (let i = 0; i < Math.min(9, p.loadout.length); i++) if (Input.pressed('Digit' + (i + 1))) {
+          if (i === ms && p.slot !== ms && Settings.data.easyQuick && !hold) p.quickMelee(lookDir(c.yaw, c.pitch, this._dir));
           else p.equip(i);
         }
         if (Input.pressed('KeyQ')) p.quickSwitch();

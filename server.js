@@ -303,6 +303,7 @@ const ROUNDS_TO_WIN = 5, MAX_HP = 150;
    (then more eliminations, then fewer deaths). As game/core.js FFA_TIME, FFA_RESPAWN, FFA_KILL, FFA_ASSIST */
 const FFA_MS = 480000, FFA_RESPAWN_MS = 3000, FFA_KILL = 2, FFA_ASSIST = 1;
 const LATE_HIT_MS = 3000;            // a hit from someone already dead still counts this long (their grenade, a trade)
+const OHKO_DMG = 999;                // an admin's OHKO hit (their call, 2026-12-14: 999, not a full health bar's 150)
 let nextMatch = 1;
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const members = mt => [...mt.players.values()].filter(m => !m.gone);
@@ -690,6 +691,9 @@ function onMessage(p, text) {
       if (!mt || mt.phase !== 'vote' || i < 0 || i > 31) return;
       mt.votes.set(p.id, i);
       toMatch(mt, { t: 'mvote', v: [...mt.votes] });      // who voted for what: [[id, choice], ...]
+      // everyone's voted: the clock's skipped, the map is picked now (their ask, 2026-12-14; as the weapon pick
+      // ends once all are ready: 'ready')
+      if (members(mt).every(x => mt.votes.has(x.p.id))) mt.endsAt = Date.now();
       break;
     }
     case 'mclock': { // a game back from being hidden (minimized, another tab): its match's phase and the time it has left
@@ -700,7 +704,8 @@ function onMessage(p, text) {
     case 'ready':    // weapons picked (the round can start once everyone has)
     case 'load': {   // weapons changed
       const mt = p.match, me = mt && mt.players.get(p.id);
-      if (!me || me.gone || !Array.isArray(m.l) || m.l.length !== 4 || !m.l.every(x => weaponId(x))) return;
+      // (four; the Owner's or an admin's anything from none to nine: admin.js Equip Weapon, Delete Current Weapon)
+      if (!me || me.gone || !Array.isArray(m.l) || (p.role ? m.l.length > 9 : m.l.length !== 4) || !m.l.every(x => weaponId(x))) return;
       me.l = m.l.slice();                                  // (for whoever starts watching later)
       toMatch(mt, { t: 'mload', id: p.id, l: m.l }, p);
       if (m.t === 'ready' && mt.phase === 'pick') {
@@ -716,9 +721,9 @@ function onMessage(p, text) {
       if (!me || !v || me === v || me.gone || !v.alive || v.gone || (!mt.ffa && me.team === v.team)) return;
       if (!me.alive && now - me.diedAt > LATE_HIT_MS) return;
       if (v.p.god) return;                                 // (an admin's Invincibility: 'adm')
-      const n = p.ohko && +m.n > 0 ? v.hp : Math.min(300, Math.max(0, +m.n || 0));      // (an admin's OHKO: everything they have)
+      const n = p.ohko && +m.n > 0 ? Math.max(OHKO_DMG, v.hp) : Math.min(300, Math.max(0, +m.n || 0));      // (an admin's OHKO: 999)
       if (!(n > 0)) return;
-      const w = weaponId(m.w), h = m.h ? 1 : 0, g = m.g === 'backstab' ? 'backstab' : null;
+      const w = weaponId(m.w), h = m.h ? 1 : 0, g = m.g === 'backstab' || m.g === 'direct' ? m.g : null;     // (direct: an RPG rocket right on them, a critical hit)
       v.hp = Math.max(0, Math.round((v.hp - n) * 100) / 100);
       (v.hitBy || (v.hitBy = new Set())).add(me);        // (FFA: an assist if someone else finishes them)
       toMatch(mt, { t: 'mdmg', v: v.p.id, a: p.id, n, hp: v.hp, h, w, g });
@@ -1103,7 +1108,8 @@ function badPass(p, name) {
 }
 const hashPass = (pass, salt) => new Promise((res, rej) => crypto.pbkdf2(String(pass), Buffer.from(salt, 'hex'), ACC_ITER, 32, 'sha256', (e, k) => (e ? rej(e) : res(k.toString('hex')))));
 /** what the account bought that its games add to their save (cubes, the Pass), and its Credit (cr, in cents) */
-const paidOf = a => ({ cubes: (a.paid && a.paid.cubes) || 0, prem: !!(a.paid && a.paid.prem), cr: creditOf(a) });
+// (inf: the Owner's, which has no end: their ask, 2026-12-14. Their games show ∞; spend takes nothing from it)
+const paidOf = a => ({ cubes: (a.paid && a.paid.cubes) || 0, prem: !!(a.paid && a.paid.prem), cr: creditOf(a), inf: roleOf(a) === 'owner' ? 1 : 0 });
 /** too many tries from one place (sign-ups, wrong passwords): true = no */
 const tries = new Map();
 function limited(ip, kind, max, ms) {
@@ -1182,8 +1188,8 @@ function walletAdd(a, n, what) {
   if (w.tx.length > CREDIT_TX) w.tx.length = CREDIT_TX;
 }
 /** the website's Account page: the Credit, its last 20 lines, and what can be added */
-const TX_WHAT = { add: 'Added Credit', back: 'Taken back: refunded or disputed', undo: 'Put back: a dispute won' };
-const walletInfo = a => ({ credit: creditOf(a), creditOn: creditOn(), payOn: payOn(), add: CREDIT_ADD, max: CREDIT_MAX,
+const TX_WHAT = { add: 'Added Credit', back: 'Taken back: refunded or disputed', undo: 'Put back: a dispute won', gift: 'A gift from the Owner' };
+const walletInfo = a => ({ credit: creditOf(a), inf: roleOf(a) === 'owner', creditOn: creditOn(), payOn: payOn(), add: CREDIT_ADD, max: CREDIT_MAX,
   tx: ((a.wal && Array.isArray(a.wal.tx) && a.wal.tx) || []).slice(0, 20).map(t => ({ at: t.at, n: t.n, what: TX_WHAT[t.w] || ((PRODUCTS.find(p => p.id === t.w) || {}).name || 'A purchase') })) });
 /** what one of PRODUCTS gives: its cubes (the games add them: account.js applyPaid), or the Pass */
 function give(a, it) {
@@ -1387,9 +1393,10 @@ async function api(req, res, name) {
       // (its price changed since the game showed it: nothing's bought, and the game shows the new one)
       if (Math.round(+m.usd * 100) !== c) return sendJson(res, 409, { ok: false, code: 'price', error: `Its price is ${usd(c)} now: have another look.`, store: storeInfo() });
       if (it.pass && paidOf(a).prem) return sendJson(res, 400, { ok: false, error: 'You already have the Premium Pass.' });
-      if (creditOf(a) < c) return sendJson(res, 402, { ok: false, code: 'short', error: `Not enough Credit: you have ${usd(creditOf(a))}.`, paid: paidOf(a) });
+      const free = roleOf(a) === 'owner';                  // (the Owner's Credit has no end: nothing's taken)
+      if (!free && creditOf(a) < c) return sendJson(res, 402, { ok: false, code: 'short', error: `Not enough Credit: you have ${usd(creditOf(a))}.`, paid: paidOf(a) });
       // (taken and given in one go, before anything else can run: a second click can't spend it twice)
-      walletAdd(a, -c, it.id);
+      if (!free) walletAdd(a, -c, it.id);
       give(a, it);
       try { await putAccount(a); } catch (e) {
         // (not written: this server's copy went too, so the account is as it was)
@@ -1403,6 +1410,7 @@ async function api(req, res, name) {
       if (!creditOn() || !payOn()) return sendJson(res, 503, { ok: false, error: 'Adding Credit isn\'t switched on for this server yet.' });
       const a = await sessionAccount(m.token), n = Math.round(+m.n || 0);
       if (!a) return sendJson(res, 401, { ok: false, error: 'Log in again to add Credit.' });
+      if (roleOf(a) === 'owner') return sendJson(res, 400, { ok: false, error: 'Your Credit has no end: there\'s nothing to add.' });
       if (!CREDIT_ADD.includes(n)) return sendJson(res, 400, { ok: false, error: 'Pick one of the amounts.' });
       if (creditOf(a) + n > CREDIT_MAX) return sendJson(res, 400, { ok: false, error: `An account holds at most ${usd(CREDIT_MAX)} of Credit, and you have ${usd(creditOf(a))}.` });
       if (limited(ip, 'buy', 12, 600000)) return sendJson(res, 429, { ok: false, error: 'Too many tries: wait a few minutes.' });
@@ -2194,6 +2202,23 @@ const SOCIAL = {
     poke(t.key, { note: 'gift', from: me.name, dn: shownName(me), cubes: n });
     log(`gift: ${me.name} -> ${t.name}: ${n} cubes${own ? ' (from the Owner)' : ''}`);
     return { ok: true, cubes: n };
+  },
+  /** the Owner's Send Credit ({name, c}: in cents): made for them, straight onto their account's Credit with a line in
+      its history (their ask, 2026-12-14: "be able to give credit (only owner can, same as cube)"). Only the Owner;
+      to anyone. An account still holds at most CREDIT_MAX, as with Credit that's paid for */
+  async giftcredit(me, m) {
+    if (roleOf(me) !== 'owner') return no('Only the Owner can send Credit.', 403);
+    if (!creditOn()) return no('Credit isn\'t switched on for this server.', 503);
+    const t = await byName(m.name), c = Math.round(+m.c);
+    if (!t) return no('No player has that username.', 404);
+    if (t.key === me.key) return no('Yours has no end already.');
+    if (!(c >= 1 && c <= CREDIT_MAX)) return no(`Send ${usd(1)} to ${usd(CREDIT_MAX)}.`);
+    if (creditOf(t) + c > CREDIT_MAX) return no(`An account holds at most ${usd(CREDIT_MAX)} of Credit, and ${shownName(t)} has ${usd(creditOf(t))}.`);
+    walletAdd(t, c, 'gift');
+    await putAccount(t);
+    poke(t.key, { note: 'credit', from: me.name, dn: shownName(me), c });
+    log(`gift: ${me.name} -> ${t.name}: ${usd(c)} of Credit (from the Owner, ${usd(creditOf(t))} now)`);
+    return { ok: true, c, has: creditOf(t) };
   },
   // ---- the Owner's and admins' (see roleOf)
   /** an admin's kick ({name} or {pid}, why): out of the game with its reason; they can come back */

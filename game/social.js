@@ -119,12 +119,20 @@ const Social = {
       req: ['Friend Request', `<b>${from}</b> wants to be friends. Click their name in the player list, or see Friends on the website.`, 'friend'],
       acc: ['New Friend', `You and <b>${from}</b> are friends now!`, 'friend'],
       gift: ['A Gift!', `<b>${from}</b> sent you ${m.cubes > 0 ? `<b>${(+m.cubes).toLocaleString()}</b> cubes` : 'a gift'}!`, 'gift'],
+      credit: ['A Gift!', `<b>${from}</b> sent you <b>${cents(Math.max(0, +m.c || 0))}</b> of Credit!`, 'gift'],
       admin: ['You\'re an Admin', `<b>${from}</b> made you an admin: Kick and Ban are on the player card, and the shield at the top shows the bans.`, 'shield'],
       unadmin: ['Admin Taken Back', `<b>${from}</b> took back your admin.`, 'shield'],
       ps: ['Private Server', `<b>${from}</b> let you into their private server: find it in the server list.`, 'lock']
     }[m.note];
     if (n) { Tasks.toast(n[0], n[1], socIcon(n[2])); Sfx.play('click', 0.6); }
     if (m.note === 'gift') this.claimGifts();
+    // (Credit: on your account already. Your game's told quietly, the toast above says it)
+    if (m.note === 'credit' && Account.server && Account.token) api('POST', 'paid', { token: Account.token }).then(x => {
+      if (!x || !x.ok || !x.paid) return;
+      if (Account.paid) Account.paid.cr = x.paid.cr;
+      Account.applyPaid(x.paid);
+      if (Menus.screen) Menus.render();
+    });
     clearTimeout(this.refT);
     this.refT = setTimeout(() => { this.refresh(); if (G.uiOpen === 'servers') this.loadServers(); }, 250);
   },
@@ -418,8 +426,9 @@ const Social = {
     this.popEl.innerHTML = `<div class="box panel sp-box ${cls || ''}">${html}</div>`;
     this.popEl.classList.remove('hidden');
     this.popEl.querySelectorAll('button').forEach(b => b.addEventListener('mouseenter', () => Sfx.play('hover', 0.5)));
-    const x = this.popEl.querySelector('[data-close]');
-    if (x) x.onclick = () => this.closePop();
+    // (every one of them: the gift's has CLOSE at the top and CANCEL at the bottom. Only the first used to close it,
+    // their bug, 2026-12-14)
+    this.popEl.querySelectorAll('[data-close]').forEach(x => { x.onclick = () => this.closePop(); });
     Sfx.play('click', 0.6);
   },
   closePop() {
@@ -442,17 +451,22 @@ const Social = {
   },
   /** Send Gift: cubes only (their ask, 2026-12-13: a wrap given as a gift skipped the Daily Shop and the
       Wrap Boxes). Yours come out of your cubes, to a friend; the Owner's are free, to anyone */
-  openGift(u, dn) {
+  openGift(u, dn, kind) {
     const own = Account.isOwner(), max = own ? 1000000 : Math.min(100000, Progress.cubes());
+    // (the Owner's: Cubes or Credit, the switch at the top. Their own Credit has no end, so not to themselves)
+    if (own && kind === 'credit') return this.openCreditGift(u, dn);
+    if (own) Account.fetchStore();
     this.gift = { u, own, max };
     const quick = [10, 50, 100, 500, 1000].concat(own ? [10000] : []);
     this.openPop(`<div class="row-between"><h2>Send ${escapeHtml(dn || u)} Cubes</h2><button class="btn dark" data-close>CLOSE</button></div>`
+      + this.giftKinds(u, 'cubes')
       + `<div class="sp-gift sp-cubes"><img class="sp-cube" src="${cubePicture()}" alt="" draggable="false">`
       + `<div class="sp-q">How many cubes?${own ? ' As the Owner, yours are free.' : ''}</div>`
       + `<div class="sp-amt"><button class="btn dark" data-d="-1">−</button><input type="text" inputmode="numeric" maxlength="7" spellcheck="false" value="${Math.min(10, max) || 0}"><button class="btn dark" data-d="1">+</button></div>`
       + `<div class="sp-quick">${quick.map(q => `<button class="sp-tab" data-q="${q}">${q.toLocaleString()}</button>`).join('')}${own ? '' : '<button class="sp-tab" data-q="all">All</button>'}</div>`
       + (own ? '' : `<div class="sp-foot">You have ${CUBE_ICON}<b>${Progress.cubes().toLocaleString()}</b></div>`)
       + `<div class="sp-short"></div><div class="sp-acts"><button class="btn dark" data-close>CANCEL</button><button class="btn purple" data-send>SEND ${CUBE_ICON}<span>0</span></button></div></div>`, 'sp-giftbox');
+    this.wireKinds(u, dn);
     const box = this.popEl.querySelector('.sp-gift'), inp = box.querySelector('input'), send = box.querySelector('[data-send]');
     const amount = () => Math.floor(+inp.value.replace(/\D/g, '')) || 0;
     const show = () => {
@@ -480,6 +494,59 @@ const Social = {
       if (!own) { Progress.spend(n); Account.saveNow(); }          // (your cubes go once it's sent)
       this.closePop();
       Tasks.toast('Gift Sent', `<b>${escapeHtml(dn || u)}</b> gets <b>${n.toLocaleString()}</b> cubes.`, socIcon('gift'));
+    };
+    show();
+    inp.focus(); inp.select();
+  },
+
+  /** the Owner's switch at the top of Send Gift: Cubes or Credit (not for their own card: theirs has no end) */
+  giftKinds(u, on) {
+    // (unless this server's Credit is known to be off: the store's word, fetched when the Shop opens, or here)
+    if (!Account.isOwner() || (Account.store && !Account.store.credit) || (Account.user && u === Account.user.name)) return '';
+    return `<div class="sp-kinds">${[['cubes', 'Cubes'], ['credit', 'Credit']].map(([k, n]) => `<button class="sp-tab${k === on ? ' on' : ''}" data-kind="${k}">${n}</button>`).join('')}</div>`;
+  },
+  wireKinds(u, dn) {
+    this.popEl.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { if (!b.classList.contains('on')) { Sfx.play('click', 0.5); this.openGift(u, dn, b.dataset.kind); } });
+  },
+  /** the Owner's Send Credit (server.js giftcredit): dollars, made for them, straight onto their account. One
+      account holds at most the store's max */
+  openCreditGift(u, dn) {
+    const max = Math.floor(((Account.store && Account.store.max) || 20000) / 100);
+    this.gift = { u, own: true, credit: true };
+    const quick = [1, 5, 10, 25, 50, 100].filter(q => q <= max);
+    this.openPop(`<div class="row-between"><h2>Send ${escapeHtml(dn || u)} Credit</h2><button class="btn dark" data-close>CLOSE</button></div>`
+      + this.giftKinds(u, 'credit')
+      + `<div class="sp-gift sp-credit"><div class="sp-wallet">${svgI('wallet')}</div>`
+      + `<div class="sp-q">How many dollars? As the Owner, yours has no end.</div>`
+      + `<div class="sp-amt"><button class="btn dark" data-d="-1">−</button><input type="text" inputmode="numeric" maxlength="4" spellcheck="false" value="${Math.min(5, max)}"><button class="btn dark" data-d="1">+</button></div>`
+      + `<div class="sp-quick">${quick.map(q => `<button class="sp-tab" data-q="${q}">$${q}</button>`).join('')}</div>`
+      + `<div class="sp-foot">It goes on their account at once, to spend in the Shop. An account holds at most $${max}.</div>`
+      + `<div class="sp-short"></div><div class="sp-acts"><button class="btn dark" data-close>CANCEL</button><button class="btn green" data-send>SEND <span>$0</span></button></div></div>`, 'sp-giftbox');
+    this.wireKinds(u, dn);
+    const box = this.popEl.querySelector('.sp-gift'), inp = box.querySelector('input'), send = box.querySelector('[data-send]');
+    const amount = () => Math.floor(+inp.value.replace(/\D/g, '')) || 0;
+    const show = () => {
+      const n = amount();
+      send.querySelector('span').textContent = '$' + n.toLocaleString();
+      const why = n < 1 ? 'Pick how many dollars.' : n > max ? `At most $${max} at a time.` : '';
+      box.querySelector('.sp-short').textContent = why;
+      send.disabled = !!why;
+    };
+    const set = v => { inp.value = String(Math.max(0, Math.min(max, Math.floor(v) || 0))); show(); };
+    inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, ''); show(); });
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !send.disabled) send.click(); else if (e.key === 'Escape') this.closePop(); });
+    inp.addEventListener('keyup', e => e.stopPropagation());
+    box.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { set(amount() + (+b.dataset.d) * (amount() >= 100 ? 10 : 1)); Sfx.play('click', 0.4); });
+    box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { set(+b.dataset.q); Sfx.play('click', 0.4); });
+    send.onclick = async () => {
+      const n = amount();
+      if (send.disabled || n < 1) return;
+      send.disabled = true;
+      const r = await this.call('giftcredit', { name: u, c: n * 100 });
+      if (!this.gift || this.gift.u !== u) return;
+      if (!r.ok) { box.querySelector('.sp-short').textContent = r.error || 'That didn\'t work.'; send.disabled = false; return; }
+      this.closePop();
+      Tasks.toast('Gift Sent', `<b>${escapeHtml(dn || u)}</b> gets <b>${cents(n * 100)}</b> of Credit.`, socIcon('gift'));
     };
     show();
     inp.focus(); inp.select();

@@ -249,7 +249,9 @@
   .pk-slot.on { border-color: #fff; transform: scale(1.06); }
   .pk-slot.on span { color: #fff; }
   #pk-slotname { font: 700 16px Fredoka; color: var(--accent); }
-  .pk-grid { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: 12px; max-width: calc(5 * 128px + 4 * 12px); }
+  /* (a grid, the block of columns in the middle: a short last row starts on the left under the first, their ask 2026-12-14;
+     fewer tiles than columns: the empty ones fold away, so they sit in the middle) */
+  .pk-grid { display: grid; grid-template-columns: repeat(auto-fit, 128px); justify-content: center; align-content: start; gap: 12px; max-width: calc(5 * 128px + 4 * 12px); }
   .pk-tile { flex: none; width: 128px; height: 128px; border-radius: 16px; border: 3px solid rgba(255,255,255,.08); padding: 0; position: relative; overflow: visible;
     background: linear-gradient(160deg, #3a4252, #1b1f29 70%); box-shadow: 0 5px 0 rgba(0,0,0,.35); transition: transform .1s, border-color .1s; }
   .pk-tile:hover { transform: translateY(-4px) rotate(-1deg); border-color: rgba(255,255,255,.35); }
@@ -319,7 +321,7 @@
   #loading .t { font: 700 56px Fredoka; color: var(--accent); text-shadow: 0 5px 0 rgba(0,0,0,.4); text-align: center; }
   #loading .s { color: var(--muted); text-align: center; margin-top: 8px; }
   #loading .err { color: #ff9b95; max-width: 600px; text-align: center; margin-top: 12px; font-size: 13px; }
-  @media (max-width: 760px) { #vote .maps { grid-template-columns: 1fr 1fr; } .pk-grid { max-width: calc(2 * 140px + 12px); } .pk-tile { width: 140px; height: 140px; } .slot { width: 70px; } #hpbox { width: 180px; } #ammo { right: 14px; bottom: 90px; } }
+  @media (max-width: 760px) { #vote .maps { grid-template-columns: 1fr 1fr; } .pk-grid { max-width: calc(2 * 140px + 12px); grid-template-columns: repeat(auto-fit, 140px); } .pk-tile { width: 140px; height: 140px; } .slot { width: 70px; } #hpbox { width: 180px; } #ammo { right: 14px; bottom: 90px; } }
 
   /* ===== the owner's UI style (from their OVER Wars / ARENA Roblox UIModule):
      soft black glow behind panels and text (their Glow: black, 0.65 transparency) instead
@@ -715,6 +717,7 @@
   @keyframes lowBeat { 0%, 100% { opacity: 0; } 18% { opacity: .75; } 40% { opacity: .1; } 55% { opacity: .5; } }
   /* the weapon HUD fades instead of blinking */
   #hpbox, #ammo, #hotbar, #keystrip { transition: opacity .2s var(--sine), visibility .2s; }
+  body:not(.touch):not(.ammo-left) #ammo { translate: calc(-1 * var(--hbx, 0px)) 0; }    /* (an admin's slots past four: ui.js renderHotbar) */
   /* --- between rounds: "Switch Weapons [M]" over the health bar (their action-button green) --- */
   #swap { position: absolute; left: 14px; bottom: 50px; pointer-events: auto; display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 10px;
     border: 2px solid var(--line); background: rgba(85,255,127,.5); box-shadow: var(--glow); font: 800 14px Montserrat, Inter, sans-serif; color: #fff;
@@ -1496,6 +1499,12 @@
   body.touch #keystrip { display: none; }
   body.touch #hotbar .slot.t-own { position: fixed; translate: -50% -50%; width: 76px; height: 76px; border-radius: 50%; }
   body.touch #hotbar .slot.gone { display: none; }
+  /* the Owner's Send Gift: Cubes or Credit (social.js giftKinds) */
+  .sp-kinds { display: flex; justify-content: center; gap: 8px; margin: 2px 0 10px; }
+  .sp-kinds .sp-tab { min-width: 96px; }
+  .sp-kinds .sp-tab.on { background: rgb(0,170,72); color: #fff; }
+  .sp-wallet { display: grid; place-items: center; width: 96px; height: 96px; margin: 0 auto 6px; border-radius: 22px; background: rgba(0,170,72,.18); }
+  .sp-wallet svg { width: 58px; height: 58px; fill: rgb(85,255,127); }
   body.touch #hotbar .slot img { width: 80px; height: 80px; translate: -50% -60%; }
   body.touch #hotbar .slot .c { left: 0; right: 0; bottom: 5px; text-align: center; font-size: 17px; font-weight: 900; line-height: 1; }
   body.touch #hotbar .slot .c small { margin-left: 2px; font-size: 10px; color: rgba(255,255,255,.8); }
@@ -1966,6 +1975,7 @@
 <script src="game/audio.js"></script>
 <script src="game/world.js"></script>
 <script src="game/maps.js"></script>
+<script src="game/ragdoll.js"></script>
 <script src="game/effects.js"></script>
 <script src="game/projectiles.js"></script>
 <script src="game/bow.js"></script>

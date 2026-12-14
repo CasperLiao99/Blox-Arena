@@ -54,36 +54,47 @@ function makeDotTexture(ring) {
   return new THREE.CanvasTexture(c);
 }
 
-/** the scope glint (their picture, 2026-12-14, a Rivals screenshot: the look, not its art): a white-hot core
-    in a faint cool halo, one long thin streak out either side of it, a short faint one up and down. Drawn
-    GLINT_W times as wide as it is tall (updateGlints), level: it doesn't turn */
-const GLINT_W = 6;
-function makeGlintTexture() {
-  const H = 128, W = H * GLINT_W, mx = W / 2, my = H / 2, c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
+/** the scope glint (their picture, 2026-12-14, a Rivals screenshot: the look, not its art; then "make the scope glint
+    bigger and remove the black outline and make it shines"): a white-hot bloom over the scope, a ray up and down
+    and a faint glitter on the diagonals, and one long thin streak across it, level. Two sprites (the bloom stays
+    round, the streak breathes longer and shorter). Light only ever added (additive): on a bright wall it burns
+    white. Its cool halo used to be drawn over what's behind, which darkened the game's light walls and sky round
+    it: their "black outline" */
+const GLINT_STREAK = 7;          // the streak's length, in the bloom's widths
+function makeGlintTextures() {
+  const S = 256, m = S / 2, b = document.createElement('canvas');
+  b.width = b.height = S;
+  let g = b.getContext('2d');
   g.globalCompositeOperation = 'lighter';
-  const halo = g.createRadialGradient(mx, my, 0, mx, my, my * 0.92);
-  halo.addColorStop(0, 'rgba(205,230,255,0.6)'); halo.addColorStop(0.4, 'rgba(165,208,255,0.22)'); halo.addColorStop(1, 'rgba(140,190,255,0)');
-  g.fillStyle = halo; g.fillRect(0, 0, W, H);
-  // a thin diamond along x (hw: half its length, hh: half its height), brightest in its middle
-  const streak = (hw, hh, a) => {
-    const lg = g.createLinearGradient(mx - hw, 0, mx + hw, 0);
-    lg.addColorStop(0, 'rgba(160,210,255,0)'); lg.addColorStop(0.3, `rgba(190,225,255,${a * 0.45})`); lg.addColorStop(0.5, `rgba(255,255,255,${a})`);
-    lg.addColorStop(0.7, `rgba(190,225,255,${a * 0.45})`); lg.addColorStop(1, 'rgba(160,210,255,0)');
+  const glow = g.createRadialGradient(m, m, 0, m, m, m);
+  glow.addColorStop(0, 'rgba(255,255,255,1)'); glow.addColorStop(0.13, 'rgba(255,255,255,0.95)'); glow.addColorStop(0.3, 'rgba(236,246,255,0.5)');
+  glow.addColorStop(0.55, 'rgba(214,232,255,0.16)'); glow.addColorStop(1, 'rgba(200,225,255,0)');
+  g.fillStyle = glow; g.fillRect(0, 0, S, S);
+  // a thin diamond through the middle, turned ang, brightest where it crosses
+  const ray = (ang, len, w, a) => {
+    g.save(); g.translate(m, m); g.rotate(ang);
+    const lg = g.createLinearGradient(0, -len, 0, len);
+    lg.addColorStop(0, 'rgba(255,255,255,0)'); lg.addColorStop(0.5, `rgba(255,255,255,${a})`); lg.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = lg;
-    g.beginPath(); g.moveTo(mx - hw, my); g.lineTo(mx, my - hh); g.lineTo(mx + hw, my); g.lineTo(mx, my + hh); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(0, -len); g.lineTo(w, 0); g.lineTo(0, len); g.lineTo(-w, 0); g.closePath(); g.fill();
+    g.restore();
   };
-  streak(mx, 3.5, 1);
-  streak(mx * 0.45, 10, 0.32);
-  const vg = g.createLinearGradient(0, 0, 0, H);
-  vg.addColorStop(0, 'rgba(190,225,255,0)'); vg.addColorStop(0.5, 'rgba(255,255,255,0.75)'); vg.addColorStop(1, 'rgba(190,225,255,0)');
-  g.fillStyle = vg;
-  g.beginPath(); g.moveTo(mx, 0); g.lineTo(mx + 3, my); g.lineTo(mx, H); g.lineTo(mx - 3, my); g.closePath(); g.fill();
-  const core = g.createRadialGradient(mx, my, 0, mx, my, my * 0.34);
-  core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(0.45, 'rgba(255,255,255,0.85)'); core.addColorStop(1, 'rgba(230,242,255,0)');
-  g.fillStyle = core; g.fillRect(0, 0, W, H);
-  return new THREE.CanvasTexture(c);
+  ray(0, m * 0.98, 5, 0.9);
+  ray(Math.PI / 4, m * 0.5, 3, 0.3); ray(-Math.PI / 4, m * 0.5, 3, 0.3);
+  const st = document.createElement('canvas'), W = S * 4, H = 64, mx = W / 2, my = H / 2;
+  st.width = W; st.height = H;
+  g = st.getContext('2d');
+  g.globalCompositeOperation = 'lighter';
+  const streak = (hh, a) => {
+    const lg = g.createLinearGradient(0, 0, W, 0);
+    lg.addColorStop(0, 'rgba(200,225,255,0)'); lg.addColorStop(0.25, `rgba(226,240,255,${a * 0.35})`); lg.addColorStop(0.42, `rgba(255,255,255,${a * 0.8})`);
+    lg.addColorStop(0.5, `rgba(255,255,255,${a})`); lg.addColorStop(0.58, `rgba(255,255,255,${a * 0.8})`); lg.addColorStop(0.75, `rgba(226,240,255,${a * 0.35})`);
+    lg.addColorStop(1, 'rgba(200,225,255,0)');
+    g.fillStyle = lg;
+    g.beginPath(); g.moveTo(0, my); g.lineTo(mx, my - hh); g.lineTo(W, my); g.lineTo(mx, my + hh); g.closePath(); g.fill();
+  };
+  streak(4, 1); streak(12, 0.4); streak(28, 0.12);
+  return { bloom: new THREE.CanvasTexture(b), streak: new THREE.CanvasTexture(st) };
 }
 /** an explosion's flash: white-hot in the middle, then yellow, orange, gone */
 function makeFireTexture() {
@@ -112,31 +123,21 @@ function makeTracerTexture() {
   g.putImageData(img, 0, 0);
   return new THREE.CanvasTexture(c);
 }
-/** a scorch left on the ground: soft-edged, a little uneven */
-function makeScorchTexture() {
-  const S = 128, m = S / 2, c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  for (let i = 0; i < 14; i++) {
-    const a = Math.random() * 6.28, d = Math.random() * m * 0.3, x = m + Math.cos(a) * d, y = m + Math.sin(a) * d, r = m * (0.4 + Math.random() * 0.4);
-    const gr = g.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, 'rgba(18,14,11,0.5)'); gr.addColorStop(1, 'rgba(18,14,11,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, S, S);
-  }
-  return new THREE.CanvasTexture(c);
-}
-const _ex1 = new THREE.Vector3(), _ex2 = new THREE.Vector3(), _tr1 = new THREE.Vector3(), _tr2 = new THREE.Vector3(), _trm = new THREE.Matrix4();
+const _ex1 = new THREE.Vector3(), _ex2 = new THREE.Vector3(), _exO = new THREE.Vector3(), _gp = new THREE.Vector3(), _tr1 = new THREE.Vector3(), _tr2 = new THREE.Vector3(), _trm = new THREE.Matrix4();
 const _hsl = { h: 0, s: 0, l: 0 }, _white = new THREE.Color(1, 1, 1), _upY = new THREE.Vector3(0, 1, 0), _axX = new THREE.Vector3(1, 0, 0);
 const _gl1 = new THREE.Vector3(), _gl2 = new THREE.Vector3(), _gl3 = new THREE.Vector3();
 
-/* finishers (charms.js FIN_LOOKS; their ask, 2026-12-08, our own designs): how a body goes. mode:
-   what its parts do (float: the usual, drifting up and fading; fall: dropping; rise: all together,
-   slowly up; hold: frozen still, then shattering; pull: into one point; melt: sinking into the
-   floor); mat: the one material they all turn to; parts: false, no body parts (something else
-   instead); extra: what else happens. Sizes go by the body's height (agent.height). The ones from
-   bubbles down: Finisher Pack 2 (their ask, 2026-12-10) */
+/* finishers (charms.js FIN_LOOKS; their ask, 2026-12-08, our own designs): how a body goes. Every one starts from
+   the ragdoll (ragdoll.js; their ask, 2026-12-14: "the default finisher should be ragdoll instead of transparent red
+   floating up bodypart and other finisher should be base on ragdoll like balloon"), then does its own thing to it.
+   rag: the ragdoll's own settings (life: s it's there; float: it drifts up, limp); mat: the one material it turns to,
+   wear s in (or its parts, once they let go); copy: a copy of the body in parts going its own way (mode, mat, life,
+   op: as below); mode, life, hold: what its parts do once they let go of each other (Ragdoll.release; hold: frozen
+   still, then shattering; pull: into one point; melt: down into the floor; rise: all together, slowly up; fall:
+   dropping); extra(a, c, red, R): what else happens (R: the ragdoll). Sizes go by the body's height (agent.height).
+   The ones from bubbles down: Finisher Pack 2 (their ask, 2026-12-10) */
 const FIN_PAINTS = [0xff7a3d, 0x4fe6ff, 0xff4fd8, 0x7dff5a, 0xffe066];
-/** a flat round mark on the floor (a splat, a puddle, a scorch), growing in, then fading out */
+/** a flat round mark on the floor (a splat, a puddle), growing in, then fading out */
 function finSpot(fx, x, y, z, r, color, life, opacity) {
   const m = new THREE.Mesh(fx.discGeo || (fx.discGeo = new THREE.CircleGeometry(1, 28)), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   m.rotation.x = -Math.PI / 2; m.position.set(x, y + 0.03, z); m.scale.setScalar(0.01);
@@ -146,45 +147,94 @@ function finSpot(fx, x, y, z, r, color, life, opacity) {
 const finMat = (c, o) => () => new THREE.MeshBasicMaterial(Object.assign({ color: c, transparent: true, opacity: 0.9, depthWrite: false }, o));
 const finLin = c => new THREE.Color(c).convertSRGBToLinear();          // (as written: the output is sRGB)
 const finStd = (c, o) => () => new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.35, metalness: 0.2 }, o, { color: finLin(c) }, o && o.emissive !== undefined ? { emissive: finLin(o.emissive) } : {}));
+const _fv = new THREE.Vector3();
+/** Bloom's flowers, coming up round a ragdoll where it lies, gone with it */
+function finFlowers(fx, R, h) {
+  const fl = R.ground(), at = R.centre(new THREE.Vector3()), life = Math.max(0.6, R.life - R.age);
+  const stemG = fx.stemGeo || (fx.stemGeo = new THREE.CylinderGeometry(0.018, 0.024, 1, 5).translate(0, 0.5, 0));
+  const headG = fx.bloomGeo || (fx.bloomGeo = new THREE.IcosahedronGeometry(1, 0));
+  const stemM = new THREE.MeshStandardMaterial({ color: finLin(0x3f9e3c), roughness: 0.8 });
+  const mats = [0xff8fcf, 0xffffff, 0xffd23a, 0xff5fa2].map(col => new THREE.MeshStandardMaterial({ color: finLin(col), roughness: 0.55, emissive: finLin(col), emissiveIntensity: 0.12 }));
+  for (let i = 0; i < 16; i++) {
+    const g = new THREE.Group(), sh = h * rand(0.08, 0.18), q = R.p[(Math.random() * R.p.length) | 0];
+    const stem = new THREE.Mesh(stemG, stemM), head = new THREE.Mesh(headG, pick(mats));
+    stem.scale.y = sh; head.position.y = sh; head.scale.set(h * 0.045, h * 0.022, h * 0.045);
+    g.add(stem, head);
+    g.position.set(q.x + rand(-0.45, 0.45), fl, q.z + rand(-0.45, 0.45));
+    g.rotation.set(rand(-0.2, 0.2), rand(0, 6.28), rand(-0.2, 0.2));
+    g.scale.setScalar(0.01);
+    const t0 = rand(0, 0.3);
+    fx.prop(g, life, (p, k) => {
+      const t = k * life, s = clamp((t - t0) / 0.3, 0, 1), e = clamp((life - t) / 0.3, 0, 1);
+      p.mesh.scale.setScalar(Math.max(0.01, (1 - Math.pow(1 - s, 3)) * e));
+    });
+  }
+  fx.later(life + 0.05, () => { stemM.dispose(); for (const m of mats) m.dispose(); });
+  fx.particles(at, 0xff8fcf, 14, 1.2, 1.4, -1.5, 0.6);
+}
 const FIN_FX = {
-  '': { mode: 'float', mat: finMat(0xff3048) },
-  confetti: { mode: 'fall', life: 1.0, extra(a, c) {
+  // the usual: a ragdoll in their own colours, lying there a moment, then fading
+  '': {},
+  confetti: { extra(a, c) {
     for (const col of [0xff5fa2, 0x4fe6ff, 0xffe066, 0x7dff8a, 0xb45cff, 0xffffff]) this.particles(c, col, 12, 11, 1.7, GRAVITY * 0.15, 1.3);
     Sfx.play('pin', 0.6, c);
   } },
-  flowers: { mode: 'float', mat: finMat(0xff8fcf), extra(a, c) { for (const col of [0xff8fcf, 0xffffff, 0xffd23a, 0xff5fa2]) this.particles(c, col, 12, 5, 1.6, -2, 0.8); } },
-  coins: { mode: 'fall', mat: finStd(0xffc23d, { metalness: 0.85, roughness: 0.25, emissive: 0x4a3000 }), extra(a, c) {
+  flowers: { extra(a, c, red, R) {      // they fall, and flowers come up round them, petals lifting off
+    for (const col of [0xff8fcf, 0xffffff, 0xffd23a, 0xff5fa2]) this.particles(c, col, 12, 5, 1.6, -2, 0.8);
+    this.onRag(R, 0.55, () => finFlowers(this, R, a.height || STAND_HEIGHT));
+  } },
+  coins: { wear: 0.05, mat: finStd(0xffc23d, { metalness: 0.85, roughness: 0.25, emissive: 0x4a3000 }), extra(a, c) {      // turned to gold as they fall, coins spilling
     this.particles(c, 0xffd23a, 44, 10, 1.2, GRAVITY * 0.6, 1.4); this.ring(a.pos, 0xffc23d, 0.5, 4); Sfx.play('shell', 0.8, c);
   } },
-  balloon: { mode: 'rise', life: 2.6, extra(a, c) {
-    const h = a.height || 5, grp = new THREE.Group();
+  balloon: { rag: { life: 3.9 }, extra(a, c, red, R) {      // a balloon tied to their hand carries them off, limp, then pops and drops them
+    const h = a.height || STAND_HEIGHT, grp = new THREE.Group();
     const b = new THREE.Mesh(new THREE.SphereGeometry(h * 0.13, 18, 14), new THREE.MeshStandardMaterial({ color: finLin(0xff4f6d), roughness: 0.25 }));
     b.scale.set(1, 1.2, 1); b.position.y = h * 0.62;
-    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, h * 0.5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, h * 0.5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     str.position.y = h * 0.25;
     grp.add(b, str);
-    grp.position.set(a.pos.x, a.pos.y + h * 0.8, a.pos.z);
-    this.prop(grp, 2.5, (p, k, dt) => { p.v = Math.min((p.v || 0.5) + 1.6 * dt, 1.5); p.mesh.position.y += p.v * dt; p.mesh.rotation.z = Math.sin(k * 14) * 0.1; });
-    this.later(2.45, () => { const at = grp.position.clone(); at.y += h * 0.62; this.particles(at, 0xff4f6d, 26, 6, 0.5, GRAVITY * 0.3); Sfx.play('pin', 0.7, at); });
+    const w = R.p[RAG_HAND];
+    grp.position.set(w.x, w.y, w.z);                     // (the string's end, in their hand)
+    R.pin = { i: RAG_HAND, at: grp.position };
+    this.prop(grp, 2.45, (p, k, dt) => {
+      p.v = Math.min((p.v || 0) + 1.5 * dt, 1.6);
+      p.mesh.position.y += p.v * dt; p.mesh.position.x += Math.sin(k * 6) * 0.25 * dt;
+      p.mesh.rotation.z = Math.sin(k * 14) * 0.1;
+    });
+    this.later(2.45, () => {
+      R.pin = null;
+      const at = grp.position.clone(); at.y += h * 0.62;
+      this.particles(at, 0xff4f6d, 26, 6, 0.5, GRAVITY * 0.3); Sfx.play('pin', 0.7, at);
+      b.geometry.dispose(); b.material.dispose(); str.geometry.dispose(); str.material.dispose();
+    });
   } },
-  cubes: { parts: false, extra(a, c) {
-    const h = a.height || 5, m = new THREE.MeshStandardMaterial({ color: finLin(0x4fe6ff), emissive: finLin(0x0b5e70), roughness: 0.3 });
-    const geo = this.cubeGeo || (this.cubeGeo = new THREE.BoxGeometry(1, 1, 1));
-    for (let i = 0; i < 28; i++) {
-      const g = new THREE.Mesh(geo, m);
-      g.scale.setScalar(h * rand(0.05, 0.1));
-      g.position.set(a.pos.x + rand(-0.12, 0.12) * h, a.pos.y + rand(0.05, 0.95) * h, a.pos.z + rand(-0.12, 0.12) * h);
-      const v = new THREE.Vector3(g.position.x - a.pos.x, 0, g.position.z - a.pos.z).multiplyScalar(4).add(new THREE.Vector3(rand(-2, 2), rand(3, 8), rand(-2, 2)));
-      this.addGib(g, v, rand(1.1, 1.6), null);
-    }
-    this.particles(c, 0x4fe6ff, 30, 7, 0.8, GRAVITY * 0.3); this.ring(a.pos, 0x4fe6ff, 0.45, 4); Sfx.play('pin', 0.5, c);
+  cubes: { extra(a, c, red, R) {      // they burst into cubes as they fall
+    this.onRag(R, 0.3, () => {
+      const h = a.height || STAND_HEIGHT, geo = this.cubeGeo || (this.cubeGeo = new THREE.BoxGeometry(1, 1, 1));
+      const cr = { mat: new THREE.MeshStandardMaterial({ color: finLin(0x4fe6ff), emissive: finLin(0x0b5e70), roughness: 0.3 }), n: 0, mode: 'fall' };
+      const at = R.centre(new THREE.Vector3());
+      for (const pt of R.parts) if (!pt.face) for (let i = 0; i < 2; i++) {
+        const g = new THREE.Mesh(geo, cr.mat);
+        g.scale.setScalar(h * rand(0.05, 0.1));
+        g.position.copy(pt.mesh.position).add(_fv.set(rand(-0.15, 0.15), rand(-0.15, 0.15), rand(-0.15, 0.15)));
+        const v = g.position.clone().sub(at).multiplyScalar(4).add(_fv.set(rand(-2, 2), rand(3, 8), rand(-2, 2)));
+        this.addGib(g, v, rand(1.1, 1.6), cr);
+      }
+      this.ring(_fv.set(at.x, R.ground(), at.z), 0x4fe6ff, 0.45, 4);
+      R.end();
+      this.particles(at, 0x4fe6ff, 30, 7, 0.8, GRAVITY * 0.3); Sfx.play('pin', 0.5, at);
+    });
   } },
-  ghost: { mode: 'rise', life: 2.2, op: 0.82, mat: finMat(0x8fb8ff, { opacity: 0.82 }), extra(a, c) { this.particles(c, 0xa9c8ff, 30, 2.5, 1.6, -1, 0.7); this.particles(c, 0xffffff, 14, 2, 1.2, -1, 0.5); } },
-  freeze: { mode: 'hold', hold: 0.6, life: 1.9, mat: finStd(0xbfeaff, { roughness: 0.08, metalness: 0.1, emissive: 0x1a4a66 }), extra(a, c) {
+  ghost: { copy: { mode: 'rise', life: 2.2, op: 0.82, mat: finMat(0x8fb8ff, { opacity: 0.82 }) }, extra(a, c) {      // their spirit rises out of the body as it drops
+    this.particles(c, 0xa9c8ff, 30, 2.5, 1.6, -1, 0.7); this.particles(c, 0xffffff, 14, 2, 1.2, -1, 0.5);
+  } },
+  freeze: { mode: 'hold', hold: 0.55, life: 1.6, mat: finStd(0xbfeaff, { roughness: 0.08, metalness: 0.1, emissive: 0x1a4a66 }), extra(a, c, red, R) {      // frozen solid as they fall, then shattering
     this.particles(c, 0xffffff, 16, 2, 0.6, 0);
-    this.later(0.6, () => { this.particles(c, 0xbfeaff, 40, 8, 0.9, GRAVITY * 0.5); this.particles(c, 0xffffff, 20, 6, 0.7, GRAVITY * 0.4); Sfx.play('slashHit', 0.6, c); });
+    this.onRag(R, 0.3, () => { R.centre(red.c); R.release(red, 1.6, 0); this.particles(red.c, 0xffffff, 14, 2, 0.5, 0); Sfx.play('pin', 0.3, red.c); });
+    this.later(0.85, () => { this.particles(red.c, 0xbfeaff, 40, 8, 0.9, GRAVITY * 0.5); this.particles(red.c, 0xffffff, 20, 6, 0.7, GRAVITY * 0.4); Sfx.play('slashHit', 0.6, red.c); });
   } },
-  bolt: { mode: 'fall', mat: finStd(0x1c1a18, { roughness: 0.9 }), extra(a, c) {
+  bolt: { wear: 0, mat: finStd(0x1c1a18, { roughness: 0.9 }), extra(a, c, red, R) {      // struck by lightning: charred, thrown up, twitching
+    R.shock = 0.5; R.push(0, 4, 0);
     const h = a.height || 5, grp = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color: 0xfff6b0, transparent: true, toneMapped: false, depthWrite: false });
     const top = new THREE.Vector3(a.pos.x + rand(-2, 2), a.pos.y + 40, a.pos.z + rand(-2, 2));
     let prev = top.clone();
@@ -200,7 +250,9 @@ const FIN_FX = {
     this.particles(c, 0xffe066, 40, 10, 0.7, GRAVITY * 0.4);
     Sfx.play('boom', 0.45, c);
   } },
-  void: { mode: 'pull', life: 1.3, mat: finStd(0x3a0a6e, { emissive: 0x2a0050 }), extra(a, c) {
+  void: { mode: 'pull', life: 1.0, mat: finStd(0x3a0a6e, { emissive: 0x2a0050 }), extra(a, c, red, R) {      // pulled off their feet into a black hole
+    R.pull = { c, k: 26 };
+    this.onRag(R, 0.3, () => R.release(red, 1.0, 1));
     const h = a.height || 5, s = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0x07000d }));
     const halo = new THREE.Mesh(new THREE.RingGeometry(1.08, 1.7, 40), new THREE.MeshBasicMaterial({ color: 0xb45cff, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
     s.add(halo); s.position.copy(c);
@@ -213,10 +265,22 @@ const FIN_FX = {
     Sfx.play('pin', 0.5, c);
   } },
   // ---- Finisher Pack 2
-  bubbles: { mode: 'float', op: 0.55, mat: finMat(0x8fe3ff, { opacity: 0.55 }), extra(a, c) {      // into soap bubbles, drifting up and popping
+  bubbles: { rag: { float: true, life: 3.4 }, extra(a, c, red, R) {      // carried up limp in a big soap bubble, which pops and drops them
     const h = a.height || 5, geo = this.bubbleGeo || (this.bubbleGeo = new THREE.SphereGeometry(1, 18, 12));
     const m = new THREE.MeshStandardMaterial({ color: finLin(0xd8f6ff), roughness: 0.04, metalness: 0.35, transparent: true, opacity: 0.42, depthWrite: false });
-    for (let i = 0; i < 18; i++) {
+    const big = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: finLin(0xd8f6ff), roughness: 0.04, metalness: 0.35, transparent: true, opacity: 0.26, depthWrite: false }));
+    const at = new THREE.Vector3();
+    big.scale.setScalar(0.01);
+    this.prop(big, 2.3, (p, k) => {
+      if (p.popped) return;
+      R.centre(at); p.mesh.position.copy(at);
+      p.mesh.scale.setScalar(Math.max(0.01, h * 0.5 * (1 - Math.pow(1 - Math.min(1, k * 5), 3)) * (1 + 0.04 * Math.sin(k * 40))));
+      if (k > 0.98 || R.dead) {
+        p.popped = true; p.mesh.visible = false; R.float = false; p.mesh.material.dispose();
+        this.particles(at, 0xe8fbff, 30, 0.9 * h, 0.4, 0); this.particles(at, 0xbff0ff, 12, 0.5 * h, 0.6, GRAVITY * 0.3); Sfx.play('pin', 0.55, at);
+      }
+    });
+    for (let i = 0; i < 18; i++) {      // (little ones, drifting up and popping)
       const b = new THREE.Mesh(geo, m), r = h * rand(0.025, 0.07), vx = rand(-0.12, 0.12) * h, vz = rand(-0.12, 0.12) * h, ph = rand(0, 6), up = h * rand(0.22, 0.4);
       b.scale.setScalar(r);
       b.position.set(c.x + rand(-0.14, 0.14) * h, a.pos.y + rand(0.1, 0.95) * h, c.z + rand(-0.14, 0.14) * h);
@@ -226,38 +290,45 @@ const FIN_FX = {
         if (k > 0.96 && !p.popped) { p.popped = true; p.mesh.visible = false; this.particles(p.mesh.position, 0xe8fbff, 7, 0.5 * h, 0.25, 0); }
       });
     }
+    this.later(2, () => m.dispose());
     this.particles(c, 0xbff0ff, 20, 0.6 * h, 0.6, -2);
     Sfx.play('pin', 0.35, c);
   } },
-  paint: { mode: 'fall', mat: () => finStd(pick(FIN_PAINTS), { roughness: 0.22, metalness: 0 })(), extra(a, c, red) {      // a burst of wet paint, splats on the floor
+  paint: { wear: 0.05, mat: () => finStd(pick(FIN_PAINTS), { roughness: 0.22, metalness: 0 })(), extra(a, c, red) {      // a burst of wet paint: covered in it as they fall, splats on the floor
     const h = a.height || 5, col = red.mat.color.clone().convertLinearToSRGB().getHex();
     for (let i = 0; i < 7; i++) { const ang = rand(0, Math.PI * 2), d = i ? rand(0.25, 0.75) * h : 0; finSpot(this, a.pos.x + Math.cos(ang) * d, a.pos.y, a.pos.z + Math.sin(ang) * d, (i ? rand(0.07, 0.16) : 0.3) * h, col, rand(2.2, 2.8), 0.92); }
     this.particles(c, col, 50, 2.6 * h, 0.9, GRAVITY * 0.55); this.particles(c, 0xffffff, 10, 1.2 * h, 0.4, GRAVITY * 0.4);
     Sfx.play('land', 0.6, c);
   } },
-  melt: { mode: 'melt', life: 1.5, mat: finStd(0x7dff5a, { roughness: 0.12, metalness: 0, emissive: 0x174f0c }), extra(a, c, red) {      // down into a puddle of goo
-    red.floor = a.pos.y;
-    finSpot(this, a.pos.x, a.pos.y, a.pos.z, 0.42 * (a.height || 5), 0x4fd13a, 2.4, 0.9);
-    this.later(0.15, () => this.particles(c, 0x7dff5a, 26, 0.5 * (a.height || 5), 1.0, GRAVITY * 0.4));
-    Sfx.play('land', 0.4, c);
-  } },
-  fireworks: { parts: false, extra(a, c) {      // off like a box of rockets, bursting overhead
-    const h = a.height || 5, geo = this.sparkGeo || (this.sparkGeo = new THREE.SphereGeometry(1, 10, 8));
-    this.particles(c, 0xffffff, 26, 1.2 * h, 0.4, 0); this.ring(a.pos, 0xff4fd8, 0.4, 3);
-    FIN_PAINTS.forEach((col, i) => {
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, toneMapped: false })), t = 0.5 + i * 0.09 + rand(0, 0.1);
-      m.scale.setScalar(h * 0.03); m.position.copy(c);
-      const v = new THREE.Vector3(rand(-0.3, 0.3), 1, rand(-0.3, 0.3)).normalize().multiplyScalar(h * rand(2.2, 2.6));     // (bursting just over the head: seen from close by too)
-      this.prop(m, t, (p, k, dt) => { p.mesh.position.addScaledVector(v, dt); v.y += GRAVITY * 0.3 * dt; if (Math.random() < 0.7) this.particles(p.mesh.position, 0xffd27a, 1, 0.1 * h, 0.35, -2); });
-      this.later(t, () => {
-        const at = m.position.clone();
-        this.particles(at, col, 44, 1.5 * h, 1.1, GRAVITY * 0.07); this.particles(at, 0xffffff, 12, 1.1 * h, 0.45, 0);
-        m.material.dispose(); Sfx.play('pin', 0.3, at);
-      });
+  melt: { mode: 'melt', life: 1.2, mat: finStd(0x7dff5a, { roughness: 0.12, metalness: 0, emissive: 0x174f0c }), extra(a, c, red, R) {      // they fall, then melt down into a puddle of goo
+    const h = a.height || 5;
+    this.onRag(R, 0.45, () => {
+      const at = R.centre(new THREE.Vector3());
+      red.floor = Math.max(0, R.ground());
+      R.release(red, 1.2, 0);
+      finSpot(this, at.x, red.floor, at.z, 0.42 * h, 0x4fd13a, 2.4, 0.9);
+      this.particles(at, 0x7dff5a, 26, 0.5 * h, 1.0, GRAVITY * 0.4);
+      Sfx.play('land', 0.4, at);
     });
-    Sfx.play('boom', 0.2, c);
   } },
-  meteor: { mode: 'hold', hold: 0.5, life: 2.0, extra(a, c) {      // a burning rock out of the sky, right on them
+  fireworks: { extra(a, c, red, R) {      // shot up into the sky, tumbling, sparks behind them, and bursting there
+    const h = a.height || 5, at = new THREE.Vector3();
+    R.push(rand(-1, 1), h * 4.4, rand(-1, 1)); R.spin(7);
+    this.particles(c, 0xffffff, 26, 1.2 * h, 0.4, 0); this.ring(a.pos, 0xff4fd8, 0.4, 3);
+    Sfx.play('boom', 0.2, c);
+    this.prop(new THREE.Object3D(), 0.55, () => { if (!R.dead) this.particles(R.centre(at), 0xffd27a, 2, 0.12 * h, 0.35, -2); });
+    this.onRag(R, 0.55, () => {
+      const o = R.centre(new THREE.Vector3());
+      R.end();
+      this.particles(o, 0xffffff, 30, 1.2 * h, 0.4, 0); Sfx.play('pin', 0.4, o);
+      FIN_PAINTS.forEach((col, i) => this.later(i * 0.08, () => {
+        const b = new THREE.Vector3(o.x + rand(-1, 1) * h * 0.4, o.y + rand(-0.3, 1) * h * 0.4, o.z + rand(-1, 1) * h * 0.4);
+        this.particles(b, col, 44, 1.5 * h, 1.1, GRAVITY * 0.07); this.particles(b, 0xffffff, 12, 1.1 * h, 0.45, 0);
+        Sfx.play('pin', 0.3, b);
+      }));
+    });
+  } },
+  meteor: { extra(a, c, red, R) {      // a burning rock out of the sky, right on them: it throws the body, charred
     const h = a.height || 5, grp = new THREE.Group();
     const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(h * 0.15, 1), new THREE.MeshStandardMaterial({ color: finLin(0x4a2a1a), emissive: finLin(0xff4a08), emissiveIntensity: 0.75, roughness: 0.9, flatShading: true }));
     const tail = new THREE.Mesh(new THREE.ConeGeometry(h * 0.14, h * 1.6, 14, 1, true), new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
@@ -273,9 +344,9 @@ const FIN_FX = {
     });
     this.later(0.5, () => {
       this.explosion(to, 0.9 * h); this.ring(a.pos, 0xff8a2a, 0.6, 6);
-      finSpot(this, a.pos.x, a.pos.y, a.pos.z, 0.5 * h, 0x160b06, 2.6, 0.8);
       this.particles(c, 0xffd27a, 30, 1.6 * h, 0.8, GRAVITY * 0.5);
       Sfx.play('boom', 0.6, to);
+      if (!R.dead) { R.blast(to, h * 5); R.wear(finStd(0x2a1d16, { roughness: 0.9, emissive: 0x3a1004 })()); }
     });
   } }
 };
@@ -283,7 +354,7 @@ const FIN_FX = {
 const FX = {
   group: null,
   tracers: [], tracerGeo: null,
-  rings: [], booms: [], gibs: [], nades: [],
+  rings: [], booms: [], gibs: [], nades: [], rags: [],
   P: null,
   pred: null,
 
@@ -324,7 +395,6 @@ const FX = {
       this.group.add(s);
       this.booms.push({ mesh: s, life: 0, max: 1, r: 1 });
     }
-    this.scorchTex = makeScorchTexture();
     const N = 420;
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
@@ -412,71 +482,82 @@ const FX = {
 
   /** an explosion (their ask, 2026-12-14: "more high quality"): a flash, a fireball of rolling fire going
       from white-hot to dark red, thick smoke rising and spreading after it, sparks, embers and bits thrown
-      out, a shock ring along the ground and a scorch left on it (Proj's puffs: projectiles.js). flash: a
-      flashbang's: white, no fire */
+      out, a shock ring along the ground (Proj's puffs: projectiles.js). On the ground or just over it, it
+      sits on it and goes up and out from it, none of it down into it (their ask, 2026-12-14: seen level, half
+      of it sank into the ground); and it leaves no scorch (theirs too). flash: a flashbang's: white, no fire */
   explosion(p, radius, flash) {
+    const R = radius, down = World.raycast(p, _ex1.set(0, -1, 0), R * 1.5);
+    const gy = down < R * 1.5 ? p.y - down : p.y < R * 1.5 ? 0 : null, low = gy !== null;
+    const o = _exO.copy(p);
+    if (low && o.y < gy + R * 0.7) o.y = gy + R * 0.7;
     const b = this.booms.find(x => x.life <= 0) || this.booms[0];
-    b.mesh.position.copy(p);
+    b.mesh.position.copy(o);
     b.mesh.material.color.set(flash ? 0xffffff : 0xfff0d0);
     b.mesh.visible = true;
     b.life = b.max = flash ? 0.3 : 0.22;
-    b.r = radius * (flash ? 3.2 : 2.6);
-    if (flash) { this.particles(p, 0xffffff, 30, 10, 0.45, 0); this.ring(p, 0xffffff, 0.3, radius * 1.2); return; }
+    b.r = R * (flash ? 3.2 : 2.6);
+    if (flash) { this.particles(p, 0xffffff, 30, 10, 0.45, 0); this.ring(p, 0xffffff, 0.3, R * 1.2); return; }
     if (!Proj.group) Proj.init();
-    const R = radius, P = Proj;
+    const P = Proj;
     for (let i = 0; i < 14; i++) {        // the fireball
-      const d = _ex1.set(rand(-1, 1), rand(-0.6, 1), rand(-1, 1)).normalize(), at = _ex2.copy(p).addScaledVector(d, R * rand(0, 0.35)), sp = rand(2, 6);
+      const d = _ex1.set(rand(-1, 1), rand(low ? -0.1 : -0.6, 1), rand(-1, 1)).normalize(), at = _ex2.copy(o).addScaledVector(d, R * rand(0, 0.35)), sp = rand(2, 6);
       P.puff(P.blaze, at, d.x * sp, d.y * sp + 1, d.z * sp, rand(0.6, 0.95), R * 0.55, R * rand(1.0, 1.4), 0.95, 0xffffff, 4, 1.5, true);
     }
     for (let i = 0; i < 8; i++) {         // its white-hot middle
-      const d = _ex1.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize();
-      P.puff(P.flames, p, d.x * 3, d.y * 3, d.z * 3, rand(0.14, 0.26), R * 0.5, R * rand(0.9, 1.2), 0.9, 0xffffff, 5, 0, true);
+      const d = _ex1.set(rand(-1, 1), rand(low ? 0 : -1, 1), rand(-1, 1)).normalize();
+      P.puff(P.flames, o, d.x * 3, d.y * 3, d.z * 3, rand(0.14, 0.26), R * 0.5, R * rand(0.9, 1.2), 0.9, 0xffffff, 5, 0, true);
     }
     for (let i = 0; i < 18; i++) {        // the smoke
-      const d = _ex1.set(rand(-1, 1), rand(-0.3, 1), rand(-1, 1)).normalize(), at = _ex2.copy(p).addScaledVector(d, R * rand(0.1, 0.5)), sp = rand(2, 5);
+      const d = _ex1.set(rand(-1, 1), rand(low ? 0 : -0.3, 1), rand(-1, 1)).normalize(), at = _ex2.copy(o).addScaledVector(d, R * rand(0.1, 0.5)), sp = rand(2, 5);
       P.puff(P.smoke, at, d.x * sp, d.y * sp + 0.6, d.z * sp, rand(1.5, 2.6), R * 0.5, R * rand(1.3, 1.9), 0.62, [0x2f2c2a, 0x45413d, 0x5c5752][i % 3], 1.6, 1.1);
     }
-    this.particles(p, 0xffd15a, 34, 16, 0.5, GRAVITY * 0.45);      // sparks
-    this.particles(p, 0xff6a1a, 20, 8, 1.1, GRAVITY * 0.3);        // embers
-    this.particles(p, 0x2b2622, 18, 11, 1.0, GRAVITY * 0.9);       // bits
-    // on the ground (or just over it): a shock ring along it, a scorch left on it
-    const down = World.raycast(p, _ex1.set(0, -1, 0), 3), gy = down < 3 ? p.y - down : p.y < 3 ? 0 : null;
-    if (gy !== null) {
-      this.ring(_ex2.set(p.x, gy, p.z), 0xffe2b0, 0.45, R * 1.3);
-      const m = new THREE.Mesh(this.discGeo || (this.discGeo = new THREE.CircleGeometry(1, 28)), new THREE.MeshBasicMaterial({ map: this.scorchTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-      m.rotation.x = -Math.PI / 2; m.position.set(p.x, gy + 0.03, p.z); m.scale.setScalar(R * 0.62); m.rotation.z = Math.random() * 6.28;
-      this.prop(m, 9, (q, k) => { if (q.gone) return; q.mesh.material.opacity = Math.min(1, (1 - k) / 0.3); if (k > 0.97) { q.gone = true; q.mesh.visible = false; q.mesh.material.dispose(); } });
-    }
+    this.particles(o, 0xffd15a, 34, 16, 0.5, GRAVITY * 0.45);      // sparks
+    this.particles(o, 0xff6a1a, 20, 8, 1.1, GRAVITY * 0.3);        // embers
+    this.particles(o, 0x2b2622, 18, 11, 1.0, GRAVITY * 0.9);       // bits
+    if (low) this.ring(_ex2.set(p.x, gy, p.z), 0xffe2b0, 0.45, R * 1.3);      // (a shock ring along the ground)
   },
 
-  /** break an R15 rig into flying parts (blocky knockout). As in their video (2026-12-08) the
-      parts then glow red, lose their weight and float up, fading away (one shared red material
-      per body, so they fade together) */
+  /** a body going (their ask, 2026-12-14: "the default finisher should be ragdoll"): it falls limp (ragdoll.js),
+      moving as it was, pushed by what killed it (a blast throws it); then the finisher's own way of going, if the
+      killer has one on that weapon (charms.js FIN_LOOKS; FIN_FX above) */
   gib(agent, impulse, impulseK, fin, killer) {
-    const rig = agent.rig;
-    rig.root.updateMatrixWorld(true);
-    const def = Assets.rigDefs.r15;
-    // a finisher (charms.js: the killer's, for the weapon it was): its own way of going; else the usual red
-    const F = FIN_FX[fin] ? fin : '', look = FIN_FX[F];
-    const c = new THREE.Vector3(agent.pos.x, agent.pos.y + (agent.height || 5) * 0.5, agent.pos.z);
+    const F = FIN_FX[fin] ? fin : '', look = FIN_FX[F], h = agent.height || STAND_HEIGHT;
+    const c = new THREE.Vector3(agent.pos.x, agent.pos.y + h * 0.5, agent.pos.z);
     const red = { mat: look.mat ? look.mat() : null, n: 0, mode: look.mode || 'fall', hold: look.hold || 0, op: look.op, c };
-    if (look.parts !== false) for (const part of Assets.r15Parts) {
-      const t = Assets.templates[part.mesh];
-      const j = rig.joints[part.joint];
-      const g = new THREE.Mesh(t.geometry, Assets.material(part.role, (rig.colors && rig.colors[part.role]) || '#cccccc'));
-      g.position.copy(t.position).sub(def.worldPivot[part.joint]).applyMatrix4(j.matrixWorld);
-      j.getWorldQuaternion(g.quaternion);
-      const v = red.mode === 'rise' ? new THREE.Vector3(rand(-0.25, 0.25), rand(0.4, 0.6), rand(-0.25, 0.25))
-        : red.mode === 'hold' ? new THREE.Vector3() : new THREE.Vector3(rand(-4, 4), rand(3, 8), rand(-4, 4));
-      if (impulse && red.mode !== 'rise' && red.mode !== 'hold') v.addScaledVector(impulse, (impulseK || 0.6) * rand(0.7, 1.2));
-      this.addGib(g, v, look.life || 1.7, red.mat || red.mode !== 'fall' ? red : null);
-      if (red.mode === 'rise' || red.mode === 'hold') this.gibs[this.gibs.length - 1].w.multiplyScalar(red.mode === 'hold' ? 0 : 0.08);
-    }
+    const push = impulse ? _gp.copy(impulse).multiplyScalar(Math.min(impulseK || 0.6, 1)) : _gp.set(rand(-1, 1), 0, rand(-1, 1));
+    const R = red.rag = this.ragdoll(agent, agent.vel || null, push, look.rag);
+    if (red.mat && look.wear !== undefined) { if (look.wear <= 0) R.wear(red.mat); else this.onRag(R, look.wear, () => R.wear(red.mat)); }
+    if (look.copy) this.gibCopy(agent, look.copy);
     // (its sounds are a finisher's, yours or someone else's: Settings, Audio. Sfx.play reads Sfx.kind;
     // what it starts for later (later, prop) keeps it)
     if (look.extra) {
       Sfx.kind = F ? (killer && !killer.isPlayer ? 'finOther' : 'fin') : null;
-      try { look.extra.call(this, agent, c, red); } finally { Sfx.kind = null; }
+      try { look.extra.call(this, agent, c, red, R); } finally { Sfx.kind = null; }
+    }
+  },
+  /** a body falling limp (ragdoll.js); 8 at most, the oldest going first */
+  ragdoll(agent, vel, push, opt) {
+    const R = new Ragdoll(this, agent, vel, push, opt);
+    this.rags.push(R);
+    while (this.rags.length > 8) this.rags.shift().end();
+    return R;
+  },
+  updateRags(dt) {
+    for (let i = this.rags.length - 1; i >= 0; i--) { const R = this.rags[i]; R.update(dt); if (R.dead) this.rags.splice(i, 1); }
+  },
+  /** fn t s from now, if the ragdoll R's still there then */
+  onRag(R, t, fn) { this.later(t, () => { if (!R.dead) fn(); }); },
+  /** a copy of the body in parts as it stands, going its own way (spec: mode, mat, life, op; the Spirit's ghost) */
+  gibCopy(agent, spec) {
+    const rig = agent.rig, def = Assets.rigDefs.r15, h = agent.height || STAND_HEIGHT;
+    const red = { mat: spec.mat(), n: 0, mode: spec.mode, hold: 0, op: spec.op, c: new THREE.Vector3(agent.pos.x, agent.pos.y + h * 0.5, agent.pos.z) };
+    for (const part of Assets.r15Parts) {
+      const t = Assets.templates[part.mesh], j = rig.joints[part.joint];
+      const g = new THREE.Mesh(t.geometry, red.mat);
+      g.position.copy(t.position).sub(def.worldPivot[part.joint]).applyMatrix4(j.matrixWorld);
+      j.getWorldQuaternion(g.quaternion);
+      this.addGib(g, new THREE.Vector3(rand(-0.25, 0.25), rand(0.4, 0.6), rand(-0.25, 0.25)), spec.life || 1.7, red);
+      this.gibs[this.gibs.length - 1].w.multiplyScalar(0.08);
     }
   },
   addGib(mesh, v, life, red) {
@@ -578,7 +659,10 @@ const FX = {
      to nothing side-on (none from behind). It stays about the same size on screen at any range,
      so a far-off sniper gives themselves away; walls still hide it. You never see your own. */
   glints: new Map(), glintTex: null, glintLens: {},
-  updateGlints() {
+  /** a scoped Sniper aiming your way glints (its strength: how straight at you). Drawn over everything near it
+      (their picture: the bloom covers the head), so it's hidden by a wall between you and its lens by a look
+      along the line (World.raycast) instead of by the depth: it fades out and in */
+  updateGlints(dt) {
     const cam = World.camera, now = new Set();
     for (const a of G.agents) {
       if (a.isPlayer || !a.alive || a.netHidden || a.unarmed || !a.weapon || !a.weapon.scope || !(a.ads > 0.5) || !a.rig.root.visible) continue;
@@ -591,32 +675,48 @@ const FX = {
       to.divideScalar(dist);
       const face = lookDir(a.bodyYaw, a.pitch, _gl3).dot(to);          // 1 = the scope looks right at you
       if (face <= 0.02) continue;
-      const x = Math.min(1, face / 0.95), I = Math.pow(x * x * (3 - 2 * x), 1.5);
-      let sp = this.glints.get(a);
-      if (!sp) {
-        if (!this.glintTex) this.glintTex = makeGlintTexture();
-        sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glintTex, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
-        this.group.add(sp); this.glints.set(a, sp);
+      let gl = this.glints.get(a);
+      if (!gl) {
+        if (!this.glintTex) this.glintTex = makeGlintTextures();
+        const sprite = map => {
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false, toneMapped: false }));
+          sp.renderOrder = 20;
+          this.group.add(sp);
+          return sp;
+        };
+        gl = { bloom: sprite(this.glintTex.bloom), streak: sprite(this.glintTex.streak), seen: 0 };
+        this.glints.set(a, gl);
       }
-      // (level, as their picture: the streak lies across, breathing a little longer and shorter)
-      const size = clamp(dist * 0.085, 0.8, 9) * (0.55 + 0.45 * I) * (1 + 0.12 * Math.sin(G.t * 11 + a.id * 1.7)) * 0.62;
-      sp.scale.set(size * GLINT_W * 0.8 * (0.85 + 0.15 * I) * (1 + 0.1 * Math.sin(G.t * 7.3 + a.id)), size, 1);
-      sp.material.opacity = Math.min(1, I * 1.15);
-      sp.position.copy(at).addScaledVector(to, Math.min(0.4, dist * 0.5));   // just in front of the gun
-      sp.visible = true;
+      const clear = World.raycast(at, to, dist) >= dist - 0.5;
+      gl.seen = clamp(gl.seen + (clear ? 1 : -1) * (dt || 0.016) * 12, 0, 1);
+      const x = Math.min(1, face / 0.95), I = Math.pow(x * x * (3 - 2 * x), 1.5) * gl.seen;
+      // (it shimmers: a quick flicker in its size, the streak breathing slower)
+      const tw = 1 + 0.09 * Math.sin(G.t * 13 + a.id * 1.7) + 0.05 * Math.sin(G.t * 31 + a.id * 0.9);
+      const size = clamp(dist * 0.12, 0.8, 16) * (0.5 + 0.5 * I) * tw;
+      gl.bloom.scale.set(size, size, 1);
+      gl.streak.scale.set(size * GLINT_STREAK * (0.85 + 0.15 * I) * (1 + 0.12 * Math.sin(G.t * 7.3 + a.id)), size * 0.25, 1);
+      gl.bloom.material.opacity = Math.min(1, I * 1.3);
+      gl.streak.material.opacity = Math.min(1, I * 1.15);
+      gl.bloom.position.copy(at).addScaledVector(to, Math.min(0.4, dist * 0.5));   // just in front of the gun
+      gl.streak.position.copy(gl.bloom.position);
+      gl.bloom.visible = gl.streak.visible = I > 0.01;
       now.add(a);
     }
-    for (const [a, sp] of this.glints) {
+    for (const [a, gl] of this.glints) {
       if (now.has(a)) continue;
-      sp.visible = false;
-      if (!G.agents.includes(a)) { this.group.remove(sp); sp.material.dispose(); this.glints.delete(a); }
+      gl.bloom.visible = gl.streak.visible = false;
+      gl.seen = 0;
+      if (!G.agents.includes(a)) {
+        for (const sp of [gl.bloom, gl.streak]) { this.group.remove(sp); sp.material.dispose(); }
+        this.glints.delete(a);
+      }
     }
   },
 
   update(dt) {
     Proj.update(dt);                 // (the RPG's rockets, arrows, daggers: projectiles.js)
     this.updateHitFlash(dt);
-    this.updateGlints();
+    this.updateGlints(dt);
     for (const t of this.tracers) if (t.life > 0) this.updateTracer(t, dt);
     for (const r of this.rings) {
       if (r.life <= 0) continue;
@@ -653,6 +753,7 @@ const FX = {
     P.geo.setDrawRange(0, n);
     P.geo.attributes.position.needsUpdate = true;
     P.geo.attributes.color.needsUpdate = true;
+    this.updateRags(dt);              // (the bodies: ragdoll.js)
     for (let i = this.gibs.length - 1; i >= 0; i--) {
       const g = this.gibs[i], s = g.red, mode = s ? s.mode : 'fall';
       g.life -= dt;
@@ -731,6 +832,8 @@ const FX = {
   clearAll() {
     for (const g of this.gibs) this.dropGib(g);
     this.gibs.length = 0;
+    for (const R of this.rags) R.end();
+    this.rags.length = 0;
     for (const g of this.nades) this.group.remove(g.mesh);
     this.nades.length = 0;
     this.P.list.length = 0;

@@ -652,6 +652,7 @@ const Charms = {
     const eyeTop = -2 * Rv + r + E.r;                             // (the charm's loop's top wire's middle: on the ring's bottom)
     const eye = new THREE.Mesh(new THREE.TorusGeometry(E.R, E.r, 10, 28), this.hookMat());
     eye.rotation.y = Math.PI / 2;                                 // (across the ring, as chain links)
+    eye.userData.eye = true;
     eye.position.y = eyeTop - E.R;
     if (hang) {
       // hung by that part, the loop through it: tipped so its weight hangs straight under where it rests on
@@ -718,7 +719,7 @@ const Charms = {
     const bb = new THREE.Box3().setFromObject(body), size = bb.getSize(new THREE.Vector3()), L = Math.max(size.x, size.y, size.z);
     const lerp = (a, b, k) => a + (b - a) * k, Lc = this.akLen() * CHARM_SIZE;
     const ray = new THREE.Raycaster(), hitAt = (f, d) => { ray.set(f, d); ray.far = L * 3; const h = ray.intersectObject(body, true)[0]; return h ? h.point : null; };
-    let P, dir, host = body, mount = 'hook', face = null;
+    let P, dir, host = body, mount = 'hook', face = null, turn = false;
     if (def.cls === 'grenade' && parts.pin) {
       // (the pull ring's lowest point: the glass ring goes through it there, its top resting on the
       // pull ring's wire)
@@ -767,14 +768,19 @@ const Charms = {
         P = c.clone(); P.z += CHARM_RING.r * Lc;
         dir = new THREE.Vector3(-1, 0, 0);
         mount = 'thru'; face = new THREE.Vector3(1, 0, 0);
+        turn = true;            // (the ring across the handle, through the hole, the charm facing out of its side: their picture, 2026-12-14)
       } else if (def.cls === 'bow') {
-        // (the Bow, 2026-12-14: by the arrow's rest (their picture; it had hung from the upper limb): from the
-        // grip's right side where the arrow crosses it on the left, the model's point on the grip's face. The
-        // grip doesn't bend as it's drawn (bow.js))
+        // (the Bow: on the arrow, not the bow (their call, 2026-12-14, with a picture: "the charm is actually on
+        // the arrow's top but lower and not on the bow"): its ring over the shaft just ahead of the grip (the
+        // model's point: the shaft's top there), round it, the charm hanging under it. It goes with the arrow,
+        // back as it's drawn and away when it's shot, back with the next. First person's faces you, the ring as it
+        // is; a body's faces out of the bow's side, the ring turned to stay round the shaft (r15 below))
         const c = Assets.points(def.model).charm;
-        if (!c) return (this.points[id] = null);
-        P = c.clone();
-        dir = new THREE.Vector3(-1, 0, 0);
+        if (!c || !parts.mag) return (this.points[id] = null);
+        host = parts.mag;
+        P = c.clone(); P.y += CHARM_RING.r * Lc;
+        dir = new THREE.Vector3(0, 0, 1);
+        mount = 'thru'; face = new THREE.Vector3(0, 0, 1);
       } else {
         // (a gun: toward the middle, so first person sees it: from the back, 45% of the way for the long
         // ones; a pistol's halfway along, in front of the hand that holds it. The RPG's tube rides on the
@@ -791,7 +797,7 @@ const Charms = {
     // the ball (put() works out the lean for each charm: its size, its hook)
     host.updateMatrixWorld(true);
     const ws = host.getWorldScale(new THREE.Vector3()).x || 1;
-    const rec = (P, dir, face, mount) => {
+    const rec = (P, dir, face, mount, turn) => {
       const side = new THREE.Vector3(-dir.z, 0, dir.x), sticks = [];
       for (const k of [0.3, 0.55, 0.8, 1]) for (const w of [-0.3, 0, 0.3]) {
         const f = P.clone().addScaledVector(dir, -L); f.y -= k * Lc; f.addScaledVector(side, w * Lc);
@@ -802,9 +808,9 @@ const Charms = {
       }
       const local = host.worldToLocal(P.clone()), out = host.worldToLocal(P.clone().sub(dir)).sub(local).normalize();
       const lf = face ? host.worldToLocal(P.clone().add(face)).sub(local).normalize() : null;
-      return { host: host === body ? 'body' : 'pin', p: local, out, face: lf, mount, sticks, s: Lc / ws, Lc };
+      return { host: host === body ? 'body' : host === parts.mag ? 'mag' : 'pin', p: local, out, face: lf, mount, turn: !!turn, sticks, s: Lc / ws, Lc };
     };
-    const at = rec(P, dir, face, mount);
+    const at = rec(P, dir, face, mount, turn);
     // (the RPG on a body, 2026-12-14: its tube rides on the right shoulder, its left side against the head and
     // the left arm reaching across to its front end, where that hand holds it: hidden from every side there.
     // A body's hangs from the tube's right side, out where everyone sees it, 80% of the way along, ahead of
@@ -813,6 +819,8 @@ const Charms = {
       const d2 = new THREE.Vector3(-1, 0, 0), f2 = new THREE.Vector3(bb.max.x + L, lerp(bb.min.y, bb.max.y, 0.66), lerp(bb.max.z, bb.min.z, 0.8));
       at.r15 = rec(hitAt(f2, d2) || f2.clone().addScaledVector(d2, L), d2, null, 'hook');
     }
+    // (the Bow on a body: facing out of its side, where everyone sees it, the ring turned to stay round the arrow)
+    if (def.cls === 'bow') at.r15 = rec(P, dir, new THREE.Vector3(1, 0, 0), 'thru', true);
     return (this.points[id] = at);
   },
   /** where a charm goes on an attached weapon: { host: the part or joint it hangs from, p: the point
@@ -824,7 +832,7 @@ const Charms = {
     if (!at.fists) {
       // (a body's own point, where it has one: the RPG's)
       const host = att.parts && att.parts[at.host], a = at.r15 && att.rig && att.rig.type === 'r15' ? at.r15 : at;
-      return host ? { host, p: a.p, s: a.s, out: a.out, face: a.face, mount: a.mount, sticks: a.sticks, Lc: a.Lc, spare: at.host === 'pin' ? att.parts.spare || null : null } : null;
+      return host ? { host, p: a.p, s: a.s, out: a.out, face: a.face, mount: a.mount, turn: a.turn, sticks: a.sticks, Lc: a.Lc, spare: at.host === 'pin' ? att.parts.spare || null : null } : null;
     }
     const rig = att.rig, type = rig && rig.type === 'r15' ? 'r15' : 'vm', fr = rig && at[type], host = fr && rig.joints && rig.joints[fr.j];
     if (!host) return null;
@@ -854,6 +862,10 @@ const Charms = {
   hangOn(att, host, sp, look, vm) {
     const root = new THREE.Group(), model = this.model(look), hang = new THREE.Group(), hd = model.userData.hd || 0.2;
     root.position.copy(sp.p); root.scale.setScalar(sp.s);
+    // (a ring through a hole in the side it faces out of, or round a rod across it: turned a quarter, the
+    // charm's own loop with it (not one through a part of the charm), so it goes through: the Daggers' handle,
+    // the Bow's arrow on a body)
+    if (sp.turn) model.traverse(o => { if (o.userData.ring || (o.userData.eye && !o.userData.link)) o.rotation.y += Math.PI / 2; });
     const yawOf = d => Math.atan2(d.x, d.z);
     const face = sp.face || sp.out, yaw = yawOf(face);
     // (its lean out from the weapon, in the charm's units: hooked, the hook holds it out this far)

@@ -239,7 +239,7 @@ const Spec = {
     if (G.state !== 'spec') return;
     const v = Net.agentOf(m.v), k = m.k ? Net.agentOf(m.k) : null;
     if (!v || !v.alive) return;
-    const wid = isWeaponId(m.w) ? m.w : null, tag = m.g === 'backstab' ? 'backstab' : null;
+    const wid = isWeaponId(m.w) ? m.w : null, tag = m.g === 'backstab' || m.g === 'direct' ? m.g : null;
     v.hp = 0;
     Combat.kill(v, k, wid, !!m.h, null, tag);
     UI.killfeed(k, v, wid, !!m.h, tag);

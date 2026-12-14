@@ -284,8 +284,9 @@ const Proj = {
     if (p.kind === 'rocket') {
       // a direct hit: its full damage to them (100), then it goes off on them like a grenade, the blast's
       // own damage (50) to everyone else in it (their numbers, 2026-12-14: "RPG explosion damage is 50 and
-      // bodyshot is 100"; Rivals' too). They're thrown with the rest
-      Combat.damage(ag, def.damage * (hit.head ? def.head : 1), p.owner, hit.head, at, p.id, dir);
+      // bodyshot is 100"; Rivals' too). They're thrown with the rest. It's a critical hit, wherever it lands
+      // (their ask, 2026-12-14: its damage number as one: 'direct')
+      Combat.damage(ag, def.damage * (hit.head ? def.head : 1), p.owner, hit.head, at, p.id, dir, 'direct');
       this.explode(p, ag);
       return;
     }

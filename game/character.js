@@ -100,29 +100,32 @@ class Agent {
     this.equip(0, true);
   }
 
-  get weapon() { return WEAPON_DEFS[this.loadout[this.slot]]; }
+  get weapon() { return WEAPON_DEFS[this.loadout[this.slot]] || WEAPON_DEFS.fists; }      // (none left, an admin's deleted them all: empty hands anyway)
 
   /** full mags and reserve, utilities reset (grenade ready, flashbangs back to their per-round count) */
-  refill() {
-    for (const id of this.loadout) {
-      const d = WEAPON_DEFS[id];
-      if (d.mag) { this.ammo[id] = d.mag; this.reserve[id] = d.reserve || 0; }
-      if (d.throwable) { this.utilCd[id] = 0; this.nades[id] = d.perRound || 0; }
-    }
+  refill() { for (const id of this.loadout) this.refillOne(id); }
+  refillOne(id) {
+    const d = WEAPON_DEFS[id];
+    if (!d) return;
+    if (d.mag) { this.ammo[id] = d.mag; this.reserve[id] = d.reserve || 0; }
+    if (d.throwable) { this.utilCd[id] = 0; this.nades[id] = d.perRound || 0; }
   }
 
   utilReady(id) {
     const d = WEAPON_DEFS[id];
     if (!d || !d.throwable) return false;
-    if (G.state === 'range') return true;
+    if (G.state === 'range' || (this.isPlayer && AdminTools.get('ammo'))) return true;      // (Infinite Ammo: admin.js)
     return d.recharge ? (this.utilCd[id] || 0) <= 0 : (this.nades[id] || 0) > 0;
   }
 
+  /** ids: the four you picked (an admin's spawned ones go on after them, admin.js extra; baseN: how many of the
+      four are still there) */
   setLoadout(ids) {
-    this.loadout = ids.slice();
+    this.loadout = this.kit(ids);
+    this.baseN = Math.min(4, ids.length);
     this.refill();
     this.nadeState = null;
-    this.equip(Math.min(this.slot, 3), true);
+    this.equip(Math.min(this.slot, this.loadout.length - 1), true);
   }
 
   setUnarmed(on) {
@@ -158,7 +161,7 @@ class Agent {
   /** keepSounds: the automatic way back after a quick melee / quick utility (the punch or slash
       finishes; it wasn't you switching) */
   equip(slot, instant, keepSounds) {
-    if (slot < 0 || slot > 3) return;
+    if (slot < 0 || slot >= this.loadout.length) return;
     const id = this.loadout[slot];
     const def = WEAPON_DEFS[id];
     if (this.unarmed) { this.slot = slot; return; }
@@ -198,6 +201,11 @@ class Agent {
   }
 
   quickSwitch() { this.equip(this.lastSlot); }
+  /** the four ids with an admin's spawned weapons after them (admin.js Equip Weapon; most have none) */
+  kit(ids) { return this.extra && this.extra.length ? ids.slice(0, 4).concat(this.extra) : ids.slice(); }
+  /** where your melee (2) or your utility (3) is on your hotbar (-1: not there). The usual four: slots 2 and 3;
+      an admin's deleted and spawned weapons move them (admin.js) */
+  slotOf(k) { return this.loadout.findIndex(id => WEAPON_DEFS[id] && WEAPON_DEFS[id].slot === k); }
 
   /* Reload in two parts. Part 1 loads the new magazine (the ammo is in at the end of it).
      Part 2 is the rest of the animation (racking the gun): a cooldown you can skip by
@@ -207,12 +215,12 @@ class Agent {
       never run dry, and in the range an empty reserve fills straight back up. */
   spareAmmo(def) {
     if (!this.isPlayer || !def.reserve) return Infinity;
-    if (this.reserve[def.id] <= 0 && (G.state === 'range' || AdminTools.get('reserve'))) this.reserve[def.id] = def.reserve;     // (Infinite Ammo Reserve: admin.js)
+    if (this.reserve[def.id] <= 0 && (G.state === 'range' || (this.isPlayer && (AdminTools.get('reserve') || AdminTools.get('ammo'))))) this.reserve[def.id] = def.reserve;     // (Infinite Ammo Reserve: admin.js)
     return this.reserve[def.id] || 0;
   }
   takeAmmo(def, n) {
     const got = Math.min(n, this.spareAmmo(def));
-    if (this.isPlayer && def.reserve && !AdminTools.get('reserve')) this.reserve[def.id] -= got;
+    if (this.isPlayer && def.reserve && !AdminTools.get('reserve') && !AdminTools.get('ammo')) this.reserve[def.id] -= got;
     return got;
   }
 
@@ -621,14 +629,15 @@ class Agent {
   /** F: one melee attack from any weapon, then back to it. With the knife it is the
       stab: a backstab kills, otherwise it does normal knife damage. */
   quickMelee(dir) {
-    if (!this.alive || this.unarmed || this.nadeState) return;
-    const knife = WEAPON_DEFS[this.loadout[2]].cls === 'knife';
+    const ms = this.slotOf(2);
+    if (!this.alive || this.unarmed || this.nadeState || ms < 0) return;
+    const knife = WEAPON_DEFS[this.loadout[ms]].cls === 'knife';
     // the stab's cooldown runs whatever you hold, so switching can't skip it
-    if (knife && this.stabCd > 0) { if (this.isPlayer) { Sfx.play('empty', 0.6); UI.flashSlot(2); } return; }
-    if (this.slot === 2) { if (this.fireCd <= 0) this.startMelee(dir, knife); return; }
+    if (knife && this.stabCd > 0) { if (this.isPlayer) { Sfx.play('empty', 0.6); UI.flashSlot(ms); } return; }
+    if (this.slot === ms) { if (this.fireCd <= 0) this.startMelee(dir, knife); return; }
     if (this.quickBackT > 0) return;
     const back = this.slot;
-    this.equip(2, true);
+    this.equip(ms, true);
     this.quickReturn = back;
     this.equipT = 0; this.fireCd = 0;
     this.startMelee(dir, knife);
@@ -701,11 +710,12 @@ class Agent {
   /** G: pull the utility out and start the throw; letting go of G throws it. Afterwards you're
       back on what you held: G while already holding the utility keeps you on it */
   quickUtil() {
-    if (!this.alive || this.unarmed || this.nadeState) return false;
-    const id = this.loadout[3];
-    if (!this.utilReady(id)) { if (this.isPlayer) { Sfx.play('empty', 0.6); UI.flashSlot(3); } return false; }
+    const us = this.slotOf(3);
+    if (!this.alive || this.unarmed || this.nadeState || us < 0) return false;
+    const id = this.loadout[us];
+    if (!this.utilReady(id)) { if (this.isPlayer) { Sfx.play('empty', 0.6); UI.flashSlot(us); } return false; }
     const back = this.slot;
-    if (this.slot !== 3) this.equip(3, true);
+    if (this.slot !== us) this.equip(us, true);
     this.quickReturn = back;
     this.equipT = 0; this.fireCd = 0;
     return this.beginThrow(true);
@@ -774,7 +784,7 @@ class Agent {
   }
 
   consumeUtil(def) {
-    if (G.state === 'range') return;
+    if (G.state === 'range' || (this.isPlayer && AdminTools.get('ammo'))) return;      // (Infinite Ammo: admin.js)
     if (def.recharge) this.utilCd[def.id] = def.recharge;
     else this.nades[def.id] = Math.max(0, (this.nades[def.id] || 0) - 1);
   }
@@ -789,13 +799,13 @@ class Agent {
     // G from another slot goes back to that slot. Bots go back to a gun.
     let back = quick ? this.quickReturn : this.slot;
     if (!this.isPlayer && back === 3 && !this.utilReady(id)) back = this.lastSlot !== 3 ? this.lastSlot : 0;
-    if (back === this.slot) { if (this.utilReady(id)) this.equip(3); else if (this.isPlayer) UI.onAmmo(); }
+    if (back === this.slot) { if (this.utilReady(id)) this.equip(this.slot); else if (this.isPlayer) UI.onAmmo(); }
     else if (quick) this.returnFromQuick(back);
     else this.equip(back);
   }
 
   /** holding the utility slot with nothing to throw (thrown and recharging, or used up) */
-  utilEmpty() { return this.slot === 3 && !this.nadeState && !this.unarmed && !this.utilReady(this.loadout[3]); }
+  utilEmpty() { const d = WEAPON_DEFS[this.loadout[this.slot]]; return !!d && d.slot === 3 && !this.nadeState && !this.unarmed && !this.utilReady(d.id); }
 
   /** for the HUD clock while you hold them: the knife's stab and the utility's recharge.
       Unlike the end of a reload, these can't be skipped by switching. */
@@ -931,7 +941,7 @@ class Agent {
     for (const k in this.utilCd) if (this.utilCd[k] > 0) this.utilCd[k] = Math.max(0, this.utilCd[k] - dt);
     // you, holding the utility slot empty-handed: the next one comes out by itself once it's back
     const empty = this.isPlayer && this.utilEmpty();
-    if (this.utilWasEmpty && !empty && this.slot === 3 && !this.nadeState && !this.unarmed) this.equip(3);
+    if (this.utilWasEmpty && !empty && this.weapon.slot === 3 && !this.nadeState && !this.unarmed) this.equip(this.slot);
     this.utilWasEmpty = empty;
     if (this.inspecting > 0) this.inspecting = Math.max(0, this.inspecting - dt);
     if (this.rl) this.updateReload(dt);
@@ -944,7 +954,7 @@ class Agent {
     if (this.quickBackT > 0) {
       this.quickBackT -= dt;
       // (Quick Attack Keeping, Settings: still holding the key, you keep it)
-      if (this.quickBackT <= 0 && this.slot === 2 && !(this.isPlayer && PlayerCtl.keepQuick())) this.returnFromQuick(this.quickReturn);
+      if (this.quickBackT <= 0 && this.weapon.slot === 2 && !(this.isPlayer && PlayerCtl.keepQuick())) this.returnFromQuick(this.quickReturn);
     }
     if (this.nadeState) this.updateThrow(dt);
     if (!this.alive) return;
@@ -1110,7 +1120,7 @@ const Combat = {
   canHurt(a, b) {
     if (!a || b.invulnerable || b.netHidden) return false;
     if (a === b) return false;
-    if (b.kind === 'npc') return false;
+    if (b.kind === 'npc' || G.state === 'lobby') return false;     // (the lobby: an admin's weapons there hurt no one. admin.js)
     if (b.kind === 'dummy') return true;
     if (this.ffa) return true;
     return a.team !== b.team;
@@ -1159,7 +1169,10 @@ const Combat = {
   damage(victim, amount, attacker, head, hitPos, weaponId, dir, tag) {
     if (!victim.alive || amount <= 0) return;
     if (victim.isPlayer && AdminTools.get('god')) return;                          // (Invincibility: admin.js)
-    if (attacker && attacker.isPlayer && victim !== attacker && AdminTools.get('ohko')) amount = Math.max(amount, victim.hp || 0, 1);   // (OHKO)
+    if (attacker && attacker.isPlayer && victim !== attacker && AdminTools.get('ohko')) amount = Math.max(amount, ADM_OHKO, victim.hp || 0);   // (OHKO: 999)
+    // a critical hit (its number, marker and sound): a headshot, a backstab, an RPG's rocket right on them (their
+    // ask, 2026-12-14: "RPG body shot is always critical shot so it should show like critical shot damage number")
+    const crit = head || tag === 'backstab' || tag === 'direct';
     if (G.state === 'spec') return;           // watching a match: the server says who's hurt (Spec.netDamage)
     if (G.state === 'match' && Match.phase !== 'fight') return;
     if (G.state === 'match' && Match.net) {
@@ -1168,10 +1181,10 @@ const Combat = {
       // The hit marker and damage number show at once.
       if (attacker === G.player && victim.kind === 'remote') {
         Net.hit(victim, amount, head, weaponId, tag);
-        UI.hitmarker(head || tag === 'backstab', false);
+        UI.hitmarker(crit, false);
         FX.hitFlash(victim);
-        Sfx.play(head || tag === 'backstab' ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
-        if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
+        Sfx.play(crit ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
+        if (hitPos) DmgNumbers.show(victim, hitPos, amount, crit);
       }
       return;
     }
@@ -1180,10 +1193,10 @@ const Combat = {
     victim.taken += amount;
     if (attacker && attacker !== victim) { attacker.damage += amount; victim.hitters.add(attacker); }
     if (attacker && attacker.isPlayer && attacker !== victim) {
-      UI.hitmarker(head || tag === 'backstab', victim.hp <= 0);
+      UI.hitmarker(crit, victim.hp <= 0);
       FX.hitFlash(victim);
-      Sfx.play(head || tag === 'backstab' ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
-      if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
+      Sfx.play(crit ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
+      if (hitPos) DmgNumbers.show(victim, hitPos, amount, crit);
     }
     if (victim.isPlayer) { UI.hurt(amount, attacker); Sfx.play('hurt', 0.5); }
     for (const f of this.onDamage) f(victim, amount, attacker);
@@ -1249,7 +1262,7 @@ const Combat = {
     // enemies take damage — a grenade never hurts its thrower or their team. skip: a rocket's direct hit
     // (they took its full damage already: projectiles.js)
     for (const a of G.agents) {
-      if (!a.alive || a.kind === 'npc') continue;
+      if (!a.alive || a.kind === 'npc' || a === g.spare || (g.only && a !== g.only)) continue;
       const c = _v1.set(a.pos.x, a.pos.y + a.height * 0.5, a.pos.z);
       const d = c.distanceTo(p);
       if (d > def.radius) continue;

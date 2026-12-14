@@ -734,7 +734,7 @@
     const md = r.mod;
     if (md && rel !== 'self') {
       if (md.can) h += (md.ing ? B('kick', 'orange', 'KICK') : '') + (md.ban ? B('banedit', 'blue', 'CHANGE BAN') + B('unban', '', 'UNBAN') : B('ban', 'red', 'BAN'));
-      if (md.me === 'owner') h += B('admin', 'gold', md.r === 'admin' ? 'REMOVE ADMIN' : 'MAKE ADMIN') + B('cubes', 'purple', 'SEND CUBES');
+      if (md.me === 'owner') h += B('admin', 'gold', md.r === 'admin' ? 'REMOVE ADMIN' : 'MAKE ADMIN') + B('cubes', 'purple', 'SEND CUBES') + B('credit', 'green', 'SEND CREDIT');
     }
     // (the Owner's own page: Send Cubes to themselves, server.js gift)
     if (md && rel === 'self' && md.me === 'owner') h += B('cubes', 'purple', 'SEND CUBES');
@@ -757,6 +757,7 @@
       else if (k === 'admin') twice(b, md.r === 'admin' ? 'REMOVE? CLICK AGAIN' : 'MAKE ADMIN? CLICK AGAIN',
         () => call('setadmin', { name: c.n, on: md.r === 'admin' ? 0 : 1 }).then(x => redo(x, md.r === 'admin' ? nameOf(c) + ' isn\'t an admin any more' : nameOf(c) + ' is an admin now')));
       else if (k === 'cubes') b.onclick = () => cubesBox(t);
+      else if (k === 'credit') b.onclick = () => creditBox(t);
       else if (k === 'unf') twice(b, 'UNFRIEND? CLICK AGAIN', () => call('fdel', { name: c.n }).then(x => redo(x, 'Unfriended')));
       else if (k === 'block') twice(b, 'BLOCK? CLICK AGAIN', () => call('block', { name: c.n, on: 1 }).then(x => redo(x, 'Blocked')));
       else b.onclick = busy(b, act[k]);
@@ -842,6 +843,27 @@
     });
     why.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); btn.click(); } });
     why.focus();
+  }
+  /** the Owner's Send Credit: made for them, onto their account at once (server.js giftcredit; their ask, 2026-12-14) */
+  function creditBox(t) {
+    const box = modal(`<h2>Send ${esc(t.dn)} Credit</h2><div class="sub">As the Owner, yours has no end. It goes on their account at once, to spend in the game's Shop (an account holds at most $200).</div>`
+      + `<div class="mamt"><input type="text" inputmode="numeric" maxlength="3" value="5" autocomplete="off"></div>`
+      + `<div class="mq">${[1, 5, 10, 25, 50, 100].map(q => `<button class="btn sm dark" data-q="${q}">$${q}</button>`).join('')}</div>`
+      + `<div class="err"></div><div class="macts"><button class="btn dark" data-x>CANCEL</button><button class="btn green" data-go>SEND</button></div>`);
+    $$('[data-x]', box).forEach(x => { x.onclick = closeModal; });
+    const inp = $('.mamt input', box), err = $('.err', box), btn = $('[data-go]', box);
+    inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, ''); });
+    $$('[data-q]', box).forEach(q => { q.onclick = () => { inp.value = q.dataset.q; }; });
+    btn.onclick = busy(btn, async () => {
+      const k = Math.floor(+inp.value) || 0;
+      if (k < 1) { err.textContent = 'Pick how many dollars.'; return; }
+      const r = await call('giftcredit', { name: t.name, c: k * 100 });
+      if (r.out) { goLogin(); return; }
+      if (!r.ok) { err.textContent = r.error || 'That didn\'t work.'; return; }
+      closeModal();
+      toast(`Sent ${t.dn} $${k} of Credit`);
+    });
+    inp.focus(); inp.select();
   }
   /** the Owner's Send Cubes: free, to anyone (the game's Send Gift, server.js gift) */
   function cubesBox(t) {
@@ -1114,9 +1136,11 @@
     const el = $('#cr');
     if (!el) return;
     const c = r.credit | 0, max = r.max || 20000, tx = Array.isArray(r.tx) ? r.tx : [];
-    el.innerHTML = `<h2>Credit</h2><div class="cr-n${c < 0 ? ' neg' : ''}">${cents(c)}</div>`
-      + '<div class="sub">Money kept on your account: in the game\'s Shop, cube packs and the Premium Pass are yours in one click. It stays in Web Rivals: it can\'t be cashed out or moved to another account.</div>'
-      + (r.payOn ? `<div class="cr-add">${(r.add || []).map(n => `<button class="btn" data-n="${n}"${c + n > max ? ` disabled title="An account holds at most ${cents(max)}"` : ''}>ADD ${cents(n)}</button>`).join('')}</div>`
+    // (the Owner's has no end: ∞, nothing to add. Their ask, 2026-12-14)
+    el.innerHTML = `<h2>Credit</h2><div class="cr-n${c < 0 && !r.inf ? ' neg' : ''}">${r.inf ? '∞' : cents(c)}</div>`
+      + (r.inf ? '<div class="sub">As the Owner, your Credit has no end: everything in the game\'s Shop is yours for nothing. Send a player some with SEND CREDIT on their profile.</div>'
+        : '<div class="sub">Money kept on your account: in the game\'s Shop, cube packs and the Premium Pass are yours in one click. It stays in Web Rivals: it can\'t be cashed out or moved to another account.</div>')
+      + (r.inf ? '' : r.payOn ? `<div class="cr-add">${(r.add || []).map(n => `<button class="btn" data-n="${n}"${c + n > max ? ` disabled title="An account holds at most ${cents(max)}"` : ''}>ADD ${cents(n)}</button>`).join('')}</div>`
         : '<div class="sub" style="margin-top:12px">Adding Credit isn\'t switched on for this server yet.</div>')
       + '<div class="cr-h">History</div>'
       + (tx.length ? `<div class="cr-tx">${tx.map(t => `<span class="d">${date(t.at)}</span><span>${esc(t.what)}</span><span class="${t.n < 0 ? 'neg' : 'pos'}">${t.n < 0 ? '−' : '+'}${cents(Math.abs(t.n))}</span>`).join('')}</div>`

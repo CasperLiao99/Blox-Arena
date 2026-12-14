@@ -64,6 +64,18 @@ const Bow = {
     if (S) S.geometry = rest.string.clone();
     att.bow = { body: B, string: S, rest, draw: 0 };
   },
+  /** a Bow's parts (Assets.weaponParts) at full draw, for its pictures (their ask, 2026-12-14: "the bow icon
+      should show the draw bow (dont show hands)"): the limbs bent, the string pulled back to the nock and the
+      arrow drawn back with it, on their own copies of the meshes. -> what to release() once it's been shot */
+  drawn(parts) {
+    const att = { parts };
+    this.setup(att);
+    if (!att.bow) return null;
+    const D = this.info.D;
+    this.pose(att, { position: new THREE.Vector3(0, 0, D) });
+    if (parts.mag) parts.mag.position.z += D;          // (the arrow, back with the string: +z is back toward you)
+    return att;
+  },
   /** (put away: its copies go) */
   release(att) {
     const b = att && att.bow;
@@ -95,8 +107,8 @@ const Bow = {
     g.attributes.position.needsUpdate = true;
     g.attributes.normal.needsUpdate = true;
     // the string: from each bent tip to the nock, drawn back by d (its thickness carried along as it was).
-    // The arrow lies on the bow's left side (on its rest), its nock that far off the string's line: drawn, the
-    // string goes over to it (w)
+    // Were the nock off the string's line (the arrow once lay on the bow's left side; it's in the middle since
+    // 2026-12-14), drawn, the string would go over to it (w)
     if (b.string) {
       const tT = this.bend(I, I.tipT, th, _bw5), tB = this.bend(I, I.tipB, th, _bw6);
       const nk = _bw7.copy(I.nock); nk.z += d * I.D;

@@ -444,7 +444,7 @@ const Net = {
     return p && p.agent && p.agent.ctx !== 'lobby' && G.agents.includes(p.agent) ? p.agent : null;
   },
   setLoad(p, l) {
-    if (!Array.isArray(l) || l.length !== 4 || !l.every(isWeaponId)) return;
+    if (!Array.isArray(l) || l.length > 9 || !l.every(isWeaponId)) return;     // (an admin's: more or fewer than four, admin.js)
     p.load = l.slice();
     if (p.agent && p.agent.ctx !== 'lobby') p.agent.setLoadout(p.load);
   },
@@ -469,9 +469,9 @@ const Net = {
     else if (m.k === 'rl') a.remoteReload();
     else if (m.k === 'proj') a.remoteProj(m.w, m.o, m.v, m.f, !!m.h);     // (the RPG, the Bow, the Daggers: projectiles.js)
     else if (m.k === 'draw') a.remoteDraw(m.w, !!m.h);
-    else if (m.k === 'boom' && Array.isArray(m.o)) {          // (an admin's Explosive Hands: only seen here, their game counts the hurt)
+    else if (m.k === 'boom' && Array.isArray(m.o)) {          // (an admin's Explosive Hands: it throws you if you're in it, hurts no one)
       const at = new THREE.Vector3(+m.o[0] || 0, +m.o[1] || 0, +m.o[2] || 0);
-      FX.explosion(at, (+m.f || 8) * 0.55, false); Sfx.play('boom', 1, at);
+      Combat.detonate({ owner: a, id: isWeaponId(m.w) ? m.w : 'fists', def: { radius: clamp(+m.f || 8, 1, 12), damage: 0 }, pos: at, only: G.player });
     }
   },
   place(p, rt, dt) {
@@ -526,7 +526,7 @@ const Net = {
     if (inMatch && N.length > 8 && !!(N[8] & 64) !== !!a.unarmed) a.setUnarmed(!!(N[8] & 64));     // (picking weapons: empty hands)
     if (inMatch && !a.unarmed && !(a.slotHold > 0) && N.length > 9) {
       const s = N[9] | 0;
-      if (s >= 0 && s <= 3 && s !== a.slot) a.equip(s, true);
+      if (s >= 0 && s < a.loadout.length && s !== a.slot) a.equip(s, true);
     }
     // what's in their weapon by their own game's count (bit 128: nothing left; the RPG's rocket, the Bow's
     // arrow, the Daggers). It puts right what the shots and reloads seen here got wrong (a switch of theirs

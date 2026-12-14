@@ -296,8 +296,12 @@ const Account = {
   },
   /** your Credit, in cents (server.js: dollars kept on the account, Roblox's Credit) */
   credit() { return (this.paid && this.paid.cr) | 0; },
+  /** the Owner's Credit has no end (server.js paidOf: their ask, 2026-12-14) */
+  creditInf() { return !!(this.paid && this.paid.inf); },
+  /** your Credit, as it's shown: the Owner's ∞ */
+  creditText() { return this.creditInf() ? '∞' : cents(this.credit()); },
   /** Credit works here: logged in on this server, it has Credit switched on, and it can be added (or you have some) */
-  creditOk() { const s = this.store; return !!(s && s.credit && this.server && this.user && this.token && (s.on || this.credit() > 0)); },
+  creditOk() { const s = this.store; return !!(s && s.credit && this.server && this.user && this.token && (s.on || this.credit() > 0 || this.creditInf())); },
   /** one of the shop's real-money items: with Credit, Roblox's way (a box, then it's yours at once:
       Menus.creditBuy); else Stripe's payment page */
   buy(id) {

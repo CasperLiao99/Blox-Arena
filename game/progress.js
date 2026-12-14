@@ -314,6 +314,7 @@ const Progress = {
     }
     const grp = new THREE.Group(), nade = def.cls === 'grenade', parts = Assets.weaponParts(def.model);
     crossPair(def, parts);                           // (the Daggers: the pair, crossed)
+    const bowAtt = def.cls === 'bow' ? Bow.drawn(parts) : null;      // (the Bow at full draw: bow.js)
     for (const k in parts) grp.add(parts[k]);
     if (p) Wraps.apply({ id: weaponId, objects: grp.children }, wear);
     scene.add(grp);
@@ -328,6 +329,7 @@ const Progress = {
       if (def.cls === 'bow') grp.rotation.set(0, -Math.PI / 2, 1.13, 'ZYX');      // (tipped back, as ui.js's)
       src = kind === 'big' ? UI.shoot(scene, grp, 512, 256, 0) : UI.shoot(scene, grp, 256, 128, 0);
     }
+    if (bowAtt) Bow.release(bowAtt);
     return (this.icons[key] = src);
   },
 
@@ -506,6 +508,11 @@ const Progress = {
     const from = this.level();
     d.streak = won ? d.streak + 1 : 0;
     d.bestStreak = Math.max(d.bestStreak, d.streak);
+    // the new streak shown at once (their bug, 2026-12-14: a lost one stayed till the page was loaded again): your
+    // name at the top and over you, and the server's word to everyone else (their player list, your tag in theirs)
+    if (typeof UI !== 'undefined' && UI.renderAccount) UI.renderAccount();
+    if (p.tagEl) { p.tagEl.remove(); p.tagEl = null; }
+    Net.sendMe();
     this.addXP(total);
     return { xp: total, parts, from, to: this.level(), streak: d.streak };
   },

@@ -134,10 +134,11 @@ const UI = {
     for (const id in WEAPON_DEFS) {
       if (only && id !== only) continue;
       const def = WEAPON_DEFS[id], grp = new THREE.Group(), nade = def.cls === 'grenade';
-      let fit = null;
+      let fit = null, bowAtt = null;
       if (def.model) {
         const parts = Assets.weaponParts(def.model);
         crossPair(def, parts);                       // (the Daggers: the pair, crossed)
+        if (def.cls === 'bow') bowAtt = Bow.drawn(parts);      // (the Bow at full draw: bow.js)
         for (const k in parts) grp.add(parts[k]);
         grp.rotation.set(0, nade ? 0.4 : -Math.PI / 2, def.cls === 'knife' ? 0.5 : 0);
         // (the Bow, side on, stands tall and thin in this wide picture: tipped back 65 degrees instead, its
@@ -155,6 +156,7 @@ const UI = {
       // (the Fists stay orthographic: in perspective the forearms coming at you would loom)
       this.hotIcons[id] = this.shoot(scene, grp, 256, 256, fit ? 0 : nade ? 1.2 : 1.04, fit);
       scene.remove(rim, grp);
+      if (bowAtt) Bow.release(bowAtt);
     }
   },
   /** grp framed in a w x h picture: persp = margin, with a narrow perspective camera (the
@@ -392,6 +394,11 @@ const UI = {
     this.el.hotbar.innerHTML = p.loadout.map((id, i) => `<div class="slot" data-s="${i}"><img src="${Progress.wrapIcon(id, Progress.wearOf(id), 'hot') || this.icons[id]}" alt=""><span class="c"></span><span class="clip"><span class="cd"></span></span></div>`).join('');
     this.el.hotbar.querySelectorAll('.slot').forEach(s => s.onclick = () => G.player.equip(+s.dataset.s));
     if (typeof Mobile !== 'undefined') Mobile.placeSlots();         // (touch: a slot your Button Layout moved)
+    // (an admin's weapons past the four, admin.js: the ammo box beside the hotbar moves over for them. index.html --hbx)
+    const xs = this.el.hotbar.querySelectorAll('.slot');
+    let hbx = 0;
+    if (xs.length > 4) hbx = (xs.length - 4) * ((parseFloat(getComputedStyle(xs[0]).width) || 86) + (parseFloat(getComputedStyle(this.el.hotbar).columnGap) || 8));
+    document.body.style.setProperty('--hbx', hbx + 'px');
     this.last.slot = -1;
   },
   onWeaponChanged() {
@@ -400,8 +407,9 @@ const UI = {
     this.el.hotbar.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('on', i === p.slot && !p.unarmed));
     this.el.ammo.classList.toggle('bare', !!p.unarmed);          // (empty hands: no weapon's name or rounds)
     const ks = $('keystrip');
-    ks.classList.toggle('on-melee', p.weapon.slot === 2);
-    ks.classList.toggle('on-util', p.weapon.slot === 3);
+    // (its key hint goes while you hold it, or when there's none on your hotbar: an admin's, admin.js)
+    ks.classList.toggle('on-melee', p.weapon.slot === 2 || p.slotOf(2) < 0);
+    ks.classList.toggle('on-util', p.weapon.slot === 3 || p.slotOf(3) < 0);
     this.onAmmo();
   },
   /** like Rivals: the rounds in the gun big, that gun's reserve small beside them, the name
@@ -412,8 +420,10 @@ const UI = {
     const def = p.weapon, gun = !!def.mag;
     if (this.last.ammoGun !== gun) { this.last.ammoGun = gun; this.el.ammo.classList.toggle('melee', !gun); }
     if (gun) {
-      this.setText('ammo-cur', p.ammo[def.id]);
-      this.setText('ammo-max', p.reserve[def.id] != null ? p.reserve[def.id] : def.reserve || 0);
+      // (an admin's Infinite Ammo: ∞ both; Infinite Ammo Reserve: ∞ the reserve. admin.js)
+      const inf = !!AdminTools.get('ammo'), infR = inf || !!AdminTools.get('reserve');
+      this.setText('ammo-cur', inf ? '∞' : p.ammo[def.id]);
+      this.setText('ammo-max', infR ? '∞' : p.reserve[def.id] != null ? p.reserve[def.id] : def.reserve || 0);
     }
     this.setText('ammo-name', def.name);
     this.updateHotbarCounts();
@@ -428,7 +438,7 @@ const UI = {
       if ((this.wsSave = (this.wsSave || 0) + dt) > 15) { this.wsSave = 0; Settings.save(); }
     }
     // (the contracts' playtime: every weapon in your loadout, while you're alive in a match)
-    if (G.state === 'match' && !Net.ps && p.alive) for (const lid of new Set(p.loadout)) {
+    if (G.state === 'match' && !Net.ps && p.alive) for (const lid of new Set(p.loadout.slice(0, p.baseN === undefined ? 4 : p.baseN))) {     // (not an admin's spawned ones)
       if (!WEAPON_DEFS[lid]) continue;
       const w = this.wst(lid), m0 = Math.floor((w.lt || 0) / 60);
       w.lt = (w.lt || 0) + dt;
@@ -476,15 +486,17 @@ const UI = {
     const p = G.player;
     this.el.hotbar.querySelectorAll('.slot').forEach((s, i) => {
       const d = WEAPON_DEFS[p.loadout[i]];
-      const c = s.querySelector('.c'), cd = s.querySelector('.cd');
+      if (!d) return;
+      const c = s.querySelector('.c'), cd = s.querySelector('.cd'), inf = !!AdminTools.get('ammo');
       let txt = '', cdTxt = '', cdFrac = 0, html = '';
-      if (d.throwable && G.state !== 'range') {
+      if (d.throwable && inf) txt = '∞';
+      else if (d.throwable && G.state !== 'range') {
         if (d.recharge) { const t = p.utilCd[d.id] || 0; if (t > 0) { cdTxt = Math.ceil(t) + ''; cdFrac = t / d.recharge; } }
         else txt = 'x' + (p.nades[d.id] || 0);
       }
       // (touch, Show Weapon Ammo: a gun's rounds and its reserve in its slot, as their Rivals video's)
       if (!txt && d.mag && Input.scheme === 'touch' && Settings.data.touchAmmo !== false && p.ammo[d.id] != null)
-        html = `${p.ammo[d.id]}<small>${p.reserve[d.id] != null ? p.reserve[d.id] : d.reserve || 0}</small>`;
+        html = inf ? '∞<small>∞</small>' : `${p.ammo[d.id]}<small>${AdminTools.get('reserve') ? '∞' : p.reserve[d.id] != null ? p.reserve[d.id] : d.reserve || 0}</small>`;
       if (html) { if (c._h !== html) { c._h = html; c.innerHTML = html; } }
       else { if (c._h) c._h = ''; if (c.textContent !== txt) c.textContent = txt; }
       if (cd.textContent !== cdTxt) cd.textContent = cdTxt;
@@ -753,7 +765,7 @@ const UI = {
     const row = document.createElement('div');
     row.className = 'kf ' + (ally ? 'ally' : 'enemy') + (by === me || v === me ? ' you' : '');
     const gun = WEAPON_DEFS[wid] ? `<img class="g" src="${this.icons[wid]}" alt="">` : '';
-    const crit = head || tag === 'backstab';
+    const crit = head || tag === 'backstab' || tag === 'direct';      // (direct: an RPG rocket right on them)
     row.innerHTML = (by ? `<span class="n">${escapeHtml(by.name)}</span>` : '') + gun
       + `<svg class="sk${crit ? ' crit' : ''}" viewBox="0 0 24 24"><path fill-rule="evenodd" d="${SKULL_PATH}"/></svg><span class="n">${escapeHtml(v.name)}</span>`;
     this.el.killfeed.prepend(row);
@@ -871,7 +883,11 @@ const UI = {
       another card shrinks away from the old one */
   updateVote(v) {
     const t = Math.max(0, v.t).toFixed(1);
-    if (t !== this.last.voteT && this.voteTimer) { this.last.voteT = t; this.voteTimer.textContent = t; }
+    if (t !== this.last.voteT && this.voteTimer) {
+      this.last.voteT = t; this.voteTimer.textContent = t;
+      // its last 3 s in red (their ask, 2026-12-14: "laster few seconds make it red number"; the round's clock's red, .sc-mid.low)
+      this.voteTimer.parentElement.classList.toggle('low', v.t <= 3);
+    }
     const total = v.who.size, mine = v.who.get(v.me);
     this.voteCards.forEach((c, i) => {
       const ppl = v.people.filter(p => v.who.get(p.key) === i);
@@ -1399,7 +1415,8 @@ const UI = {
     if (this.last.away !== away) { this.last.away = away; $('btn-leave').classList.toggle('hidden', !away); }
     const sv = Net.online && !away;     // the server list: online, from the lobby
     if (this.last.sv !== sv) { this.last.sv = sv; $('btn-servers').classList.toggle('hidden', !sv); }
-    const showHud = this.hudMode === 'combat' && p.alive && Match.phase !== 'results' && !G.uiOpen;
+    // (the lobby too, once an admin's given themselves weapons there: admin.js)
+    const showHud = (this.hudMode === 'combat' || (this.hudMode === 'lobby' && !p.unarmed)) && p.alive && Match.phase !== 'results' && !G.uiOpen;
     if (this.last.hud !== showHud) {
       this.last.hud = showHud;
       // (the health, ammo, hotbar and key strip fade: CSS transitions opacity, then visibility)
@@ -1482,7 +1499,7 @@ const UI = {
     if (this.hurtT > 0) { this.hurtT = Math.max(0, this.hurtT - dt); this.el.hurt.style.opacity = Math.min(1, this.hurtT * 2.5).toFixed(2); }
     if (this.flashT > 0) { this.flashT = Math.max(0, this.flashT - dt); this.el.flash.style.opacity = Math.min(1, this.flashT / FLASH_FADE).toFixed(2); this.last.flash = 1; }
     else if (this.last.flash !== 0) { this.el.flash.style.opacity = 0; this.last.flash = 0; }
-    const hint = G.cam.mode === 'fp' && G.state !== 'lobby' && !Input.locked && Input.scheme === 'mkb' && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results' && !Input.cursorFree();     // (watching, the cursor is meant to show)
+    const hint = G.cam.mode === 'fp' && (G.state !== 'lobby' || !p.unarmed) && !Input.locked && Input.scheme === 'mkb' && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results' && !Input.cursorFree();     // (watching, the cursor is meant to show)
     if (this.last.lock !== hint) { this.last.lock = hint; this.el.lockhint.classList.toggle('hidden', !hint); }
     this.updatePlayerList(dt);
     // Tab: the board, the world blurred behind it (also on the results screen)
@@ -1510,7 +1527,8 @@ const UI = {
     const el = $('plist');
     const inLobby = G.state === 'lobby';
     if (inLobby && Input.pressed('Tab') && !G.uiOpen && !Chat.isTyping()) { this.plistOpen = !this.plistOpen; this.plistT = 0; }
-    const show = inLobby && this.plistOpen;
+    // (touch, an admin with weapons out in the lobby: the hotbar's round slots have its spot. admin.js)
+    const show = inLobby && this.plistOpen && !(Input.scheme === 'touch' && G.player && !G.player.unarmed);
     if (this.last.plist !== show) { this.last.plist = show; if (show) this.openPanel(el); else this.closePanel(el); }
     if (!show || (this.plistT = (this.plistT || 0) - dt) > 0) return;
     this.plistT = 0.5;

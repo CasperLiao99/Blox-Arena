@@ -269,11 +269,13 @@ const ADM_TOOLS = [
   { k: 'boom', n: 'Explosive Hands', s: 'Everything blows up', t: 'tog' },
   { k: 'speed', n: 'Move Speed Boost', s: 'How much faster you run (%)', t: 'num', min: 0, max: 300, step: 10, d: 0 },
   { k: 'assist', n: 'Handicaps', s: 'Aim assist and auto shoot, as on a phone or a controller', t: 'tog' },
-  { k: 'equip', n: 'Equip Weapon', s: 'Any weapon, yours or not, into its slot', t: 'pick' },
-  { k: 'clear', n: 'Delete My Weapons', s: 'Clears your hotbar of weapons', t: 'act' },
+  { k: 'equip', n: 'Equip Weapon', s: 'Any weapon into a new slot after your utility', t: 'pick' },
+  { k: 'clear', n: 'Delete Current Weapon', s: 'Off your hotbar; the next one comes out', t: 'act' },
   { k: 'leave', n: 'Leave Current Match', s: 'So you don\'t have to rejoin the server', t: 'act' }
 ];
 const ADM_BUG = 'M9 4.2 7.6 2.8l1.2-1 1.5 1.7A4 4 0 0 1 12 3a4 4 0 0 1 1.7.5l1.5-1.7 1.2 1L15 4.2A4 4 0 0 1 16 7H8a4 4 0 0 1 1-2.8zM6 9h12v6a6 6 0 0 1-12 0zm5.2 1.6v9.3h1.6v-9.3zM2 10h3v1.7H2zm17 0h3v1.7h-3zM2 15h3.4v1.7H2zm16.6 0H22v1.7h-3.4zM2.6 20.4l3.2-2.2 1 1.3-3.2 2.3zm18.8 0-3.2-2.2-1 1.3 3.2 2.3z';
+const ADM_EXTRA_MAX = 5;            // weapons an admin can spawn on top of their four (keys 5 to 9)
+const ADM_OHKO = 999;               // an OHKO hit's damage (their call, 2026-12-14: 999, not a full health bar's 150; server.js OHKO_DMG)
 const ADM_TICK = 'M9.5 16.2 4.8 11.5l-1.6 1.6 6.3 6.3L21 7.9l-1.6-1.6z';
 const admBug = () => `<svg class="at-bug" viewBox="0 0 24 24"><path fill-rule="evenodd" d="${ADM_BUG}"/></svg>`;
 
@@ -340,7 +342,7 @@ const AdminTools = {
     this.el.classList.add('fading');
     clearTimeout(this.hideT);
     this.hideT = setTimeout(() => { this.el.classList.add('hidden'); this.el.classList.remove('fading'); }, 160);
-    if (G.state === 'match' || G.state === 'range') Input.lock();
+    if (G.state === 'match' || G.state === 'range' || (G.state === 'lobby' && G.player && !G.player.unarmed)) Input.lock();
     Sfx.play('click', 0.5);
   },
   row(t) {
@@ -377,46 +379,67 @@ const AdminTools = {
     });
     el.querySelectorAll('button').forEach(b => b.addEventListener('mouseenter', () => Sfx.play('hover', 0.4)));
   },
-  /** the tick: k into effect (a switch, a number), or done (Equip Weapon, Delete My Weapons, Leave) */
+  /** the tick: k into effect (a switch, a number), or done (Equip Weapon, Delete Current Weapon, Leave) */
   apply(k) {
     const t = ADM_TOOLS.find(x => x.k === k);
     if (!t || !Account.isAdmin()) return;
     if (k === 'equip') return this.equip(this.pend.equip);
-    if (k === 'clear') return this.clearWeapons();
+    if (k === 'clear') return this.deleteWeapon();
     if (k === 'leave') return this.leave();
     this.on[k] = this.pend[k];
     if (t.net) Net.send({ t: 'adm', k, on: !!this.on[k] });
+    if ((k === 'ammo' || k === 'reserve') && G.player && !G.player.unarmed) { UI.onAmmo(); UI.updateHotbarCounts(); }     // (∞ or the counts again)
     const row = this.el.querySelector(`.at-row[data-k="${k}"]`);
     if (row) row.classList.toggle('lit', t.t === 'tog' ? !!this.on[k] : this.on[k] !== t.d);
     Sfx.play('equip', 0.6);
   },
-  /** where weapons are carried: a match, the range */
+  /** where you can have weapons: a match, the range, and (theirs, 2026-12-14) the lobby; not watching one */
   armed() {
     const p = G.player;
-    if (p && p.alive && (G.state === 'match' || G.state === 'range')) return p;
-    UI.toast('Only in a match or the Shooting Range.');
+    if (p && p.alive && (G.state === 'match' || G.state === 'range' || G.state === 'lobby')) return p;
+    UI.toast(G.state === 'spec' ? 'Not while you watch a match.' : 'Not right now.');
     return null;
   },
-  /** Equip Weapon: into its own slot (any one, yours or not), in your hands. A match's next round, or your
-      next life, gives you your picks again */
+  /** the hotbar's changed: drawn again, and the others in your match told (net.js setLoad) */
+  hotbarChanged(p) {
+    UI.renderHotbar(); UI.onWeaponChanged();
+    if (G.state === 'match' && Match.net) Net.send({ t: 'load', l: p.loadout.slice() });
+  },
+  /** Equip Weapon (their ask, 2026-12-14): any weapon, yours or not, into a new slot after your utility (in a match
+      too: it takes nobody's place), out in your hands at once. It stays through rounds and lives (character.js extra,
+      setLoadout) till you delete it. The lobby: just the ones you spawn, in first person, as in a match */
   equip(id) {
     const p = this.armed(), def = WEAPON_DEFS[id];
     if (!p || !def) return;
-    const s = [0, 1, 2, 3].find(i => WEAPONS_BY_SLOT[i].some(d => d.id === id));
-    if (s === undefined) return;
-    const l = p.loadout.slice(); l[s] = id;
-    if (p.unarmed) p.setUnarmed(false);
-    p.setLoadout(l); p.equip(s, true);
-    UI.renderHotbar(); UI.onWeaponChanged();
-    if (G.state === 'match' && Match.net) Net.send({ t: 'load', l: p.loadout.slice() });
+    p.extra = p.extra || [];
+    if (p.extra.length >= ADM_EXTRA_MAX) { UI.toast('Your hotbar\'s full: delete one first.'); return; }
+    if (G.state === 'lobby' && p.unarmed) { p.loadout = []; p.baseN = 0; }        // (the lobby's own four aren't yours to hold there)
+    p.extra.push(id);
+    p.loadout.push(id);
+    p.refillOne(id);
+    if (p.unarmed) { p.slot = p.loadout.length - 1; p.setUnarmed(false); }
+    else p.equip(p.loadout.length - 1);
+    this.hotbarChanged(p);
     Sfx.play('equip', 0.8);
   },
-  /** Delete My Weapons: empty hands (the others see it too) till you equip one, or your next pick */
-  clearWeapons() {
+  /** Delete Current Weapon (their ask, 2026-12-14): the one in your hands off your hotbar, the next one out; none
+      left: empty hands, as in the lobby (there: the lobby as ever, third person). A match's next round gives you
+      your four picks again; a spawned one you delete is gone for good */
+  deleteWeapon() {
     const p = this.armed();
-    if (!p || p.unarmed) return;
-    p.setUnarmed(true);
-    UI.renderHotbar(); UI.onWeaponChanged();
+    if (!p) return;
+    if (p.unarmed || !p.loadout.length) { UI.toast('Nothing in your hands.'); return; }
+    const s = p.slot, bn = p.baseN === undefined ? 4 : p.baseN;
+    if (p.nadeState) p.nadeState = null;
+    p.loadout.splice(s, 1);
+    if (s < bn) p.baseN = bn - 1; else if (p.extra) p.extra.splice(s - bn, 1);
+    if (p.lastSlot > s) p.lastSlot--; else if (p.lastSlot === s) p.lastSlot = 0;
+    if (!p.loadout.length) {
+      p.slot = 0;
+      p.setUnarmed(true);
+      if (G.state === 'lobby') { p.loadout = Settings.data.loadout.slice(); p.baseN = 4; }
+    } else p.equip(Math.min(s, p.loadout.length - 1));
+    this.hotbarChanged(p);
     Sfx.play('click', 0.7);
   },
   /** Leave Current Match: back to the lobby, in the same server (the range and watching someone too) */
@@ -427,9 +450,11 @@ const AdminTools = {
     else { UI.toast('You\'re not in a match.'); return; }
     this.close();
   },
-  /** Explosive Hands: a blast where it hit (yours: it hurts; the others see it: net.js 'boom') */
+  /** Explosive Hands: a blast where it hit that throws everyone in it but you, and hurts no one (their ask,
+      2026-12-14: "does none damage just explode the other player off"). The others' games throw their own player
+      (net.js 'boom') */
   boom(at, owner, id) {
-    Combat.detonate({ owner, id, def: { radius: 8, damage: 50 }, pos: at.clone() });
+    Combat.detonate({ owner, id, def: { radius: 8, damage: 0 }, pos: at.clone(), spare: owner });
     if (owner && owner.isPlayer) Net.fx({ k: 'boom', w: id, o: Net.vec(at), f: 8 });
   }
 };

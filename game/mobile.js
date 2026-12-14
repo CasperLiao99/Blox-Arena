@@ -51,8 +51,8 @@ const MOB_BTNS = [
   { id: 'crouch', n: 'Crouch / Slide', i: 'crouch', x: 0.792, y: 0.816, s: 130, act: 'crouch', when: 'move' },
   { id: 'reload', n: 'Reload', i: 'reload', x: 0.742, y: 0.683, s: 92, act: 'KeyR', when: 'gun' },
   { id: 'fire2', n: 'Shoot (Left)', i: 'fire', x: 0.085, y: 0.6, s: 100, act: 'lmb', when: 'fight', off: true },
-  { id: 'melee', n: 'Quick Melee', i: 'melee', rx: 138, ty: 216, s: 60, act: 'KeyF', when: 'fight' },
-  { id: 'util', n: 'Quick Utility', i: 'util', rx: 52, ty: 216, s: 60, act: 'KeyG', when: 'fight' },
+  { id: 'melee', n: 'Quick Melee', i: 'melee', rx: 138, ty: 216, s: 60, act: 'KeyF', when: 'qmelee' },
+  { id: 'util', n: 'Quick Utility', i: 'util', rx: 52, ty: 216, s: 60, act: 'KeyG', when: 'qutil' },
   { id: 'view', n: 'First / Third Person', i: 'view', lx: 72, ty: 150, s: 74, act: 'view', when: 'view' },
   { id: 'inspect', n: 'Inspect', i: 'inspect', lx: 162, ty: 150, s: 74, act: 'KeyV', when: 'fight' },
   { id: 'board', n: 'Leaderboard', i: 'board', lx: 252, ty: 150, s: 74, act: 'board', when: 'board' },
@@ -196,8 +196,11 @@ const Mobile = {
       one leaves the rest where they are. Also when the hotbar's drawn again (ui.js) */
   placeSlots() {
     const touch = Input.scheme === 'touch';
-    $('hotbar').querySelectorAll('.slot').forEach((el, i) => {
-      const b = MOB_SLOTS[i];
+    const all = $('hotbar').querySelectorAll('.slot'), n = all.length, L = Settings.data.touchLayout;
+    all.forEach((el, i) => {
+      // (an admin's weapons past the four, admin.js: the row runs on left to right, the last by the edge. A slot
+      // you've moved stays where you put it)
+      const b = n > 4 && !(L && MOB_SLOTS[i] && L[MOB_SLOTS[i].id]) ? { id: 'slot' + i, slot: i, rx: 52 + (n - 1 - i) * 86, ty: 136, s: 76 } : MOB_SLOTS[i];
       if (!touch || !b) { el.style.left = el.style.top = el.style.scale = ''; el.classList.remove('t-own', 'gone'); return; }
       const p = this.spot(b);
       el.classList.add('t-own'); el.classList.toggle('gone', p.h);
@@ -231,11 +234,12 @@ const Mobile = {
     if (this.editing) return;
     const p = G.player, st = G.state, def = p && p.weapon;
     const play = Input.scheme === 'touch' && !!p && (st === 'lobby' || st === 'range' || st === 'match') && !G.uiOpen && !Chat.isTyping();
-    const fight = play && st !== 'lobby' && p.alive && !p.unarmed;
+    const fight = play && p.alive && !p.unarmed;          // (the lobby too: an admin's given themselves weapons there, admin.js)
     if (!play) { this.boardOpen = false; if (this.shown !== false) { this.shown = false; this.el.classList.add('hidden'); this.letGo(); } return; }
     if (this.shown !== true || this.placedIn !== st) { this.shown = true; this.placedIn = st; this.el.classList.remove('hidden'); this.place(); }
     const when = {
       fight, move: play && p.alive, gun: fight && !!def.mag,
+      qmelee: fight && p.slotOf(2) >= 0, qutil: fight && p.slotOf(3) >= 0,     // (none on an admin's hotbar: no button. admin.js)
       aim: fight && (!def.melee && !def.throwable && !def.noAds || def.cls === 'knife'),     // (the Bow's: it draws it; the Daggers have none)
       pick: play && (st === 'range' || (st === 'match' && typeof Match.canRepick === 'function' && Match.canRepick())),
       board: play && st !== 'lobby', view: play && st !== 'lobby' && p.alive

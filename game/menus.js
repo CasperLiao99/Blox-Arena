@@ -231,7 +231,7 @@ const Menus = {
     // (your Credit, in the Shop and the Pass: Roblox's balance, where it's spent)
     const cr = ms.querySelector('.ms-credit'), showCr = (this.screen === 'shop' || this.screen === 'pass') && Account.creditOk();
     cr.classList.toggle('hidden', !showCr);
-    if (showCr) cr.querySelector('span').textContent = cents(Account.credit());
+    if (showCr) cr.querySelector('span').textContent = Account.creditText();
     const top = body.scrollTop;
     if (this.lz) this.lz.q.length = 0;           // (only what this draw still shows)
     body.innerHTML = this['draw_' + this.screen](this.tab);
@@ -314,10 +314,10 @@ const Menus = {
     if (!it || !this.screen) return;
     mc.classList.remove('wide');
     if (it.pass && Settings.data.pass.prem) { this.confirmClose(true); this.render(); return; }
-    const have = Account.credit(), c = Math.round(it.usd * 100), short = c - have, on = !!(Account.store && Account.store.on);
+    const inf = Account.creditInf(), have = Account.credit(), c = Math.round(it.usd * 100), short = inf ? 0 : c - have, on = !!(Account.store && Account.store.on);
     mc.querySelector('.mc-t').textContent = 'Buy ' + (it.pass ? 'the Premium Pass' : it.cubes.toLocaleString() + ' Cubes') + '?';
     mc.querySelector('.mc-s').innerHTML = `<div class="mc-it">${it.pass ? '<span class="mc-pass">PREMIUM PASS</span>' : CUBE_ICON + '<b>' + it.cubes.toLocaleString() + '</b>'}<span class="mc-usd">${money(it.usd)}</span></div>`
-      + `<div class="mc-cr">${svgI('wallet')}Your Credit: <b>${cents(have)}</b>${short > 0 ? ` · <span class="mc-short">you need ${cents(short)} more</span>` : ` · after: <b>${cents(have - c)}</b>`}</div>`;
+      + `<div class="mc-cr">${svgI('wallet')}Your Credit: <b>${Account.creditText()}</b>${inf ? ' · free for the Owner' : short > 0 ? ` · <span class="mc-short">you need ${cents(short)} more</span>` : ` · after: <b>${cents(have - c)}</b>`}</div>`;
     mc.querySelector('.mc-b').innerHTML = short > 0
       ? '<button class="btn dark" data-act="no">Not now</button>' + (on ? `<button class="btn usd" data-act="card-buy" data-id="${id}">Pay by card</button><button class="btn" data-act="credit-add">Add Credit</button>` : '')
       : `<button class="btn dark" data-act="no">Cancel</button><button class="btn" data-act="spend" data-id="${id}">Buy for ${money(it.usd)}</button>`;
@@ -328,7 +328,14 @@ const Menus = {
     const s = Account.store || {}, mc = $('mscreen').querySelector('.mc'), have = Account.credit(), max = s.max || 20000;
     if (!Account.creditOk() || !this.screen) return;
     mc.classList.remove('wide');
-    mc.querySelector('.mc-t').textContent = 'Add Credit';
+    mc.querySelector('.mc-t').textContent = Account.creditInf() ? 'Your Credit' : 'Add Credit';
+    // (the Owner's has no end: nothing to add)
+    if (Account.creditInf()) {
+      mc.querySelector('.mc-s').innerHTML = `<div class="mc-cr">${svgI('wallet')}Your Credit: <b>∞</b></div><div class="mc-fine">As the Owner, your Credit has no end: everything in the Shop is yours for nothing. Send some to a player with Send Gift on their card.</div>`;
+      mc.querySelector('.mc-b').innerHTML = '<button class="btn dark" data-act="no">Close</button>';
+      this.showBox(mc, true);
+      return;
+    }
     mc.querySelector('.mc-s').innerHTML = `<div class="mc-cr">${svgI('wallet')}Your Credit: <b>${cents(have)}</b></div>`
       + '<div class="mc-fine">Credit is money kept on your account: cube packs and the Premium Pass are yours in one click. It stays in Web Rivals: it can\'t be cashed out or moved to another account.</div>';
     mc.querySelector('.mc-b').innerHTML = (s.on ? `<div class="mc-amts">${(s.add || []).map(n => `<button class="btn usd" data-act="credit-pay" data-n="${n}"`
