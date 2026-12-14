@@ -31,10 +31,18 @@ const CROUCH_EYE = 1.45;         // 2026-12-07: 1.78 was asked to go "more down"
 const SLIDE_EYE = 1.18;
 const ROUNDS_TO_WIN = 5;
 /* Free For All is Rivals' (their ask, 2026-12-09: "a fixed timer and comparing with the most point"):
-   no rounds, one fight of FFA_TIME seconds, everyone back up FFA_RESPAWN s after going down; an
-   elimination is worth FFA_KILL points, an assist FFA_ASSIST, and the most points when the time is
-   up wins (Rivals': 8 minutes, 2 and 1). server.js has the same numbers */
-const FFA_TIME = 300, FFA_RESPAWN = 3, FFA_KILL = 2, FFA_ASSIST = 1;     // (5 minutes: their call, 2026-12-14; it was 8)
+   no rounds, one fight of FFA_TIME seconds; an elimination is worth FFA_KILL points, an assist
+   FFA_ASSIST, and the most points when the time is up wins (Rivals': 8 minutes, 2 and 1). It's a
+   server of its own (their ask, 2026-12-14; ffa.js): one match after another, FFA_WAIT s apart.
+   Down, you're back up when you press Respawn or FFA_RESPAWN s later, behind a shield for
+   FFA_SHIELD s (moving ends it); whoever goes down drops a Heal pack (DROP_HEAL of your health)
+   and an Ammo pack, there for DROP_LIFE s (drops.js). server.js has the same numbers */
+const FFA_TIME = 480, FFA_KILL = 2, FFA_ASSIST = 1;     // (8 minutes: their call, 2026-12-14, back from 5)
+const FFA_RESPAWN = 25, FFA_SHIELD = 3, FFA_WAIT = 10, FFA_END = 20, DROP_LIFE = 30, DROP_HEAL = 0.33;
+const FFA_HP = 100;               // the FFA's full health (their ask, 2026-12-15: "in FFA every player's max health is set to 100"); 150 elsewhere
+/** a full health bar where you are: the FFA's (in a match of it, or watching one), else 150. Agent.spawn sets it */
+const fullHp = () => (typeof Combat !== 'undefined' && Combat.ffa && (G.state === 'match' || G.state === 'spec') ? FFA_HP : 150);
+const JOIN_PICK_S = 15;           // s: joining the FFA server's match, in at once: its weapon pick's clock (a match's)
 const FPS_CAPS = [0, 60, 120, 144, 165, 240];   // 0 = VSync (match the monitor)
 
 const TEAMS = {
@@ -317,6 +325,9 @@ const Input = {
   },
   down(code) { return !!this.keys[code]; },
   pressed(code) { return !!this.pressedKeys[code]; },
+  /** a press that's done its job (Space pressing Respawn: match.js) is used up: the key reads as up till it's let go and
+      pressed again (held on, it doesn't jump you, nor drop the shield you came back with) */
+  swallow(code) { this.keys[code] = false; delete this.pressedKeys[code]; },
   released(code) { return !!this.releasedKeys[code]; },
   endFrame() {
     this.pressedKeys = {}; this.releasedKeys = {};

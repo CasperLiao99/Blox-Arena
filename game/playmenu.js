@@ -99,11 +99,11 @@ const PlayMenu = {
       + card('3v3', '', `<b class="ps-t">3v3</b>${n(6)}`)
       + card('range', 'ps-wide', `<b class="ps-t">Shooting Range</b><span class="ps-s">Warm up on the targets, on your own</span>${n(1)}`)
       + card('ffa', 'ps-tall', `<div class="ps-top"><b class="ps-t">Free For All</b><span class="ps-s">Everyone for themselves</span></div>`
-        + `<div class="ps-foot"><b>Most points wins</b><span>${ffaMin} minutes · ${FFA_KILL} points an elimination</span></div>${n(5)}`)
+        + `<div class="ps-foot"><b>Join any time</b><span>A server of its own · ${ffaMin} minutes · most points wins</span></div>${n(12)}`)
       + '</div>'
       + '<div class="ps-sec" style="--i:1">'
       + `<div class="ps-h">${psI('globe')}<span>Play with other people</span><button class="ps-info" data-ps="info" title="More">i</button></div>`
-      + '<div class="ps-more">Modes above find you players from every server (bots when you\'re offline). To play with the people in your own server, step on a queue pad in the lobby together.</div>'
+      + '<div class="ps-more">Modes above find you players from every server (bots when you\'re offline). Free For All takes you into a server of its own, whose match you can join while it\'s on. To play with the people in your own server, step on a queue pad in the lobby together.</div>'
       + `<button class="ps-ban" data-ps="servers" data-pic="servers"><img class="ps-pic" alt="" draggable="false"><b class="ps-t">Server List</b>`
       + `<span class="ps-s">Join another server, or a friend's private one</span><span class="ps-pill${Net.online ? '' : ' off'}">${Net.online ? 'Online' : 'Offline'}</span></button>`
       + '</div></div>'

@@ -1067,13 +1067,30 @@ const DmgNumbers = {
       n.who = victim; n.total = 0;
       this.live.push(n);
     }
+    if (n.immune) { n.total = 0; n.immune = false; }             // (it said IMMUNE: a real hit starts again at 0)
     n.fly = false; n.ft = 0;                                     // (back on the head)
     this.anchor(n, victim);
     n.total += amount; n.hold = 0; n.pop = 0;
     n.txt.textContent = Math.round(n.total);
     n.el.className = 'dmg' + (head ? ' head' : '');
   },
-  hide(n, i) { n.el.style.opacity = 0; n.who = null; this.live.splice(i, 1); },
+  /** a hit on someone behind their shield (FFA, just back up: their ask, 2026-12-14): "IMMUNE", white, on their head
+      and tossed as a number is */
+  immune(victim) {
+    if (!Settings.data.damageNumbers) return;
+    let n = this.live.find(o => o.who === victim);
+    if (!n) {
+      n = this.pool.find(o => !o.who) || this.live.shift();
+      n.who = victim;
+      this.live.push(n);
+    }
+    n.fly = false; n.ft = 0;
+    this.anchor(n, victim);
+    n.total = 0; n.immune = true; n.hold = 0; n.pop = 0;
+    n.txt.textContent = 'IMMUNE';
+    n.el.className = 'dmg immune';
+  },
+  hide(n, i) { n.el.style.opacity = 0; n.who = null; n.immune = false; this.live.splice(i, 1); },
   update(dt) {
     const S = UI.scale || 1;                                       // the UI's scale (--ui), as their font
     for (let i = this.live.length - 1; i >= 0; i--) {

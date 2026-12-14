@@ -152,18 +152,21 @@ const psRooms = new Map();            // a private server's owner (account key) 
 let nextRoom = 1, nextId = 1;
 
 /** the one asked for if it has space, else the fullest with space (as Roblox fills servers), else a
-    new one. Never a private server: those are joined only as their owner allows (psRoom) */
+    new one. Never a private server: those are joined only as their owner allows (psRoom). An FFA
+    server only when it's the one asked for (the link dropped in one: back into it) */
 function pickRoom(want) {
   const w = rooms.get(want);
   if (w && !w.ps && w.players.size < MAX_PLAYERS) return w;
   let best = null;
-  for (const r of rooms.values()) if (!r.ps && r.players.size < MAX_PLAYERS && (!best || r.players.size > best.players.size)) best = r;
+  for (const r of rooms.values()) if (!r.ps && !r.ffa && r.players.size < MAX_PLAYERS && (!best || r.players.size > best.players.size)) best = r;
   return best || newRoom();
 }
-/** a new server: public, or a private server (ps: its owner's account key; their name, its name) */
-function newRoom(ps, psName, psOwner) {
+/** a new server: public, or a private server (ps: its owner's account key; their name, its name), or an
+    FFA server (ffa: see "FFA servers") */
+function newRoom(ps, psName, psOwner, ffa) {
   const r = { id: nextRoom++, players: new Map() };
   if (ps) { r.ps = ps; r.psName = psName; r.psOwner = psOwner; psRooms.set(ps, r); }
+  if (ffa) r.ffa = { at: 0, mt: null };
   rooms.set(r.id, r);
   return r;
 }
@@ -214,11 +217,12 @@ function enter(p, room) {
   p.name = uniqueName(room, p.want, p);
   room.players.set(p.id, p);
   p.conn.send({ t: 'welcome', id: p.id, name: p.name, room: room.id, max: MAX_PLAYERS, v: VERSION, players: [...room.players.values()].map(info),
-    ps: room.ps ? { owner: room.psOwner, name: room.psName, mine: room.ps === p.acct } : null });
+    ps: room.ps ? { owner: room.psOwner, name: room.psName, mine: room.ps === p.acct } : null, ffa: room.ffa ? 1 : 0 });
   p.conn.send(padsMsg(room));
   toRoom(room, { t: 'join', p: info(p) }, p);
   tellFriends(p.acct);
-  log(`${p.name} joined server ${room.id} (${room.players.size}/${MAX_PLAYERS})`);
+  log(`${p.name} joined ${room.ffa ? 'FFA ' : ''}server ${room.id} (${room.players.size}/${MAX_PLAYERS})`);
+  if (room.ffa) ffaArrive(p);
 }
 function leave(p) {
   const room = p.room;
@@ -235,6 +239,7 @@ function leave(p) {
   log(`${p.name} left server ${room.id} (${room.players.size}/${MAX_PLAYERS})`);
   tellFriends(p.acct);
   if (!room.players.size) { rooms.delete(room.id); if (room.ps && psRooms.get(room.ps) === room) psRooms.delete(room.ps); }
+  else if (room.ffa) ffaTell(room);                  // (the FFA server's lobby shows how many are in it)
 }
 
 // ------------------------------------------------------------------ queue pads
@@ -243,7 +248,8 @@ function leave(p) {
    Unfair teams (their ask, 2026-12-09, as Rivals): one side full and the other short but not empty,
    the short side's players can all say READY ('pready'): then it starts the same way, uneven.
    Anyone stepping on or off takes the READYs back (they were for those players). */
-const STATIONS = { '1v1': [1, 1], '2v2': [2, 2], '3v3': [3, 3], ffa: [5] };   // as QUEUE_STATIONS in game/maps.js
+// (no FFA: it's a server of its own now, never a pad or the PLAY queue. See "FFA servers")
+const STATIONS = { '1v1': [1, 1], '2v2': [2, 2], '3v3': [3, 3] };   // as QUEUE_STATIONS in game/maps.js
 const START_MS = 3000;
 const isStation = k => typeof k === 'string' && Object.prototype.hasOwnProperty.call(STATIONS, k);
 function queueOf(room) {
@@ -300,11 +306,20 @@ function checkPads(room) {
 // 3 seconds", the rest 3 s; match.js VOTE_ALL_S, FIRST_COUNT_S))
 const PHASE_MS = { vote: 10000, voteAll: 2000, pick: 17200, first: 2000, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
 const ROUNDS_TO_WIN = 5, MAX_HP = 150;
-/* FFA is Rivals' (their ask, 2026-12-09): no rounds, one fight on a fixed timer; whoever goes down
-   is back up a few seconds later ('mspawn': their game picks where); an elimination is worth 2
-   points, an assist (they hurt them this life) 1, and the most points when the time is up wins
-   (then more eliminations, then fewer deaths). As game/core.js FFA_TIME, FFA_RESPAWN, FFA_KILL, FFA_ASSIST */
-const FFA_MS = 300000, FFA_RESPAWN_MS = 3000, FFA_KILL = 2, FFA_ASSIST = 1;     // (5 minutes: their call, 2026-12-14; it was 8)
+// the FFA's full health (their ask, 2026-12-15: "in FFA every player's max health is set to 100"; game/core.js FFA_HP)
+const FFA_HP = 100;
+const fullHp = mt => (mt && mt.ffa ? FFA_HP : MAX_HP);
+/* FFA is Rivals' (their ask, 2026-12-09): no rounds, one fight on a fixed timer; an elimination is worth 2 points, an
+   assist (they hurt them this life) 1, and the most points when the time is up wins (then more eliminations, then
+   fewer deaths). Whoever goes down is back up when they press Respawn ('respawn'), or FFA_RESPAWN_MS later anyway
+   ('mspawn': their game picks where), behind a shield for FFA_SHIELD_MS that nothing hurts (their game ends it
+   early once they move: 'unshield'; never past FFA_SHIELD_MAX_MS: picking weapons holds it). Each one down drops a
+   Heal pack and an Ammo pack where they fell, for whoever gets there first (DROP_MS). As game/core.js FFA_TIME,
+   FFA_RESPAWN, FFA_SHIELD, FFA_KILL, FFA_ASSIST, DROP_LIFE, DROP_HEAL (their calls, 2026-12-14) */
+const FFA_MS = 480000, FFA_KILL = 2, FFA_ASSIST = 1;     // (8 minutes: their call, 2026-12-14, back from 5)
+const FFA_RESPAWN_MS = 25000, FFA_MIN_DEAD_MS = 1000, FFA_SHIELD_MS = 3000, FFA_SHIELD_MAX_MS = 20000;
+const FFA_WAIT_MS = 10000, FFA_RESULTS_MS = 20000;      // (between two matches; the end: the winners' close-up, then the top five)
+const DROP_MS = 30000, DROP_HEAL = 0.33;
 const LATE_HIT_MS = 3000;            // a hit from someone already dead still counts this long (their grenade, a trade)
 const OHKO_DMG = 999;                // an admin's OHKO hit (their call, 2026-12-14: 999, not a full health bar's 150)
 let nextMatch = 1;
@@ -335,11 +350,12 @@ function startMatch(room, k, roster) {
   const ffa = k === 'ffa', code = crypto.randomBytes(3).toString('hex').toUpperCase();
   // (off the PLAY queue; no longer watching another match; their challenges, both ways, are off)
   for (const r of roster) { unqueue(r.p, true); unspec(r.p); duelDrop(r.p, 'busy'); }
+  // (FFA: the drops lying about, and the side the next one to join gets: 'ffa' + nextTeam)
   const mt = { id: nextMatch++, code, room, st: k, ffa, players: new Map(), scores: {}, round: 1, phase: 'vote', endsAt: Date.now() + PHASE_MS.vote, votes: new Map(), winner: null,
-    specs: new Set(), win: null, rs: 0 };
+    specs: new Set(), win: null, rs: 0, drops: new Map(), dropN: 1, nextTeam: roster.length };
   for (const r of roster) {
     r.p.match = mt;
-    mt.players.set(r.p.id, { p: r.p, team: r.team, hp: MAX_HP, alive: true, diedAt: 0, ready: false, gone: false, l: null });
+    mt.players.set(r.p.id, { p: r.p, team: r.team, hp: fullHp(mt), alive: true, diedAt: 0, ready: false, gone: false, l: null, k: 0, d: 0, as: 0, shield: 0 });
     mt.scores[r.team] = 0;
   }
   (room.matches || (room.matches = new Set())).add(mt);
@@ -347,6 +363,7 @@ function startMatch(room, k, roster) {
   toMatch(mt, { t: 'mstart', id: mt.id, code, st: k, ms: PHASE_MS.vote,
     roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors, lv: r.p.lv, dev: r.p.dev })) });
   log(`match ${mt.id} [${code}] (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
+  return mt;
 }
 
 // ------------------------------------------------------------------ PLAY: the online queue
@@ -401,7 +418,7 @@ function mmJoin(p, k) {
     else {
       const n = new Map();
       for (const o of group) n.set(o.room, (n.get(o.room) || 0) + 1);
-      for (const [r, c] of [...n].sort((a, b) => b[1] - a[1])) if (!r.ps && r.players.size + need - c <= MAX_PLAYERS) { room = r; break; }
+      for (const [r, c] of [...n].sort((a, b) => b[1] - a[1])) if (!r.ps && !r.ffa && r.players.size + need - c <= MAX_PLAYERS) { room = r; break; }
       if (!room) room = newRoom();
       for (const o of group) if (o.room !== room) {
         const was = o.room.ps ? o.room : null;
@@ -418,13 +435,14 @@ function mmJoin(p, k) {
 function setPhase(mt, phase, ms, extra) {
   mt.phase = phase; mt.endsAt = Date.now() + ms;
   toMatch(mt, Object.assign({ t: 'mphase', p: phase, ms, r: mt.round, sc: mt.scores, mw: mt.winner }, extra));
+  if (mt.room.ffa && mt.room.ffa.mt === mt) ffaTell(mt.room);       // (the FFA server's lobby shows where its match is)
 }
 /** everyone back up; where each one starts: their place in their team (FFA: shuffled every round). ms: its countdown
     (the first round's after the pick: PHASE_MS.first) */
 function startRound(mt, ms) {
   const list = members(mt), sp = {}, per = {};
   (mt.ffa ? shuffle(list.slice()) : list).forEach((m, i) => { sp[m.p.id] = mt.ffa ? i : (per[m.team] = (per[m.team] || 0) + 1) - 1; });
-  for (const m of list) { m.hp = MAX_HP; m.alive = true; m.diedAt = 0; m.hitBy = new Set(); }
+  for (const m of list) { m.hp = fullHp(mt); m.alive = true; m.diedAt = 0; m.hitBy = new Set(); }
   setPhase(mt, 'countdown', ms || PHASE_MS.countdown, { sp, off: mt.ffa ? Math.floor(Math.random() * 64) : 0 });
 }
 /** FFA's time is up (or only one is left): the most points wins */
@@ -432,9 +450,12 @@ function ffaOver(mt, ff) {
   if (mt.phase !== 'fight' && mt.phase !== 'countdown') return;
   const left = members(mt).sort((a, b) => (mt.scores[b.team] | 0) - (mt.scores[a.team] | 0) || (b.k | 0) - (a.k | 0) || (a.d | 0) - (b.d | 0));
   mt.winner = left.length ? left[0].team : null;
-  if (ff) setPhase(mt, 'results', PHASE_MS.results, { ff: 1 });
+  if (ff) setPhase(mt, 'results', FFA_RESULTS_MS, { ff: 1, fs: ffaStats(mt) });
   else setPhase(mt, 'roundEnd', PHASE_MS.lastRound, { win: mt.winner });
 }
+/** FFA's end screen: everyone still in it, [id, eliminations, deaths, assists, points] (a late joiner's game
+    never saw the start of it) */
+const ffaStats = mt => members(mt).map(m => [m.p.id, m.k | 0, m.d | 0, m.as | 0, mt.scores[m.team] | 0]);
 /** one team left standing (or the clock ran out: more alive, then more health, wins) */
 function roundOver(mt, timeout) {
   if (mt.phase !== 'fight') return;
@@ -462,12 +483,24 @@ function endMatch(mt, why) {
   mt.specs.clear();
   if (mt.room.matches) mt.room.matches.delete(mt);
   log(`match ${mt.id} over${why ? ' (' + why + ')' : ''}`);
+  // (an FFA server: its next match FFA_WAIT_MS from now, everyone in it back in its lobby till then)
+  const f = mt.room.ffa;
+  if (f && f.mt === mt) { f.mt = null; f.at = Date.now() + FFA_WAIT_MS; ffaTell(mt.room); }
 }
 function stepMatch(mt, now) {
-  // (FFA: back up a few seconds after going down)
-  if (mt.ffa && mt.phase === 'fight') for (const m of members(mt)) if (!m.alive && m.diedAt && now - m.diedAt >= FFA_RESPAWN_MS) {
-    m.alive = true; m.hp = MAX_HP; m.diedAt = 0; m.hitBy = new Set();
-    toMatch(mt, { t: 'mspawn', id: m.p.id });
+  if (mt.ffa) {
+    if (mt.phase === 'fight') for (const m of members(mt)) {
+      // (FFA: back up FFA_RESPAWN_MS after going down, if they haven't pressed Respawn; the shield goes at the latest by its cap)
+      if (!m.alive && m.diedAt && now - m.diedAt >= FFA_RESPAWN_MS) ffaUp(mt, m, now);
+      else if (m.shield && now >= m.shield) ffaUnshield(mt, m);
+    }
+    for (const [id, d] of mt.drops) if (now >= d.until) mt.drops.delete(id);      // (their games let them go by themselves)
+    // who's watching whom (the eye on the screen's corner): those out of it and the spectators, once a second or on a change
+    if (mt.eyeDirty || now - (mt.eyeAt || 0) >= 1000) {
+      mt.eyeDirty = false; mt.eyeAt = now;
+      const e = eyesOf(mt), s = JSON.stringify(e);
+      if (s !== mt.eyeSig) { mt.eyeSig = s; mt.eyes = e; toMatch(mt, { t: 'meyes', e }); }
+    }
   }
   if (now < mt.endsAt) return;
   switch (mt.phase) {
@@ -481,25 +514,32 @@ function stepMatch(mt, now) {
       mt.win = best[Math.floor(Math.random() * best.length)]; mt.rs = Math.floor(Math.random() * 1e9);
       toMatch(mt, { t: 'mvote', v: [...mt.votes], win: mt.win, rs: mt.rs, ms: PHASE_MS.pick });
       mt.phase = 'pick'; mt.endsAt = now + PHASE_MS.pick;
+      if (mt.room.ffa && mt.room.ffa.mt === mt) ffaTell(mt.room);
       break;
     }
     case 'pick': startRound(mt, PHASE_MS.first); break;
     case 'countdown': setPhase(mt, 'fight', mt.ffa ? FFA_MS : PHASE_MS.fight); break;
     case 'fight': if (mt.ffa) ffaOver(mt); else roundOver(mt, true); break;
-    case 'roundEnd': if (mt.winner) setPhase(mt, 'results', PHASE_MS.results); else { mt.round++; startRound(mt); } break;
+    case 'roundEnd':
+      if (mt.winner) setPhase(mt, 'results', mt.ffa ? FFA_RESULTS_MS : PHASE_MS.results, mt.ffa ? { fs: ffaStats(mt) } : undefined);
+      else { mt.round++; startRound(mt); }
+      break;
     case 'results': endMatch(mt); break;
   }
 }
 function killed(mt, v, k, w, h, g) {
   v.alive = false; v.hp = 0; v.diedAt = Date.now(); v.d = (v.d | 0) + 1;
-  let sc;
+  let sc, dr;
   if (mt.ffa) {                     // (the points: for the elimination, and an assist for each other one who hurt them)
     if (k && k !== v) { mt.scores[k.team] = (mt.scores[k.team] | 0) + FFA_KILL; k.k = (k.k | 0) + 1; }
-    for (const m of v.hitBy || []) if (m !== k && m !== v && !m.gone) mt.scores[m.team] = (mt.scores[m.team] | 0) + FFA_ASSIST;
+    for (const m of v.hitBy || []) if (m !== k && m !== v && !m.gone) { mt.scores[m.team] = (mt.scores[m.team] | 0) + FFA_ASSIST; m.as = (m.as | 0) + 1; }
     sc = mt.scores;
+    dr = ffaDrops(mt, v);           // (a Heal pack and an Ammo pack where they fell)
+    v.shield = 0;
+    mt.eyeDirty = true;
   }
   v.hitBy = new Set();
-  toMatch(mt, { t: 'mkill', v: v.p.id, k: k ? k.p.id : 0, w, h, g, sc });
+  toMatch(mt, { t: 'mkill', v: v.p.id, k: k ? k.p.id : 0, w, h, g, sc, dr });
   if (!mt.ffa) roundOver(mt, false);
 }
 /** out of the match (left it, went back to the lobby, or left the server) */
@@ -521,11 +561,132 @@ function leaveMatch(p) {
     // nobody left to play against: before the fighting it's off, after it the rest win
     if (mt.phase === 'vote' || mt.phase === 'pick') endMatch(mt, 'Not enough players left: the match was called off.');
     else if (mt.ffa && (mt.phase === 'fight' || mt.phase === 'countdown')) ffaOver(mt, true);
-    else if (mt.phase !== 'roundEnd' || !mt.winner) { mt.winner = left[0].team; setPhase(mt, 'results', PHASE_MS.results, { ff: 1 }); }
+    else if (!mt.ffa && (mt.phase !== 'roundEnd' || !mt.winner)) { mt.winner = left[0].team; setPhase(mt, 'results', PHASE_MS.results, { ff: 1 }); }
     return;
   }
   if (wasAlive && !mt.ffa) roundOver(mt, false);
 }
+
+// ------------------------------------------------------------------ FFA servers
+/* (their ask, 2026-12-14: "FFA is actually like a server instead of a match so it can't appear in the lobby"). The PLAY
+   menu's Free For All ('ffa') moves you to a server of its own (room.ffa): the fullest one with space, else a new one.
+   It plays one FFA match after another with everyone in it: FFA_WAIT_MS after the last one ended (or after a second
+   player came in) the next one starts for all of them with its map vote, then the weapon pick (over as soon as
+   everyone has picked), FFA_MS of fighting, and its end screen (FFA_RESULTS_MS). Coming in while one is on, you
+   watch it ('fwatch': you're in its specs) until you Join ('ffajoin': a new side, 'madd' to everyone) or Quit to the
+   server's lobby ('unspec'). The lobby's Watch / Join ('ffawatch') go back in; Leave ('pub') goes back to a public
+   server. Leaving the match (the end screen's Leave, Stay or Leave's Leave) is the lobby too. ffaAuto: they came in
+   and haven't gone to its lobby, so a match whose vote they missed is put in front of them once its map is known. */
+function ffaState(room) {
+  const f = room.ffa, mt = f.mt, now = Date.now();
+  return { t: 'ffa', ph: mt ? mt.phase : f.at ? 'wait' : 'idle', ms: Math.max(0, (mt ? mt.endsAt : f.at || now) - now), n: room.players.size, need: 2 };
+}
+function ffaTell(room) { if (room.ffa) toRoom(room, ffaState(room)); }
+/** someone came into an FFA server: what it's doing, and its match if one's on (watching it) */
+function ffaArrive(p) {
+  p.ffaAuto = true;
+  ffaTell(p.room);
+  ffaWatch(p, 0, false);
+}
+const FFA_LIVE = ['pick', 'countdown', 'fight'];
+/** p watches the FFA server's match, first through the eyes of player `first` (0: anyone); join: and joins it at once
+    (the lobby's Join). Everything about it now: its map, phase, clock, scores, who's in it (up or not, their
+    health, weapons, shield, eliminations, deaths, assists), the drops lying about, who's watching whom. False: no
+    match they can watch */
+function ffaWatch(p, first, join) {
+  const room = p.room, mt = room && room.ffa && room.ffa.mt, now = Date.now();
+  if (!mt || p.match || mt.win === null || !FFA_LIVE.includes(mt.phase)) return false;
+  unspec(p);
+  p.spec = mt; mt.specs.add(p); mt.eyeDirty = true;
+  p.ffaAuto = true;
+  if (unpad(p)) checkPads(room);
+  unqueue(p);
+  p.conn.send({ t: 'fwatch', id: first | 0, mid: mt.id, code: mt.code, win: mt.win, rs: mt.rs, p: mt.phase, r: mt.round, sc: mt.scores, ms: Math.max(0, mt.endsAt - now), join: join ? 1 : 0,
+    roster: members(mt).map(m => ({ id: m.p.id, name: m.p.name, team: m.team, colors: m.p.colors, lv: m.p.lv, dev: m.p.dev, hp: m.hp, a: m.alive ? 1 : 0, l: m.l,
+      k: m.k | 0, d: m.d | 0, as: m.as | 0, sh: m.shield > now ? 1 : 0 })),
+    dr: [...mt.drops.values()].map(d => [d.id, d.k, d.x, d.y, d.z, Math.max(0, d.until - now)]), e: mt.eyes || {} });
+  return true;
+}
+/** p (watching it, or in the lobby) joins the FFA server's match: a side of their own (theirs again if they were
+    in it before: their points kept), out of it till they've picked their weapons and pressed Respawn
+    (FFA_RESPAWN_MS at the latest). Before its fight starts they're in it as everyone is */
+function ffaJoin(p) {
+  const room = p.room, mt = room && room.ffa && room.ffa.mt, now = Date.now();
+  if (!mt || p.match || !FFA_LIVE.includes(mt.phase)) return;
+  unspec(p);
+  p.ffaAuto = true;
+  // (in at once, their own body, empty-handed while they pick their weapons (their ask, 2026-12-15: "while player is
+  // choosing the weapon they should already spawn in with player's character and empty"), behind the shield from the
+  // fight's start on (held while they pick, FFA_SHIELD_MAX_MS at the most; their game says when it's down: 'unshield')
+  const pre = mt.phase === 'pick', sh = pre ? 0 : now + FFA_SHIELD_MAX_MS;
+  let me = mt.players.get(p.id);
+  if (me) Object.assign(me, { gone: false, alive: true, hp: FFA_HP, diedAt: 0, ready: false, shield: sh, hitBy: new Set() });
+  else {
+    me = { p, team: 'ffa' + mt.nextTeam++, hp: FFA_HP, alive: true, diedAt: 0, ready: false, gone: false, l: null, k: 0, d: 0, as: 0, shield: sh };
+    mt.players.set(p.id, me);
+    mt.scores[me.team] = 0;
+  }
+  p.match = mt;
+  tellFriends(p.acct); tellInMatch(p);
+  mt.eyeDirty = true;
+  toMatch(mt, { t: 'madd', r: { id: p.id, name: p.name, team: me.team, colors: p.colors, lv: p.lv, dev: p.dev, k: me.k | 0, d: me.d | 0, as: me.as | 0, a: 1, sh: sh ? 1 : 0 }, sc: mt.scores, p: mt.phase });
+  log(`${p.name} joined FFA match ${mt.id}`);
+}
+/** back up (FFA), behind the shield */
+function ffaUp(mt, m, now) {
+  m.alive = true; m.hp = FFA_HP; m.diedAt = 0; m.hitBy = new Set(); m.shield = now + FFA_SHIELD_MAX_MS;
+  mt.eyeDirty = true;
+  toMatch(mt, { t: 'mspawn', id: m.p.id, sh: FFA_SHIELD_MS });
+}
+function ffaUnshield(mt, m) { m.shield = 0; toMatch(mt, { t: 'mshield', id: m.p.id, on: 0 }); }
+/** v went down (FFA): a Heal pack and an Ammo pack side by side where their game last put them ([id, kind, x, y, z, ms
+    it lasts]; their games set it on the floor under that) */
+function ffaDrops(mt, v) {
+  const d = v.p.d;
+  if (!Array.isArray(d)) return undefined;
+  const now = Date.now(), out = [], r = x => Math.round(x * 100) / 100;
+  for (const [k, dx] of [['heal', -0.7], ['ammo', 0.7]]) {
+    const dr = { id: mt.dropN++, k, x: r(d[0] + dx), y: r(d[1]), z: r(d[2]), until: now + DROP_MS };
+    mt.drops.set(dr.id, dr);
+    out.push([dr.id, k, dr.x, dr.y, dr.z, DROP_MS]);
+  }
+  return out;
+}
+/** how many watch each player: { id: n }, from who the spectators and those out of it look through ('eye') */
+function eyesOf(mt) {
+  const e = {}, add = o => { if (o.eye) e[o.eye] = (e[o.eye] | 0) + 1; };
+  for (const o of mt.specs) add(o);
+  for (const m of members(mt)) if (!m.alive) add(m.p);
+  return e;
+}
+/** every 100 ms: an FFA server's next match, once there are two to play it */
+function ffaRoomStep(room, now) {
+  const f = room.ffa;
+  if (f.mt && !(room.matches && room.matches.has(f.mt))) { f.mt = null; f.at = now + FFA_WAIT_MS; ffaTell(room); }
+  if (f.mt) {
+    if (f.mt.win !== null && FFA_LIVE.includes(f.mt.phase))
+      for (const o of room.players.values()) if (o.ffaAuto && !o.match && !o.spec && !o.mm && !o.moving && o.w === 0) ffaWatch(o, 0, false);
+    return;
+  }
+  const pool = [...room.players.values()].filter(o => !o.match && !o.mm && !o.moving && !o.kicked);
+  if (pool.length < 2) { if (f.at) { f.at = 0; ffaTell(room); } return; }
+  if (!f.at) { f.at = now + FFA_WAIT_MS; ffaTell(room); return; }
+  if (now < f.at) return;
+  f.at = 0;
+  f.mt = startMatch(room, 'ffa', shuffle(pool).map((o, i) => ({ p: o, team: 'ffa' + i })));
+  ffaTell(room);
+}
+/** the PLAY menu's Free For All: into an FFA server */
+function ffaGo(p) {
+  if (!p.room || p.match || p.moving || p.kicked) return;
+  if (p.room.ffa) { sys(p, 'You\'re in a Free For All server already.'); ffaArrive(p); return; }
+  unqueue(p);
+  let best = null;
+  for (const r of rooms.values()) if (r.ffa && r.players.size < MAX_PLAYERS && (!best || r.players.size > best.players.size)) best = r;
+  leave(p);
+  enter(p, best || newRoom(null, null, null, true));
+}
+
 const fxNum = v => (typeof v === 'number' && Math.abs(v) < 1e5 ? Math.round(v * 100) / 100 : 0);
 const fxVec = v => (Array.isArray(v) && v.length === 3 ? v.map(fxNum) : [0, 0, 0]);
 const weaponId = w => (typeof w === 'string' && /^\w{1,16}$/.test(w) ? w : '');
@@ -583,6 +744,7 @@ function spec(p, id) {
   if (!mt || mt.room !== p.room) return refuse(t.name + ' isn\'t in a match any more.');
   if (mt.win === null) return refuse(t.name + '\'s match is still voting for its map: try again in a few seconds.');
   if (mt.phase === 'results') return refuse(t.name + '\'s match is just ending.');
+  if (p.room.ffa && p.room.ffa.mt === mt) { if (!ffaWatch(p, t.id, false)) refuse('That match can\'t be watched right now.'); return; }
   unspec(p);
   p.spec = mt; mt.specs.add(p);
   if (unpad(p)) checkPads(p.room);           // (off the pads and the PLAY queue while you watch)
@@ -695,7 +857,7 @@ function onMessage(p, text) {
       if (p.w !== 0 && p.mm && !p.match) unqueue(p);      // (and off the PLAY queue)
       break;
     case 'pad': {    // stepped on a pad ({st, i}: station, pad) or off them all ({st: null})
-      if (!p.room || p.match) return;
+      if (!p.room || p.match || p.room.ffa) return;          // (the FFA server's pads are off: ffa.js)
       const q = queueOf(p.room), i = m.i | 0;
       if (m.st) unqueue(p);                                  // (on a pad: not searching with PLAY any more)
       let changed = unpad(p);
@@ -760,6 +922,8 @@ function onMessage(p, text) {
       if (!me || !v || me === v || me.gone || !v.alive || v.gone || (!mt.ffa && me.team === v.team)) return;
       if (!me.alive && now - me.diedAt > LATE_HIT_MS) return;
       if (v.p.god) return;                                 // (an admin's Invincibility: 'adm')
+      if (v.shield && v.shield > now) return;              // (FFA: just back up, behind the shield)
+      if (me.shield) ffaUnshield(mt, me);                  // (and one who shoots from behind theirs drops it)
       const n = p.ohko && +m.n > 0 ? Math.max(OHKO_DMG, v.hp) : Math.min(300, Math.max(0, +m.n || 0));      // (an admin's OHKO: 999)
       if (!(n > 0)) return;
       const w = weaponId(m.w), h = m.h ? 1 : 0, g = m.g === 'backstab' || m.g === 'direct' ? m.g : null;     // (direct: an RPG rocket right on them, a critical hit)
@@ -776,7 +940,7 @@ function onMessage(p, text) {
       break;
     }
     case 'lup': if (p.ldead) { p.ldead = 0; p.lhp = MAX_HP; } break;      // up again after a death in the lobby
-    case 'mleave': leaveMatch(p); break;
+    case 'mleave': leaveMatch(p); if (p.room && p.room.ffa) p.ffaAuto = false; break;      // (an FFA server: to its lobby)
     case 'adm': {    // the Owner's or an admin's own switches kept here (admin.js AdminTools): k 'god' (Invincibility:
                      // no hurt to them), 'ohko' (their hits take everything); on: true or false
       if (p.role !== 'owner' && p.role !== 'admin') return;
@@ -785,7 +949,32 @@ function onMessage(p, text) {
       break;
     }
     case 'spec': spec(p, +m.id); break;              // watch the match player {id} is in
-    case 'unspec': unspec(p); break;
+    case 'unspec': unspec(p); if (p.room && p.room.ffa) p.ffaAuto = false; break;
+    // FFA servers
+    case 'ffa': ffaGo(p); break;                        // the PLAY menu's Free For All: into an FFA server
+    case 'ffawatch':                                     // an FFA server's lobby: watch its match ({join: 1}: and join it)
+      if (!p.room || !p.room.ffa || p.match) return;
+      if (!ffaWatch(p, 0, !!m.join)) p.conn.send(ffaState(p.room));
+      break;
+    case 'ffajoin': if (p.room && p.room.ffa) ffaJoin(p); break;     // join the FFA match you're watching
+    case 'respawn': {   // FFA: back up now (the Respawn button)
+      const mt = p.match, me = mt && mt.players.get(p.id);
+      if (!me || !mt.ffa || me.gone || me.alive || (mt.phase !== 'fight' && mt.phase !== 'countdown') || now - me.diedAt < FFA_MIN_DEAD_MS) return;
+      ffaUp(mt, me, now);
+      break;
+    }
+    case 'unshield': { const mt = p.match, me = mt && mt.players.get(p.id); if (me && me.shield) ffaUnshield(mt, me); break; }
+    case 'take': {      // FFA: a drop you got to ({d: its id}): the first one there has it (a Heal pack only with health to fill)
+      const mt = p.match, me = mt && mt.players.get(p.id), dr = mt && mt.drops && mt.drops.get(+m.d);
+      if (!dr || !me || me.gone || !me.alive || mt.phase !== 'fight') return;
+      if (Array.isArray(p.d) && Math.hypot(p.d[0] - dr.x, p.d[2] - dr.z) > 5) return;
+      if (dr.k === 'heal' && me.hp >= FFA_HP) return;
+      mt.drops.delete(dr.id);
+      if (dr.k === 'heal') me.hp = Math.min(FFA_HP, Math.round((me.hp + FFA_HP * DROP_HEAL) * 100) / 100);
+      toMatch(mt, { t: 'mtake', d: dr.id, id: p.id, hp: me.hp });
+      break;
+    }
+    case 'eye': { p.eye = Math.max(0, +m.id | 0); const mt = p.match || p.spec; if (mt) mt.eyeDirty = true; break; }      // (FFA: who you look through)
     case 'duel': duelAsk(p, +m.id).catch(e => log('challenge: ' + e.message)); break;     // challenge player {id} to a 1v1
     case 'dueln': duelAnswer(p, +m.id, !!m.ok); break;   // answer {id}'s challenge (ok: accept)
     case 'duelc': duelOut(p); break;                   // take your challenge back
@@ -808,7 +997,7 @@ function onMessage(p, text) {
       break;
     }
     case 'list':
-      p.conn.send({ t: 'list', max: MAX_PLAYERS, rooms: [...rooms.values()].filter(r => !r.ps).map(r => ({ id: r.id, n: r.players.size })) });
+      p.conn.send({ t: 'list', max: MAX_PLAYERS, rooms: [...rooms.values()].filter(r => !r.ps && !r.ffa).map(r => ({ id: r.id, n: r.players.size })) });
       break;
     case 'fjoin':    // join a friend ({u}: their name) where they are
     case 'psjoin': { // a private server ({code}: its link, {own}: its owner's name)
@@ -835,13 +1024,13 @@ function onMessage(p, text) {
         .catch(e => log('psback: ' + e.message)).then(() => { p.moving = false; });
       break;
     }
-    case 'pub':      // out of the private server, into a public one
-      if (!p.room || !p.room.ps || p.match) return;
+    case 'pub':      // out of the private server (or an FFA server), into a public one
+      if (!p.room || !(p.room.ps || p.room.ffa) || (p.match && !p.room.ffa) || p.moving) return;
       leave(p); enter(p, pickRoom(0));
       break;
     case 'join': {  // move to another server from the list
       const r = rooms.get(+m.room);
-      if (!p.room || !r || r === p.room || r.ps || p.match) return;
+      if (!p.room || !r || r === p.room || r.ps || r.ffa || p.match) return;
       if (r.players.size >= MAX_PLAYERS) { p.conn.send({ t: 'sys', text: `Server ${r.id} is full.` }); return; }
       leave(p); enter(p, r);
       break;
@@ -873,6 +1062,7 @@ setInterval(() => {
     try {
       if (room.queue) for (const k in room.queue) if (room.queue[k].startAt && now >= room.queue[k].startAt) launch(room, k);
       if (room.matches) for (const mt of [...room.matches]) stepMatch(mt, now);
+      if (room.ffa) ffaRoomStep(room, now);
       for (const o of room.players.values()) {
         if (!o.duel || now < o.duel.until) continue;
         const t = room.players.get(o.duel.to);

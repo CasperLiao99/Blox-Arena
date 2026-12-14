@@ -331,6 +331,11 @@ const Sfx = {
       case 'go': this._tone(now, 0.25, 0.16 * v, 'square', 880, 880); this._tone(now, 0.25, 0.1 * v, 'square', 1320, 1320, 0.05); break;
       case 'roundWin': [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this._tone(now, 0.25, 0.14 * v, 'triangle', f, f, i * 0.09)); break;
       case 'roundLose': [392, 349.23, 311.13].forEach((f, i) => this._tone(now, 0.28, 0.14 * v, 'triangle', f, f, i * 0.11)); break;
+      case 'heal': [587.33, 739.99, 880, 1174.66].forEach((f, i) => this._tone(now, 0.2, 0.09 * v, 'sine', f, f * 1.01, i * 0.055)); this._noise(now, 0.3, 0.035 * v, 'highpass', 5200); break;
+      case 'ammo': this._tone(now, 0.05, 0.12 * v, 'square', 720, 560); this._noise(now, 0.07, 0.1 * v, 'highpass', 3400); this._tone(now, 0.05, 0.11 * v, 'square', 940, 760, 0.09); this._tone(now, 0.06, 0.1 * v, 'square', 1180, 960, 0.17); break;
+      case 'shield': this._tone(now, 0.5, 0.08 * v, 'sine', 330, 700); this._tone(now, 0.42, 0.05 * v, 'triangle', 990, 1400, 0.06); this._noise(now, 0.45, 0.03 * v, 'bandpass', 2400, 5200, 2); break;
+      case 'immune': this._tone(now, 0.09, 0.12 * v, 'sine', 1760, 1560); this._tone(now, 0.14, 0.06 * v, 'triangle', 2640, 2480, 0.02); break;
+      case 'whoosh': this._noise(now, 0.42, 0.12 * v, 'bandpass', 380, 1700, 1.2); break;
       case 'stepL':
       case 'stepR':
       case 'step': this._noise(now, 0.05, 0.05 * v, 'lowpass', 500); break;

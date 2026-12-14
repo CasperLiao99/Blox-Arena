@@ -262,6 +262,7 @@ const Boot = {
     } else if (G.state === 'range') Range.update(dt);
     else if (G.state === 'match') Match.update(dt);
     else if (G.state === 'spec') Spec.update(dt);          // watching someone's match from the lobby
+    FFA.frame(dt);                      // (the FFA server: its lobby's panel, the made-up one's clock offline: ffa.js)
     FX.update(dt);
     Net.flush();                        // online: this frame's hits (shots above, grenades in FX) go out
     DmgNumbers.update(dt);

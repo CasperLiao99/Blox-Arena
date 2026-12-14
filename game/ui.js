@@ -69,7 +69,7 @@ const UI = {
     $('m-leave').onclick = () => { this.toggleMenu(false); if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); };
     $('r-again').onclick = () => Match.playAgain();
     $('r-lobby').onclick = () => Match.backToLobby();
-    this.el.swap.onclick = () => { if (G.state === 'match' && Match.canRepick() && !G.uiOpen) this.openPicker({ mode: 'repick', key: 'Act:swap' }); };
+    this.el.swap.onclick = () => Match.swapKey(true);       // (as M: the FFA server's shield too)
     SetUI.init();                                  // (Settings: settings_ui.js)
     $('tr-fps').classList.toggle('hidden', !Settings.data.showFps);
     addEventListener('keydown', e => {
@@ -373,6 +373,7 @@ const UI = {
     this.hurtT = 0; this.el.hurt.style.opacity = 0;
     this.last.scores = null;
     document.body.classList.remove('in-match');
+    FFA.clearHud();
   },
   enterLobby() {
     this.setHud('lobby');
@@ -686,11 +687,22 @@ const UI = {
     this.kcA = k; this.kcBar = el.querySelector('.hp b'); this.kcW = -1;
   },
   /** "Switch Weapons [M]" over the health bar while you can change them */
-  swapBtn(on) {
-    if (this.last.swap === on) return;
-    this.last.swap = on;
+  /** kind 'ffa': the FFA server's, just back up behind your shield (blue, in the middle: their picture, 2026-12-14) */
+  swapBtn(on, kind) {
+    const k = on ? kind || 'm' : '';
+    if (this.last.swap === k) return;
+    this.last.swap = k;
     this.el.swap.classList.toggle('hidden', !on);
+    this.el.swap.classList.toggle('ffa', k === 'ffa');
   },
+  /** a Heal pack or an Ammo pack picked up (drops.js): the screen's edge flashes its colour, a word over your health */
+  pickFx(kind, word, col) {
+    const f = $('pickfx'), w = $('pickword');
+    f.className = ''; void f.offsetWidth; f.className = kind;
+    w.textContent = word; w.style.color = col; w.className = ''; void w.offsetWidth; w.className = 'go';
+  },
+  healFx(n) { this.pickFx('heal', '+' + Math.max(0, n | 0) + ' \u2665', 'rgb(130,255,165)'); },
+  ammoFx() { this.pickFx('ammo', 'Ammo refilled', 'rgb(255,215,110)'); },
   /** on a queue pad (Lobby.vsInfo; null hides it): both sides' pictures at the bottom, "…" for a
       place nobody has taken yet, and the 3-2-1 over them (or "waiting for players") */
   vsBar(info) {
@@ -742,6 +754,8 @@ const UI = {
   updateScore(m) {
     if (G.state !== 'match' && G.state !== 'spec') return;
     const mine = G.state === 'spec' ? Spec.team : G.player.team;     // (watching a match: the side of the one you watch)
+    if (Combat.ffa && FFA.on && G.state === 'match') { this.ffaBar(m, mine); return; }
+    this.el.score.classList.remove('ffa-srv');
     // (FFA: everyone still in it by their points, the leader first: the bar is its standings)
     const order = Combat.ffa ? m.teams.filter(t => G.agents.some(a => a.team === t)).sort((a, b) => (m.scores[b] | 0) - (m.scores[a] | 0))
       : [mine, mine === 'blue' ? 'red' : 'blue'];
@@ -760,6 +774,29 @@ const UI = {
     this.last.scores = Object.assign({}, m.scores);
     const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="sc-time"></span></div>`;
     this.el.score.innerHTML = Combat.ffa ? cards.join('') + mid : cards[0] + mid + cards[1];
+    this.scMembers = [...this.el.score.querySelectorAll('.sc-m')].map(el =>
+      ({ a: G.agents.find(x => x.id === +el.dataset.id), el, bar: el.querySelector('b'), w: -1, alive: null })).filter(s => s.a);
+    this.scTime = $('sc-time');
+    this.last.scTime = null; this.last.scLow = null;
+  },
+  /** the FFA server's top bar (their pictures, 2026-12-14): the clock in its box on top, under it everyone in the match
+      by points, #1 first: their rank, their picture (yours with your health over it; grey with the white skull while
+      they're down, as a match's: their ask, 2026-12-15), their points, big. Nine at the most (you in the ninth place
+      if you're further down) */
+  ffaBar(m, mine) {
+    const order = m.teams.filter(t => G.agents.some(a => a.team === t)).sort((a, b) => (m.scores[b] | 0) - (m.scores[a] | 0));
+    const shown = order.slice(0, 9);
+    if (mine && order.indexOf(mine) > 8) shown[8] = mine;
+    const cols = shown.map(t => {
+      const a = G.agents.find(x => x.team === t), up = this.last.scores && (m.scores[t] | 0) > (this.last.scores[t] | 0);
+      return `<div class="sc-rk${t === mine ? ' me' : ''}"><div class="sc-rn">#${order.indexOf(t) + 1}</div>`
+        + `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}">${t === mine ? '<i class="hp"><b></b></i>' : ''}<img src="${this.headshot(a)}" alt="">`
+        + `<svg class="sk" viewBox="0 0 24 24"><path fill-rule="evenodd" d="${SKULL_PATH}"/></svg></div>`
+        + `<div class="sc-num${up ? ' bump' : ''}">${m.scores[t] | 0}</div></div>`;
+    });
+    this.last.scores = Object.assign({}, m.scores);
+    this.el.score.classList.add('ffa-srv');
+    this.el.score.innerHTML = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="sc-time"></span></div><div class="sc-rks">${cols.join('')}</div>`;
     this.scMembers = [...this.el.score.querySelectorAll('.sc-m')].map(el =>
       ({ a: G.agents.find(x => x.id === +el.dataset.id), el, bar: el.querySelector('b'), w: -1, alive: null })).filter(s => s.a);
     this.scTime = $('sc-time');
@@ -834,7 +871,9 @@ const UI = {
   takeSpecTap() { const t = this.specTap | 0; this.specTap = 0; return t; },
   spectating(a) {
     const lobby = !!a && G.state === 'lobby' && PlayerCtl.watchA === a, watch = !!a && G.state === 'spec';
-    const show = lobby || watch || (!!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results');
+    // (the FFA server's match has its own: Join and Quit while you watch it, Respawn while you're down: ffa.js)
+    const ffaOwn = G.state === 'match' && Combat.ffa && FFA.on;
+    const show = lobby || watch || (!!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results' && !ffaOwn);
     this.el.spec.classList.toggle('hidden', !show);
     this.el.prompt.classList.toggle('over-spec', show);      // the two share the bottom-centre spot
     if (show) this.setText('spec-who', a.name);
@@ -913,8 +952,10 @@ const UI = {
       + `<i class="dvb">${socSvg(p.dev || 'pc', 'dv')}</i></div>`;
     const side = s => v.people.filter(p => p.side === s).map(pic).join('');
     const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="vote-timer"></span></div>`;
+    // (FFA: the clock alone up there, no one's pictures (their ask, 2026-12-15: "in FFA picking map just show the timer
+    // above and dont show the other player on top of it"); a server's worth of them crowded it)
     this.el['vote-top'].innerHTML = st.ffa
-      ? `<div class="sc-card all"><div class="sc-av">${side(0)}</div></div>${mid}`
+      ? mid
       : `<div class="sc-card me"><div class="sc-av">${side(0)}</div><div class="sc-num">0</div></div>${mid}<div class="sc-card foe"><div class="sc-num">0</div><div class="sc-av">${side(1)}</div></div>`;
     this.voteTimer = $('vote-timer');
     this.el['vote-maps'].innerHTML = v.opts.map((m, i) => `<button class="mapcard${i ? '' : ' rnd'}" data-i="${i}" style="--i:${i}">`
@@ -1059,7 +1100,7 @@ const UI = {
     // one after another; it closes itself once all four are chosen. Changing mid-range or
     // between rounds can also be closed early (unpicked slots keep their weapon).
     this.picker.fresh = true;
-    this.picker.closable = opts.mode === 'rangeChange' || opts.mode === 'repick';
+    this.picker.closable = opts.mode === 'rangeChange' || opts.mode === 'repick' || !!opts.live;      // (live: in the fight, as pickerLive's)
     // the range lends every weapon to try and keeps its own four (their ask, 2026-12-08); a match
     // shows only the weapons you've unlocked
     this.picker.range = opts.mode === 'range' || opts.mode === 'rangeChange';
@@ -1077,7 +1118,7 @@ const UI = {
       repick: `Weapons cleared: pick one for each slot (used when the round starts). ${keyName} or Esc closes.`
     };
     this.el['pk-title'].textContent = titles[opts.mode] || 'WEAPONS';
-    this.el['pk-sub'].textContent = subs[opts.mode] || '';
+    this.el['pk-sub'].textContent = opts.sub || subs[opts.mode] || '';
     this.el['pk-timer'].textContent = '';
     // in a match it opens under the top bar, whose clock shows the time left to pick (their video)
     const pe = this.el.picker;
@@ -1098,7 +1139,7 @@ const UI = {
   },
   pickerTimer(t) {
     // (a match's first pick: the top bar's clock has it; between rounds it's the next round's start)
-    if (G.uiOpen === 'picker' && this.picker && this.picker.mode === 'repick')
+    if (G.uiOpen === 'picker' && this.picker && (this.picker.mode === 'repick' || this.picker.join))      // (joining the FFA server's match: till you're in anyway)
       this.setText('pk-timer', Math.max(0, Math.ceil(t)) + 's');
   },
   pickSlot(s) { if (!this.picker || this.picker.done) return; this.picker.slot = s; this.renderPicker(); Sfx.play('click', 0.5); },

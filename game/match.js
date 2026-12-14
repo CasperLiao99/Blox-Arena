@@ -3,7 +3,9 @@
    → results. Between rounds (or while dead) M re-opens the weapon pick.
    FFA is Rivals' instead: no rounds, one fight on a fixed timer, back up
    after going down, points for eliminations and assists, the most points
-   wins (core.js FFA_TIME).
+   wins (core.js FFA_TIME). It's played in an FFA server (ffa.js): you can
+   come in while it's on (watching it till you Join: live, joined), and
+   going down you press Respawn (askRespawn); back up, a shield (stepShield).
    Online (this.net, see net.js) the server runs the vote, the clock,
    the rounds and everyone's health; this follows what it says (net*).
    ===================================================================== */
@@ -53,6 +55,7 @@ const Match = {
   /** station: QUEUE_STATIONS entry; myTeam: index of the pad the player stood on;
       roster: per-team arrays of the others ({name, skin, shirt, pants}; botEntry) */
   queue(station, myTeam, roster) {
+    if (station !== FFA_STATION && FFA.sim) FFA.dropSim();     // (another mode from the made-up FFA server: out of it)
     Menus.clearUi();                     // (the lobby's menus close: the match is starting)
     this.mode = station;
     this.code = matchCode();             // (the Tab board shows it; online it's the server's)
@@ -111,7 +114,7 @@ const Match = {
   // ------------------------------------------------------------ online (the server's word)
   /** a station you stood on filled up: a match with the players on it, starting with a map vote */
   netQueue(m) {
-    const st = QUEUE_STATIONS.find(s => s.id === m.st), roster = Array.isArray(m.roster) ? m.roster : [];
+    const st = stationOf(m.st), roster = Array.isArray(m.roster) ? m.roster : [];
     const me = roster.find(r => r.id === Net.id);
     // a challenge taken (social.js) or a search that found a match while you were in the range or
     // watching someone's match: back to the lobby first, at once
@@ -166,7 +169,8 @@ const Match = {
     const n = Net.match;
     if (!n || !['countdown', 'fight', 'roundEnd', 'results'].includes(m.p)) return;
     if (m.p === 'countdown') { if (m.sp && typeof m.sp === 'object') n.sp = m.sp; n.off = m.off | 0; }
-    n.ph = { p: m.p, r: m.r | 0 || 1, end: netEnd(m.ms), sc: m.sc && typeof m.sc === 'object' ? m.sc : null, win: m.win || null, mw: m.mw || null, ff: !!m.ff };
+    n.ph = { p: m.p, r: m.r | 0 || 1, end: netEnd(m.ms), sc: m.sc && typeof m.sc === 'object' ? m.sc : null, win: m.win || null, mw: m.mw || null, ff: !!m.ff,
+      fs: Array.isArray(m.fs) ? m.fs : null };       // (FFA's end: everyone's numbers, server.js ffaStats)
     this.netSync();
   },
   /** this game catches up to the server's phase (n.ph): the next one as it comes, or the ones it
@@ -189,6 +193,7 @@ const Match = {
       case 'roundEnd': this.endRound(s.win, s.mw); break;
       case 'results':
         this.matchWinner = s.mw;
+        this.ffaFinal = s.fs;
         if (s.ff) Chat.system(Combat.ffa ? 'Everyone else left the match.' : 'The other team left the match.');
         UI.closePicker(true); UI.phasePill(null);
         this.finish();
@@ -222,10 +227,40 @@ const Match = {
     if (!this.net || G.state !== 'match') return;
     const v = Net.agentOf(m.v), k = m.k ? Net.agentOf(m.k) : null;
     if (m.sc && typeof m.sc === 'object') for (const t of this.teams) this.scores[t] = m.sc[t] | 0;      // (FFA: the points it gave)
+    Drops.addNet(m.dr);                                    // (FFA: what they dropped)
     if (!v || !v.alive) return;
     v.hp = 0;
     Combat.kill(v, k, isWeaponId(m.w) ? m.w : null, !!m.h, null, m.g === 'backstab' || m.g === 'direct' ? m.g : null);
     if (k === G.player && v !== G.player) UI.hitmarker(!!m.h, true);
+  },
+  /** someone joined the FFA server's match (server.js ffaJoin; you, if it's you: joined) */
+  netAdd(m) {
+    const n = Net.match, r = m && m.r;
+    if (!n || !r || typeof r.team !== 'string' || G.state !== 'match' || !this.net) return;
+    n.roster = n.roster.filter(x => x.id !== r.id).concat([r]);
+    if (!this.teams.includes(r.team)) this.teams.push(r.team);
+    if (m.sc && typeof m.sc === 'object') for (const t of this.teams) this.scores[t] = m.sc[t] | 0;
+    if (r.id === Net.id) { n.team = r.team; this.joined(r.team, m.sc, r); return; }
+    n.ids.add(r.id);
+    const np = Net.players.get(r.id);
+    if (np) {
+      np.load = null;
+      const a = Net.ensureAgent(np);
+      if (!G.agents.includes(a)) G.agents.push(a);
+      a.kills = r.k | 0; a.deaths = r.d | 0; a.assists = r.as | 0; a.damage = a.taken = 0;
+      // (in at once, empty-handed while they pick, behind their shield till the server says it's down: their game puts
+      // them, net.js; an older server's joiner: out till they've picked and pressed Respawn)
+      if (r.a) { a.spawn({ x: a.pos.x, y: a.pos.y, z: a.pos.z, yaw: a.bodyYaw }); a.shieldT = r.sh ? SHIELD_CAP : 0; }
+      else if (this.phase !== 'pick') { a.alive = false; a.hp = 0; a.rig.root.visible = false; }
+      Chat.system(np.name + ' joined the match');
+    }
+    UI.updateScore(this);
+  },
+  /** a shield's down (they moved, attacked, or it ran out: the server's word) */
+  netShield(m) {
+    if (!this.net || G.state !== 'match') return;
+    const a = +m.id === Net.id ? G.player : Net.agentOf(+m.id);     // (yours too: held past its most while picking)
+    if (a && !m.on) a.shieldT = 0;
   },
   /** someone left your match */
   netGone(id) {
@@ -258,6 +293,8 @@ const Match = {
   /** net: your online match (Net.match), or none for a match with bots */
   start(map, net) {
     this.net = net || null;
+    this.watching = false; this.joinPick = false; this.ffaFinal = null; this.reward = null; this.wantUp = false;
+    Drops.clear();
     Lobby.exit();
     G.uiOpen = null;
     G.state = 'match';
@@ -269,7 +306,8 @@ const Match = {
     Combat.ffa = ffa;
     const p = G.player;
     const total = st.teams.reduce((a, b) => a + b, 0);
-    this.teams = !ffa ? ['blue', 'red'] : net ? net.roster.map(r => r.team) : Array.from({ length: total }, (_, i) => 'ffa' + i);
+    // (FFA with bots: the FFA server's (ffa.js sim), you 'ffaP', theirs as they are there)
+    this.teams = !ffa ? ['blue', 'red'] : net ? net.roster.map(r => r.team) : ['ffaP'].concat(this.roster.flat().map((r, i) => r.team || 'ffa' + (i + 1)));
     this.scores = {};
     for (const t of this.teams) this.scores[t] = 0;
     p.team = net ? net.team : ffa ? this.teams[0] : this.teams[this.myTeam];
@@ -301,6 +339,7 @@ const Match = {
     this.ready = false;
     G.cam.mode = 'fp';
     UI.enterMatch(this);
+    if (ffa && FFA.sim && FFA.sim.match) FFA.sim.match.map = map;
     Chat.system(ffa ? `${st.label} on ${map.name}: the most points in ${FFA_TIME / 60} minutes wins (${FFA_KILL} for an elimination, ${FFA_ASSIST} for an assist).`
       : `${st.label} on ${map.name} — first to ${ROUNDS_TO_WIN} rounds wins.`);
     for (const b of this.bots) if (Math.random() < 0.45) setTimeout(() => Chat.botLine(b, 'start'), rand(400, 3500));
@@ -319,6 +358,124 @@ const Match = {
     if (net) this.netSync();
   },
 
+  /** into the FFA server's match while it's on (ffa.js): you watch it through someone's eyes till you Join (joined).
+      net: online (Net.match, from the server's 'fwatch': everyone in it as they are now); else sim, the made-up
+      server's bots with their points and the clock where it is. join: Join at once (its lobby's Join) */
+  live(map, net, sim, join) {
+    this.net = net || null;
+    Lobby.exit();
+    Menus.clearUi();
+    G.uiOpen = null;
+    G.state = 'match';
+    this.mode = FFA_STATION; this.map = map; this.vote = null;
+    if (!net) this.code = matchCode();
+    World.load(map);
+    FX.clearAll(); Drops.clear();
+    Combat.ffa = true;
+    const p = G.player;
+    p.team = null;
+    p.colors = { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
+    Assets.colorRig(p.rig, p.colors);
+    VM.setColors(p.colors);
+    p.unarmed = false;
+    p.setLoadout(matchLoadout());
+    p.kills = p.deaths = p.damage = p.assists = p.taken = 0;
+    // (not in it yet: your body out of sight and out of G.agents, as watching a match from the lobby: spectate.js)
+    p.alive = false; p.hp = 0; p.emote = null; p.vel.set(0, 0, 0); p.rig.root.visible = false; p.shieldT = 0; p.backT = 0;
+    G.agents = []; this.bots = []; this.teams = []; this.scores = {};
+    if (net) {
+      const sc = net.ph && net.ph.sc;
+      for (const r of net.roster) {
+        if (!this.teams.includes(r.team)) this.teams.push(r.team);
+        this.scores[r.team] = (sc && sc[r.team]) | 0;
+        const np = Net.players.get(r.id);
+        if (!np) continue;
+        if (Array.isArray(r.l)) Net.setLoad(np, r.l);
+        const a = Net.ensureAgent(np);
+        if (!G.agents.includes(a)) G.agents.push(a);
+        a.kills = r.k | 0; a.deaths = r.d | 0; a.assists = r.as | 0; a.damage = a.taken = 0;
+        a.maxHp = FFA_HP;                // (one met in the lobby kept its 150)
+        if (!r.a) { a.alive = false; a.hp = 0; a.rig.root.visible = false; } else a.hp = clamp(+r.hp || a.maxHp, 1, a.maxHp);
+        a.shieldT = r.sh ? SHIELD_CAP : 0;
+      }
+      Drops.addNet(net.dr);
+    } else {
+      // the bots as the server keeps them (their points, eliminations, deaths), each somewhere none of the others sees
+      const ffaColors = ['#e84d4d', '#44c26b', '#f2b134', '#9b59b6', '#1fb5c9', '#ec6fb4'];
+      sim.bots.forEach((r, i) => {
+        const b = Bots.make(r.team, 'bot', { name: r.name, shirt: r.shirt || ffaColors[i % ffaColors.length], skin: r.skin, pants: r.pants, skill: rand(0.15, 0.5) });
+        b.kills = r.kills | 0; b.deaths = r.deaths | 0; b.assists = r.assists | 0;
+        this.bots.push(b); G.agents.push(b);
+        this.teams.push(r.team);
+        this.scores[r.team] = (sim.match.scores[r.team]) | 0;
+      });
+      for (const b of this.bots) { b.spawn(this.safeSpawn(b)); b.roundKills = 0; }
+    }
+    this.round = 1; this.spectate = null; this.showcase = null; this.pointShown = false; this.matchWinner = null;
+    this.ready = false; this.watching = true; this.joinPick = false; this.ffaFinal = null; this.reward = null; this.wantUp = false;
+    this.phase = net && net.ph ? net.ph.p : 'fight';
+    this.endsAt = net && net.ph ? net.ph.end : 0;
+    this.roundTime = net ? Math.max(0, (this.endsAt - Date.now()) / 1000) : Math.max(1, (sim.match.end - Date.now()) / 1000);
+    this.phaseT = this.roundTime;
+    G.cam.mode = 'fp';
+    UI.enterMatch(this);
+    Input.unlock();
+    World.prewarm();
+    $('m-leave').textContent = 'QUIT TO FFA LOBBY';
+    Chat.system(`Watching the Free For All on ${map.name} (${this.phase === 'fight' ? UI.fmtTime(this.roundTime) + ' left' : 'starting'}): Join to play, Quit for the server's lobby.`);
+    if (join) setTimeout(() => { if (G.state === 'match' && this.watching) FFA.joinGame(); }, 250);
+  },
+  /** you're in it now (ffa.js Join; online the server's 'madd'): your own side (team), and in at once, your own body
+      where none of the others can see it, empty-handed while you pick your weapons (their asks: "when player just spawn
+      in player have to choose weapons first like other match", 2026-12-14; "while player is choosing the weapon they
+      should already spawn in with player's character and empty", 2026-12-15), behind the shield (held while you pick:
+      stepShield). The pick has a match's clock (JOIN_PICK_S); what you picked is in your hands as it shuts */
+  joined(team, sc, r) {
+    if (G.state !== 'match' || !this.watching) return;
+    const p = G.player, pre = this.phase === 'pick';
+    this.watching = false;
+    p.team = team;
+    if (!this.teams.includes(team)) this.teams.push(team);
+    this.scores[team] = (sc && sc[team]) | 0;
+    if (r) { p.kills = r.k | 0; p.deaths = r.d | 0; p.assists = r.as | 0; }
+    if (!G.agents.includes(p)) G.agents.unshift(p);
+    const s = this.safeSpawn(p);
+    p.loadout = p.kit(matchLoadout()); p.baseN = 4;
+    Progress.rollWraps();
+    p.spawn(s); p.roundKills = 0; p.backT = 0;
+    p.shieldT = pre ? 0 : FFA_SHIELD;
+    G.cam.yaw = s.yaw; G.cam.pitch = 0;
+    this.spectate = null;
+    UI.spectating(null); UI.killerCard(null);
+    UI.updateScore(this);
+    UI.renderHotbar();
+    Sfx.play('go', 0.6);
+    if (!pre) Sfx.play('shield', 0.7);
+    this.joinPick = true; this.joinT = JOIN_PICK_S;
+    UI.openPicker({ mode: 'match', join: true, live: !pre, onDone: () => this.afterJoinPick(),
+      sub: pre ? '' : 'You\'re in, behind your shield: it holds while you pick, moving drops it. Esc shuts this (slots you haven\'t picked keep theirs).' });
+  },
+  afterJoinPick() {
+    this.joinPick = false;
+    if (G.state !== 'match' || this.watching) return;
+    // (in it before its fight: picked as everyone does, and up with them when it starts. In the fight: what you picked is
+    // in your hands now, applyPicks; the shield's last seconds run from here)
+    if (this.phase === 'pick' && this.net) { this.ready = true; Net.send({ t: 'ready', l: G.player.kit(matchLoadout()) }); }
+  },
+  /** FFA, down: back up now (the Respawn button, or its bar filled up). Online the server says when (netSpawn) */
+  askRespawn() {
+    const p = G.player;
+    if (G.state !== 'match' || p.alive || this.watching || !p.team || (this.phase !== 'fight' && this.phase !== 'countdown')) return;
+    if (this.net) {
+      // (asked again till the server says you're up (netSpawn): one it turned down, too soon after going down, isn't lost)
+      this.wantUp = true;
+      const now = performance.now();
+      if (now - (this.askedAt || 0) > 700) { this.askedAt = now; Net.send({ t: 'respawn' }); }
+      return;
+    }
+    this.respawn(p);
+  },
+
   spawnsFor(team) {
     const sp = this.map.spawns;
     if (Combat.ffa) return sp.ffa;
@@ -331,8 +488,7 @@ const Match = {
       // them (here they just get back up)
       const p = G.player, list = this.spawnsFor(p.team);
       const s = list[((this.net.sp[Net.id] | 0) + (this.net.off | 0)) % list.length];
-      p.spawn(s); p.roundKills = 0;
-      G.cam.yaw = s.yaw; G.cam.pitch = 0;
+      if (!this.watching) { p.spawn(s); p.roundKills = 0; G.cam.yaw = s.yaw; G.cam.pitch = 0; }
       for (const a of G.agents) if (a !== p) { a.spawn({ x: a.pos.x, y: a.pos.y, z: a.pos.z, yaw: a.bodyYaw }); a.roundKills = 0; }
       return;
     }
@@ -342,6 +498,7 @@ const Match = {
     let fi = 0;
     for (const a of G.agents) {
       let s;
+      if (a.isPlayer && this.watching) continue;
       if (Combat.ffa) s = ffaSpawns[(ffaOff + fi++) % ffaSpawns.length];
       else {
         const list = this.spawnsFor(a.team);
@@ -361,7 +518,7 @@ const Match = {
     FX.clearAll();
     const p = G.player;
     p.loadout = p.kit(matchLoadout()); p.baseN = 4;   // picks made between rounds apply now (an admin's spawned ones kept: admin.js)
-    if (this.net) Net.send({ t: 'load', l: p.loadout.slice() });   // so the others see what you hold
+    if (this.net && !this.watching) Net.send({ t: 'load', l: p.loadout.slice() });   // so the others see what you hold
     Progress.rollWraps();                        // (a weapon on Random wrap: a new one each round)
     this.placeAll();
     this.phase = 'countdown';
@@ -386,7 +543,7 @@ const Match = {
     UI.updateScore(this);
     UI.renderHotbar(); UI.onWeaponChanged();
     if (!first) Sfx.play('count', 0.7);
-    if (!Input.locked && G.uiOpen !== 'picker') Input.lock();
+    if (!Input.locked && G.uiOpen !== 'picker' && !this.watching) Input.lock();
   },
 
   scoreLine() {
@@ -404,18 +561,32 @@ const Match = {
   /** before the fight (picking, the countdown) and after the match: weapons stay down. You can
       still switch and inspect them (player.js) */
   holdFire() { return this.phase === 'pick' || this.phase === 'countdown' || this.phase === 'results'; },
-  canRepick() { return this.phase === 'countdown' || this.phase === 'roundEnd' || (!G.player.alive && this.phase === 'fight'); },
+  /** M, or the Switch Weapons button (btn): the weapon picker when you can change (FFA, just back up behind your shield: at
+      once, its own words); M at any other time in the FFA server's fight: Stay or Leave */
+  swapKey(btn) {
+    const p = G.player, ffaSrv = Combat.ffa && FFA.on && !this.watching;
+    if (G.state !== 'match' || G.uiOpen) return;
+    if (ffaSrv && p.alive && p.shieldT > 0 && this.phase === 'fight')
+      UI.openPicker({ mode: 'repick', key: 'Act:swap', live: true, sub: `Your shield holds while you pick; moving drops it. ${Binds.label('swap')} or Esc closes.` });
+    else if (this.canRepick()) UI.openPicker({ mode: 'repick', key: 'Act:swap' });
+    else if (!btn && ffaSrv && this.phase === 'fight' && p.alive) FFA.askLeave();
+  },
+  canRepick() { return !this.watching && !!G.player.team && (this.phase === 'countdown' || this.phase === 'roundEnd' || (!G.player.alive && this.phase === 'fight')); },
 
   onKill(victim, killer, weaponId, head, tag, helped) {
     if (G.state !== 'match') return;
     UI.killfeed(killer, victim, weaponId, head, tag);
     // FFA: the points (online the server keeps them: netKill), and back up in a moment
+    // (FFA: a Heal pack and an Ammo pack where they fell (online the server's: netKill); you're back when you press
+    // Respawn or its bar fills, FFA_RESPAWN; a bot when it would have pressed it)
     if (Combat.ffa && this.phase === 'fight') {
       if (!this.net) {
         if (killer && killer !== victim && this.scores[killer.team] !== undefined) this.scores[killer.team] += FFA_KILL;
         for (const h of helped || []) if (this.scores[h.team] !== undefined) this.scores[h.team] += FFA_ASSIST;
+        Drops.spawnPair(victim);
       }
-      victim.backT = FFA_RESPAWN;
+      victim.backT = victim.isPlayer ? FFA_RESPAWN : rand(2.5, 6.5);
+      victim.shieldT = 0;
     }
     if (victim.isPlayer) {
       // through someone's eyes at once (their ask, 2026-12-09: it looked on from behind until you
@@ -477,6 +648,8 @@ const Match = {
     // moment longer
     this.phase = 'fight'; Sfx.play('go', 0.8); UI.phasePill(null);
     UI.roundBox(null); UI.clockGo();
+    // (the made-up FFA server's match: its clock, kept for when you're in its lobby: ffa.js)
+    if (!this.net && FFA.sim && this.mode === FFA_STATION && FFA.sim.match && !FFA.sim.match.end) FFA.sim.match.end = Date.now() + FFA_TIME * 1000;
     if (this.pointShown) setTimeout(() => { if (this.phase === 'fight' && G.state === 'match') UI.matchPoint(false); }, 1800);
   },
 
@@ -519,17 +692,34 @@ const Match = {
       if (this.results.t <= (this.net ? -3 : 0)) this.backToLobby();   // online the server ends it (this is in case it can't)
     }
     if (G.state !== 'match') return;
-    // M: change weapons between rounds (applies at the next spawn; right away during the countdown)
-    const canPick = this.canRepick();
-    UI.swapBtn(canPick && !G.uiOpen);
-    if (canPick && !G.uiOpen && !Chat.isTyping() && Input.pressed('Act:swap')) UI.openPicker({ mode: 'repick', key: 'Act:swap' });
+    // M: change weapons between rounds (applies at the next spawn; right away during the countdown). FFA (their ask,
+    // 2026-12-14): while you're down, and just back up behind your shield (at once then: its own button, their
+    // picture); at any other time in the fight it asks Stay or Leave
+    const ffaSrv = Combat.ffa && FFA.on && !this.watching;
+    const shieldPick = ffaSrv && p.alive && p.shieldT > 0 && this.phase === 'fight';
+    const canPick = this.canRepick() || shieldPick;
+    UI.swapBtn(canPick && !G.uiOpen && !(ffaSrv && !p.alive && this.phase === 'fight'), shieldPick ? 'ffa' : '');      // (down: the Respawn screen says M)
+    if (!G.uiOpen && !Chat.isTyping() && Input.pressed('Act:swap')) this.swapKey(false);
+    // (FFA, down: Space presses Respawn (their ask, 2026-12-15), the jump key's, so Space unless you've moved jump; not in
+    // its first second, as the button isn't. The press is used up: held on, it doesn't jump you out of your shield)
+    if (ffaSrv && !p.alive && p.team && this.phase === 'fight' && !G.uiOpen && !Chat.isTyping() && Input.pressed('Space')
+      && (p.backT || 0) <= FFA_RESPAWN - 1) { Input.swallow('Space'); this.askRespawn(); }
     const frozen = this.phase === 'countdown' || this.phase === 'pick' || this.phase === 'results';
     // (set before the controls read Space this frame: jump() checks it. Picking stops you only till the fight's
     // on: then you can walk while you pick, PlayerCtl)
-    p.frozen = frozen || (G.uiOpen === 'picker' && this.phase !== 'fight');
+    p.frozen = frozen || (G.uiOpen === 'picker' && this.phase !== 'fight') || G.uiOpen === 'ffaask';
     PlayerCtl.update(dt);
     p.update(dt, p.frozen);
-    for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen);
+    if (ffaSrv && p.alive && p.shieldT > 0) this.stepShield(p, dt);
+    // (joining the FFA server's match: its pick shuts by itself when its clock runs out, as a match's; the pick phase's
+    // own clock is the top bar's)
+    if (this.joinPick && G.uiOpen === 'picker' && UI.picker && UI.picker.join && this.phase !== 'pick') {
+      this.joinT -= dt; UI.pickerTimer(this.joinT);
+      if (this.joinT <= 0) UI.closePicker(true);
+    }
+    // (FFA: a bot just back up stands a moment before it moves off, its shield going as it does: ffaStep)
+    for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen || (b.shieldT > 0 && b.ai.holdT > 0));
+    if (Combat.ffa) Drops.update(dt);
     if (!p.alive) {
       if (Input.locked && !Input.dragLock) Input.unlock();      // (the cursor shows while you watch: Input.cursorFree)
       if (!this.spectate || !this.spectate.alive || this.spectate.netHidden) this.spectate = this.nextSpectate(0);
@@ -538,34 +728,58 @@ const Match = {
       if (!G.uiOpen && (Input.pressed('Act:specPrev') || tap < 0)) this.spectate = this.nextSpectate(-1);
     } else if (VM.watching) VM.watch(null);
     UI.spectating(p.alive ? null : this.spectate);      // every frame, so it goes once you're back in
+    if (Combat.ffa && FFA.on) FFA.matchHud(this, dt);   // (watching: Join and Quit; down: Respawn; the shields, the eye)
     // your body: only in third person (emote); someone online who isn't in the arena yet: not at all
     const results = this.phase === 'results';
     if (results && this.showcase) this.showcase.bodyYaw = this.rcYaw;      // (a bot's aim would turn it)
-    // (the one you watch through their eyes: not their body, you're inside it)
-    for (const a of G.agents) a.animate(dt, a === p ? p.alive && (PlayerCtl.showBody() || results) : !a.netHidden && !VM.of(a));
-    if (results) this.resultsCamera(dt);
+    // (the one you watch through their eyes: not their body, you're inside it. FFA's end: stand-ins instead, ffa.js)
+    for (const a of G.agents) a.animate(dt, this.ffaEnd ? false : a === p ? p.alive && (PlayerCtl.showBody() || results) : !a.netHidden && !VM.of(a));
+    if (results && this.ffaEnd) FFA.endCamera(dt);
+    else if (results) this.resultsCamera(dt);
     else if (p.alive) PlayerCtl.placeCamera(dt);
     else this.spectateCamera(dt);
     UI.updateScoreTimer(this);
   },
 
   // ------------------------------------------------------------ FFA
-  /** who's down comes back up FFA_RESPAWN s later (with bots; online the server says when:
-      netSpawn), and you see when */
+  /** who's down comes back up: you when you press Respawn or its bar fills (FFA_RESPAWN; online the server says when:
+      netSpawn), a bot when it would have pressed it. Shields run down: a bot's goes as it moves off (holdT), one
+      online when the server says (SHIELD_CAP at the most) */
   ffaStep(dt) {
+    if (this.wantUp && this.net && !G.player.alive) this.askRespawn();
     for (const a of G.agents) {
-      if (a.alive || !(a.backT > 0)) continue;
+      if (a.alive) {
+        if (a.shieldT > 0 && !a.isPlayer) {
+          if (a.kind === 'bot' && a.ai) { a.ai.holdT = (a.ai.holdT || 0) - dt; a.shieldT = a.ai.holdT > 0 ? a.shieldT - dt : 0; }
+          else a.shieldT -= dt;
+        }
+        continue;
+      }
+      if (!(a.backT > 0)) continue;
       a.backT -= dt;
-      if (a.backT <= 0 && !this.net) this.respawn(a);
+      if (a.backT > 0) continue;
+      if (a.isPlayer) this.askRespawn();
+      else if (!this.net) this.respawn(a);
     }
-    const p = G.player;
-    UI.phasePill(p.alive ? null : 'Back in ' + Math.max(1, Math.ceil(p.backT || 0)));
+  },
+  /** your shield, just back up (FFA, their ask, 2026-12-14): FFA_SHIELD s, held while the weapon picker opened from
+      it is up; it goes as soon as you move or attack. Online the others are told (they show it till then) */
+  stepShield(p, dt) {
+    const moved = p.wish.lengthSq() > 0.01 || Input.down('Space');
+    const attacked = p.fireCd > 0 || p.meleeT > 0 || !!p.nadeState || p.drawing;
+    if (G.uiOpen !== 'picker') p.shieldT -= dt;
+    if (moved || attacked) p.shieldT = 0;
+    if (p.shieldT > 0) return;
+    p.shieldT = 0;
+    if (this.net) Net.send({ t: 'unshield' });
   },
   /** back up where nobody's near (you: with what you picked while down: M) */
   respawn(a) {
     a.backT = 0;
     if (a.isPlayer) {
-      if (G.uiOpen === 'picker') UI.closePicker(true);     // (one opened while you were down: what you picked counts)
+      this.wantUp = false;
+      // (one opened while you were down: what you picked counts. Joining's own pick is over too: no second call back)
+      if (G.uiOpen === 'picker') { if (UI.picker) UI.picker.onDone = null; this.joinPick = false; UI.closePicker(true); }
       const s = this.safeSpawn(a);
       a.loadout = a.kit(matchLoadout()); a.baseN = 4;
       Progress.rollWraps();                       // (a weapon on Random wrap: a new one each life)
@@ -581,6 +795,13 @@ const Match = {
       if (a.ai) { a.ai.wp = null; a.ai.target = null; a.ai.nadeT = rand(4, 12); a.ai.wantNade = false; }
     } else a.spawn({ x: a.pos.x, y: a.pos.y, z: a.pos.z, yaw: a.bodyYaw });    // (online: their game puts them, net.js snaps them there)
     a.roundKills = 0;
+    // (FFA: behind a shield a moment, their ask, 2026-12-14: nothing hurts them, "IMMUNE" for a hit. Online another's
+    // lasts till the server says it's down; a bot stands a moment, then moves off and drops it, as a player would)
+    if (Combat.ffa) {
+      a.shieldT = a.kind === 'remote' ? SHIELD_CAP : FFA_SHIELD;
+      if (a.kind === 'bot' && a.ai) a.ai.holdT = rand(0.5, 2.2);
+      if (a.isPlayer) Sfx.play('shield', 0.7);
+    }
     UI.updateScore(this);
   },
   /** the FFA spot none of the others who are up can see (their ask, 2026-12-14), farthest from them
@@ -617,7 +838,7 @@ const Match = {
   },
   /** online: someone is back up (the server's clock) */
   netSpawn(id) {
-    if (!this.net || G.state !== 'match' || this.phase !== 'fight') return;
+    if (!this.net || G.state !== 'match' || (this.phase !== 'fight' && this.phase !== 'countdown')) return;
     const a = Net.agentOf(id);
     if (a && !a.alive) this.respawn(a);
   },
@@ -698,11 +919,11 @@ const Match = {
 
   finish() {
     const p = G.player;
-    const won = this.matchWinner === p.team;
+    const won = this.matchWinner === p.team, ffaSrv = Combat.ffa && FFA.on;
     this.phase = 'results';
-    this.results = { t: 14, won };
-    // a private server's matches count for nothing: stats, XP, your streak, tasks, contracts
-    const counts = !Net.ps, st = Settings.data.stats;
+    this.results = { t: ffaSrv ? FFA_END : 14, won };
+    // a private server's matches count for nothing: stats, XP, your streak, tasks, contracts (nor an FFA you only watched)
+    const counts = !Net.ps && !this.watching && !!p.team, st = Settings.data.stats;
     if (counts) {
       st.matches++; if (won) st.wins++;
       st.kills += p.kills; st.deaths += p.deaths;
@@ -710,6 +931,18 @@ const Match = {
     }
     Input.unlock();
     UI.swapBtn(false); UI.roundBox(null); UI.matchPoint(false); UI.killerCard(null);
+    // the FFA server's end (their pictures, 2026-12-14): the winner up close, then the top five in a row (ffa.js)
+    if (ffaSrv) {
+      UI.closePicker(true); FFA.closeAsk(true);
+      for (const a of G.agents) if (a.kind !== 'remote') { a.vel.x = 0; a.vel.z = 0; }
+      this.reward = counts ? Progress.onMatch(this, won) : null;
+      if (counts) Tasks.onMatch(won);
+      this.ffaEnd = true;
+      UI.el.score.classList.add('hidden'); UI.el.killfeed.innerHTML = '';
+      FFA.showEnd(this, this.ffaFinal);
+      for (const b of this.bots) if (Math.random() < 0.5) setTimeout(() => Chat.botLine(b, 'end'), rand(300, 3000));
+      return;
+    }
     // the end screen (their video): the camera goes round the winner, who stops where they are
     // (still moving, the walk would cancel the dance) and dances, facing the way they were
     this.showcase = this.pickShowcase();
@@ -757,10 +990,14 @@ const Match = {
 
   backToLobby() {
     if (G.state !== 'match') return;
+    if (Combat.ffa && FFA.sim) FFA.simSave();        // (the made-up FFA server's match goes on without you: ffa.js)
     if (this.net) {
-      if (Net.match === this.net) { Net.send({ t: 'mleave' }); Net.match = null; }
+      // (watching the FFA server's match: you were never in it)
+      if (Net.match === this.net) { Net.send({ t: this.watching ? 'unspec' : 'mleave' }); Net.match = null; }
       this.net = null;
     }
+    this.watching = false; this.joinPick = false; this.ffaEnd = false;
+    FFA.clearHud(); Drops.clear();
     this.ready = false;
     for (const b of this.bots) { Bots.release(b.name); b.destroy(); }
     this.bots = [];

@@ -330,6 +330,13 @@ const Lobby = {
       const d = pad.def;
       if (p.alive && Math.abs(p.pos.x - d.x) < d.half && Math.abs(p.pos.z - d.z) < d.half && p.pos.y < 1) { on = pad; break; }
     }
+    // (the FFA server's lobby: its pads are off, its own matches are what's played here (ffa.js); PLAY takes you out for another)
+    if (FFA.on) {
+      if (on && !this.ffaPadSaid) Chat.system('The pads are off in the Free For All server: Leave FFA (top middle) to queue on one, or use PLAY.');
+      this.ffaPadSaid = !!on;
+      if (this.myPad) { this.myPad = null; if (Net.online) Net.send({ t: 'pad', st: null, i: 0 }); }
+      return;
+    }
     if (Net.online) {
       // online: the server keeps the pads and starts the match, with the real players on them only
       if (on !== this.myPad) {

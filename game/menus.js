@@ -116,6 +116,7 @@ const Menus = {
     Sfx.play('click', 0.7);
     if (G.state !== 'lobby' || G.uiOpen) return;
     if (id === 'range') { this.stopSearch(true); Range.enter(); return; }
+    if (id === 'ffa') { this.stopSearch(true); FFA.join(); return; }        // (a server of its own: ffa.js)
     const st = QUEUE_STATIONS.find(s => s.id === id);
     if (!st || Lobby.myPad) return;
     this.search = { st, t: 0, n: 1, need: st.teams.reduce((a, b) => a + b, 0), net: Net.online, wait: rand(3, 6) };

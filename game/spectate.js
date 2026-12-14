@@ -36,7 +36,7 @@ const Spec = {
   /** the server's yes ({id, mid, code, st, win, rs, p, r, sc, mw, ms, roster}): the map comes in
       under the curtain */
   onStart(m) {
-    const st = QUEUE_STATIONS.find(s => s.id === m.st);
+    const st = stationOf(m.st);
     const roster = Array.isArray(m.roster) ? m.roster.filter(r => r && Net.players.has(r.id) && typeof r.team === 'string') : [];
     const id = this.want || m.id;
     this.want = 0;
@@ -61,7 +61,7 @@ const Spec = {
     G.uiOpen = null;
     G.state = 'spec';
     World.load(M.map);
-    FX.clearAll();
+    FX.clearAll(); Drops.clear();
     Combat.ffa = !!M.mode.ffa;
     // you aren't in it: your body stays out of sight and out of G.agents (VM.owner() then looks
     // through theirs)
@@ -88,7 +88,7 @@ const Spec = {
   setUp(a, s) {
     if (!s) return;
     if (!s.a) { a.alive = false; a.hp = 0; a.rig.root.visible = false; }
-    else { if (!a.alive) a.spawn({ x: a.pos.x, y: a.pos.y, z: a.pos.z, yaw: a.bodyYaw }); a.hp = clamp(s.hp || a.maxHp, 1, a.maxHp); }
+    else { if (!a.alive) a.spawn({ x: a.pos.x, y: a.pos.y, z: a.pos.z, yaw: a.bodyYaw }); a.maxHp = fullHp(); a.hp = clamp(s.hp || a.maxHp, 1, a.maxHp); }
   },
 
   /** back to the lobby. quiet: the server knows already (the match ended, or you're off to one of your own) */
@@ -104,7 +104,7 @@ const Spec = {
     this.m = null;
     if (G.state !== 'spec') return;      // (stopped while the map was still coming in)
     UI.cover();
-    FX.clearAll();
+    FX.clearAll(); Drops.clear();
     UI.roundBox(null); UI.phasePill(null);
     Lobby.enter();
     Lobby.refreshStats();
@@ -128,6 +128,7 @@ const Spec = {
     const left = M.endsAt ? Math.max(0, (M.endsAt - Date.now()) / 1000) : 0;
     if (M.phase === 'fight') M.roundTime = left; else M.phaseT = left;
     if (M.leaveAt && Date.now() >= M.leaveAt) { this.stop(); return; }    // (a moment after it's won)
+    if (Combat.ffa && G.state === 'spec') Drops.update(dt);              // (an FFA server's packs: drops.js)
     // who you watch: the one you asked for as soon as they're here, then whoever you pick, and while
     // they're out, someone on their side
     const t = this.target;
@@ -237,6 +238,7 @@ const Spec = {
     if (s) { s.a = false; s.hp = 0; }
     if (m.sc && typeof m.sc === 'object') { for (const t of M.teams) M.scores[t] = m.sc[t] | 0; if (G.state === 'spec') UI.updateScore(M); }   // (FFA's points)
     if (G.state !== 'spec') return;
+    Drops.addNet(m.dr);                                                  // (FFA: what they dropped)
     const v = Net.agentOf(m.v), k = m.k ? Net.agentOf(m.k) : null;
     if (!v || !v.alive) return;
     const wid = isWeaponId(m.w) ? m.w : null, tag = m.g === 'backstab' || m.g === 'direct' ? m.g : null;

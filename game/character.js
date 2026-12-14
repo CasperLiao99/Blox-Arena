@@ -263,7 +263,7 @@ class Agent {
     this.vel.set(0, 0, 0);
     this.yaw = this.bodyYaw = sp.yaw || 0;
     this.pitch = 0;
-    this.hp = this.maxHp; this.alive = true; this.deadT = 0;
+    this.maxHp = fullHp(); this.hp = this.maxHp; this.alive = true; this.deadT = 0;      // (the FFA's 100: core.js)
     this.height = STAND_HEIGHT; this.crouching = this.sliding = false;
     this.grounded = true; this.airUsed.clear(); this.snapDY = 0;
     this.reloadT = 0; this.rl = null; this.fireCd = 0; this.meleeT = 0; this.stabWin = 0; this.stabCd = 0; this.inspecting = 0; this.flashT = 0;
@@ -1348,6 +1348,16 @@ const Combat = {
     const crit = head || tag === 'backstab' || tag === 'direct';
     if (G.state === 'spec') return;           // watching a match: the server says who's hurt (Spec.netDamage)
     if (G.state === 'match' && Match.phase !== 'fight') return;
+    // (FFA: someone just back up, behind their shield (their ask, 2026-12-14): nothing hurts them, and whoever hit them
+    // sees "IMMUNE", white, where the number would be. Online the hit still goes to the server, which keeps the shields)
+    if (G.state === 'match' && this.ffa && victim.shieldT > 0) {
+      if (attacker === G.player && victim !== attacker) {
+        if (Match.net && victim.kind === 'remote') Net.hit(victim, amount, head, weaponId, tag);
+        DmgNumbers.immune(victim);
+        Sfx.play('immune', 0.7);
+      }
+      return;
+    }
     if (G.state === 'match' && Match.net) {
       // online: the server keeps everyone's health. Only your own hits on the others go to it
       // (their games send theirs); what it says back (Match.netDamage / netKill) is what counts.

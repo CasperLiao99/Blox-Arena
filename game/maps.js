@@ -73,12 +73,15 @@ function spots(list) { return list.map(([x, z, y, yaw]) => ({ x, z, y: y || 0, y
 const PAD_COLORS = ['#3d8bff', '#ff5a52'];
 const FFA_COLOR = '#c084fc';
 const LOBBY_HALL = { half: 7, z0: -18, z1: -66, h: 10 };        // the queue hall: |x| < 7
+// (FFA isn't one: it's a server of its own, ffa.js. Their ask, 2026-12-14: "it can't appear in the lobby")
 const QUEUE_STATIONS = [
   { id: '1v1', label: '1v1', teams: [1, 1], side: -1, z: -30 },
   { id: '2v2', label: '2v2', teams: [2, 2], side: 1, z: -30 },
-  { id: '3v3', label: '3v3', teams: [3, 3], side: -1, z: -50 },
-  { id: 'ffa', label: 'FFA', teams: [5], ffa: true, side: 1, z: -50 }
+  { id: '3v3', label: '3v3', teams: [3, 3], side: -1, z: -50 }
 ];
+/** the FFA server's matches (ffa.js): as a station to Match, with as many as are in it */
+const FFA_STATION = { id: 'ffa', label: 'FFA', teams: [12], ffa: true };
+const stationOf = id => (id === 'ffa' ? FFA_STATION : QUEUE_STATIONS.find(s => s.id === id));
 for (const st of QUEUE_STATIONS) {
   st.x = st.side * 12.6;                     // the pads' line, inside the bay
   st.pads = st.ffa
@@ -119,8 +122,9 @@ function buildLobby() {
   b.push(B(0, zc, 14, len, 0.05, floorHall, 0, 'tile', false));
   b.push(D(-6.4, zc, 0.28, len, 0.07, yellow, 0, 'neon'), D(6.4, zc, 0.28, len, 0.07, cyan, 0, 'neon'));
   for (let z = H.z0 - 4; z > H.z1 + 2; z -= 8) b.push(D(0, z, 2.6, 0.5, 0.06, '#6b7380', 0, 'smooth'), D(0, z - 1, 1.4, 0.5, 0.06, '#6b7380', 0, 'smooth'));
-  const bayHoles = [...new Set(QUEUE_STATIONS.map(s => s.z))].map(z => [z - zc, 16, 0, 7.5]);
-  for (const sx of [-1, 1]) b.push(...holed(sx * 7.5, zc, len, true, H.h, 1, bayHoles, wall, 'tile'));
+  // (a doorway in each side's wall only where that side has a bay: the east one at -50 was FFA's, 2026-12-14)
+  const bayHoles = sx => QUEUE_STATIONS.filter(s => s.side === sx).map(s => [s.z - zc, 16, 0, 7.5]);
+  for (const sx of [-1, 1]) b.push(...holed(sx * 7.5, zc, len, true, H.h, 1, bayHoles(sx), wall, 'tile'));
   b.push(B(0, H.z1 - 0.5, 16, 1, H.h, wall, 0, 'tile'));
   // open to the sky (2026-12-08, their call: the sun under a roof made no sense): beams across
   // the top, each with a light strip under it

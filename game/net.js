@@ -108,7 +108,7 @@ const Net = {
   list() { this.send({ t: 'list' }); },
   joinRoom(id) { if (this.online && id !== this.room && G.state === 'lobby') this.send({ t: 'join', room: id }); },
   info(text) { const el = $('tr-server'); if (el && el.textContent !== text) el.textContent = text; },
-  showCount() { this.info(`${this.ps ? 'Private server' : 'Server ' + this.room} · ${this.players.size + 1}/${this.max}`); },
+  showCount() { this.info(`${this.ps ? 'Private server' : FFA.on ? 'FFA server ' + this.room : 'Server ' + this.room} · ${this.players.size + 1}/${this.max}`); },
 
   onMessage(m) {
     switch (m.t) {
@@ -130,8 +130,9 @@ const Net = {
         if (m.name) G.player.name = m.name;             // the server keeps names unique in a server
         // online, the lobby is real people only; the pad you stand on is said again to this server
         if (G.state === 'lobby') { Lobby.dropNpcs(); Lobby.myPad = null; }
-        const where = !this.ps ? 'server ' + m.room : this.ps.mine ? 'your private server' : this.ps.owner + '\'s private server';
+        const where = !this.ps ? (m.ffa ? 'a Free For All server' : 'server ' + m.room) : this.ps.mine ? 'your private server' : this.ps.owner + '\'s private server';
         Chat.system(`${moved ? 'Moved to' : 'Joined'} ${where} · ${this.players.size + 1}/${this.max} players`);
+        FFA.onWelcome(m.ffa);                         // (an FFA server or not: ffa.js)
         if (this.ps) Chat.system('Private server: every weapon is yours to use here, and nothing counts toward your stats, level, tasks or contracts.');
         this.showCount();
         break;
@@ -169,7 +170,15 @@ const Net = {
       case 'lkill': Lobby.netKill(m); break;
       case 'mdmg': if (Spec.on) Spec.netDamage(m); else Match.netDamage(m); break;
       case 'mkill': if (Spec.on) Spec.netKill(m); else Match.netKill(m); break;
-      case 'mspawn': if (Spec.on) Spec.netSpawn(+m.id); else Match.netSpawn(+m.id); break;     // (FFA: back up)
+      case 'mspawn': if (Spec.on) Spec.netSpawn(+m.id); else Match.netSpawn(+m.id); break;     // (FFA: back up, behind a shield)
+      // (the FFA server, ffa.js: what it's doing, its match to watch, someone joining it, a shield down, a pack taken,
+      // how many watch whom)
+      case 'ffa': FFA.onState(m); break;
+      case 'fwatch': FFA.onWatch(m); break;
+      case 'madd': Match.netAdd(m); break;
+      case 'mshield': Match.netShield(m); break;
+      case 'mtake': Drops.netTake(m); break;
+      case 'meyes': FFA.eyes = m.e && typeof m.e === 'object' ? m.e : {}; break;
       case 'mgone': if (Spec.on) Spec.netGone(m.id); else Match.netGone(m.id); break;
       case 'mend': if (Spec.on) Spec.netEnd(m); else Match.netEnd(m); break;
       case 'fx': this.onFx(m); break;
@@ -383,7 +392,8 @@ const Net = {
     if ((this.sendT -= dt) <= 0) {
       // (kept on its beat: a frame that comes late doesn't push the next update later too)
       this.sendT = Math.max(this.sendT + NET_SEND, NET_SEND * 0.5);
-      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : G.state === 'spec' ? 3 : 2, d: this.state(), ts: Math.round(performance.now()) });
+      // (watching the FFA server's match, ffa.js: a spectator, not in its arena: hidden there till you Join)
+      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : G.state === 'spec' || (G.state === 'match' && Match.watching) ? 3 : 2, d: this.state(), ts: Math.round(performance.now()) });
     }
     // each one drawn behind their newest update, on their own clock (snap), as far as their updates
     // have needed lately (p.want), eased there: a jump would hurry them along or hold them still
