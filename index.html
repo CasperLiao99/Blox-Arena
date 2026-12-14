@@ -717,7 +717,7 @@
   @keyframes lowBeat { 0%, 100% { opacity: 0; } 18% { opacity: .75; } 40% { opacity: .1; } 55% { opacity: .5; } }
   /* the weapon HUD fades instead of blinking */
   #hpbox, #ammo, #hotbar, #keystrip { transition: opacity .2s var(--sine), visibility .2s; }
-  body:not(.touch):not(.ammo-left) #ammo { translate: calc(-1 * var(--hbx, 0px)) 0; }    /* (an admin's slots past four: ui.js renderHotbar) */
+  body:not(.touch):not(.ammo-left) #ammo { translate: calc(-1 * var(--hbx, 0px)) 0; }    /* (beside the hotbar, however many slots: ui.js renderHotbar) */
   /* --- between rounds: "Switch Weapons [M]" over the health bar (their action-button green) --- */
   #swap { position: absolute; left: 14px; bottom: 50px; pointer-events: auto; display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 10px;
     border: 2px solid var(--line); background: rgba(85,255,127,.5); box-shadow: var(--glow); font: 800 14px Montserrat, Inter, sans-serif; color: #fff;
@@ -1781,15 +1781,26 @@
   #spec .spec-arr:active { transform: scale(.94); }
   /* the Bow's charge (their ask, 2026-12-14): under the crosshair while it's drawn, where the reload's ring
      goes; 100% -> 125% -> 150% -> 200% (a mark at each step), gold once it's fully drawn */
-  #bowchg { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); pointer-events: none; }
-  #bc-pct { font: 800 15px Montserrat, sans-serif; color: #fff; letter-spacing: .5px; }
-  .bc-bar { position: relative; width: 84px; height: 7px; border-radius: 4px; background: rgba(255,255,255,.25); overflow: hidden; }
-  .bc-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 4px; }
-  .bc-bar s { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(0,0,0,.45); }
-  .bc-bar s:nth-of-type(1) { left: calc(33.33% - 1px); }
-  .bc-bar s:nth-of-type(2) { left: calc(66.67% - 1px); }
-  #bowchg.full #bc-pct { color: #ffd34d; }
-  #bowchg.full .bc-bar i { background: #ffd34d; box-shadow: 0 0 8px #ffd34d; }
+  /* the Bow's charge (ui.js updateCharge; their ask, 2026-12-14, with a video of Rivals'): the step it's at in its
+     colour (100% grey, 125% green, 150% yellow, 200% red) over a bar filling in that colour as it draws; each step
+     up pumps the number, not the bar (their note: "should only the percentage number pump and not bar"), with a
+     tick (audio.js chargeTick); at 200% the number and the bar shake together (bc-in's translate and rotate,
+     ui.js); let go, the number pumps again, the bar's edge white a moment (shot), and it's soon gone (gone) */
+  #bowchg { position: absolute; left: 50%; top: calc(50% + 44px); transform: translateX(-50%); pointer-events: none; transition: opacity .16s; --bc: #c3c8d0; }
+  #bowchg.s1 { --bc: #5bdc40; }
+  #bowchg.s2 { --bc: #ffb91c; }
+  #bowchg.s3 { --bc: #ff3d2e; }
+  #bowchg.gone { opacity: 0; }
+  #bowchg .bc-in { display: flex; flex-direction: column; align-items: center; gap: 3px; transform-origin: 50% 60%; }
+  #bc-pct { font: 800 17px Montserrat, sans-serif; color: var(--bc); letter-spacing: .3px; line-height: 1; transform-origin: 50% 65%;
+    text-shadow: 0 1.5px 0 rgba(0,0,0,.5), 0 0 4px rgba(0,0,0,.35); -webkit-text-stroke: .5px rgba(0,0,0,.3); }
+  .bc-bar { width: 86px; height: 8px; border-radius: 5px; background: rgba(255,255,255,.9); overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.45); transition: box-shadow .12s; }
+  .bc-bar i { display: block; height: 100%; width: 0; background: var(--bc); border-radius: 5px; }
+  @keyframes bcPump { 0% { transform: scale(1); } 30% { transform: scale(1.5); } 100% { transform: scale(1); } }
+  @keyframes bcShot { 0% { transform: scale(1); } 30% { transform: scale(1.4); } 100% { transform: scale(1); } }
+  #bowchg.pump #bc-pct { animation: bcPump .24s ease-out; }
+  #bowchg.shot #bc-pct { animation: bcShot .26s ease-out; }
+  #bowchg.shot .bc-bar { box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0,0,0,.5); }
 </style>
 </head>
 <body>
@@ -1837,7 +1848,7 @@
         <line x1="24" y1="24" x2="24" y2="13.5"/><line x1="24" y1="24" x2="31" y2="27.5"/><circle cx="24" cy="24" r="1.6" fill="#fff" stroke="none"/></g></svg>
     <div class="rld-bar"><i id="rld-fill"></i></div>
   </div>
-  <div id="bowchg" class="hidden"><b id="bc-pct">100%</b><div class="bc-bar"><i id="bc-fill"></i><s></s><s></s></div></div>
+  <div id="bowchg" class="hidden"><div class="bc-in"><b id="bc-pct">100%</b><div class="bc-bar"><i id="bc-fill"></i></div></div></div>
   <div id="toast"></div>
   <div id="hitmarker"><i style="transform:translate(-14px,-10px) rotate(45deg)"></i><i style="transform:translate(2px,-10px) rotate(-45deg)"></i><i style="transform:translate(-14px,7px) rotate(-45deg)"></i><i style="transform:translate(2px,7px) rotate(45deg)"></i></div>
   <div id="prompt" class="panel hidden"></div>

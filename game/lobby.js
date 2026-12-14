@@ -57,6 +57,30 @@ function redrawBoard(m, draw) {
 const Lobby = {
   npcs: [], decor: [], pads: [], kioskNear: false, statsBoard: null, myPad: null, bgT: 2,
 
+  /** online, the lobby's own fights (server.js lobbyHit: an admin's weapons there): the body of player id here */
+  netAgent(id) {
+    if (id === Net.id) return G.player;
+    const p = Net.players.get(id), a = p && p.agent;
+    return a && a.ctx === 'lobby' && G.agents.includes(a) ? a : null;
+  },
+  /** someone hurt in the lobby: their health as the server keeps it (yours: the hurt look and sound) */
+  netDamage(m) {
+    if (G.state !== 'lobby') return;
+    const v = this.netAgent(+m.v), by = this.netAgent(+m.a);
+    if (!v) return;
+    const was = v.hp, hp = Math.max(0, +m.hp || 0);
+    v.hp = hp;
+    if (v === G.player && was > hp) { UI.hurt(was - hp, by); Sfx.play('hurt', 0.5); }
+  },
+  /** someone killed in the lobby: they go limp (the ragdoll) and get up again in a moment (theirs: update) */
+  netKill(m) {
+    if (G.state !== 'lobby') return;
+    const v = this.netAgent(+m.v), by = this.netAgent(+m.a);
+    if (!v || v.lgone || (v === G.player && !v.alive)) return;
+    v.lgone = v !== G.player;
+    v.alive = true; v.hp = 0;
+    Combat.kill(v, by && by !== v ? by : null, isWeaponId(m.w) ? m.w : null, !!m.h, null, m.g || null);
+  },
   enter() {
     if (this.npcs && this.npcs.length) this.exit();     // (entered twice: the old NPCs and their name tags go)
     G.state = 'lobby';
@@ -73,6 +97,7 @@ const Lobby = {
     p.spawn(MAPS.lobby.spawn);
     // (an admin's spawned weapons come back with them: just those, out, in first person. admin.js)
     if (p.extra && p.extra.length && Account.isAdmin()) { p.loadout = p.extra.slice(); p.baseN = 0; p.refill(); p.slot = 0; p.setUnarmed(false); }
+    if (Net.online && Account.isAdmin()) Net.send({ t: 'load', l: p.unarmed ? [] : p.loadout.slice() });     // (the others there see them in your hands)
     G.agents = [p];
     G.cam.mode = 'tp';
     G.cam.yaw = 0; G.cam.pitch = -0.2;
@@ -409,7 +434,7 @@ const Lobby = {
         n.update(dt, false);
       } else Bots.updateNPC(n, dt);
     }
-    if (!p.alive && p.deadT > 2) p.spawn(MAPS.lobby.spawn);
+    if (!p.alive && p.deadT > 2) { p.spawn(MAPS.lobby.spawn); if (Net.online) Net.send({ t: 'lup' }); }     // (online: server.js, full health again)
     if (G.state !== 'lobby') return;
     if (!G.uiOpen) this.updateQueue(dt, p);
     if (G.state !== 'lobby') return;

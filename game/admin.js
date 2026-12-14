@@ -404,6 +404,7 @@ const AdminTools = {
   hotbarChanged(p) {
     UI.renderHotbar(); UI.onWeaponChanged();
     if (G.state === 'match' && Match.net) Net.send({ t: 'load', l: p.loadout.slice() });
+    else if (G.state === 'lobby' && Net.online) Net.send({ t: 'load', l: p.unarmed ? [] : p.loadout.slice() });     // (the lobby's others see it in your hands)
   },
   /** Equip Weapon (their ask, 2026-12-14): any weapon, yours or not, into a new slot after your utility (in a match
       too: it takes nobody's place), out in your hands at once. It stays through rounds and lives (character.js extra,
@@ -414,10 +415,13 @@ const AdminTools = {
     p.extra = p.extra || [];
     if (p.extra.length >= ADM_EXTRA_MAX) { UI.toast('Your hotbar\'s full: delete one first.'); return; }
     if (G.state === 'lobby' && p.unarmed) { p.loadout = []; p.baseN = 0; }        // (the lobby's own four aren't yours to hold there)
+    // (another of one already there: each copy has its own rounds, character.js dupAdd; a new one's full)
+    const had = p.loadout.includes(id);
+    if (had) p.dupAdd(id);
     p.extra.push(id);
     p.loadout.push(id);
-    p.refillOne(id);
-    if (p.unarmed) { p.slot = p.loadout.length - 1; p.setUnarmed(false); }
+    if (!had) p.refillOne(id);
+    if (p.unarmed) { p.equip(p.loadout.length - 1); p.setUnarmed(false); }
     else p.equip(p.loadout.length - 1);
     this.hotbarChanged(p);
     Sfx.play('equip', 0.8);
@@ -431,7 +435,9 @@ const AdminTools = {
     if (p.unarmed || !p.loadout.length) { UI.toast('Nothing in your hands.'); return; }
     const s = p.slot, bn = p.baseN === undefined ? 4 : p.baseN;
     if (p.nadeState) p.nadeState = null;
+    const gone = p.loadout[s];
     p.loadout.splice(s, 1);
+    p.dupGone(s, gone);                 // (copies of it: theirs move with their slots. character.js)
     if (s < bn) p.baseN = bn - 1; else if (p.extra) p.extra.splice(s - bn, 1);
     if (p.lastSlot > s) p.lastSlot--; else if (p.lastSlot === s) p.lastSlot = 0;
     if (!p.loadout.length) {
@@ -450,11 +456,11 @@ const AdminTools = {
     else { UI.toast('You\'re not in a match.'); return; }
     this.close();
   },
-  /** Explosive Hands: a blast where it hit that throws everyone in it but you, and hurts no one (their ask,
-      2026-12-14: "does none damage just explode the other player off"). The others' games throw their own player
-      (net.js 'boom') */
+  /** Explosive Hands: a blast where it hit that throws everyone in it, you too, and hurts no one (their asks,
+      2026-12-14: "does none damage just explode the other player off", then "it should be blowing anyone"). The
+      others' games throw their own player (net.js 'boom'), in a match or the lobby */
   boom(at, owner, id) {
-    Combat.detonate({ owner, id, def: { radius: 8, damage: 0 }, pos: at.clone(), spare: owner });
+    Combat.detonate({ owner, id, def: { radius: 8, damage: 0 }, pos: at.clone() });
     if (owner && owner.isPlayer) Net.fx({ k: 'boom', w: id, o: Net.vec(at), f: 8 });
   }
 };

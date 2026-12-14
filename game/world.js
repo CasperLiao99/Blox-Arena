@@ -8,10 +8,36 @@
 // screen (2x: 4K at 200%) draws sharp on Medium too, not stretched from half (2026-12-14), without
 // four times the work; env: the sky's light on characters and weapons (World.makeEnv)
 const QUALITY = {
-  low:    { ratio: 0.75, px: 0,     shadows: false, shadowSize: 512,  shadowR: 40, aa: false, far: 160, env: false },
-  medium: { ratio: 2,    px: 3.7e6, shadows: true,  shadowSize: 4096, shadowR: 72, aa: true,  far: 220, env: true },
-  high:   { ratio: 2,    px: 8.4e6, shadows: true,  shadowSize: 4096, shadowR: 96, aa: true,  far: 260, env: true }
+  low:    { ratio: 0.75, px: 0,     shadows: false, shadowSize: 512,  shadowR: 40, aa: false, far: 160, env: false, flashLight: false },
+  medium: { ratio: 2,    px: 3.7e6, shadows: true,  shadowSize: 4096, shadowR: 72, aa: true,  far: 220, env: true, flashLight: true },
+  high:   { ratio: 2,    px: 8.4e6, shadows: true,  shadowSize: 4096, shadowR: 96, aa: true,  far: 260, env: true, flashLight: true }
 };
+
+/* soft effects (World.depthPass): softFade(z, w): how much of a fragment at view depth z (along the view, positive)
+   of something w across shows: none where the map behind it is right at it, all from softD behind: w * softD.x,
+   kept from softD.y to softD.z (World.initSoft). Not more: a puff is drawn flat, at its middle's depth, so a whole
+   one close in front of a wall thinned with it (a fireball a couple of studs off a wall was gone, 2026-12-14) */
+const SOFT_GLSL = `
+uniform sampler2D tDepth; uniform vec2 softRes; uniform vec2 softCam; uniform float softOn; uniform vec3 softD;
+float softFade(float z, float w) {
+  if (softOn < 0.5) return 1.0;
+  float d = texture2D(tDepth, gl_FragCoord.xy / softRes).x;
+  float mz = softCam.x * softCam.y / (softCam.y - (softCam.y - softCam.x) * d);
+  float k = clamp((mz - z) / clamp(w * softD.x, softD.y, softD.z), 0.0, 1.0);
+  return k * k * (3.0 - 2.0 * k);
+}`;
+/** an effect's sprite material (THREE.SpriteMaterial) made soft (above): its size from its scale */
+function softSprite(mat) {
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, World.soft.u);
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying float vSZ; varying float vSW;\nvoid main() {')
+      .replace('#include <logdepthbuf_vertex>', '#include <logdepthbuf_vertex>\nvSZ = -mvPosition.z; vSW = length(vec3(modelMatrix[0].x, modelMatrix[0].y, modelMatrix[0].z));');
+    sh.fragmentShader = SOFT_GLSL + '\nvarying float vSZ; varying float vSW;\n' + sh.fragmentShader
+      .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\ndiffuseColor.a *= softFade(vSZ, vSW);');
+  };
+  mat.customProgramCacheKey = () => 'softSprite';
+  return mat;
+}
 
 const World = {
   renderer: null, scene: null, camera: null, vmScene: null, vmCamera: null,
@@ -67,6 +93,7 @@ const World = {
     this.vmSun.shadow.radius = 2;
     this.vmScene.add(this.vmSun, this.vmSun.target);
     this.vmLit = 1; this.vmLitT = 0;
+    this.initSoft();
     this.envTex = this.makeEnv();
     this.grainTex = this.makeGrainTexture();
     this.tileTex = this.makePanelTexture();
@@ -132,15 +159,19 @@ const World = {
   prewarm() {
     try {
       const hidden = [];
-      if (FX.group) FX.group.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+      if (FX.group) FX.group.traverse(o => { if (!o.visible && !o.isLight) { hidden.push(o); o.visible = true; } });
       this.renderer.compile(this.scene, this.camera);
       for (const o of hidden) o.visible = false;
       this.renderer.compile(this.vmScene, this.vmCamera);
     } catch (e) { /* not fatal */ }
   },
 
+  /** a muzzle flash lights what's round it (FX.light, VM.light): not on Low quality */
+  flashLights() { return !!(QUALITY[Settings.data.quality] || QUALITY.medium).flashLight; },
   applyQuality() {
     const q = QUALITY[Settings.data.quality] || QUALITY.medium;
+    if (FX.light) FX.light.visible = !!q.flashLight;
+    if (VM.light) VM.light.visible = !!q.flashLight;
     this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.shadowMap.enabled = q.shadows;
     this.sun.castShadow = q.shadows;
@@ -368,6 +399,62 @@ const World = {
     }
     for (const m of this.meshesFor(def.boxes)) this.mapGroup.add(m);
     if (def.extras) def.extras(this.mapGroup);
+    this.softTag(this.mapGroup);
+  },
+
+  // ------------------------------------------------------------------ soft effects
+  /* (their call, 2026-12-14: an explosion "not like cut from floor or wall ... just use like gradient
+     transparency"): smoke, fire and an explosion's flash fade out where they come close to the map behind them,
+     so where one goes into a floor or a wall there's no hard edge, it thins away. While any of them is on screen
+     (soft.want, set each frame by what draws them), the map's solid parts are drawn first, depth only, half
+     size, to a texture (depthPass); their shaders read it (SOFT_GLSL) */
+  initSoft() {
+    const u = { tDepth: { value: null }, softRes: { value: new THREE.Vector2(1, 1) }, softCam: { value: new THREE.Vector2(0.05, 1000) }, softOn: { value: 0 },
+                softD: { value: new THREE.Vector3(0.15, 0.25, 1.0) } };
+    this.soft = { u, rt: null, want: false, size: new THREE.Vector2(), mat: new THREE.MeshBasicMaterial({ colorWrite: false }), ok: true };
+    // (the lights seen by it too: the same lights both times, or every lit material would be checked over again each frame)
+    for (const l of [this.hemi, this.sun, this.bounce]) l.layers.enable(1);
+  },
+  /** the map's solid meshes, drawn into the depth (layer 1): not glass or anything else see-through */
+  softTag(root) {
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      if (ms.every(m => m && !m.transparent && m.visible !== false && m.colorWrite !== false)) o.layers.enable(1);
+    });
+  },
+  /** the map's depth, for the soft effects (render, when they want it) */
+  depthPass() {
+    const S = this.soft, r = this.renderer, cam = this.camera;
+    r.getDrawingBufferSize(S.size);
+    const w = Math.max(1, S.size.x >> 1), h = Math.max(1, S.size.y >> 1);
+    if (!S.rt || S.rt.width !== w || S.rt.height !== h) {
+      if (S.rt) { S.rt.depthTexture.dispose(); S.rt.dispose(); }
+      S.rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true, stencilBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      S.rt.texture.generateMipmaps = false;
+      S.rt.depthTexture = new THREE.DepthTexture(w, h);
+      S.rt.depthTexture.type = THREE.UnsignedIntType;
+      S.u.tDepth.value = S.rt.depthTexture;
+    }
+    const mask = cam.layers.mask, ov = this.scene.overrideMaterial, sm = r.shadowMap, au = sm.autoUpdate, nu = sm.needsUpdate;
+    sm.autoUpdate = false; sm.needsUpdate = false;           // (no shadows drawn for it)
+    cam.layers.set(1);
+    this.scene.overrideMaterial = S.mat;
+    try {
+      r.setRenderTarget(S.rt);
+      r.clear(true, true, false);
+      r.render(this.scene, cam);
+      S.u.softOn.value = 1;
+    } catch (e) {
+      S.ok = false; S.u.softOn.value = 0;                      // (no depth textures here: hard edges, as before)
+      console.warn('soft effects off:', e);
+    }
+    r.setRenderTarget(null);
+    this.scene.overrideMaterial = ov;
+    cam.layers.mask = mask;
+    sm.autoUpdate = au; sm.needsUpdate = nu;
+    S.u.softRes.value.copy(S.size);
+    S.u.softCam.value.set(cam.near, cam.far);
   },
 
   /** one merged mesh per material for a list of boxes (the map, and the vote's map pictures) */
@@ -736,6 +823,9 @@ const World = {
     this.lastVM = showVM;
     r.info.autoReset = false;
     r.info.reset();
+    if (this.soft.want && this.soft.ok) this.depthPass();
+    else this.soft.u.softOn.value = 0;
+    this.soft.want = false;
     r.clear();
     r.render(this.scene, this.camera);
     if (showVM) {

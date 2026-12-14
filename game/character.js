@@ -38,11 +38,19 @@ const FLASH_TEXS = [0, 1, 2].map(k => {
   return new THREE.CanvasTexture(c);
 });
 const FLASH_TEX = FLASH_TEXS[0];
-/** a muzzle flash's new look as it shows: one of the three, turned any way, a little bigger or smaller */
+/** a muzzle flash's new look as it shows: one of the three, turned any way, a little bigger or smaller (a gun's
+    (makeMuzzleFlash): its flames out along the barrel too, turned any way about it, a new length) */
 function flashLook(s) {
-  s.material.map = FLASH_TEXS[(Math.random() * FLASH_TEXS.length) | 0];
-  s.material.rotation = Math.random() * 6.28;
-  s.scale.setScalar((s.userData.size || 0.5) * (0.82 + Math.random() * 0.36));
+  const u = s.userData, st = u.star || s, size = u.size || 0.5;
+  st.material.map = FLASH_TEXS[(Math.random() * FLASH_TEXS.length) | 0];
+  st.material.rotation = Math.random() * 6.28;
+  st.scale.setScalar(size * (0.82 + Math.random() * 0.36));
+  if (u.plume) {
+    const pl = u.plume, w = size * (0.6 + Math.random() * 0.22);
+    pl.material.map = PLUME_TEXS[(Math.random() * PLUME_TEXS.length) | 0];
+    pl.rotation.z = Math.random() * Math.PI;
+    pl.scale.set(w, w, size * (1.6 + Math.random() * 0.9));
+  }
 }
 function makeFlashSprite(size) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: FLASH_TEX, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
@@ -50,6 +58,62 @@ function makeFlashSprite(size) {
   s.userData.size = size || 0.5;
   s.visible = false;
   return s;
+}
+/* a gun's muzzle flash (their asks, 2026-12-14: "high quality fire", then "better muzzle flash effect"): the star
+   above, facing you, over flames going out along the barrel: two plumes crossed round it, turned any way and a new
+   length each shot (flashLook), so from the side it's a burst of fire out in front of the gun, not a flat star.
+   The plumes see-through, not added light, so they show on the white maps. FX.muzzleFx: its light and smoke */
+const PLUME_TEXS = [0, 1].map(k => {
+  const W = 128, H = 64, m = H / 2, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  // (the barrel's end at the left, its flames going right)
+  const body = g.createRadialGradient(W * 0.1, m, 0, W * 0.1, m, W * 0.5);
+  body.addColorStop(0, 'rgba(255,214,120,0.75)'); body.addColorStop(0.5, 'rgba(255,140,40,0.32)'); body.addColorStop(1, 'rgba(255,100,20,0)');
+  g.fillStyle = body; g.fillRect(0, 0, W, H);
+  const n = 4 + k;
+  for (let i = 0; i < n; i++) {
+    const a = (i / (n - 1) - 0.5) * (0.55 + k * 0.15) + (Math.random() - 0.5) * 0.18;
+    const len = W * (i === (n >> 1) ? 0.92 : 0.5 + Math.random() * 0.36), w = H * (0.1 + Math.random() * 0.06);
+    g.save(); g.translate(W * 0.04, m); g.rotate(a);
+    const lg = g.createLinearGradient(0, 0, len, 0);
+    lg.addColorStop(0, 'rgba(255,250,220,1)'); lg.addColorStop(0.3, 'rgba(255,212,100,0.95)'); lg.addColorStop(0.7, 'rgba(255,128,36,0.6)'); lg.addColorStop(1, 'rgba(255,80,20,0)');
+    g.fillStyle = lg;
+    g.beginPath(); g.moveTo(0, -w); g.quadraticCurveTo(len * 0.4, -w * 1.1, len, 0); g.quadraticCurveTo(len * 0.4, w * 1.1, 0, w); g.closePath(); g.fill();
+    g.restore();
+  }
+  // (white-hot where it leaves the barrel)
+  const core = g.createRadialGradient(W * 0.08, m, 0, W * 0.08, m, H * 0.42);
+  core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(0.6, 'rgba(255,244,200,0.7)'); core.addColorStop(1, 'rgba(255,220,140,0)');
+  g.fillStyle = core; g.fillRect(0, 0, W, H);
+  // (no hard edge where the picture ends: thinned to nothing at its sides and its end)
+  g.globalCompositeOperation = 'destination-in';
+  for (const [x1, y1] of [[W, 0], [0, H]]) {
+    const e = g.createLinearGradient(0, 0, x1, y1);
+    e.addColorStop(0, 'rgba(0,0,0,0)'); e.addColorStop(x1 ? 0.07 : 0.22, 'rgba(0,0,0,1)'); e.addColorStop(x1 ? 0.88 : 0.78, 'rgba(0,0,0,1)'); e.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = e; g.fillRect(0, 0, W, H);
+  }
+  g.globalCompositeOperation = 'source-over';
+  return new THREE.CanvasTexture(c);
+});
+/** the plumes: two squares crossed along -z (the barrel's way), from z = 0 (the muzzle: the picture's left) to z = -1 */
+const PLUME_GEO = (() => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.5, 0, -1, 0.5, 0, -1, 0, -0.5, 0, 0, 0.5, 0, 0, -0.5, -1, 0, 0.5, -1], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1], 2));
+  g.setIndex([0, 2, 1, 1, 2, 3, 4, 6, 5, 5, 6, 7]);
+  return g;
+})();
+function makeMuzzleFlash(size) {
+  const g = new THREE.Group(), star = makeFlashSprite(size);
+  star.visible = true;
+  const plume = new THREE.Mesh(PLUME_GEO, new THREE.MeshBasicMaterial({ map: PLUME_TEXS[0], transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+  plume.frustumCulled = false;
+  plume.renderOrder = 1; star.renderOrder = 2;
+  g.add(plume, star);
+  g.userData = { size, star, plume };
+  g.visible = false;
+  return g;
 }
 
 class Agent {
@@ -91,7 +155,7 @@ class Agent {
     this.wraps = o.wraps || null;           // a bot's or another player's wraps by weapon (yours: Settings.data.wrapOn)
     this.charms = o.charms || null;         // ...their charms and finishers by weapon, as looks (charms.js; yours: Settings.data.charmOn, finOn)
     this.fins = o.fins || null;
-    this.weaponAtt = null; this.flash = makeFlashSprite(0.55); this.muzzle = null;
+    this.weaponAtt = null; this.flash = makeMuzzleFlash(0.55); this.muzzle = null;
     this.ai = {};
     this.invulnerable = o.invulnerable || false;
     this.tagEl = null; this.bubbleEl = null; this.bubbleT = 0;
@@ -103,12 +167,63 @@ class Agent {
   get weapon() { return WEAPON_DEFS[this.loadout[this.slot]] || WEAPON_DEFS.fists; }      // (none left, an admin's deleted them all: empty hands anyway)
 
   /** full mags and reserve, utilities reset (grenade ready, flashbangs back to their per-round count) */
-  refill() { for (const id of this.loadout) this.refillOne(id); }
+  refill() { for (const id of this.loadout) this.refillOne(id); this.dups = null; this.dupLoose = false; }
   refillOne(id) {
     const d = WEAPON_DEFS[id];
     if (!d) return;
     if (d.mag) { this.ammo[id] = d.mag; this.reserve[id] = d.reserve || 0; }
     if (d.throwable) { this.utilCd[id] = 0; this.nades[id] = d.perRound || 0; }
+  }
+
+  /* copies of one weapon in the hotbar (an admin's spawned ones, admin.js): each its own rounds, spare rounds and
+     recharge (their call, 2026-12-14: "if I spawn 5 AK47 if I just shoot with first AK47 when I switch second AK47 it
+     just continue the first AK47's ammo"). ammo[id], reserve[id], utilCd[id] and nades[id] are the copy in your hands'
+     (out of your hands, the last one held); the other copies' are kept by slot in dups (dupKeep, dupTake), a copy
+     never held yet full. dupLoose: the copy that was in your hands is gone (dupGone): nothing to keep */
+  hasDup(id) { const i = this.loadout.indexOf(id); return i >= 0 && this.loadout.indexOf(id, i + 1) >= 0; }
+  dupKeep(slot) {
+    const id = this.loadout[slot];
+    if (id === undefined || !this.hasDup(id)) return;
+    (this.dups || (this.dups = {}))[slot] = { id, a: this.ammo[id], r: this.reserve[id], cd: this.utilCd[id] || 0, n: this.nades[id] };
+  }
+  dupTake(slot) {
+    const id = this.loadout[slot];
+    if (id === undefined || !this.hasDup(id)) return;
+    const k = this.dups && this.dups[slot];
+    if (k && k.id === id) { this.ammo[id] = k.a; this.reserve[id] = k.r; this.utilCd[id] = k.cd; this.nades[id] = k.n; }
+    else this.refillOne(id);
+    if (this.dups) delete this.dups[slot];
+  }
+  /** a copy of id about to go on the hotbar (admin.js equip): the one already there, out of your hands, keeps its own */
+  dupAdd(id) {
+    const i = this.loadout.indexOf(id);
+    if (i < 0 || this.hasDup(id) || i === this.slot) return;
+    (this.dups || (this.dups = {}))[i] = { id, a: this.ammo[id], r: this.reserve[id], cd: this.utilCd[id] || 0, n: this.nades[id] };
+  }
+  /** the copy of id in your hands, at slot s, just taken off the hotbar (admin.js deleteWeapon): the others' kept
+      stock moves down with their slots; one copy left holds its own again */
+  dupGone(s, id) {
+    if (this.dups) {
+      const d = {};
+      for (const k in this.dups) { const i = +k; if (i < s) d[i] = this.dups[k]; else if (i > s) d[i - 1] = this.dups[k]; }
+      this.dups = d;
+    }
+    if (this.loadout.filter(x => x === id).length === 1) {
+      const i = this.loadout.indexOf(id), k = this.dups && this.dups[i];
+      if (k && k.id === id) { this.ammo[id] = k.a; this.reserve[id] = k.r; this.utilCd[id] = k.cd; this.nades[id] = k.n; delete this.dups[i]; }
+      else this.refillOne(id);
+    }
+    this.dupLoose = true;
+  }
+  /** what's in the copy in slot i (the hotbar's counts): { ammo, reserve, cd, n } */
+  slotStock(i) {
+    const id = this.loadout[i], d = WEAPON_DEFS[id] || {};
+    if (i !== this.slot && this.hasDup(id)) {
+      const k = this.dups && this.dups[i];
+      if (k && k.id === id) return { ammo: k.a, reserve: k.r, cd: k.cd || 0, n: k.n };
+      return { ammo: d.mag, reserve: d.reserve || 0, cd: 0, n: d.perRound || 0 };
+    }
+    return { ammo: this.ammo[id], reserve: this.reserve[id], cd: this.utilCd[id] || 0, n: this.nades[id] };
   }
 
   utilReady(id) {
@@ -164,14 +279,21 @@ class Agent {
     if (slot < 0 || slot >= this.loadout.length) return;
     const id = this.loadout[slot];
     const def = WEAPON_DEFS[id];
-    if (this.unarmed) { this.slot = slot; return; }
+    if (this.unarmed) {
+      if (slot !== this.slot || this.dupLoose) { if (!this.dupLoose) this.dupKeep(this.slot); this.dupLoose = false; this.slot = slot; this.dupTake(slot); }
+      return;
+    }
     if (this.nadeState === 'pull' || this.nadeState === 'cocked') return;   // a live grenade is in hand
     // you can take out the utility slot while it recharges (2026-12-07, their call): empty
     // hands (the arms drop out of view, viewmodel.js), its clock on the hotbar, and the next one
     // comes out by itself once it's back (update). Bots skip it.
     if (def.throwable && !instant && !this.utilReady(id) && !this.isPlayer) return;
+    // (a copy of the same weapon: the one put away keeps its own rounds, this one has its own: dupKeep)
+    const moved = slot !== this.slot || this.dupLoose;
+    if (moved && !this.dupLoose) this.dupKeep(this.slot);
     if (slot !== this.slot) this.lastSlot = this.slot;
     this.slot = slot;
+    if (moved) { this.dupLoose = false; this.dupTake(slot); }
     // switching cancels a reload: before the new mag is in you keep the old ammo, after it
     // (the cooldown part) the gun is simply ready
     this.reloadT = 0; this.rl = null; this.inspecting = 0; this.nadeState = null; this.quickBackT = 0;
@@ -268,6 +390,7 @@ class Agent {
       FX.tracer(from, _fe.set(+e[0] || 0, +e[1] || 0, +e[2] || 0), sn ? 0xcdebff : 0xfff1a8, sn ? 0.06 : 0.035, sn ? 5 : 2.6);
     }
     this.muzzleT = 0.05;
+    FX.muzzleFx(from, this);
     this.recoilKick = Math.min(1, this.recoilKick + 0.6);
     Sfx.playTag('wpn' + this.id, def.sound, 0.55, this.pos);
   }
@@ -468,6 +591,7 @@ class Agent {
     if (relay) Net.fx({ k: 'shot', w: def.id, e: relay });
     if (boomAt) AdminTools.boom(boomAt, this, def.id);
     this.muzzleT = 0.05;
+    FX.muzzleFx(muzzlePos, this);                // (the flash's light, a wisp of smoke)
     this.recoilKick = Math.min(1, this.recoilKick + 0.6);
     Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);   // (cut if it's put away)
     if (VM.of(this)) VM.play('fire');
@@ -492,6 +616,7 @@ class Agent {
     if (def.charge && this.drawing) {
       drawn = this.drawT > 0.15;
       mult = this.chargeMult();
+      if (drawn && this === G.player) UI.bowShot();          // (the charge under the crosshair: its shot)
       this.drawing = false; this.drawT = 0;
       if (this.isPlayer) Net.fx({ k: 'draw', w: def.id, h: 0 });
     }
@@ -551,7 +676,9 @@ class Agent {
     if (!def.burst || this.rl || this.equipT > 0 || this.nadeState || !(this.ammo[def.id] > 0)) { this.burstLeft = 0; return; }
     if ((this.burstT -= dt) > 0) return;
     this.burstLeft--; this.burstT = def.burst.gap;
-    this.ammo[def.id]--;
+    // (Infinite Ammo, admin.js: the left one too. It used to count, so the pair in hand went both, one, none and a
+    // reload, round and round (their bug, 2026-12-14))
+    if (!(this.isPlayer && AdminTools.get('ammo'))) this.ammo[def.id]--;
     if (this.isPlayer) PlayerCtl.aimNow(_fo, _fa);
     else { _fo.set(this.pos.x, this.pos.y + this.height * 0.85, this.pos.z); lookDir(this.yaw, this.pitch, _fa); }
     this.launch(_fo, _fa, 1, true);
@@ -939,6 +1066,7 @@ class Agent {
     this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
     this.flashT = Math.max(0, this.flashT - dt);
     for (const k in this.utilCd) if (this.utilCd[k] > 0) this.utilCd[k] = Math.max(0, this.utilCd[k] - dt);
+    if (this.dups) for (const k in this.dups) { const c = this.dups[k]; if (c.cd > 0) c.cd = Math.max(0, c.cd - dt); }     // (a kept copy's recharge goes on)
     // you, holding the utility slot empty-handed: the next one comes out by itself once it's back
     const empty = this.isPlayer && this.utilEmpty();
     if (this.utilWasEmpty && !empty && this.weapon.slot === 3 && !this.nadeState && !this.unarmed) this.equip(this.slot);
@@ -1120,7 +1248,10 @@ const Combat = {
   canHurt(a, b) {
     if (!a || b.invulnerable || b.netHidden) return false;
     if (a === b) return false;
-    if (b.kind === 'npc' || G.state === 'lobby') return false;     // (the lobby: an admin's weapons there hurt no one. admin.js)
+    if (b.kind === 'npc') return false;
+    // (the lobby: online, your weapons there (an admin's: admin.js) hurt the others in it, the server keeping
+    // everyone's health (server.js lobbyHit); offline, its people can't be hurt)
+    if (G.state === 'lobby') return !!Net.online && a === G.player && b.kind === 'remote' && b.ctx === 'lobby';
     if (b.kind === 'dummy') return true;
     if (this.ffa) return true;
     return a.team !== b.team;
@@ -1184,6 +1315,18 @@ const Combat = {
         UI.hitmarker(crit, false);
         FX.hitFlash(victim);
         Sfx.play(crit ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
+        if (hitPos) DmgNumbers.show(victim, hitPos, amount, crit);
+      }
+      return;
+    }
+    if (G.state === 'lobby' && Net.online && (victim.kind === 'remote' || victim === G.player)) {
+      // the lobby, online: the server keeps its health too (server.js lobbyHit, Lobby.netDamage / netKill); your
+      // hits on the others go to it, the marker and the number at once
+      if (attacker === G.player && victim.kind === 'remote') {
+        Net.hit(victim, amount, head, weaponId, tag);
+        UI.hitmarker(crit, false);
+        FX.hitFlash(victim);
+        Sfx.play(crit ? 'headshot' : 'hit', 0.9);
         if (hitPos) DmgNumbers.show(victim, hitPos, amount, crit);
       }
       return;
@@ -1262,7 +1405,7 @@ const Combat = {
     // enemies take damage — a grenade never hurts its thrower or their team. skip: a rocket's direct hit
     // (they took its full damage already: projectiles.js)
     for (const a of G.agents) {
-      if (!a.alive || a.kind === 'npc' || a === g.spare || (g.only && a !== g.only)) continue;
+      if (!a.alive || a === g.spare || (g.only && a !== g.only)) continue;      // (the lobby's walkers too: thrown, never hurt (canHurt). Their call, 2026-12-14: 'it should be blowing anyone')
       const c = _v1.set(a.pos.x, a.pos.y + a.height * 0.5, a.pos.z);
       const d = c.distanceTo(p);
       if (d > def.radius) continue;

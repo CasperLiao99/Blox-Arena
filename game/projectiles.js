@@ -33,24 +33,28 @@ const _pq = new THREE.Quaternion(), _pcol = new THREE.Color(), _pf = new THREE.V
 const PROJ_FWD = new THREE.Vector3(0, 0, -1);
 
 /* smoke and fire: soft lumpy puffs, each its own size, fade and turn, in one draw call (a pool). A fire puff
-   (heat) goes from white-hot through orange to dark red as it ages (heatCol) */
+   (heat) goes from white-hot through orange to dark red as it ages (heatCol). Each thins away where it meets the
+   map behind it (world.js softFade: their call, 2026-12-14, no hard cut along a floor or a wall) */
 const PUFF_VS = `
 attribute float size; attribute float alpha; attribute vec3 tint; attribute float spin;
 uniform float scale;
-varying float vA; varying vec3 vC; varying float vS;
+varying float vA; varying vec3 vC; varying float vS; varying float vZ; varying float vW;
 void main() {
-  vA = alpha; vC = tint; vS = spin;
+  vA = alpha; vC = tint; vS = spin; vW = size;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vZ = -mv.z;
   gl_PointSize = size * scale / max(0.05, -mv.z);
   gl_Position = projectionMatrix * mv;
 }`;
 const PUFF_FS = `
 uniform sampler2D map;
-varying float vA; varying vec3 vC; varying float vS;
+varying float vA; varying vec3 vC; varying float vS; varying float vZ; varying float vW;
 void main() {
   vec2 c = gl_PointCoord - 0.5;
   float cs = cos(vS), sn = sin(vS);
   float a = texture2D(map, vec2(cs * c.x - sn * c.y, sn * c.x + cs * c.y) + 0.5).a * vA;
+  if (a < 0.004) discard;
+  a *= softFade(vZ, vW);
   if (a < 0.004) discard;
   gl_FragColor = vec4(vC, a);
 }`;
@@ -90,7 +94,7 @@ function makePuffPool(n, tex, additive) {
   geo.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
   geo.setAttribute('spin', new THREE.BufferAttribute(spin, 1));
   geo.setDrawRange(0, 0);
-  const mat = new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, scale: { value: 400 } }, vertexShader: PUFF_VS, fragmentShader: PUFF_FS,
+  const mat = new THREE.ShaderMaterial({ uniforms: Object.assign({ map: { value: tex }, scale: { value: 400 } }, World.soft.u), vertexShader: PUFF_VS, fragmentShader: SOFT_GLSL + PUFF_FS,
     transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
   const pts = new THREE.Points(geo, mat);
   pts.frustumCulled = false; pts.renderOrder = additive ? 4 : 3;
@@ -210,7 +214,9 @@ const Proj = {
       if (p.age >= p.P.life) { if (p.kind === 'rocket') this.explode(p, null); this.drop(p, i); continue; }
       this.draw(p, dt);
     }
-    // the puffs
+    // the puffs (any on screen: the map's depth for their soft edges)
+    // (a shot's wisp of smoke is too small to need them: FX.muzzleFx)
+    if (this.blaze.list.length || this.flames.list.length || this.smoke.list.some(q => !q.small)) World.soft.want = true;
     const cam = World.camera, H = World.renderer.domElement.height, cp = cam.position;
     const scale = H / 2 / Math.tan(cam.fov * Math.PI / 360);
     for (const pool of [this.smoke, this.blaze, this.flames]) {

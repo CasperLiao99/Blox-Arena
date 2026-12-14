@@ -184,7 +184,7 @@ function uniqueName(room, want, self) {
 // (name: what they're shown as, a logged-in player's Display Name; u: their username, uid: their User ID; guests: null;
 // r: 'owner' or 'admin' (roleOf), so an admin's player card knows who it can kick and ban;
 // m: in a match (from its map vote on), so the player card offers Spectate, not Challenge)
-const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps, charms: p.charms, fins: p.fins,
+const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, ll: p.ll && p.ll.length ? p.ll : undefined, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps, charms: p.charms, fins: p.fins,
   u: p.uname || null, uid: p.uid || null, r: p.role || null, dev: p.dev, m: p.match ? 1 : 0 });
 /** someone went into a match or came out of one: their server hears (the player card) */
 function tellInMatch(p) { if (p.room) toRoom(p.room, { t: 'pm', id: p.id, m: p.match ? 1 : 0 }); }
@@ -294,8 +294,11 @@ function checkPads(room) {
 /* The phases and their lengths are game/match.js's. Each game works out its own player's hits
    and sends them ('hit'); this keeps everyone's health, the clock, the rounds and the score, and
    passes on what the others need to see (shots, swings, grenades: 'fx'). */
-// (pick: the games' 2 s map reveal after the vote (match.js VOTE_REVEAL_MS) + their 15 s weapon pick)
-const PHASE_MS = { vote: 10000, pick: 17200, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
+// (pick: the games' 2 s map reveal after the vote (match.js VOTE_REVEAL_MS) + their 15 s weapon pick. voteAll: what's
+// left of the vote once everyone's voted, and first: the first round's countdown, after the pick (their call,
+// 2026-12-14: "map pick should wait like 2 seconds count down after every choose map", the first round 2 s "instead
+// 3 seconds", the rest 3 s; match.js VOTE_ALL_S, FIRST_COUNT_S))
+const PHASE_MS = { vote: 10000, voteAll: 2000, pick: 17200, first: 2000, countdown: 3000, fight: 100000, roundEnd: 4000, lastRound: 3200, results: 14000 };
 const ROUNDS_TO_WIN = 5, MAX_HP = 150;
 /* FFA is Rivals' (their ask, 2026-12-09): no rounds, one fight on a fixed timer; whoever goes down
    is back up a few seconds later ('mspawn': their game picks where); an elimination is worth 2
@@ -416,12 +419,13 @@ function setPhase(mt, phase, ms, extra) {
   mt.phase = phase; mt.endsAt = Date.now() + ms;
   toMatch(mt, Object.assign({ t: 'mphase', p: phase, ms, r: mt.round, sc: mt.scores, mw: mt.winner }, extra));
 }
-/** everyone back up; where each one starts: their place in their team (FFA: shuffled every round) */
-function startRound(mt) {
+/** everyone back up; where each one starts: their place in their team (FFA: shuffled every round). ms: its countdown
+    (the first round's after the pick: PHASE_MS.first) */
+function startRound(mt, ms) {
   const list = members(mt), sp = {}, per = {};
   (mt.ffa ? shuffle(list.slice()) : list).forEach((m, i) => { sp[m.p.id] = mt.ffa ? i : (per[m.team] = (per[m.team] || 0) + 1) - 1; });
   for (const m of list) { m.hp = MAX_HP; m.alive = true; m.diedAt = 0; m.hitBy = new Set(); }
-  setPhase(mt, 'countdown', PHASE_MS.countdown, { sp, off: mt.ffa ? Math.floor(Math.random() * 64) : 0 });
+  setPhase(mt, 'countdown', ms || PHASE_MS.countdown, { sp, off: mt.ffa ? Math.floor(Math.random() * 64) : 0 });
 }
 /** FFA's time is up (or only one is left): the most points wins */
 function ffaOver(mt, ff) {
@@ -475,7 +479,7 @@ function stepMatch(mt, now) {
       mt.phase = 'pick'; mt.endsAt = now + PHASE_MS.pick;
       break;
     }
-    case 'pick': startRound(mt); break;
+    case 'pick': startRound(mt, PHASE_MS.first); break;
     case 'countdown': setPhase(mt, 'fight', mt.ffa ? FFA_MS : PHASE_MS.fight); break;
     case 'fight': if (mt.ffa) ffaOver(mt); else roundOver(mt, true); break;
     case 'roundEnd': if (mt.winner) setPhase(mt, 'results', PHASE_MS.results); else { mt.round++; startRound(mt); } break;
@@ -521,6 +525,33 @@ function leaveMatch(p) {
 const fxNum = v => (typeof v === 'number' && Math.abs(v) < 1e5 ? Math.round(v * 100) / 100 : 0);
 const fxVec = v => (Array.isArray(v) && v.length === 3 ? v.map(fxNum) : [0, 0, 0]);
 const weaponId = w => (typeof w === 'string' && /^\w{1,16}$/.test(w) ? w : '');
+// ------------------------------------------------------------------ the lobby's own fights
+/* (their calls, 2026-12-14: "in the lobby weapons should be able to damage other player", explosions throwing people
+   there too, an admin's Explosive Hands "should be blowing anyone"). Only the Owner and admins have weapons in the
+   lobby (admin.js Equip Weapon): what they do there goes to everyone else in it ('fx'), the weapons in their hands
+   too ('load' -> 'lload', ll: kept for whoever comes in later), and their hits come here ('hit' -> lobbyHit). The
+   lobby keeps everyone's health of its own (lhp), full again on getting up after a death ('lup') or coming back to
+   the lobby. Nothing in it counts for anything */
+const inLobby = p => !!(p && p.room && !p.match && !p.spec && p.w === 0);
+const isStaff = p => p.role === 'owner' || p.role === 'admin';
+function toLobby(room, msg, skip) { for (const q of room.players.values()) if (q !== skip && inLobby(q)) q.conn.send(msg); }
+function lobbyHit(p, m) {
+  const v = p.room && p.room.players.get(+m.v);
+  if (!isStaff(p) || !inLobby(p) || !inLobby(v) || v === p || p.ldead || v.ldead || v.god) return;
+  const hp = v.lhp == null ? MAX_HP : v.lhp;
+  const n = p.ohko && +m.n > 0 ? Math.max(OHKO_DMG, hp) : Math.min(300, Math.max(0, +m.n || 0));      // (an admin's OHKO: 999)
+  if (!(n > 0)) return;
+  v.lhp = Math.max(0, Math.round((hp - n) * 100) / 100);
+  const w = weaponId(m.w), h = m.h ? 1 : 0, g = m.g === 'backstab' || m.g === 'direct' ? m.g : null;
+  toLobby(p.room, { t: 'ldmg', v: v.id, a: p.id, n, hp: v.lhp, h, w, g });
+  if (v.lhp <= 0) { v.ldead = Date.now(); toLobby(p.room, { t: 'lkill', v: v.id, a: p.id, w, h, g }); }
+}
+function lobbyLoad(p, l) {
+  if (!isStaff(p) || !Array.isArray(l) || l.length > 9 || !l.every(x => weaponId(x))) return;
+  p.ll = l.slice();
+  toRoom(p.room, { t: 'lload', id: p.id, l: p.ll }, p);
+}
+
 /** only the fields the games use, in their shapes */
 function cleanFx(m) {
   if (!['shot', 'melee', 'nade', 'rl', 'proj', 'draw', 'boom'].includes(m.k)) return null;    // (boom: an admin's Explosive Hands)     // (proj: a rocket, an arrow, a dagger; draw: a Bow drawn / let down)
@@ -655,7 +686,7 @@ function onMessage(p, text) {
       // (a game from before ts (a tab still on the old build): when it got here, by this server's clock)
       p.ts = typeof m.ts === 'number' && Number.isFinite(m.ts) ? Math.round(m.ts) : Math.round(performance.now());
       p.dv = (p.dv || 0) + 1;                            // (new: the next snapshot carries it)
-      { const w = m.w === 1 || m.w === 2 || m.w === 3 ? m.w : 0; if (w !== p.w) tellFriends(p.acct); p.w = w; }      // (lobby, range, match: friends see it)
+      { const w = m.w === 1 || m.w === 2 || m.w === 3 ? m.w : 0; if (w !== p.w) { tellFriends(p.acct); p.lhp = MAX_HP; p.ldead = 0; } p.w = w; }      // (lobby, range, match: friends see it. The lobby's health: full again)
       if (p.w !== 0 && unpad(p)) checkPads(p.room);      // left the lobby (or went to watch a match): off the pads
       if (p.w !== 0 && p.mm && !p.match) unqueue(p);      // (and off the PLAY queue)
       break;
@@ -690,10 +721,12 @@ function onMessage(p, text) {
       const mt = p.match, i = m.i | 0;
       if (!mt || mt.phase !== 'vote' || i < 0 || i > 31) return;
       mt.votes.set(p.id, i);
-      toMatch(mt, { t: 'mvote', v: [...mt.votes] });      // who voted for what: [[id, choice], ...]
-      // everyone's voted: the clock's skipped, the map is picked now (their ask, 2026-12-14; as the weapon pick
-      // ends once all are ready: 'ready')
-      if (members(mt).every(x => mt.votes.has(x.p.id))) mt.endsAt = Date.now();
+      // everyone's voted: no waiting out the clock, it counts down the last 2 s (their calls, 2026-12-14: first the
+      // map picked at once, then "wait like 2 seconds count down after every choose map"). A vote changed in them
+      // doesn't start them again
+      if (members(mt).every(x => mt.votes.has(x.p.id))) mt.endsAt = Math.min(mt.endsAt, Date.now() + PHASE_MS.voteAll);
+      // who voted for what: [[id, choice], ...], and the time the vote has left (ms)
+      toMatch(mt, { t: 'mvote', v: [...mt.votes], ms: Math.max(0, mt.endsAt - Date.now()) });
       break;
     }
     case 'mclock': { // a game back from being hidden (minimized, another tab): its match's phase and the time it has left
@@ -704,19 +737,21 @@ function onMessage(p, text) {
     case 'ready':    // weapons picked (the round can start once everyone has)
     case 'load': {   // weapons changed
       const mt = p.match, me = mt && mt.players.get(p.id);
+      if (!mt && p.room) { lobbyLoad(p, m.l); return; }      // (an admin's in the lobby)
       // (four; the Owner's or an admin's anything from none to nine: admin.js Equip Weapon, Delete Current Weapon)
       if (!me || me.gone || !Array.isArray(m.l) || (p.role ? m.l.length > 9 : m.l.length !== 4) || !m.l.every(x => weaponId(x))) return;
       me.l = m.l.slice();                                  // (for whoever starts watching later)
       toMatch(mt, { t: 'mload', id: p.id, l: m.l }, p);
       if (m.t === 'ready' && mt.phase === 'pick') {
         me.ready = true;
-        if (members(mt).every(x => x.ready)) startRound(mt);
+        if (members(mt).every(x => x.ready)) startRound(mt, PHASE_MS.first);
       }
       break;
     }
     case 'hit': {    // your hit on someone: {v: their id, n: damage, h: head, w: weapon, g: 'backstab'}
       const mt = p.match;
-      if (!mt || mt.phase !== 'fight') return;
+      if (!mt) { lobbyHit(p, m); return; }                 // (the lobby's own fights)
+      if (mt.phase !== 'fight') return;
       const me = mt.players.get(p.id), v = mt.players.get(+m.v);
       if (!me || !v || me === v || me.gone || !v.alive || v.gone || (!mt.ffa && me.team === v.team)) return;
       if (!me.alive && now - me.diedAt > LATE_HIT_MS) return;
@@ -733,8 +768,10 @@ function onMessage(p, text) {
     case 'fx': {     // what the others should see you do
       const mt = p.match, me = mt && mt.players.get(p.id), fx = me && !me.gone && cleanFx(m);
       if (fx) toMatch(mt, Object.assign(fx, { t: 'fx', id: p.id }), p);
+      else if (!mt && isStaff(p) && inLobby(p)) { const lf = cleanFx(m); if (lf) toLobby(p.room, Object.assign(lf, { t: 'fx', id: p.id }), p); }     // (an admin's weapons in the lobby)
       break;
     }
+    case 'lup': if (p.ldead) { p.ldead = 0; p.lhp = MAX_HP; } break;      // up again after a death in the lobby
     case 'mleave': leaveMatch(p); break;
     case 'adm': {    // the Owner's or an admin's own switches kept here (admin.js AdminTools): k 'god' (Invincibility:
                      // no hurt to them), 'ohko' (their hits take everything); on: true or false

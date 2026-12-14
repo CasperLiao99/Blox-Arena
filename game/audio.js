@@ -249,6 +249,19 @@ const Sfx = {
     src.start(now, Math.random() * 0.3);
     src.stop(now + dur + 0.02);
   },
+  /** the Bow's charge up a step (ui.js updateCharge; their note, 2026-12-14: "a little tick sound and each time the
+      pitch should be higher higher"): a short bright tick, higher at each step (A5, C#6, E6: going up a chord) */
+  chargeTick(step) {
+    const S = Settings.data;
+    if (!this.ctx || S.volume <= 0) return;
+    const v = S.sfxVolume >= 0 ? S.sfxVolume : 1, f = [880, 1109, 1319, 1568][clamp((step | 0) - 1, 0, 3)];
+    if (v <= 0) return;
+    try {
+      const now = this.ctx.currentTime;
+      this._tone(now, 0.085, 0.2 * v, 'triangle', f, f * 1.015);
+      this._tone(now, 0.02, 0.05 * v, 'square', f * 2, f * 2);          // (its click)
+    } catch (e) { /* audio context hiccup */ }
+  },
   _tone(now, dur, vol, type, f0, f1, delay) {
     const c = this.ctx;
     const o = c.createOscillator();

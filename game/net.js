@@ -163,6 +163,10 @@ const Net = {
       case 'mvote': if (!Spec.on) Match.netVote(m); break;
       case 'mphase': if (Spec.on) Spec.netPhase(m); else Match.netPhase(m); break;
       case 'mload': { const p = this.players.get(m.id); if (p) this.setLoad(p, m.l); break; }
+      // (the lobby's own fights, server.js lobbyHit: an admin's weapons there)
+      case 'lload': { const p = this.players.get(m.id); if (p) this.setLobbyLoad(p, m.l); break; }
+      case 'ldmg': Lobby.netDamage(m); break;
+      case 'lkill': Lobby.netKill(m); break;
       case 'mdmg': if (Spec.on) Spec.netDamage(m); else Match.netDamage(m); break;
       case 'mkill': if (Spec.on) Spec.netKill(m); else Match.netKill(m); break;
       case 'mspawn': if (Spec.on) Spec.netSpawn(+m.id); else Match.netSpawn(+m.id); break;     // (FFA: back up)
@@ -290,6 +294,7 @@ const Net = {
     p.uid = Number.isInteger(d.uid) && d.uid > 0 ? d.uid : null;          // (their User ID)
     p.r = d.r === 'owner' || d.r === 'admin' ? d.r : null;                  // (the Owner or an admin: admin.js)
     p.dev = d.dev === 'phone' || d.dev === 'pad' ? d.dev : 'pc';
+    if (Array.isArray(d.ll)) this.setLobbyLoad(p, d.ll);                    // (an admin's weapons in the lobby)
     if (d.m !== undefined) p.m = d.m ? 1 : 0;                              // in a match (then 'pm' says when it changes)
     const badge = [p.lv, p.sk, p.paint].join();
     p.lv = Math.max(1, d.lv | 0); p.sk = d.sk | 0;
@@ -409,8 +414,9 @@ const Net = {
   inMatch(p) { return !!(this.match && Match.net && G.state === 'match' && this.match.ids.has(p.id)); },
   /** in the match you're watching from the lobby (spectate.js) */
   inWatch(p) { return !!(this.watch && G.state === 'spec' && this.watch.ids.has(p.id)); },
-  /** this player's body where you are: the lobby (no weapon, can't be hurt), your match (their
-      team, their weapons) or the match you're watching. A new one when that changes. */
+  /** this player's body where you are: the lobby (no weapon unless an admin's given themselves some: ll; hurt only
+      by an admin's weapons there, server.js lobbyHit), your match (their team, their weapons) or the match you're
+      watching. A new one when that changes. */
   ensureAgent(p) {
     const mt = this.inMatch(p) ? this.match : this.inWatch(p) ? this.watch : null;
     const ctx = mt ? (mt === this.watch ? 'w' : 'm') + mt.id : 'lobby';
@@ -419,10 +425,11 @@ const Net = {
     const r = mt && mt.roster.find(x => x.id === p.id);
     const colors = Object.assign({}, p.colors);
     if (r && !Combat.ffa && TEAMS[r.team]) colors.shirt = TEAMS[r.team].shirt;
-    const a = p.agent = new Agent({ name: p.name, team: r ? r.team : 'lobby', kind: 'remote', colors, unarmed: !r, loadout: (r && p.load) || undefined, wraps: p.wraps, charms: p.charms, fins: p.fins });
+    const ll = !mt && p.ll && p.ll.length ? p.ll : null;
+    const a = p.agent = new Agent({ name: p.name, team: r ? r.team : 'lobby', kind: 'remote', colors, unarmed: !r, loadout: (r && p.load) || ll || undefined, wraps: p.wraps, charms: p.charms, fins: p.fins });
     a.ctx = ctx; a.netId = p.id; a.slotHold = 0;
     a.level = p.lv || 1; a.streak = p.sk || 0; a.paint = p.paint || null; a.netPing = p.ping || 0;
-    a.invulnerable = !r;
+    a.invulnerable = false;            // (the lobby: Combat.canHurt says who)
     a.netHidden = !!r;
     const d = p.buf.length ? p.buf[p.buf.length - 1].d : null;
     if (d) a.spawn({ x: d[0], y: d[1], z: d[2], yaw: d[6] });
@@ -443,6 +450,17 @@ const Net = {
     const p = this.players.get(id);
     return p && p.agent && p.agent.ctx !== 'lobby' && G.agents.includes(p.agent) ? p.agent : null;
   },
+  /** an admin's weapons in the lobby (server.js lobbyLoad): theirs in their hands there (none: empty hands) */
+  setLobbyLoad(p, l) {
+    if (!Array.isArray(l) || l.length > 9 || !l.every(isWeaponId)) return;
+    p.ll = l.slice();
+    const a = p.agent;
+    if (!a || a.ctx !== 'lobby') return;
+    if (p.ll.length) a.setLoadout(p.ll);
+    else if (!a.unarmed) a.setUnarmed(true);
+  },
+  /** in the lobby with you (their body there) */
+  inLobbyWith(p) { return G.state === 'lobby' && p.w === 0 && !!p.agent && p.agent.ctx === 'lobby'; },
   setLoad(p, l) {
     if (!Array.isArray(l) || l.length > 9 || !l.every(isWeaponId)) return;     // (an admin's: more or fewer than four, admin.js)
     p.load = l.slice();
@@ -458,11 +476,14 @@ const Net = {
     this.hits.set(victim.netId, h);
   },
   /** what the others in your match should see you do: a shot, a swing, a throw, a reload */
-  fx(m) { if (this.match && Match.net && G.state === 'match') { m.t = 'fx'; this.send(m); } },
+  fx(m) {
+    // (the lobby too: an admin's weapons there, for everyone else in it: server.js)
+    if ((this.match && Match.net && G.state === 'match') || (this.online && G.state === 'lobby' && Account.isAdmin())) { m.t = 'fx'; this.send(m); }
+  },
   vec(v) { return [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100]; },
   onFx(m) {
     const p = this.players.get(m.id), a = p && p.agent;
-    if (!a || !(this.inMatch(p) || this.inWatch(p)) || a.netHidden || (!a.alive && m.k !== 'nade' && m.k !== 'proj' && m.k !== 'boom')) return;   // (a grenade can land after its thrower died; so can a rocket)
+    if (!a || !(this.inMatch(p) || this.inWatch(p) || this.inLobbyWith(p)) || a.netHidden || (!a.alive && m.k !== 'nade' && m.k !== 'proj' && m.k !== 'boom')) return;   // (a grenade can land after its thrower died; so can a rocket)
     if (m.k === 'shot') a.remoteShot(m.w, m.e);
     else if (m.k === 'melee') a.remoteMelee(m.w, !!m.h);
     else if (m.k === 'nade') a.remoteThrow(m.w, m.o, m.v, m.f);
@@ -517,14 +538,22 @@ const Net = {
     a.grounded = !!(f & 1); a.crouching = !!(f & 2); a.sliding = !!(f & 4);
     a.emote = f & 8 ? 'dance' : null;
     a.ads = f & 32 ? 1 : 0;
-    if (!inMatch) a.alive = !!(f & 16);             // in a match the server says who is alive
+    if (!inMatch) {                                  // in a match the server says who is alive
+      const up = !!(f & 16);
+      // (the lobby: up again after a death there (Lobby.netKill hid their body for the ragdoll))
+      if (up && a.lgone) { a.lgone = false; a.hp = a.maxHp; a.rig.root.visible = true; }
+      a.alive = up;
+    }
     a.airTime = a.grounded ? 0 : a.airTime + dt;
     a.height = a.sliding ? SLIDE_HEIGHT : a.crouching ? CROUCH_HEIGHT : STAND_HEIGHT;
     // the weapon in their hands, from their newest update (a shot or a swing shows it at once and
     // holds it a moment: see Agent.remoteHold)
     const N = b[b.length - 1].d;
-    if (inMatch && N.length > 8 && !!(N[8] & 64) !== !!a.unarmed) a.setUnarmed(!!(N[8] & 64));     // (picking weapons: empty hands)
-    if (inMatch && !a.unarmed && !(a.slotHold > 0) && N.length > 9) {
+    // (the lobby: an admin with weapons there holds the one in their hands; anyone else, empty hands)
+    const held = inMatch || !!(p.ll && p.ll.length);
+    if (!held && !a.unarmed) a.setUnarmed(true);
+    if (held && N.length > 8 && !!(N[8] & 64) !== !!a.unarmed) a.setUnarmed(!!(N[8] & 64));     // (picking weapons: empty hands)
+    if (held && !a.unarmed && !(a.slotHold > 0) && N.length > 9) {
       const s = N[9] | 0;
       if (s >= 0 && s < a.loadout.length && s !== a.slot) a.equip(s, true);
     }
@@ -532,7 +561,7 @@ const Net = {
     // arrow, the Daggers). It puts right what the shots and reloads seen here got wrong (a switch of theirs
     // too quick to be seen, joining after their shot), never while a reload or a shot of theirs is still on
     // its way here (ammoFxT), and only for the weapon the update is about
-    if (inMatch && !a.unarmed && a.weapon && a.weapon.proj && !a.rl && !(a.ammoFxT > 0) && N.length > 9 && (N[9] | 0) === a.slot) {
+    if (held && !a.unarmed && a.weapon && a.weapon.proj && !a.rl && !(a.ammoFxT > 0) && N.length > 9 && (N[9] | 0) === a.slot) {
       const id = a.weapon.id, none = !!(N[8] & 128);
       if (none && a.ammo[id] > 0) a.ammo[id] = 0;
       else if (!none && !(a.ammo[id] > 0)) a.ammo[id] = a.weapon.mag;

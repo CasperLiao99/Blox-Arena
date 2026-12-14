@@ -15,6 +15,11 @@
    and the match starts under a dark curtain (VOTE_REVEAL_MS: their video's 2 s or so; the
    server's pick phase counts it, server.js PHASE_MS). Choice 0 is Random, 1.. are MAPS.arenas. */
 const VOTE_SECONDS = 10, VOTE_REVEAL_MS = 2000;
+/* once everyone's voted, the vote's last seconds; the first round's countdown, after the weapon pick (quiet: no
+   count sound); the later rounds' (their calls, 2026-12-14: "map pick should wait like 2 seconds count down after
+   every choose map", "after all player pick weapons should wait 2 seconds instead 3 seconds ... first round remove
+   countdown sound ... rest round just 3 seconds". Online the server's: server.js PHASE_MS) */
+const VOTE_ALL_S = 2, FIRST_COUNT_S = 2, COUNT_S = 3;
 /** online: when a phase the server just said ends, here (Date.now() time; ms: its length; the
     message took about half your ping to come). 0: it didn't say (the clock then counts frames) */
 const netEnd = ms => (typeof ms === 'number' && ms >= 0 ? Date.now() + ms - (Net.ping || 0) / 2 : 0);
@@ -78,8 +83,9 @@ const Match = {
     if (v.net) { UI.updateVote(v); return; }       // online the server picks the map (netVote)
     for (const b of v.bots) if (!b.done && VOTE_SECONDS - v.t >= b.at) { b.done = true; v.who.set(b.key, randInt(0, v.opts.length - 1)); Sfx.play('hover', 0.6); }
     UI.updateVote(v);
-    // (everyone's voted: no waiting out the clock. Their ask, 2026-12-14, as the weapon pick ends once all are ready)
-    if (v.t <= 0 || v.who.size >= v.people.length) {
+    // (everyone's voted: no waiting out the clock, its last VOTE_ALL_S counted down. Their calls, 2026-12-14)
+    if (!v.allIn && v.who.size >= v.people.length) { v.allIn = true; v.t = Math.min(v.t, VOTE_ALL_S); UI.updateVote(v); }
+    if (v.t <= 0) {
       const n = new Map();
       for (const i of v.who.values()) n.set(i, (n.get(i) || 0) + 1);
       const top = Math.max(0, ...n.values()), best = top ? [...n.keys()].filter(i => n.get(i) === top) : [0];
@@ -141,6 +147,8 @@ const Match = {
       v.who = new Map(m.v.filter(e => Array.isArray(e) && v.people.some(p => p.key === e[0])).map(e => [e[0], clamp(e[1] | 0, 0, v.opts.length - 1)]));
       UI.updateVote(v);
     }
+    // (the time it has left: shorter once everyone's voted. server.js PHASE_MS.voteAll)
+    if (m.win === undefined && typeof m.ms === 'number') v.end = netEnd(m.ms);
     if (m.win !== undefined) {
       if (Net.match) Net.match.ph = { p: 'pick', r: 1, end: netEnd(m.ms) };
       this.endVote(m.win | 0, m.rs | 0, Net.match);
@@ -342,6 +350,8 @@ const Match = {
   },
 
   startRound() {
+    // (the first round's, straight after the weapon pick: shorter and quiet. VOTE_ALL_S's note)
+    const first = this.phase === 'pick';
     FX.clearAll();
     const p = G.player;
     p.loadout = p.kit(matchLoadout()); p.baseN = 4;   // picks made between rounds apply now (an admin's spawned ones kept: admin.js)
@@ -349,7 +359,8 @@ const Match = {
     Progress.rollWraps();                        // (a weapon on Random wrap: a new one each round)
     this.placeAll();
     this.phase = 'countdown';
-    this.phaseT = 3;
+    this.phaseT = first ? FIRST_COUNT_S : COUNT_S;
+    this.quietCount = first;
     // a picker still open stays open into the round (their ask, 2026-12-14: "keep the weapon pick menu on
     // even if the round start"; it had shut here): you're in the round, empty-handed till it shuts (the
     // others see you so: net.js), and once the fight's on you can walk about while you pick (update). Shut
@@ -368,7 +379,7 @@ const Match = {
     this.pointShown = point;
     UI.updateScore(this);
     UI.renderHotbar(); UI.onWeaponChanged();
-    Sfx.play('count', 0.7);
+    if (!first) Sfx.play('count', 0.7);
     if (!Input.locked && G.uiOpen !== 'picker') Input.lock();
   },
 
@@ -475,7 +486,7 @@ const Match = {
       const before = Math.ceil(this.phaseT);
       this.phaseT = tick(this.phaseT);
       const after = Math.ceil(this.phaseT);
-      if (after !== before && after > 0) Sfx.play('count', 0.7);
+      if (after !== before && after > 0 && !this.quietCount) Sfx.play('count', 0.7);
       UI.phasePill(null);
       UI.pickerTimer(this.phaseT);
       if (this.phaseT <= 0 && !this.net) this.beginFight();
@@ -485,7 +496,7 @@ const Match = {
       if (this.roundTime <= 0) this.checkRoundEnd(true);
     } else if (this.phase === 'roundEnd') {
       this.phaseT = tick(this.phaseT);
-      if (!this.matchWinner) UI.pickerTimer(this.phaseT + 3);      // picking goes on through the 3 s countdown
+      if (!this.matchWinner) UI.pickerTimer(this.phaseT + COUNT_S);      // picking goes on through the 3 s countdown
       if (this.phaseT <= 0 && !this.net) {
         UI.phasePill(null);
         if (this.matchWinner) { UI.closePicker(true); this.finish(); return; }

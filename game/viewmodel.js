@@ -13,6 +13,7 @@
 // 0.00135 on the AK that was twice as wide: halving it (2026-12-10) left the post 4.6 px beside the
 // notch's middle at 1080p, their "its not align")
 const VM_SIGHTS_LEVEL = { ak: { rx: -0.002, fx: -0.0005 } };
+const VM_LIGHT_T = 0.06, VM_LIGHT_I = 3.2;        // the muzzle flash's light on the gun and arms: how long, how bright
 const _vfq = new THREE.Quaternion(), _vfo = new THREE.Vector3(), _vft = new THREE.Vector3(), _vfi = new THREE.Quaternion();
 
 const VM = {
@@ -39,8 +40,14 @@ const VM = {
         Sfx.playTag('wpn' + this.owner().id, key, SOUND_TABLE[key] !== undefined ? 0.85 : 0.55);   // stops if it's put away
       }
     };
-    this.flash = makeFlashSprite(0.42);
-    this.flash.renderOrder = 10;
+    this.flash = makeMuzzleFlash(0.46);                // (its flames along the barrel too: character.js)
+    this.flash.userData.plume.renderOrder = 10; this.flash.userData.star.renderOrder = 11;
+    // the flash's light on the gun and the arms, a moment (their ask, 2026-12-14: "better muzzle flash effect"):
+    // always there, unlit, so lighting it changes no shaders; none on Low quality (World.flashLights)
+    this.light = new THREE.PointLight(0xffa64a, 0, 2.6, 2);
+    this.light.visible = World.flashLights();
+    World.vmScene.add(this.light);
+    this.lightT = 0;
   },
 
   setColors(colors) {
@@ -120,7 +127,7 @@ const VM = {
         else if (this.ads > 0.3 && !WEAPON_DEFS[this.weaponId].scope) { this.kick += WEAPON_DEFS[this.weaponId].cls === 'pistol' ? 0.03 : 0.035; this.kickRot += 0.012; }
         else this.anim.play('act', c.fire, { fade: 0.02, restart: true, onEnd: end });
         { const d = WEAPON_DEFS[this.weaponId]; PlayerCtl.impact(0.006 + d.recoil * 0.5, (Math.random() - 0.5) * (0.006 + d.recoil * 0.35)); }
-        if (!Settings.data.hideMuzzleFlash) { this.flash.visible = true; this.flashT = 0.045; flashLook(this.flash); }
+        if (!Settings.data.hideMuzzleFlash) { this.flash.visible = true; this.flashT = 0.045; flashLook(this.flash); if (this.flash.parent) this.lightT = VM_LIGHT_T; }
         break;
       case 'reload': {
         const clip = AnimLib.get(c.reload);
@@ -264,6 +271,11 @@ const VM = {
       h.position.add(shift);
     }
     if (this.flashT > 0) { this.flashT -= dt; if (this.flashT <= 0) this.flash.visible = false; }
+    if (this.lightT > 0) {
+      this.lightT -= dt;
+      if (this.flash.parent) this.flash.getWorldPosition(this.light.position);
+      this.light.intensity = this.lightT > 0 ? VM_LIGHT_I * this.lightT / VM_LIGHT_T : 0;
+    }
     this._q.copy(World.camera.quaternion).invert();
     World.aimVmSun(this._q);
     World.vmCamera.fov = 60 - this.ads * 8;

@@ -304,19 +304,57 @@ const UI = {
     this.el['rld-fill'].style.width = Math.round(r.p * 100) + '%';
   },
 
-  /** the Bow drawn: how far it's charged, under the crosshair (100% -> 125% -> 150% -> 200%; gold once full) */
+  /** the Bow drawn: how far it's charged, under the crosshair (their ask, 2026-12-14, with a video of Rivals'):
+      the step it's at, 100% grey, 125% green, 150% yellow, 200% red, over a bar filling in that colour as it
+      draws. Each step up pumps it (bigger and back: CSS bcPump); at 200% it shakes, a new jolt 30 times a second.
+      Let go, it pumps again with a white edge on the bar and stays a moment, still, then goes (bowShot) */
   updateCharge(p) {
-    const ch = p.weapon && p.weapon.charge;
-    const on = !!ch && p.alive && p.drawing && (G.cam.mode === 'fp' || PlayerCtl.tpFight);
-    const k = on ? clamp(p.drawT / ch.time, 0, 1) : 0, m = on ? p.chargeMult() : 1;
-    const key = on ? Math.round(k * 60) + ':' + m : 'none';
-    if (key === this.last.bc) return;
-    this.last.bc = key;
-    this.el.bowchg.classList.toggle('hidden', !on);
-    if (!on) return;
-    this.el['bc-pct'].textContent = Math.round(m * 100) + '%';
-    this.el['bc-fill'].style.width = Math.round(k * 100) + '%';
-    this.el.bowchg.classList.toggle('full', k >= 1);
+    const ch = p.weapon && p.weapon.charge, el = this.el.bowchg, B = this.bc || (this.bc = { step: -1, shotAt: 0, shakeAt: 0 });
+    const on = !!ch && p.alive && p.drawing && (G.cam.mode === 'fp' || PlayerCtl.tpFight), now = performance.now();
+    if (on) {
+      const k = clamp(p.drawT / ch.time, 0, 1), m = p.chargeMult(), step = Math.max(0, ch.steps.indexOf(m));
+      if (B.shotAt) { B.shotAt = 0; el.classList.remove('shot', 'gone'); }
+      if (step !== B.step) {
+        el.classList.remove('s' + B.step, 'pump');
+        el.classList.add('s' + step);
+        this.el['bc-pct'].textContent = Math.round(m * 100) + '%';
+        // (again from the start; a tick, higher at each step: audio.js chargeTick)
+        if (B.step >= 0 && step > B.step) { void el.offsetWidth; el.classList.add('pump'); Sfx.chargeTick(step); }
+        B.step = step;
+      }
+      const w = Math.round(k * 100) + '%';
+      if (w !== B.w) { B.w = w; this.el['bc-fill'].style.width = w; }
+      const top = step === ch.steps.length - 1, inner = el.firstElementChild;
+      // (at 200% the number and the bar shake together, hard: their note, "should shake more bigger")
+      if (top && now >= B.shakeAt) {
+        B.shakeAt = now + 33;
+        inner.style.translate = (Math.random() * 12 - 6).toFixed(1) + 'px ' + (Math.random() * 8 - 4).toFixed(1) + 'px';
+        inner.style.rotate = (Math.random() * 7 - 3.5).toFixed(1) + 'deg';
+      } else if (!top && inner.style.translate) { inner.style.translate = ''; inner.style.rotate = ''; }
+      if (B.hidden !== false) { B.hidden = false; el.classList.remove('hidden', 'gone'); }
+      return;
+    }
+    // (just shot: it stays only while its number pumps, then fades away. Their note, 2026-12-14: "after shoot the UI
+    // cant stay this too long at the middle of the screen"; it had stayed 1.1 s)
+    if (B.shotAt && now - B.shotAt < 560 && p.alive && (G.cam.mode === 'fp' || PlayerCtl.tpFight)) {
+      if (now - B.shotAt > 380 && !el.classList.contains('gone')) el.classList.add('gone');
+      return;
+    }
+    if (B.hidden !== true) {
+      B.hidden = true; B.shotAt = 0; B.step = -1; B.w = null;
+      el.classList.add('hidden'); el.classList.remove('shot', 'gone', 'pump', 's0', 's1', 's2', 's3');
+      el.firstElementChild.style.translate = ''; el.firstElementChild.style.rotate = '';
+    }
+  },
+  /** the Bow let go with a charge (character.js fireProj): its step stays a moment, a pump and a white edge */
+  bowShot() {
+    const el = this.el.bowchg, B = this.bc;
+    if (!B || B.hidden) return;
+    B.shotAt = performance.now();
+    el.firstElementChild.style.translate = ''; el.firstElementChild.style.rotate = '';
+    el.classList.remove('pump', 'shot', 'gone');
+    void el.offsetWidth;
+    el.classList.add('shot');
   },
 
   // ------------------------------------------------------------ places
@@ -394,10 +432,12 @@ const UI = {
     this.el.hotbar.innerHTML = p.loadout.map((id, i) => `<div class="slot" data-s="${i}"><img src="${Progress.wrapIcon(id, Progress.wearOf(id), 'hot') || this.icons[id]}" alt=""><span class="c"></span><span class="clip"><span class="cd"></span></span></div>`).join('');
     this.el.hotbar.querySelectorAll('.slot').forEach(s => s.onclick = () => G.player.equip(+s.dataset.s));
     if (typeof Mobile !== 'undefined') Mobile.placeSlots();         // (touch: a slot your Button Layout moved)
-    // (an admin's weapons past the four, admin.js: the ammo box beside the hotbar moves over for them. index.html --hbx)
+    // (the ammo box sits right beside the hotbar however many slots it has (their call, 2026-12-14, with a picture:
+    // with an admin's one spawned weapon in the lobby it had stayed where four slots end): moved over by the slots
+    // more or fewer than four. index.html --hbx)
     const xs = this.el.hotbar.querySelectorAll('.slot');
     let hbx = 0;
-    if (xs.length > 4) hbx = (xs.length - 4) * ((parseFloat(getComputedStyle(xs[0]).width) || 86) + (parseFloat(getComputedStyle(this.el.hotbar).columnGap) || 8));
+    if (xs.length && xs.length !== 4) hbx = (xs.length - 4) * ((parseFloat(getComputedStyle(xs[0]).width) || 86) + (parseFloat(getComputedStyle(this.el.hotbar).columnGap) || 8));
     document.body.style.setProperty('--hbx', hbx + 'px');
     this.last.slot = -1;
   },
@@ -488,15 +528,16 @@ const UI = {
       const d = WEAPON_DEFS[p.loadout[i]];
       if (!d) return;
       const c = s.querySelector('.c'), cd = s.querySelector('.cd'), inf = !!AdminTools.get('ammo');
+      const k = p.slotStock(i);         // (this slot's own: copies of one weapon each have their own. character.js dups)
       let txt = '', cdTxt = '', cdFrac = 0, html = '';
       if (d.throwable && inf) txt = '∞';
       else if (d.throwable && G.state !== 'range') {
-        if (d.recharge) { const t = p.utilCd[d.id] || 0; if (t > 0) { cdTxt = Math.ceil(t) + ''; cdFrac = t / d.recharge; } }
-        else txt = 'x' + (p.nades[d.id] || 0);
+        if (d.recharge) { const t = k.cd || 0; if (t > 0) { cdTxt = Math.ceil(t) + ''; cdFrac = t / d.recharge; } }
+        else txt = 'x' + (k.n || 0);
       }
       // (touch, Show Weapon Ammo: a gun's rounds and its reserve in its slot, as their Rivals video's)
-      if (!txt && d.mag && Input.scheme === 'touch' && Settings.data.touchAmmo !== false && p.ammo[d.id] != null)
-        html = inf ? '∞<small>∞</small>' : `${p.ammo[d.id]}<small>${AdminTools.get('reserve') ? '∞' : p.reserve[d.id] != null ? p.reserve[d.id] : d.reserve || 0}</small>`;
+      if (!txt && d.mag && Input.scheme === 'touch' && Settings.data.touchAmmo !== false && k.ammo != null)
+        html = inf ? '∞<small>∞</small>' : `${k.ammo}<small>${AdminTools.get('reserve') ? '∞' : k.reserve != null ? k.reserve : d.reserve || 0}</small>`;
       if (html) { if (c._h !== html) { c._h = html; c.innerHTML = html; } }
       else { if (c._h) c._h = ''; if (c.textContent !== txt) c.textContent = txt; }
       if (cd.textContent !== cdTxt) cd.textContent = cdTxt;
@@ -1417,10 +1458,12 @@ const UI = {
     if (this.last.sv !== sv) { this.last.sv = sv; $('btn-servers').classList.toggle('hidden', !sv); }
     // (the lobby too, once an admin's given themselves weapons there: admin.js)
     const showHud = (this.hudMode === 'combat' || (this.hudMode === 'lobby' && !p.unarmed)) && p.alive && Match.phase !== 'results' && !G.uiOpen;
-    if (this.last.hud !== showHud) {
-      this.last.hud = showHud;
+    // (hurt in the lobby with empty hands, by an admin's weapons there: your health shows till it's full again)
+    const showHp = showHud || (this.hudMode === 'lobby' && p.alive && p.hp < p.maxHp && !G.uiOpen);
+    if (this.last.hud !== showHud + ':' + showHp) {
+      this.last.hud = showHud + ':' + showHp;
       // (the health, ammo, hotbar and key strip fade: CSS transitions opacity, then visibility)
-      for (const el of [this.el.hpbox, this.el.ammo, this.el.hotbar, $('keystrip')]) { el.style.visibility = showHud ? 'visible' : 'hidden'; el.style.opacity = showHud ? 1 : 0; }
+      for (const el of [this.el.hpbox, this.el.ammo, this.el.hotbar, $('keystrip')]) { const on = el === this.el.hpbox ? showHp : showHud; el.style.visibility = on ? 'visible' : 'hidden'; el.style.opacity = on ? 1 : 0; }
     }
     // watching someone through their eyes (you're out): their crosshair
     const wch = VM.owner() !== p ? VM.owner() : null;
