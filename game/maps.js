@@ -67,8 +67,9 @@ function spots(list) { return list.map(([x, z, y, yaw]) => ({ x, z, y: y || 0, y
    You spawn in the main hall facing the queue hall: it runs north with a bay per station on
    each side (two pads, or one shared FFA pad, and a screen over each pad). West: the avatar
    booth. East: the door to the shooting range. Everything casts a shadow (2026-12-08, they
-   asked for that) except the roof slabs and the lights on them: a roof's shadow would cover
-   the whole floor, and no other shadow would show. */
+   asked for that), the roof slabs too (2026-12-14, theirs: "lobby's any roof should also have
+   shadow"; they hadn't, so the sun lit the floor under them: theme.roofShadow), but not the
+   lights on them. */
 const PAD_COLORS = ['#3d8bff', '#ff5a52'];
 const FFA_COLOR = '#c084fc';
 const LOBBY_HALL = { half: 7, z0: -18, z1: -66, h: 10 };        // the queue hall: |x| < 7
@@ -165,7 +166,7 @@ function buildLobby() {
   for (const [x, z] of [[-14, 18], [14, 18], [-20, -2], [20, 9]]) b.push(B(x, z, 1.8, 1.8, 0.9, wall2, 0, 'tile'), D(x, z, 1.5, 1.5, 1.2, '#3f9b4b', 0.9), D(x, z, 1.0, 1.0, 0.7, '#4fb35b', 2.1));
   return {
     id: 'lobby', name: 'Lobby', size: [72, 142], boxes: b,
-    theme: { skyTop: '#4a9cff', skyHorizon: '#cfe8ff', ground: '#9aa3ad', fogNear: 120, fogFar: 260, hemi: 0.8, sun: 1.7, hemiGround: '#e2e5ea' },
+    theme: { skyTop: '#4a9cff', skyHorizon: '#cfe8ff', ground: '#9aa3ad', fogNear: 120, fogFar: 260, hemi: 0.8, sun: 1.7, hemiGround: '#e2e5ea', roofShadow: true },
     spawn: { x: 0, y: 0, z: 14, yaw: 0 },
     wander: [[0, 12], [-10, 8], [10, 8], [-14, -8], [14, -8], [-16, 14], [16, 14], [0, -10], [-9, 2], [9, 2],
       [0, -26], [0, -36], [0, -46], [0, -56], [-3, -42], [3, -32]],

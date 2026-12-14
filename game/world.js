@@ -105,7 +105,7 @@ const World = {
       tile,
       stud: new THREE.MeshLambertMaterial({ vertexColors: true, map: this.grainTex }),
       smooth,
-      ceil: smooth,               // roof slabs: cast no shadow, so the sun still lights the floor (and its shadows) under them
+      ceil: smooth,               // roof slabs: cast no shadow, so the sun still lights the floor (and its shadows) under them (but the lobby's: meshesFor)
       neon,
       ceilLight: neon,            // lights on a ceiling: glow like neon, and cast no shadow, like the roof they hang from
       glass: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.38, depthWrite: false })
@@ -397,7 +397,7 @@ const World = {
       const [x, y, z, sx, sy, sz, , kind, collide, shape] = b;
       if (collide !== false && kind !== 'neon' && kind !== 'ceilLight') this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
     }
-    for (const m of this.meshesFor(def.boxes)) this.mapGroup.add(m);
+    for (const m of this.meshesFor(def.boxes, !!th.roofShadow)) this.mapGroup.add(m);
     if (def.extras) def.extras(this.mapGroup);
     this.softTag(this.mapGroup);
   },
@@ -457,8 +457,9 @@ const World = {
     S.u.softCam.value.set(cam.near, cam.far);
   },
 
-  /** one merged mesh per material for a list of boxes (the map, and the vote's map pictures) */
-  meshesFor(boxes) {
+  /** one merged mesh per material for a list of boxes (the map, and the vote's map pictures). roofShadow: the roof
+      slabs cast a shadow too (a map's theme.roofShadow: the lobby's) */
+  meshesFor(boxes, roofShadow) {
     const buckets = { tile: [], stud: [], smooth: [], ceil: [], neon: [], ceilLight: [], glass: [] }, out = [];
     const cuts = this.zCuts(boxes);
     boxes.forEach((b, i) => this.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud', b[9], cuts[i]));
@@ -466,8 +467,8 @@ const World = {
       if (!buckets[k].length) continue;
       const mesh = new THREE.Mesh(this.buildGeometry(buckets[k]), this.mats[k]);
       mesh.userData.kind = k;
-      // everything casts a shadow but glass (you see through it), roof slabs and the lights on them
-      mesh.castShadow = k !== 'glass' && k !== 'ceil' && k !== 'ceilLight';
+      // everything casts a shadow but glass (you see through it), roof slabs (but the lobby's) and the lights on them
+      mesh.castShadow = k !== 'glass' && (k !== 'ceil' || !!roofShadow) && k !== 'ceilLight';
       mesh.receiveShadow = k !== 'neon' && k !== 'ceilLight';
       mesh.matrixAutoUpdate = false;
       out.push(mesh);

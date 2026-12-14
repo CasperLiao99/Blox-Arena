@@ -385,6 +385,10 @@ const UI = {
     this.el.lockhint.classList.add('hidden');
     $('m-leave').classList.add('hidden');
     FX.hidePredict();
+    // (the hotbar of what you hold here: an admin's spawned weapons come back with them (lobby.js). It had kept the
+    // range's or the match's slots, the ammo box moved over by them onto the lobby's buttons: their picture, 2026-12-14)
+    this.renderHotbar();
+    this.onWeaponChanged();
   },
   enterRange() {
     this.setHud('combat');
