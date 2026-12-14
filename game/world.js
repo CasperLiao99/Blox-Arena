@@ -4,10 +4,13 @@
    ===================================================================== */
 'use strict';
 
+// ratio: the most screen pixels per page pixel; px: and at most this many pixels in all, so a sharp
+// screen (2x: 4K at 200%) draws sharp on Medium too, not stretched from half (2026-12-14), without
+// four times the work; env: the sky's light on characters and weapons (World.makeEnv)
 const QUALITY = {
-  low:    { ratio: 0.75, shadows: false, shadowSize: 512,  shadowR: 40, aa: false, far: 160 },
-  medium: { ratio: 1.0,  shadows: true,  shadowSize: 4096, shadowR: 72, aa: true,  far: 220 },
-  high:   { ratio: 1.5,  shadows: true,  shadowSize: 4096, shadowR: 96, aa: true,  far: 260 }
+  low:    { ratio: 0.75, px: 0,     shadows: false, shadowSize: 512,  shadowR: 40, aa: false, far: 160, env: false },
+  medium: { ratio: 2,    px: 3.7e6, shadows: true,  shadowSize: 4096, shadowR: 72, aa: true,  far: 220, env: true },
+  high:   { ratio: 2,    px: 8.4e6, shadows: true,  shadowSize: 4096, shadowR: 96, aa: true,  far: 260, env: true }
 };
 
 const World = {
@@ -65,6 +68,7 @@ const World = {
     this.vmSun.shadow.radius = 2;
     this.vmScene.add(this.vmSun, this.vmSun.target);
     this.vmLit = 1; this.vmLitT = 0;
+    this.envTex = this.makeEnv();
     this.grainTex = this.makeGrainTexture();
     this.tileTex = this.makePanelTexture();
     this.resScale = 1; this.ftAvg = 1 / 60; this.resT = 0;
@@ -87,7 +91,9 @@ const World = {
 
   pixelRatio() {
     const q = QUALITY[Settings.data.quality] || QUALITY.medium;
-    return Math.min(devicePixelRatio || 1, q.ratio) * (Settings.data.dynRes ? this.resScale : 1);
+    let r = Math.min(devicePixelRatio || 1, q.ratio);
+    if (q.px) r = Math.min(r, Math.max(1, Math.sqrt(q.px / Math.max(1, innerWidth * innerHeight))));
+    return r * (Settings.data.dynRes ? this.resScale : 1);
   },
   /** dynamic resolution: when most frames over a stretch miss the screen's refresh, render fewer
       pixels. A lone hitch (garbage collection, a shader compiling) never counts. Every change is
@@ -151,6 +157,7 @@ const World = {
     }
     this.camera.far = q.far;
     this.camera.updateProjectionMatrix();
+    this.scene.environment = this.vmScene.environment = q.env ? this.envTex : null;
     // materials must recompile when shadows toggle
     this.scene.traverse(o => { if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); } });
     this.resize();
@@ -158,10 +165,38 @@ const World = {
 
   resize() {
     if (!this.renderer) return;
+    this.renderer.setPixelRatio(this.pixelRatio());          // (its pixel budget depends on the window's size)
     this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = this.vmCamera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
     this.vmCamera.updateProjectionMatrix();
+  },
+
+  /** the sky's light on the shiny things, characters and weapons (their MeshStandardMaterials; the map's
+      own materials don't take it): a soft blue sky over a pale horizon, a dim ground and the sun,
+      blurred into a PMREM. Kept dim: the hemisphere and the sun still do most of the lighting, this
+      adds the soft sheen and the reflections that make them look solid (2026-12-14, their ask: more
+      high quality, not like a sloppy website game) */
+  makeEnv() {
+    try {
+      const pm = new THREE.PMREMGenerator(this.renderer), sc = new THREE.Scene();
+      const g = new THREE.SphereGeometry(10, 32, 16), pos = g.attributes.position, n = pos.count, col = new Float32Array(n * 3);
+      const lin = (h, k) => new THREE.Color(h).convertSRGBToLinear().multiplyScalar(k);
+      const top = lin(0x86b0e8, 0.55), hor = lin(0xdde6f0, 0.6), gnd = lin(0x77746c, 0.35), c = new THREE.Color();
+      for (let i = 0; i < n; i++) {
+        const y = pos.getY(i) / 10;
+        if (y >= 0) c.copy(hor).lerp(top, Math.pow(y, 0.6)); else c.copy(hor).lerp(gnd, Math.min(1, -y * 4));
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      sc.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(0.7, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.6, 4) }));
+      sun.position.copy(this.sunDir).multiplyScalar(8);
+      sc.add(sun);
+      const rt = pm.fromScene(sc, 0.03);
+      pm.dispose(); g.dispose();
+      return rt.texture;
+    } catch (e) { return null; }       // (an old GPU without float targets: no sheen)
   },
 
   /** the tops of 'stud' boxes and the baseplate: a fine grain, no studs any more (their ask,

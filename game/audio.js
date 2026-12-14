@@ -83,7 +83,7 @@ const SOUND_GAIN = { Land: 2, 'Enter Aim': 1.5, 'Exit Aim': 1.5, Equip: 1.3 };
 const _sndR = new THREE.Vector3(), _sndD = new THREE.Vector3();
 
 const Sfx = {
-  ctx: null, master: null, noiseBuf: null, last: {},
+  ctx: null, master: null, noiseBuf: null, last: {}, kind: null,
   bufs: {}, names: [], alias: {}, lastPick: {}, ends: [], decoding: 0, failed: [], tag: null, cut: [],
   init() {
     if (!this.ctx) {
@@ -205,8 +205,13 @@ const Sfx = {
   /** play(name, volume, worldPos?) — a world position fades with distance and pans left/right (as
       heard from the camera; Sfx.ear: another one's, the Weapons menu's finisher stage) */
   play(type, vol, pos) {
-    if (!this.ctx || Settings.data.volume <= 0) return;
-    let v = vol === undefined ? 1 : vol, pan = 0;
+    const S = Settings.data;
+    if (!this.ctx || S.volume <= 0) return;
+    // (Settings, Audio: a finisher's sounds go by Finisher Volume, someone else's not at all with Mute
+    // Other Finishers; the rest by SFX Volume. Sfx.kind: what's playing now, FX.gib sets it)
+    const kv = this.kind === 'fin' ? S.finVolume : this.kind === 'finOther' ? (S.finMuteOthers ? 0 : S.finVolume) : S.sfxVolume;
+    let v = (vol === undefined ? 1 : vol) * (kv >= 0 ? kv : 1), pan = 0;
+    if (v <= 0) return;
     const E = this.ear || World.camera;
     if (pos && E) {
       const cam = E.position, d = pos.distanceTo(cam);
@@ -270,6 +275,14 @@ const Sfx = {
       case 'shotgun': this._noise(now, 0.3, 0.45 * v, 'lowpass', 2600, 300); this._tone(now, 0.18, 0.32 * v, 'sawtooth', 120, 35); break;
       case 'sniper': this._noise(now, 0.42, 0.42 * v, 'lowpass', 3200, 250); this._tone(now, 0.25, 0.3 * v, 'sawtooth', 160, 30); this._noise(now + 0.05, 0.5, 0.08 * v, 'bandpass', 600, 200, 2); break;
       case 'fist': this._noise(now, 0.12, 0.2 * v, 'bandpass', 900, 280, 1.2); break;
+      // (the RPG, the Bow, the Daggers: no files of theirs yet, so these. The RPG: a thump and the motor's
+      // rising hiss; the Bow: the string's twang, and its creak as it's drawn; a dagger's whoosh; an arrow
+      // or a dagger into a wall)
+      case 'rpg': this._noise(now, 0.45, 0.42 * v, 'lowpass', 2200, 180); this._tone(now, 0.28, 0.32 * v, 'sawtooth', 105, 38); this._noise(now, 0.7, 0.16 * v, 'bandpass', 800, 2600, 0.7); break;
+      case 'bow': this._tone(now, 0.14, 0.2 * v, 'triangle', 230, 105); this._noise(now, 0.09, 0.16 * v, 'bandpass', 1500, 500, 1.5); break;
+      case 'bowDraw': this._noise(now, 0.5, 0.07 * v, 'bandpass', 480, 950, 5); this._tone(now, 0.45, 0.04 * v, 'sawtooth', 85, 125); break;
+      case 'dagger': this._noise(now, 0.15, 0.2 * v, 'bandpass', 1100, 3300, 1.4); break;
+      case 'thunk': this._tone(now, 0.06, 0.16 * v, 'square', 250, 130); this._noise(now, 0.05, 0.12 * v, 'lowpass', 900); break;
       case 'backstabSwing':
       case 'knife': this._noise(now, 0.16, 0.22 * v, 'highpass', 2400, 900); break;
       case 'punchHit': this._tone(now, 0.1, 0.35 * v, 'sine', 160, 45); this._noise(now, 0.05, 0.15 * v, 'lowpass', 1200); break;

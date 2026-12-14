@@ -29,7 +29,7 @@ const CHARM_SIZE = 0.06;
    out of the weapon (the Fists: none, the ring goes into the arm; a grenade's or a flashbang's: none, the
    ring goes through the pin's pull ring), the glass ring hangs from the hook, and the charm hangs from
    the ring by a little loop on its top that the ring goes through. In the charm's units: */
-const CHARM_RING = { R: 0.115, r: 0.03, ky: 1.32 };   // the glass ring: its radius, its thickness, how much taller than wide
+const CHARM_RING = { R: 0.115, r: 0.03 };   // the glass ring: its radius, its thickness
 const CHARM_EYE = { R: 0.05, r: 0.013 };               // the charm's own loop on its top
 const CHARM_HOOK = { R: 0.055, r: 0.017 };             // the hook: its bend, its wire
 const CHARM_BODY = 0.62;           // the charm itself, at its biggest
@@ -618,7 +618,7 @@ const Charms = {
       default: add(mesh(sph(0.2), mat('#f6f6f6')));
     }
     // sized to CHARM_BODY at its biggest
-    const { R, r, ky } = CHARM_RING, E = CHARM_EYE;
+    const { R, r } = CHARM_RING, E = CHARM_EYE;
     t.updateMatrixWorld(true);
     let bb = new THREE.Box3().setFromObject(t);
     const sz = bb.getSize(new THREE.Vector3()), size = CHARM_BODY / Math.max(sz.x, sz.y);
@@ -635,18 +635,11 @@ const Charms = {
       else {        // (nothing right in the middle, a ring of a thing: the top nearest the middle)
         for (const dx of [0.03, -0.03, 0.06, -0.06, 0.1, -0.1]) { ray.ray.origin.set(cx + dx, bb.max.y + 1, cz); const h = ray.intersectObject(t, true)[0]; if (h) { topY = h.point.y; break; } }
       } }
-    // the ring: one, of glass, eight-sided (their ask, as Rivals'), an oval a little taller than wide; its top
-    // at 0, where it hangs. (Stretched along its middle line only: the glass stays round)
+    // the ring: one, of glass, eight-sided (their ask, as Rivals'), as wide as it is tall (their ask,
+    // 2026-12-13: a circle, not an oval); its top at 0, where it hangs
     const rg = new THREE.TorusGeometry(R, r, 6, 8);
     rg.rotateZ(Math.PI / 8);                                      // (a flat side at the top and the bottom)
-    { const P = rg.attributes.position, v = new THREE.Vector3();
-      for (let i = 0; i < P.count; i++) {
-        v.fromBufferAttribute(P, i);
-        const a = Math.atan2(v.y, v.x), my = Math.sin(a) * R;     // (the middle line's height there)
-        P.setY(i, v.y + my * (ky - 1));
-      }
-      rg.computeVertexNormals(); }
-    const Rv = R * Math.cos(Math.PI / 8) * ky;                    // (its middle line's top, from its centre)
+    const Rv = R * Math.cos(Math.PI / 8);                         // (its middle line's top, from its centre)
     const ring = new THREE.Mesh(rg, this.glass());
     ring.position.y = -Rv;
     ring.userData.ring = true;
@@ -698,10 +691,10 @@ const Charms = {
   /** where a weapon's charm hangs (cached): { host: the part it's on ('body', or 'pin': a grenade's pull
       ring), p: the point there, in that part's own space (a hook's plate, or the top of the ring on the
       pull ring), out: the way out of the weapon there, face: the way the charm faces, mount: 'hook' |
-      'pin', s: the charm's size there, sticks: [[depth, how far the weapon sticks out past p], ...] at
+      'pin' | 'thru' (the ring through the weapon itself), s: the charm's size there, sticks: [[depth, how far the weapon sticks out past p], ...] at
       depths under p (so it hangs clear of it) }. A gun: on its left side (the side you see in first
       person and in the menus), toward the back and up near the top, found on the model itself; the
-      Knife: out of the end of its handle; a grenade or a flashbang: from the bottom of the pin's pull
+      Knife: through its guard, by the spine (mount 'thru': no hook); a grenade or a flashbang: from the bottom of the pin's pull
       ring (their ask, 2026-12-10); the Fists: the right forearm. The same size on every weapon
       (CHARM_SIZE of the AK's length) */
   pointFor(id) {
@@ -743,31 +736,84 @@ const Charms = {
       face = new THREE.Vector3(-1, 0, 0);
     } else {
       let from;
-      if (def.cls === 'knife') { from = new THREE.Vector3(lerp(bb.min.x, bb.max.x, 0.5), lerp(bb.min.y, bb.max.y, 0.35), bb.max.z + L); dir = new THREE.Vector3(0, 0, -1); }
-      else {
+      // (the Knife: through its guard itself, the ring's wire just inside the guard's left face by its top
+      // end, the spine's side, and no hook (their ask, 2026-12-14, a second Rivals picture: "no extra thing
+      // to hang the transparent ring" and "not at handle"; it had hung from a hook on the handle under the
+      // guard). The model: the pommel at +z, the spine up, the guard standing just proud of the spine, so
+      // its top is the model's highest part: its middle along the knife is where that top is)
+      if (def.cls === 'knife') {
+        const v = new THREE.Vector3();
+        let zs = 0, n = 0;
+        body.traverse(m => { if (m.isMesh) { const a = m.geometry.attributes.position; for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); if (v.y > bb.max.y - 0.004) { zs += v.z; n++; } } } });
+        dir = new THREE.Vector3(1, 0, 0);
+        from = new THREE.Vector3(bb.min.x - L, bb.max.y - CHARM_RING.r * Lc - 0.004, n ? zs / n : lerp(bb.max.z, bb.min.z, 0.39));
+        const H = hitAt(from, dir);
+        P = H ? H.addScaledVector(dir, CHARM_RING.r * Lc) : from.clone().addScaledVector(dir, L);
+        mount = 'thru'; face = new THREE.Vector3(-1, 0, 0);
+      } else if (def.cls === 'daggers') {
+        // (the Daggers, 2026-12-14: through the right dagger's guard, as the Knife's (their ask for the Knife:
+        // no extra thing to hang it from, and not at the handle): the ring's wire just inside the guard's left
+        // face by its top end. Not the ring on the pommel: a body's fist closes round that, and first person's
+        // is below the view. The guard: the highest part ahead of the grip, the blade being lower)
+        const v = new THREE.Vector3();
+        let top = -Infinity, zs = 0, n = 0;
+        const ahead = fn => body.traverse(m => { if (m.isMesh) { const a = m.geometry.attributes.position; for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); if (v.z < 0) fn(v); } } });
+        ahead(q => { top = Math.max(top, q.y); });
+        ahead(q => { if (q.y > top - 0.004) { zs += q.z; n++; } });
+        if (!n) return (this.points[id] = null);
+        dir = new THREE.Vector3(1, 0, 0);
+        from = new THREE.Vector3(bb.min.x - L, top - CHARM_RING.r * Lc - 0.004, zs / n);
+        const H = hitAt(from, dir);
+        P = H ? H.addScaledVector(dir, CHARM_RING.r * Lc) : from.clone().addScaledVector(dir, L);
+        mount = 'thru'; face = new THREE.Vector3(-1, 0, 0);
+      } else if (def.cls === 'bow') {
+        // (the Bow, 2026-12-14: on the upper limb, 0.45 of the way from where it leaves the riser to its tip,
+        // above the hand that holds it, on its right side: first person holds the Bow on the left, that side
+        // to you. Bow.pose carries it along as the limb bends)
+        const pts = Assets.points(def.model), Y = pts.bone0.y + (pts.bone6.y - pts.bone0.y) * 0.45, v = new THREE.Vector3();
+        let z0 = Infinity, z1 = -Infinity;
+        body.traverse(m => { if (m.isMesh) { const a = m.geometry.attributes.position; for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); if (Math.abs(v.y - Y) < 0.012) { z0 = Math.min(z0, v.z); z1 = Math.max(z1, v.z); } } } });
+        from = new THREE.Vector3(bb.max.x + L, Y, isFinite(z0) ? (z0 + z1) / 2 : 0);
+        dir = new THREE.Vector3(-1, 0, 0);
+      } else {
         // (a gun: toward the middle, so first person sees it: from the back, 45% of the way for the long
-        // ones; a pistol's halfway along, in front of the hand that holds it)
-        from = new THREE.Vector3(bb.min.x - L, lerp(bb.min.y, bb.max.y, def.slot === 0 ? 0.66 : 0.72), lerp(bb.max.z, bb.min.z, def.slot === 0 ? 0.45 : 0.5));
+        // ones; a pistol's halfway along, in front of the hand that holds it. The RPG's tube rides on the
+        // shoulder, its back half below the view and the left arm across the rest: at its front end, high
+        // on its side, just ahead of that hand)
+        const launcher = def.cls === 'launcher', along = launcher ? 0.97 : def.slot === 0 ? 0.45 : 0.5;
+        from = new THREE.Vector3(bb.min.x - L, lerp(bb.min.y, bb.max.y, launcher ? 0.8 : def.slot === 0 ? 0.66 : 0.72), lerp(bb.max.z, bb.min.z, along));
         dir = new THREE.Vector3(1, 0, 0);
       }
-      P = hitAt(from, dir) || from.clone().addScaledVector(dir, L);      // (missed: the side of its box)
+      if (!P) P = hitAt(from, dir) || from.clone().addScaledVector(dir, L);      // (missed: the side of its box)
     }
     // anything below it sticking out further than where it hangs (a grenade's round body, a magazine):
     // how far, at a few depths, so it hangs out far enough to clear that, as a charm on a ball rests on
     // the ball (put() works out the lean for each charm: its size, its hook)
-    const side = def.cls === 'knife' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(-dir.z, 0, dir.x), sticks = [];
-    for (const k of [0.3, 0.55, 0.8, 1]) for (const w of [-0.3, 0, 0.3]) {
-      const f = P.clone().addScaledVector(dir, -L); f.y -= k * Lc; f.addScaledVector(side, w * Lc);
-      const H = hitAt(f, dir);
-      if (!H) continue;
-      const stick = P.clone().sub(H).dot(dir);
-      if (stick > -Lc) sticks.push([k * Lc, stick]);
-    }
     host.updateMatrixWorld(true);
-    const local = host.worldToLocal(P.clone()), out = host.worldToLocal(P.clone().sub(dir)).sub(local).normalize();
-    const lf = face ? host.worldToLocal(P.clone().add(face)).sub(local).normalize() : null;
     const ws = host.getWorldScale(new THREE.Vector3()).x || 1;
-    return (this.points[id] = { host: host === body ? 'body' : 'pin', p: local, out, face: lf, mount, sticks, s: Lc / ws, Lc });
+    const rec = (P, dir, face, mount) => {
+      const side = new THREE.Vector3(-dir.z, 0, dir.x), sticks = [];
+      for (const k of [0.3, 0.55, 0.8, 1]) for (const w of [-0.3, 0, 0.3]) {
+        const f = P.clone().addScaledVector(dir, -L); f.y -= k * Lc; f.addScaledVector(side, w * Lc);
+        const H = hitAt(f, dir);
+        if (!H) continue;
+        const stick = P.clone().sub(H).dot(dir);
+        if (stick > -Lc) sticks.push([k * Lc, stick]);
+      }
+      const local = host.worldToLocal(P.clone()), out = host.worldToLocal(P.clone().sub(dir)).sub(local).normalize();
+      const lf = face ? host.worldToLocal(P.clone().add(face)).sub(local).normalize() : null;
+      return { host: host === body ? 'body' : 'pin', p: local, out, face: lf, mount, sticks, s: Lc / ws, Lc };
+    };
+    const at = rec(P, dir, face, mount);
+    // (the RPG on a body, 2026-12-14: its tube rides on the right shoulder, its left side against the head and
+    // the left arm reaching across to its front end, where that hand holds it: hidden from every side there.
+    // A body's hangs from the tube's right side, out where everyone sees it, 80% of the way along, ahead of
+    // the hand on its grip; first person keeps the left side, the side it sees)
+    if (def.cls === 'launcher') {
+      const d2 = new THREE.Vector3(-1, 0, 0), f2 = new THREE.Vector3(bb.max.x + L, lerp(bb.min.y, bb.max.y, 0.66), lerp(bb.max.z, bb.min.z, 0.8));
+      at.r15 = rec(hitAt(f2, d2) || f2.clone().addScaledVector(d2, L), d2, null, 'hook');
+    }
+    return (this.points[id] = at);
   },
   /** where a charm goes on an attached weapon: { host: the part or joint it hangs from, p: the point
       there, s: its size there, out, face, mount, sticks, Lc, spare: the pulled pin's copy in the other
@@ -776,8 +822,9 @@ const Charms = {
     const at = att && this.pointFor(att.id);
     if (!at) return null;
     if (!at.fists) {
-      const host = att.parts && att.parts[at.host];
-      return host ? { host, p: at.p, s: at.s, out: at.out, face: at.face, mount: at.mount, sticks: at.sticks, Lc: at.Lc, spare: at.host === 'pin' ? att.parts.spare || null : null } : null;
+      // (a body's own point, where it has one: the RPG's)
+      const host = att.parts && att.parts[at.host], a = at.r15 && att.rig && att.rig.type === 'r15' ? at.r15 : at;
+      return host ? { host, p: a.p, s: a.s, out: a.out, face: a.face, mount: a.mount, sticks: a.sticks, Lc: a.Lc, spare: at.host === 'pin' ? att.parts.spare || null : null } : null;
     }
     const rig = att.rig, type = rig && rig.type === 'r15' ? 'r15' : 'vm', fr = rig && at[type], host = fr && rig.joints && rig.joints[fr.j];
     if (!host) return null;
@@ -826,9 +873,9 @@ const Charms = {
     // plus its own half depth (a charm against an arm: just that)
     let lean = CHARM_OUT;
     const need = (stick, depth) => { if (stick > 0 && depth > 0) lean = Math.max(lean, Math.asin(Math.min(0.94, stick / depth))); };
-    const dTop = (2 * CHARM_RING.R * CHARM_RING.ky + 2 * CHARM_EYE.R) * sp.Lc;         // (the charm's top, under where it hangs)
+    const dTop = (2 * CHARM_RING.R + 2 * CHARM_EYE.R) * sp.Lc;         // (the charm's top, under where it hangs)
     if (sp.sticks) for (const [depth, stick] of sp.sticks) need(stick - reach * sp.Lc + (hd + 0.03) * sp.Lc, Math.max(depth, dTop + 0.3 * sp.Lc));
-    if (sp.mount === 'arm') need(hd + 0.03, 2 * CHARM_RING.R * CHARM_RING.ky + 2 * CHARM_EYE.R + 0.3);
+    if (sp.mount === 'arm') need(hd + 0.03, 2 * CHARM_RING.R + 2 * CHARM_EYE.R + 0.3);
     const c = { att, root, hang, look, vm: !!vm, out: sp.out || null, min: Math.sin(lean), yaw, dir: new THREE.Vector3(0, -1, 0), vel: new THREE.Vector3(), prev: new THREE.Vector3(), pv: new THREE.Vector3(), init: false, t: Math.random() * 10 };
     this.live.add(c);
     return c;

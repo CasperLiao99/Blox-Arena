@@ -4,13 +4,23 @@
    Lobby: third person only. Hold the right mouse button to turn the
    camera (the cursor stays frozen in place while you drag), wheel zooms.
    Range / matches: first person; the mouse is locked and always turns.
-   Turning speed matches Roblox's camera (0.5 degrees per pixel of mouse
-   movement at sensitivity 1, vertical 77% of horizontal).
+   Turning speed is worked out as Roblox's camera does it (below: 0.4
+   degrees per count of the mouse at sensitivity 1, vertical 77% of that).
    ===================================================================== */
 'use strict';
 
-const ROBLOX_RAD_PER_PX = Math.PI / 360;   // 0.5 degrees
-const PITCH_LIMIT = 1.396;                 // 80 degrees, like Roblox
+/* Mouse turning, worked out the way Roblox does it (their ask, 2026-12-14: "calculate the camera sensitivity
+   the same way as roblox"). Roblox's camera script (PlayerModule, CameraInput: ROTATION_SPEED_MOUSE =
+   Vector2.new(1, 0.77) * math.rad(0.5)) turns the view 0.5 degrees per unit of the engine's mouse delta, 77%
+   of that up and down, and never reads Camera Sensitivity itself: the engine scales the delta by it. Measured,
+   Roblox turns 0.398-0.402 degrees per count of the mouse at Camera Sensitivity 1 (community measurements:
+   360 degrees in about 900 counts), so the engine hands the script 0.8 of a unit per count. A count: raw mouse
+   input where the browser has it (Input.lock), with no Windows pointer speed or acceleration. Touch swipes and
+   the sticks are worked out in units of delta (mobile.js MOB_LOOK, pad.js PAD_TURN), and stay as they were */
+const ROBLOX_RAD_PER_PX = Math.PI / 360;   // 0.5 degrees per unit of delta
+const ROBLOX_MOUSE_DELTA = 0.8;            // units of delta per count of the mouse, at sensitivity 1
+const PITCH_LIMIT = 1.396;                 // 80 degrees, like Roblox: the third-person cameras (any lower and they go under the floor)
+const FP_PITCH_LIMIT = Math.PI / 2 - 1e-4;  // first person: straight up and straight down, 180 degrees end to end (their ask, 2026-12-14)
 /* third person in a fight (touch only, the eye button; their ask 2026-12-11): over the right shoulder, as
    Roblox's shift lock but further out (Roblox's 1.75 studs left the rifle hidden behind your own arm) and
    a little above the head, nearer than Roblox's default distance (in units: 1 unit = 2 studs) */
@@ -81,13 +91,16 @@ const PlayerCtl = {
     const touchLook = Input.look.x !== 0 || Input.look.y !== 0;
     if (!typing && (Input.locked || touchLook)) {
       const S = Settings.data;
-      const adsK = p.weapon.scope ? lerp(1, p.weapon.adsFov * S.scopedSens, p.ads) : lerp(1, 0.65 * S.aimSens, p.ads);
+      // (turning slows as much as the view zooms: Gameplay Effects, Settings)
+      const adsK = p.weapon.scope ? lerp(1, lerp(1, p.weapon.adsFov, S.fovScoped) * S.scopedSens, p.ads) : lerp(1, lerp(1, 0.65, S.fovNonScoped) * S.aimSens, p.ads);
       // (on an enemy with the touch buttons or a controller: their turning slows a little, aim assist: assist.js)
       const fr = Input.scheme !== 'mkb' ? Assist.fr : 1;
-      const yawPx = (Input.locked ? Input.mouse.dx * S.sens : 0) + Input.look.x * fr, pitchPx = (Input.locked ? Input.mouse.dy * S.sens : 0) + Input.look.y * fr;
+      const mk = Input.locked ? S.sens * ROBLOX_MOUSE_DELTA : 0;
+      const yawPx = Input.mouse.dx * mk + Input.look.x * fr, pitchPx = Input.mouse.dy * mk + Input.look.y * fr;
       c.yaw -= yawPx * ROBLOX_RAD_PER_PX * adsK * S.sensX * (S.invertX ? -1 : 1);
       const down = pitchPx * ROBLOX_RAD_PER_PX * adsK * 0.77 * S.sensY * (S.invertY ? -1 : 1);
-      c.pitch = clamp(c.pitch - down, -PITCH_LIMIT, PITCH_LIMIT);
+      const L = this.pitchLimit();
+      c.pitch = clamp(c.pitch - down, -L, L);
       if (down > 0) this.recoilBack = Math.max(0, this.recoilBack - down);   // (you pulled it down yourself)
     }
     // aim assist (the touch buttons, a controller): drawn toward the enemy in the cone
@@ -101,21 +114,23 @@ const PlayerCtl = {
     // you were aiming at, as in Rivals
     const rp = this.recoilPitch * Math.min(1, dt * 18), ry = this.recoilYaw * Math.min(1, dt * 18);
     const was = c.pitch;
-    c.pitch = clamp(c.pitch + rp, -PITCH_LIMIT, PITCH_LIMIT); c.yaw += ry;
+    const PL = this.pitchLimit();
+    c.pitch = clamp(c.pitch + rp, -PL, PL); c.yaw += ry;
     this.recoilBack += c.pitch - was;
     this.recoilPitch -= rp; this.recoilYaw -= ry;
     this.shotT += dt;
     if (!p.alive) this.recoilBack = this.recoilPitch = this.recoilYaw = 0;
     else if (this.shotT > 0.15 && this.recoilBack > 0) {
       const back = Math.min(this.recoilBack, this.recoilBack * Math.min(1, dt * 9) + dt * 0.01);
-      c.pitch = clamp(c.pitch - back, -PITCH_LIMIT, PITCH_LIMIT); this.recoilBack -= back;
+      c.pitch = clamp(c.pitch - back, -PL, PL); this.recoilBack -= back;
     }
     // ---- wheel: zoom in the lobby, weapon cycle in first person (and Equip Next / Previous Weapon, Hotkeys)
+    this.keyWheel = fpLike && (Input.pressed('Act:next') || Input.pressed('Act:prev'));
     if (fpLike) Input.mouse.wheel += (Input.pressed('Act:next') ? 1 : 0) - (Input.pressed('Act:prev') ? 1 : 0);
     if (!typing && Input.mouse.wheel !== 0) {
       if (!fpLike) {
         c.targetDist = clamp(c.targetDist * Math.pow(1.2, Input.mouse.wheel), 2.5, 20);
-      } else if (p.alive && !p.unarmed && !p.nadeState) {
+      } else if (p.alive && !p.unarmed && !p.nadeState && (Settings.data.scrollEquip !== false || this.keyWheel)) {     // (Scroll Equip, Settings)
         const s = ((p.slot + Input.mouse.wheel) % 4 + 4) % 4;   // (the utility slot too, recharging or not)
         if (s !== p.slot) p.equip(s);
       }
@@ -149,7 +164,11 @@ const PlayerCtl = {
       if (Input.pressed('KeyY') && p.grounded && !p.nadeState) p.emote = p.emote ? null : 'dance';
       else if (p.emote && G.state !== 'lobby' && (Input.mouse.lmbPressed || Input.mouse.rmbPressed)) p.emote = null;
       if (!p.unarmed) {
-        for (let i = 0; i < 4; i++) if (Input.pressed('Digit' + (i + 1))) p.equip(i);
+        // (Easy Quick Attack, Settings: the melee's key, from another weapon, is a quick melee)
+        for (let i = 0; i < 4; i++) if (Input.pressed('Digit' + (i + 1))) {
+          if (i === 2 && p.slot !== 2 && Settings.data.easyQuick && !hold) p.quickMelee(lookDir(c.yaw, c.pitch, this._dir));
+          else p.equip(i);
+        }
         if (Input.pressed('KeyQ')) p.quickSwitch();
         if (Input.pressed('KeyV')) p.inspect();
         if (!hold) {
@@ -165,7 +184,8 @@ const PlayerCtl = {
     }
     // ---- aim down sights / knife stab on the right button (first person)
     const fpLook = fpLike && (Input.locked || Input.scheme !== 'mkb') && !typing;     // (touch and a controller: no mouse to lock)
-    const canAim = p.alive && !p.unarmed && !p.weapon.melee && !p.weapon.throwable && !p.nadeState && !hold;
+    // (the Bow's right button draws it instead, below; the Daggers have no aim)
+    const canAim = p.alive && !p.unarmed && !p.weapon.melee && !p.weapon.throwable && !p.weapon.charge && !p.weapon.noAds && !p.nadeState && !hold;
     if (Settings.data.toggleAim) {
       if (fpLook && Input.mouse.rmbPressed) this.aimToggled = !this.aimToggled;
       if (!canAim || this.lastAimSlot !== p.slot) this.aimToggled = false;
@@ -181,6 +201,18 @@ const PlayerCtl = {
     if (aimNow !== !!this.aimWas) { this.aimWas = aimNow; if (p.alive) Sfx.play(aimNow ? 'aimIn' : 'aimOut', 0.8); }
     p.ads = damp(p.ads, this.adsHeld && p.reloadT <= 0 ? 1 : 0, 16, dt);
     if (fpLook && Input.mouse.rmbPressed && p.alive && !hold && p.weapon.cls === 'knife') p.heavyMelee(lookDir(c.yaw, c.pitch, this._dir));
+    // ---- the Bow: held, the right button draws it, charging the shot (100% -> 125% -> 150% -> 200%);
+    // a left click looses it, charged as far as it got. Let go of the right button and it's let down. It
+    // draws again by itself once the next arrow's on, while the button's still held (Toggle Aim: a click
+    // starts drawing, another stops)
+    if (p.weapon.charge) {
+      if (Settings.data.toggleAim) {
+        if (fpLook && Input.mouse.rmbPressed) this.drawToggled = !this.drawToggled;
+        if (!p.alive || this.lastDrawSlot !== p.slot) this.drawToggled = false;
+      }
+      p.setDraw(fpLook && p.alive && !hold && (Settings.data.toggleAim ? !!this.drawToggled : Input.mouse.rmb));
+    } else this.drawToggled = false;
+    this.lastDrawSlot = p.slot;
     // ---- body facing
     const hs = Math.hypot(p.vel.x, p.vel.z);
     if (fpLike) p.bodyYaw = lerpAngle(p.bodyYaw, c.yaw, Math.min(1, dt * 20));
@@ -202,11 +234,16 @@ const PlayerCtl = {
       shot's own kick of the view in it, and any shake. (Without them a spray landed under the
       crosshair, by as much as the view was kicked up.) */
   fire(held) {
-    const p = G.player;
-    const d = lookDir(G.cam.yaw + this.shY, G.cam.pitch + this.imP + this.shP, this._dir);
-    const eye = this._o.set(p.pos.x, p.pos.y + this.eyeHeight, p.pos.z);
-    if (this.tpFight) this.aimAtCrosshair(eye, d);
+    const p = G.player, eye = this._o, d = this._dir;
+    this.aimNow(eye, d);
     p.tryFire(eye, d, held);
+  },
+  /** where a shot fired now goes: from your eye, along the middle of the screen (eye, d: filled in) */
+  aimNow(eye, d) {
+    const p = G.player;
+    lookDir(G.cam.yaw + this.shY, G.cam.pitch + this.imP + this.shP, d);
+    eye.set(p.pos.x, p.pos.y + this.eyeHeight, p.pos.z);
+    if (this.tpFight) this.aimAtCrosshair(eye, d);
   },
   /** third person: the shot leaves your eye for what the crosshair is on (the first enemy or wall on the
       camera's line, from level with you on), so it lands under the crosshair as it does in first person */
@@ -217,6 +254,9 @@ const PlayerCtl = {
     const t = this._t.copy(o).addScaledVector(d, Math.min(h.dist, reach)).sub(eye);
     if (t.lengthSq() > 0.04) d.copy(t.normalize());
   },
+  /** how far up and down you can look: first person all the way, third person (the lobby's, the touch
+      shoulder camera) Roblox's 80 degrees */
+  pitchLimit() { return G.cam.mode === 'fp' && !this.tpFight ? FP_PITCH_LIMIT : PITCH_LIMIT; },
   /** third person in a fight: the camera's spot, over your right shoulder (pulled in by a wall: colDist) */
   tpCamera(out) {
     const c = G.cam;
@@ -252,10 +292,14 @@ const PlayerCtl = {
     const sy = (Math.random() - 0.5) * shake * 0.05, sp = (Math.random() - 0.5) * shake * 0.05;
     this.shY = c.mode === 'fp' || this.tpFight ? sy : 0; this.shP = c.mode === 'fp' || this.tpFight ? sp : 0;     // (fire() aims with them)
     cam.rotation.order = 'YXZ';
+    // (back from first person, looking straight up or down: into the third-person camera's range)
+    const PL = this.pitchLimit();
+    if (Math.abs(c.pitch) > PL) c.pitch = clamp(c.pitch, -PL, PL);
     if (c.mode === 'fp') {
       cam.position.set(p.pos.x, p.pos.y + this.eyeHeight + this.stepOff, p.pos.z);
       this.stepImpact(dt);
-      cam.rotation.set(c.pitch + sp + this.imP, c.yaw + sy, this.slideRoll + this.strafeRoll + this.imR);
+      // (a shake or a landing never tips it over the top: straight up or down is as far as it goes)
+      cam.rotation.set(clamp(c.pitch + sp + this.imP, -Math.PI / 2, Math.PI / 2), c.yaw + sy, this.slideRoll + this.strafeRoll + this.imR);
     } else {
       // Roblox-style follow camera: orbit the head, pull in instantly when a wall is in
       // the way, ease back out once it is clear (no popping). A fight in third person (touch, the eye
@@ -277,7 +321,8 @@ const PlayerCtl = {
     }
     const def = p.weapon;
     const baseFov = Settings.data.fov;
-    const adsFov = def.adsFov ? baseFov * def.adsFov : baseFov;
+    // (Gameplay Effects, Settings: how far aiming zooms, scoped or not)
+    const adsFov = def.adsFov ? baseFov * lerp(1, def.adsFov, def.scope ? Settings.data.fovScoped : Settings.data.fovNonScoped) : baseFov;
     const hs = Math.hypot(p.vel.x, p.vel.z);
     // the view widens with speed (slides, slide jumps, blasts), as in the Rivals clip
     const runKick = Settings.data.fovEffects && p.ads < 0.1 ? clamp((hs - 11) * 1.2, 0, 14) : 0;
@@ -288,5 +333,13 @@ const PlayerCtl = {
   },
 
   /** the local body hides when the camera is inside it (first person, or zoomed right in) */
-  showBody() { return !!this.watchA || (G.cam.mode === 'tp' && G.cam.colDist > 1.1); }
+  showBody() { return !!this.watchA || (G.cam.mode === 'tp' && G.cam.colDist > 1.1); },
+
+  /** Quick Attack Keeping (Settings): the quick melee's key still held as it ends (F, or 3 with Easy
+      Quick Attack), so the melee stays in your hand (character.js) */
+  keepQuick() {
+    const S = Settings.data;
+    if (!S.quickKeep || Chat.isTyping() || G.uiOpen) return false;
+    return Input.down('KeyF') || (!!S.easyQuick && Input.down('Digit3'));
+  }
 };

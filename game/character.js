@@ -61,6 +61,7 @@ class Agent {
     this.ammo = {}; this.reserve = {}; this.nades = {}; this.utilCd = {}; this.stabWin = 0;
     this.fireCd = 0; this.equipT = 0; this.reloadT = 0; this.rl = null; this.meleeT = 0; this.punchSide = 0; this.meleeHeavy = false;
     this.nadeState = null; this.nadeT = 0; this.cookT = 0; this.cooking = false; this.nadeHeld = false; this.nadeQuick = false;
+    this.drawing = false; this.drawT = 0; this.burstLeft = 0; this.burstT = 0;     // (the Bow drawn; the Daggers' second throw)
     this.quickReturn = 0; this.quickBackT = 0;
     this.inspecting = 0; this.ads = 0; this.flashT = 0; this.recoilKick = 0; this.muzzleT = 0;
     this.kills = 0; this.deaths = 0; this.damage = 0; this.roundKills = 0;
@@ -125,7 +126,7 @@ class Agent {
     this.height = STAND_HEIGHT; this.crouching = this.sliding = false;
     this.grounded = true; this.hasAirJump = true; this.snapDY = 0;
     this.reloadT = 0; this.rl = null; this.fireCd = 0; this.meleeT = 0; this.stabWin = 0; this.stabCd = 0; this.inspecting = 0; this.flashT = 0;
-    this.nadeState = null; this.quickBackT = 0;
+    this.nadeState = null; this.quickBackT = 0; this.drawing = false; this.drawT = 0; this.burstLeft = 0;
     this.hitters.clear();
     this.refill();
     this.rig.root.visible = true;
@@ -152,13 +153,15 @@ class Agent {
     // switching cancels a reload: before the new mag is in you keep the old ammo, after it
     // (the cooldown part) the gun is simply ready
     this.reloadT = 0; this.rl = null; this.inspecting = 0; this.nadeState = null; this.quickBackT = 0;
+    this.drawing = false; this.drawT = 0; this.burstLeft = 0;
     this.equipT = instant ? 0 : (def.equip || 0.32);
     detachWeapon(this.weaponAtt);
     this.weaponAtt = attachWeapon(this.rig, id);
+    if (def.charge) Bow.setup(this.weaponAtt);                       // (it bends as it's drawn: bow.js)
     Progress.applyWrap(this.weaponAtt, Progress.wrapFor(this, id));
     Charms.put(this.weaponAtt, Progress.charmFor(this, id));        // (its charm, hanging off it)
     this.muzzle = null;
-    if (this.weaponAtt.parts.body && def.mag) {
+    if (this.weaponAtt.parts.body && def.mag && !def.noFlash) {        // (no flash off a bow or a dagger)
       const pts = Assets.points(def.model);
       this.flash.position.copy(pts.muzzle || new THREE.Vector3(0, 0.1, -1)).add(_v1.set(0, 0, -0.08));
       this.weaponAtt.parts.body.add(this.flash);
@@ -258,10 +261,35 @@ class Agent {
     }
     FX.throwNade(this, id, _tp.set(+o[0] || 0, +o[1] || 0, +o[2] || 0), _tv.set(+v[0] || 0, +v[1] || 0, +v[2] || 0), clamp(+fuse || 0.05, 0.05, 10));
   }
+  /** their RPG's rocket, an arrow, a dagger (left: the Daggers' left one): it flies here only to be seen
+      (their game sends its hits). mult: the Bow's charge (its streak's colour) */
+  remoteProj(id, o, v, mult, left) {
+    const def = WEAPON_DEFS[id];
+    if (!isWeaponId(id) || !def.proj || !Array.isArray(o) || !Array.isArray(v)) return;
+    const O = _tp.set(+o[0] || 0, +o[1] || 0, +o[2] || 0), V = _tv.set(+v[0] || 0, +v[1] || 0, +v[2] || 0);
+    if (V.lengthSq() < 1e-4) return;
+    const held = this.alive && this.remoteHold(id);
+    const from = !held ? null : VM.of(this) ? VM.launchWorld(_fm, !!left) : launchPoint(this.weaponAtt, def, !!left, _fm);
+    Proj.fire(this, id, O, V, { mult: clamp(+mult || 1, 1, 2), from, back: held && def.blast ? this.tubeBack(_fe) : null, remote: true });
+    if (!held) return;
+    this.ammo[id] = Math.max(0, (this.ammo[id] || 0) - 1);
+    if (left) { Sfx.play(def.sound, 0.45, this.pos); return; }          // (the Daggers' second: the first played their throw)
+    const drawn = this.drawing;
+    this.drawing = false;
+    this.shotLook(def, drawn);
+  }
+  /** their Bow drawn (on) or let down */
+  remoteDraw(id, on) {
+    const def = WEAPON_DEFS[id];
+    if (!isWeaponId(id) || !def.charge || !this.alive || !this.remoteHold(id) || !!this.drawing === !!on) return;
+    this.drawing = !!on; this.drawT = 0;
+    this.drawLook(!!on);
+  }
   remoteReload() {
     const def = this.weapon, c = WEAPON_CLIPS[def.id];
     if (!def.mag || def.shells || !c || !c.tpReload) return;
     if (VM.of(this)) VM.play('reload', def.reload);
+    this.ammo[def.id] = def.mag;            // (what shows in their hands: ammoLook. Its clip shows it going in)
     const dur = AnimLib.get(c.tpReload).dur;
     this.anim.play('upper', c.tpReload, { fade: 0.12, restart: true, speed: dur / def.reload,
       onEnd: () => { if (this.weapon === def) this.anim.play('upper', c.tp, { fade: 0.15 }); } });
@@ -331,7 +359,7 @@ class Agent {
 
   inspect() {
     const def = this.weapon;
-    if (!this.alive || this.unarmed || this.rl || this.equipT > 0 || this.nadeState || !WEAPON_CLIPS[def.id].inspect) return;
+    if (!this.alive || this.unarmed || this.rl || this.equipT > 0 || this.nadeState || this.drawing || !WEAPON_CLIPS[def.id].inspect) return;
     this.inspecting = AnimLib.get(WEAPON_CLIPS[def.id].inspect).dur;
     if (VM.of(this)) VM.play('inspect');
   }
@@ -359,6 +387,7 @@ class Agent {
     this.ammo[def.id]--;
     this.fireCd = def.cooldown;
     this.inspecting = 0;
+    if (def.proj) return this.fireProj(origin, dir);
     const pellets = def.pellets || 1;
     let spreadDeg = lerp(def.spread, def.adsSpread, this.ads) * (this.crouching ? 0.75 : 1) * (this.grounded ? 1 : 1.5);
     if (this.kind === 'bot') spreadDeg = Math.max(spreadDeg, 1.2) * (this.ai.spreadMul || 2.5);
@@ -407,8 +436,121 @@ class Agent {
     if (this.isPlayer) { PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.id === 'shotgun' || def.id === 'sniper' ? 14 : 5); }
     // (the last round: it reloads by itself, if there's anything to reload. Nothing left: the trigger
     // clicks only when it's pulled again)
-    if (this.ammo[def.id] <= 0 && this.spareAmmo(def) > 0) setTimeout(() => { if (this.alive && this.weapon === def) this.reload(); }, 160);
+    this.reloadSoon(def);
     return true;
+  }
+  /** the last round gone: it reloads by itself, if there's anything to reload. Nothing left: the trigger
+      clicks only when it's pulled again */
+  reloadSoon(def) {
+    if (this.ammo[def.id] <= 0 && this.spareAmmo(def) > 0) setTimeout(() => { if (this.alive && this.weapon === def) this.reload(); }, 160);
+  }
+
+  // ---------------------------------------------------------------- the RPG, the Bow, the Daggers
+  /* What they fire flies (projectiles.js). The Bow's right button draws it, which charges the shot it
+     looses (weapon_defs.js charge); the Daggers throw the pair, the left one a moment after the right. */
+  fireProj(origin, dir) {
+    const def = this.weapon;
+    let mult = 1, drawn = false;
+    if (def.charge && this.drawing) {
+      drawn = this.drawT > 0.15;
+      mult = this.chargeMult();
+      this.drawing = false; this.drawT = 0;
+      if (this.isPlayer) Net.fx({ k: 'draw', w: def.id, h: 0 });
+    }
+    this.launch(origin, dir, mult, false);
+    if (def.burst) { this.burstLeft = Math.min(def.burst.n - 1, this.ammo[def.id]); this.burstT = def.burst.gap; }
+    this.shotLook(def, drawn);
+    if (this.isPlayer) { PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.blast ? 14 : 5); }
+    this.reloadSoon(def);
+    return true;
+  }
+  /** a shot of theirs, seen and heard: the RPG's flash and kick; the Bow let go; the Daggers' throw */
+  shotLook(def, drawn) {
+    const c = WEAPON_CLIPS[def.id];
+    if (!def.noFlash) this.muzzleT = 0.05;
+    if (!c.tpFire) this.recoilKick = Math.min(1, this.recoilKick + 0.6);
+    else this.anim.play('upper', c.tpFire, { fade: 0.04, restart: true,
+      onEnd: () => { if (this.weapon === def && !this.drawing) this.anim.play('upper', c.tp, { fade: 0.15 }); } });
+    Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);   // (cut if it's put away)
+    if (VM.of(this)) VM.play(drawn && c.loose ? 'loose' : 'fire');
+  }
+  /** one of them off: from the eye `origin` along `dir` (a dagger's spread round it), seen leaving the weapon.
+      mult: the Bow's charge; left: the Daggers' left one */
+  launch(origin, dir, mult, left) {
+    const def = this.weapon, d = _fd.copy(dir);
+    let spreadDeg = lerp(def.spread || 0, def.adsSpread || 0, this.ads);
+    if (this.kind === 'bot') spreadDeg = Math.max(spreadDeg, 1.2) * (this.ai.spreadMul || 2.5);
+    if (spreadDeg > 0) {
+      const right = _fr.set(d.z, 0, -d.x);
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      right.normalize();
+      const up = _fu.crossVectors(right, d).normalize();
+      const r = Math.tan(spreadDeg * Math.PI / 180) * Math.sqrt(Math.random()), th = Math.random() * Math.PI * 2;
+      d.addScaledVector(right, r * Math.cos(th)).addScaledVector(up, r * Math.sin(th)).normalize();
+    }
+    const vel = _tv.copy(d).multiplyScalar(def.proj.speed);
+    const fpv = this.isPlayer ? G.cam.mode === 'fp' : VM.of(this);
+    const from = fpv ? VM.launchWorld(_fm, left) : launchPoint(this.weaponAtt, def, left, _fm);
+    Proj.fire(this, def.id, origin, vel, { mult, from, back: def.blast ? this.tubeBack(_fe) : null });
+    if (this.isPlayer) Net.fx({ k: 'proj', w: def.id, o: Net.vec(origin), v: Net.vec(vel), f: mult, h: left ? 1 : 0 });
+  }
+  /** the back end of the RPG's tube, in the world (its back blast), from the body's own (first person too:
+      it's posed even when hidden) */
+  tubeBack(out) {
+    const body = this.weaponAtt && this.weaponAtt.parts.body, def = this.weapon;
+    if (!body) return null;
+    const b = def._back || (def._back = Assets.points(def.model).back || new THREE.Vector3(0, 0, 0.9));
+    body.updateWorldMatrix(true, false);
+    return out.copy(b).applyMatrix4(body.matrixWorld);
+  }
+  /** the Daggers: the left one goes a moment after the right, where you're aiming by then */
+  updateBurst(dt) {
+    const def = this.weapon;
+    if (!def.burst || this.rl || this.equipT > 0 || this.nadeState || !(this.ammo[def.id] > 0)) { this.burstLeft = 0; return; }
+    if ((this.burstT -= dt) > 0) return;
+    this.burstLeft--; this.burstT = def.burst.gap;
+    this.ammo[def.id]--;
+    if (this.isPlayer) PlayerCtl.aimNow(_fo, _fa);
+    else { _fo.set(this.pos.x, this.pos.y + this.height * 0.85, this.pos.z); lookDir(this.yaw, this.pitch, _fa); }
+    this.launch(_fo, _fa, 1, true);
+    Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 0.8 : 0.45, this.isPlayer ? null : this.pos);
+    if (this.isPlayer) UI.onAmmo();
+    this.reloadSoon(def);
+  }
+  /** the Bow's charge now: 100% drawn under a third of the charge time, then 125%, 150%, and 200% once
+      it's fully drawn (weapon_defs.js charge) */
+  chargeMult() {
+    const ch = this.weapon.charge;
+    if (!ch || !this.drawing) return 1;
+    const n = ch.steps.length - 1;
+    return ch.steps[Math.min(n, Math.floor(this.drawT / ch.time * n + 1e-6))];
+  }
+  /** the Bow drawn (charging) while you hold the right button; let go without shooting, it's let down.
+      Only when it's ready: an arrow on the string, not reloading or still letting the last one go */
+  setDraw(on) {
+    const def = this.weapon;
+    if (on && !this.drawing) {
+      if (!def.charge || !this.alive || this.unarmed || this.rl || this.equipT > 0 || this.fireCd > 0 || this.nadeState || !(this.ammo[def.id] > 0)) return;
+      this.drawing = true; this.drawT = 0; this.inspecting = 0;
+      this.drawLook(true);
+      if (this.isPlayer) Net.fx({ k: 'draw', w: def.id, h: 1 });
+    } else if (!on && this.drawing) {
+      this.drawing = false; this.drawT = 0;
+      this.drawLook(false);
+      if (this.isPlayer) Net.fx({ k: 'draw', w: def.id, h: 0 });
+    }
+  }
+  drawLook(on) {
+    const c = WEAPON_CLIPS[this.weapon.id];
+    if (on) {
+      this.anim.play('upper', c.tpDraw, { fade: 0.08, restart: true });          // (its last frame stays)
+      if (VM.of(this)) VM.play('draw');
+      // (the others hear it charging, as in Rivals)
+      Sfx.playTag('wpn' + this.id, 'bowDraw', this.isPlayer ? 0.8 : 0.5, this.isPlayer ? null : this.pos);
+    } else {
+      this.anim.play('upper', c.tp, { fade: 0.15 });
+      if (VM.of(this)) VM.stopAct();
+    }
   }
 
   // ---------------------------------------------------------------- melee
@@ -757,13 +899,16 @@ class Agent {
     this.utilWasEmpty = empty;
     if (this.inspecting > 0) this.inspecting = Math.max(0, this.inspecting - dt);
     if (this.rl) this.updateReload(dt);
+    if (this.drawing) this.drawT += dt;
+    if (this.burstLeft > 0) this.updateBurst(dt);
     // a knife stab that misses keeps looking for 0.3 s more (the lunge), so a backstab
     // lands as you slip in behind someone, not only on one exact frame
     if (this.meleeT > 0) { this.meleeT -= dt; if (this.meleeT <= 0 && !this.doMeleeHit() && this.meleeHeavy) this.stabWin = 0.3; }
     else if (this.stabWin > 0) { this.stabWin -= dt; if (this.doMeleeHit()) this.stabWin = 0; }
     if (this.quickBackT > 0) {
       this.quickBackT -= dt;
-      if (this.quickBackT <= 0 && this.slot === 2) this.returnFromQuick(this.quickReturn);
+      // (Quick Attack Keeping, Settings: still holding the key, you keep it)
+      if (this.quickBackT <= 0 && this.slot === 2 && !(this.isPlayer && PlayerCtl.keepQuick())) this.returnFromQuick(this.quickReturn);
     }
     if (this.nadeState) this.updateThrow(dt);
     if (!this.alive) return;
@@ -799,12 +944,17 @@ class Agent {
       } else {
         // air: you keep your speed (Rivals' momentum; their ask, 2026-12-09). The keys steer it the
         // way they point at the fastest you've gone since leaving the ground (a turn that dips it
-        // comes back up), a run's at least; with none held you fly on as you were going
+        // comes back up), a run's at least. With none held you stop, as a Roblox character does in
+        // the air (their ask, 2026-12-14: it flew on as it was going); a blast still throws you first
         this.airSpeed = this.hitWall ? hs : Math.max(this.airSpeed || 0, hs);     // (a wall you hit takes it)
         if (this.wish.lengthSq() > 0.01) {
           const m = Math.max(sp, this.airSpeed), k = Math.min(1, 6 * dt);
           this.vel.x += (this.wish.x * m - this.vel.x) * k;
           this.vel.z += (this.wish.z * m - this.vel.z) * k;
+        } else if (!(this.blastT > 0) && hs > 1e-4) {
+          const k = Math.max(0, hs - AIR_BRAKE * dt) / hs;
+          this.vel.x *= k; this.vel.z *= k;
+          this.airSpeed = hs * k;            // (what you had is gone: keys again start from a run's)
         }
       }
     }
@@ -876,6 +1026,10 @@ class Agent {
     else if (!up) a.play('upper', WEAPON_CLIPS[def.id].tp, { fade: 0.2 });
     a.update(dt);
     a.apply();
+    if (armed && def.proj && this.weaponAtt) {
+      ammoLook(this.weaponAtt, def, this.ammo[def.id] || 0, !!this.rl);
+      if (def.charge) Bow.pose(this.weaponAtt, this.rig.joints.GunPin);
+    }
     if (armed) {
       const p = clamp(this.pitch, -1.2, 1.2);
       _q1.setFromAxisAngle(AXIS_X, p * 0.62);
@@ -977,6 +1131,7 @@ const Combat = {
       if (attacker === G.player && victim.kind === 'remote') {
         Net.hit(victim, amount, head, weaponId, tag);
         UI.hitmarker(head || tag === 'backstab', false);
+        FX.hitFlash(victim);
         Sfx.play(head || tag === 'backstab' ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
         if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
       }
@@ -988,6 +1143,7 @@ const Combat = {
     if (attacker && attacker !== victim) { attacker.damage += amount; victim.hitters.add(attacker); }
     if (attacker && attacker.isPlayer && attacker !== victim) {
       UI.hitmarker(head || tag === 'backstab', victim.hp <= 0);
+      FX.hitFlash(victim);
       Sfx.play(head || tag === 'backstab' ? 'headshot' : 'hit', 0.9);   // a critical hit (as the marker)
       if (hitPos) DmgNumbers.show(victim, hitPos, amount, head || tag === 'backstab');
     }
@@ -998,12 +1154,12 @@ const Combat = {
   kill(victim, killer, weaponId, head, dir, tag) {
     victim.alive = false;
     victim.deaths++;
-    victim.reloadT = 0; victim.rl = null; victim.nadeState = null;
+    victim.reloadT = 0; victim.rl = null; victim.nadeState = null; victim.drawing = false; victim.burstLeft = 0;
     Sfx.stop('wpn' + victim.id);          // a reload cut short by dying goes quiet too
     // blown up by a grenade: the parts fly with the blast
     const blast = victim.blastT > 0 && victim.blastImpulse;
     // (the killer's finisher for that weapon, if they have one on it: charms.js)
-    FX.gib(victim, blast ? victim.blastImpulse : (dir ? _v1.copy(dir).multiplyScalar(6) : null), blast ? 1.6 : 0.6, killer && killer !== victim ? Progress.finFor(killer, weaponId) : null);
+    FX.gib(victim, blast ? victim.blastImpulse : (dir ? _v1.copy(dir).multiplyScalar(6) : null), blast ? 1.6 : 0.6, killer && killer !== victim ? Progress.finFor(killer, weaponId) : null, killer);
     victim.rig.root.visible = false;
     Sfx.play('die', victim.isPlayer ? 0.9 : 0.5, victim.isPlayer ? null : victim.pos);
     if (killer && killer !== victim) { killer.kills++; killer.roundKills++; if (killer.isPlayer) Sfx.play('kill', 0.8); }
@@ -1051,8 +1207,9 @@ const Combat = {
       PlayerCtl.shake(near * 0.7);
       PlayerCtl.impact(near * 0.05, (Math.random() < 0.5 ? -1 : 1) * near * 0.06, 0.35);   // blast jolt
     }
-    // everyone in range gets thrown (you and teammates too: grenade jumps), but only
-    // enemies take damage — a grenade never hurts its thrower or their team
+    // everyone in range gets thrown (you and teammates too: grenade jumps, rocket jumps), but only
+    // enemies take damage — a grenade never hurts its thrower or their team. skip: a rocket's direct hit
+    // (they took its full damage already: projectiles.js)
     for (const a of G.agents) {
       if (!a.alive || a.kind === 'npc') continue;
       const c = _v1.set(a.pos.x, a.pos.y + a.height * 0.5, a.pos.z);
@@ -1075,7 +1232,7 @@ const Combat = {
       a.blastT = 0.3;
       // the same 75 anywhere in the blast (their ask, 2026-12-09; it went from 75 at the middle down
       // to 19 at the edge). The throw above still gets weaker further out
-      if (a !== g.owner && this.canHurt(g.owner, a)) this.damage(a, def.damage, g.owner, false, c.clone(), g.id, to.clone());
+      if (a !== g.owner && a !== g.skip && this.canHurt(g.owner, a)) this.damage(a, def.damage, g.owner, false, c.clone(), g.id, to.clone());
     }
   }
 };

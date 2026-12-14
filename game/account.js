@@ -29,9 +29,22 @@ const SYNC_MIN = 20000;             // ...and at most this often (a purchase or 
 const GAME_ID = (() => {
   try { const b = new Uint8Array(12); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); } catch (e) { return ''; }
 })();
+// this browser's own id, kept: a ban is on the devices its account played on too, and a guest's on its
+// device only (server.js, the Owner, admins, kicks and bans). '' when the browser keeps nothing
+const DEVICE_ID = (() => {
+  try {
+    let d = localStorage.getItem('bloxarena.did');
+    if (!/^[0-9a-f]{24}$/.test(d || '')) {
+      const b = new Uint8Array(12); crypto.getRandomValues(b);
+      d = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('bloxarena.did', d);
+    }
+    return d;
+  } catch (e) { return ''; }
+})();
 
 const Account = {
-  user: null,     // { name: Username, dn: Display Name, id: User ID (null: none yet), dnNext: when dn can change again }
+  user: null,     // { name: Username, dn: Display Name, id: User ID (null: none yet), dnNext: when dn can change again, role: 'owner', 'admin' or null }
   server: false,  // accounts are the game server's (else this browser's)
   token: null,    // your login there
   store: null,    // the real-money shop as the server has it: { on, items } (menus.js)
@@ -60,7 +73,7 @@ const Account = {
     let w = null;
     try { w = JSON.parse(lsGet('bloxarena.who') || 'null'); } catch (e) { w = null; }
     return w && typeof w === 'object' && String(w.name).toLowerCase() === name.toLowerCase()
-      ? { name: w.name, dn: String(w.dn || w.name), id: +w.id || null, dnNext: +w.dnNext || 0 } : { name, dn: name, id: null, dnNext: 0 };
+      ? { name: w.name, dn: String(w.dn || w.name), id: +w.id || null, dnNext: +w.dnNext || 0, role: roleName(w.role) } : { name, dn: name, id: null, dnNext: 0, role: null };
   },
   initLocal() {
     try {
@@ -74,9 +87,12 @@ const Account = {
     try { return JSON.parse(localStorage.getItem('bloxarena.accounts') || '{}') || {}; } catch (e) { return {}; }
   },
   saveList(l) { localStorage.setItem('bloxarena.accounts', JSON.stringify(l)); },
-  localWho(acc) { return { name: acc.name, dn: acc.dn || acc.name, id: null, dnNext: acc.dnAt ? acc.dnAt + 7 * 86400000 : 0 }; },
+  localWho(acc) { return { name: acc.name, dn: acc.dn || acc.name, id: null, dnNext: acc.dnAt ? acc.dnAt + 7 * 86400000 : 0, role: null }; },
   /** the name everyone sees (Roblox's DisplayName): yours logged in, else null */
   shownName() { return this.user ? this.user.dn || this.user.name : null; },
+  /** the Owner or an admin (server.js roleOf): kick and ban (the player card), the Bans list */
+  isAdmin() { return !!(this.server && this.token && this.user && this.user.role); },
+  isOwner() { return this.isAdmin() && this.user.role === 'owner'; },
   storageKey() { return this.user ? 'bloxarena.settings.u.' + this.user.name.toLowerCase() : 'bloxarena.settings'; },
   /** has anyone logged in here before? (the form opens on Log In, not Sign Up) */
   knownHere() { return !!lsGet('bloxarena.last') || Object.keys(this.list()).length > 0; },
@@ -193,7 +209,7 @@ const Account = {
 
   /** who you are, as the server says it (kept for when it can't be asked: lastWho) */
   setWho(r) {
-    this.user = { name: String(r.name), dn: String(r.dn || r.name), id: +r.id || null, dnNext: +r.dnNext || 0 };
+    this.user = { name: String(r.name), dn: String(r.dn || r.name), id: +r.id || null, dnNext: +r.dnNext || 0, role: roleName(r.role) };
     lsSet('bloxarena.who', JSON.stringify(this.user));
   },
   /** a new Display Name (Settings, Account). null: done, else why not */
@@ -389,6 +405,7 @@ async function api(method, name, body) {
     return j && typeof j === 'object' ? j : null;
   } catch (e) { return null; } finally { if (t) clearTimeout(t); }
 }
+const roleName = r => (r === 'owner' || r === 'admin' ? r : null);
 function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
 /** the login token: kept (Keep me logged in) or for this tab only */

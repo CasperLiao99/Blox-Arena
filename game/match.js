@@ -26,6 +26,7 @@ function botEntry() { return { name: Bots.name(), skin: pick(SKINS), shirt: pick
 
 /** your four for a match: in a private server its own (any weapon there), else your loadout */
 const matchLoadout = () => Net.ps ? Settings.data.psLoadout : Settings.data.loadout;
+const _ss1 = new THREE.Vector3(), _ss2 = new THREE.Vector3();
 /** the map a vote picked: choice `win` (0 = Random: the map `rs` picks). The same on every game */
 function voteMap(win, rs) {
   const maps = MAPS.arenas;
@@ -321,11 +322,12 @@ const Match = {
       return;
     }
     const used = {};
-    const ffaSpawns = shuffle(this.map.spawns.ffa.slice());
+    // (FFA: spots in a row from a random one, as online: five in a row can't see each other, maps.js)
+    const ffaSpawns = this.map.spawns.ffa, ffaOff = randInt(0, ffaSpawns.length - 1);
     let fi = 0;
     for (const a of G.agents) {
       let s;
-      if (Combat.ffa) s = ffaSpawns[fi++ % ffaSpawns.length];
+      if (Combat.ffa) s = ffaSpawns[(ffaOff + fi++) % ffaSpawns.length];
       else {
         const list = this.spawnsFor(a.team);
         used[a.team] = (used[a.team] || 0);
@@ -340,10 +342,6 @@ const Match = {
 
   startRound() {
     FX.clearAll();
-    // a weapon picker opened before the countdown stays open through it and into the fight
-    // (until you close it); what was picked in it counts this round
-    if (UI.picker) UI.picker.closable = true;
-    this.latePick = false;
     const p = G.player;
     p.loadout = matchLoadout().slice();          // picks made between rounds apply now
     if (this.net) Net.send({ t: 'load', l: p.loadout.slice() });   // so the others see what you hold
@@ -351,6 +349,10 @@ const Match = {
     this.placeAll();
     this.phase = 'countdown';
     this.phaseT = 3;
+    // the match's first pick shuts when its time is up (their report, 2026-12-14: whoever hadn't
+    // picked never came into the match). A slot left empty keeps the weapon it had last time. One
+    // opened between rounds stays open through the countdown: beginFight shuts it
+    if (G.uiOpen === 'picker' && UI.picker && UI.picker.mode === 'match') UI.closePicker(true);
     this.roundTime = Combat.ffa ? FFA_TIME : 100;
     this.spectate = null;
     UI.spectating(null);
@@ -446,9 +448,9 @@ const Match = {
     UI.updateScore(this);
   },
   beginFight() {
-    // a picker opened before the fight stays open (as in Rivals): what you pick still counts
-    // when you close it, as long as it has stayed open since the countdown
-    if (G.uiOpen === 'picker') { this.latePick = true; UI.pickerLate(); }
+    // a picker still open shuts as the fight starts (it kept you frozen and empty-handed): what you
+    // picked in it counts, the slots you didn't keep their weapons
+    if (G.uiOpen === 'picker') { UI.closePicker(true); if (!Input.locked) Input.lock(); }
     // no "FIGHT!" (their video): the round box goes, the clock pulses and runs; MATCH POINT stays a
     // moment longer
     this.phase = 'fight'; Sfx.play('go', 0.8); UI.phasePill(null);
@@ -505,9 +507,11 @@ const Match = {
     p.update(dt, p.frozen);
     for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen);
     if (!p.alive) {
+      if (Input.locked && !Input.dragLock) Input.unlock();      // (the cursor shows while you watch: Input.cursorFree)
       if (!this.spectate || !this.spectate.alive || this.spectate.netHidden) this.spectate = this.nextSpectate(0);
-      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('Act:specNext'))) this.spectate = this.nextSpectate(1);
-      if (!G.uiOpen && Input.pressed('Act:specPrev')) this.spectate = this.nextSpectate(-1);
+      const tap = UI.takeSpecTap();                             // (the bar's arrows)
+      if (!G.uiOpen && (Input.mouse.lmbPressed || Input.pressed('Act:specNext') || tap > 0)) this.spectate = this.nextSpectate(1);
+      if (!G.uiOpen && (Input.pressed('Act:specPrev') || tap < 0)) this.spectate = this.nextSpectate(-1);
     } else if (VM.watching) VM.watch(null);
     UI.spectating(p.alive ? null : this.spectate);      // every frame, so it goes once you're back in
     // your body: only in third person (emote); someone online who isn't in the arena yet: not at all
@@ -537,6 +541,7 @@ const Match = {
   respawn(a) {
     a.backT = 0;
     if (a.isPlayer) {
+      if (G.uiOpen === 'picker') UI.closePicker(true);     // (one opened while you were down: what you picked counts)
       const s = this.safeSpawn(a);
       a.loadout = matchLoadout().slice();
       Progress.rollWraps();                       // (a weapon on Random wrap: a new one each life)
@@ -546,7 +551,7 @@ const Match = {
       this.spectate = null;
       UI.spectating(null); UI.killerCard(null); UI.phasePill(null);
       UI.renderHotbar(); UI.onWeaponChanged();
-      if (G.uiOpen === 'picker') this.latePick = true;      // (what's picked when it closes still counts)
+      if (!Input.locked && !G.uiOpen) Input.lock();               // (the cursor was free while you watched)
     } else if (a.kind === 'bot') {
       a.spawn(this.safeSpawn(a));
       if (a.ai) { a.ai.wp = null; a.ai.target = null; a.ai.nadeT = rand(4, 12); a.ai.wantNade = false; }
@@ -554,17 +559,31 @@ const Match = {
     a.roundKills = 0;
     UI.updateScore(this);
   },
-  /** the FFA spawn farthest from everyone else who's up (a little shuffled: not always the same one) */
+  /** the FFA spot none of the others who are up can see (their ask, 2026-12-14), farthest from them
+      (a little shuffled: not always the same one); if every spot is seen, just the farthest */
   safeSpawn(a) {
     const list = this.map.spawns.ffa, others = G.agents.filter(o => o !== a && o.alive && !o.netHidden);
-    let best = list[randInt(0, list.length - 1)], bestD = -1;
+    let best = list[randInt(0, list.length - 1)], bestD = -Infinity;
     if (others.length) for (const s of list) {
-      let d = Infinity;
-      for (const o of others) d = Math.min(d, (o.pos.x - s.x) ** 2 + (o.pos.z - s.z) ** 2);
+      let d = Infinity, seen = false;
+      for (const o of others) {
+        d = Math.min(d, (o.pos.x - s.x) ** 2 + (o.pos.z - s.z) ** 2);
+        if (!seen) seen = this.seesSpot(o, s);
+      }
       d *= rand(0.8, 1.2);
+      if (seen) d -= 1e7;
       if (d > bestD) { bestD = d; best = s; }
     }
     return best;
+  },
+  /** could o shoot someone standing on spot s: the bullet ray from their eyes to its head or chest */
+  seesSpot(o, s) {
+    const e = _ss1.set(o.pos.x, o.pos.y + o.height * 0.9, o.pos.z);
+    for (const h of [2.1, 1.3]) {
+      const d = _ss2.set(s.x - e.x, (s.y || 0) + h - e.y, s.z - e.z), L = d.length();
+      if (L < 0.01 || World.raycast(e, d.divideScalar(L), L) >= L - 0.05) return true;
+    }
+    return false;
   },
   /** the standings: each one's side ('ffa3'), the most points first, then eliminations, then fewer deaths */
   ffaOrder() {
@@ -581,9 +600,7 @@ const Match = {
 
   /** called by the picker when the player confirms new weapons */
   applyPicks() {
-    const late = this.latePick && this.phase === 'fight' && G.player.alive;
-    this.latePick = false;
-    if (this.phase === 'countdown' || this.phase === 'pick' || late) {
+    if (this.phase === 'countdown' || this.phase === 'pick') {
       const p = G.player;
       p.setLoadout(matchLoadout());
       UI.renderHotbar(); UI.onWeaponChanged();
@@ -611,10 +628,9 @@ const Match = {
     if (fp) { this.watchCamera(s, dt); return; }
     this.watchA = null;
     if (Math.abs(cam.fov - Settings.data.fov) > 0.01) { cam.fov = Settings.data.fov; cam.updateProjectionMatrix(); }
-    if (Input.locked && !G.uiOpen) {
-      c.yaw -= Input.mouse.dx * ROBLOX_RAD_PER_PX * Settings.data.sens;
-      c.pitch = clamp(c.pitch - Input.mouse.dy * ROBLOX_RAD_PER_PX * 0.77 * Settings.data.sens, -1.2, 1.2);
-    }
+    // (the mouse turns it in PlayerCtl.update, the right button held: the cursor is free while you're out.
+    // It was turned here as well, twice as fast as it should)
+    c.pitch = clamp(c.pitch, -1.2, 1.2);
     const focus = s ? s.pos : G.player.pos;
     const pivot = new THREE.Vector3(focus.x, focus.y + 2.0, focus.z);
     const back = lookDir(c.yaw, c.pitch).negate();
@@ -629,7 +645,7 @@ const Match = {
       place (net.js: where they aim, not where their body turns, which lags it and follows a slide)
       and is already smooth between updates, so it's eased only lightly; a bot turns in steps */
   watchCamera(s, dt) {
-    const cam = World.camera, yaw = s.yaw, pitch = clamp(s.pitch || 0, -1.4, 1.4);
+    const cam = World.camera, yaw = s.yaw, pitch = clamp(s.pitch || 0, -FP_PITCH_LIMIT, FP_PITCH_LIMIT);     // (as far up and down as they look)
     const eye = s.sliding ? SLIDE_EYE : s.crouching ? CROUCH_EYE : STAND_EYE;
     if (this.watchA !== s) {
       this.watchA = s; this.wYaw = yaw; this.wPitch = pitch; this.wEye = eye; this.wRoll = 0; this.wAds = 0;
@@ -638,8 +654,8 @@ const Match = {
     const ny = lerpAngle(this.wYaw, yaw, k), np = this.wPitch + (pitch - this.wPitch) * k;
     // the arms sway with the turn, as yours do with the mouse (VM.update reads it in pixels)
     const L = this.watchLook || (this.watchLook = { dx: 0, dy: 0 });
-    L.dx = -Math.atan2(Math.sin(ny - this.wYaw), Math.cos(ny - this.wYaw)) / ROBLOX_RAD_PER_PX;
-    L.dy = -(np - this.wPitch) / (ROBLOX_RAD_PER_PX * 0.77);
+    L.dx = -Math.atan2(Math.sin(ny - this.wYaw), Math.cos(ny - this.wYaw)) / (ROBLOX_RAD_PER_PX * ROBLOX_MOUSE_DELTA);
+    L.dy = -(np - this.wPitch) / (ROBLOX_RAD_PER_PX * ROBLOX_MOUSE_DELTA * 0.77);
     this.wYaw = ny; this.wPitch = np;
     this.wEye = damp(this.wEye, eye, 9, dt);
     this.wRoll = damp(this.wRoll, s.sliding ? PlayerCtl.SLIDE_ROLL : 0, 7, dt);

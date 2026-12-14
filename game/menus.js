@@ -100,7 +100,7 @@ const Menus = {
     this.dotT = 0.5;
     const claimPass = Array.from({ length: PASS_TIERS }, (_, i) => [0, 1].filter(t => Progress.passState(i, t) === 'ready').length).reduce((a, b) => a + b, 0);
     const claimCon = Progress.conReady();
-    this.setDot('pass', claimPass); this.setDot('tasks', claimCon); this.setDot('weapons', claimCon); this.setDot('shop', Progress.loginReady() ? 1 : 0);
+    this.setDot('pass', claimPass); this.setDot('tasks', claimCon); this.setDot('weapons', claimCon + Progress.newCount()); this.setDot('shop', Progress.loginReady() ? 1 : 0);
     this.setDot('backpack', BOX_IDS.reduce((n, id) => n + Progress.boxCount(id), 0));
   },
   setDot(k, n) { const d = this.dots[k]; if (!d) return; d.classList.toggle('hidden', !n); const t = n > 9 ? '9+' : String(n); if (d.textContent !== t) d.textContent = t; },

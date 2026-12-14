@@ -1,0 +1,323 @@
+/* =====================================================================
+   projectiles.js — what the RPG, the Bow and the Daggers fire (their ask,
+   2026-12-14): a rocket, an arrow, a pair of knives that fly, where the
+   guns' shots are hitscan. Each is moved a short step at a time and swept
+   along the step against the walls (World.raycast) and the bodies (their
+   hit boxes, as Combat.hitscan's, grown by how big round it is).
+   It is seen leaving the weapon (the muzzle on screen in first person, the
+   body's weapon in third) and flying from there into its real line from the
+   eye over its first few units (PROJ_MEET), so it's seen shooting out (their
+   ask, 2026-12-14: "all the projectile are not shooting out": it was on that
+   line within 4 frames, a dot at the crosshair) and still lands under the
+   crosshair as the guns' shots do.
+   The rocket and the arrow fly straight (their ask: "just straight
+   forward"); a dagger drops a little, its point always the way it's going.
+   Online: yours is sent to the others ('nade' fx with its weapon id; f: the
+   Bow's charge, h: a drawn arrow / the Daggers' left one); theirs fly here
+   only to be seen (their games send the hits, Combat.damage).
+   ===================================================================== */
+'use strict';
+
+const PROJ_DT = 1 / 60;              // (s) the longest step: a dropping dagger's curve
+// (units) how far each flies before it's on its real line: till then it's seen on the straight way from
+// the muzzle to there (never ahead of where it really is), so it crosses the view into the crosshair
+const PROJ_MEET = { rocket: 14, arrow: 16, dagger: 10 };
+const PROJ_STUCK = 2;                // (s) an arrow or a dagger stays stuck in a wall this long
+// the streak behind an arrow and a dagger: length, width, colour, opacity
+const PROJ_TRAIL = { arrow: [3.2, 0.05, 0xffffff, 0.62], dagger: [1.6, 0.04, 0xeef3ff, 0.6] };
+const _pa = new THREE.Vector3(), _pb = new THREE.Vector3(), _pc = new THREE.Vector3(), _pd = new THREE.Vector3(), _pe = new THREE.Vector3();
+const _pq = new THREE.Quaternion(), _pcol = new THREE.Color();
+const PROJ_FWD = new THREE.Vector3(0, 0, -1);
+
+/* smoke and fire: soft round puffs, each its own size and fade, in one draw call (a pool) */
+const PUFF_VS = `
+attribute float size; attribute float alpha; attribute vec3 tint;
+uniform float scale;
+varying float vA; varying vec3 vC;
+void main() {
+  vA = alpha; vC = tint;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = size * scale / max(0.05, -mv.z);
+  gl_Position = projectionMatrix * mv;
+}`;
+const PUFF_FS = `
+uniform sampler2D map;
+varying float vA; varying vec3 vC;
+void main() {
+  float a = texture2D(map, gl_PointCoord).a * vA;
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(vC, a);
+}`;
+function makePuffPool(n, tex, additive) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n), tint = new Float32Array(n * 3);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('size', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('alpha', new THREE.BufferAttribute(alpha, 1));
+  geo.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
+  geo.setDrawRange(0, 0);
+  const mat = new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, scale: { value: 400 } }, vertexShader: PUFF_VS, fragmentShader: PUFF_FS,
+    transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false; pts.renderOrder = additive ? 4 : 3;
+  return { n, pos, size, alpha, tint, geo, pts, list: [] };
+}
+
+const Proj = {
+  list: [], group: null, smoke: null, flames: null, streakGeo: null, blasts: {}, tails: {},
+
+  init() {
+    this.group = new THREE.Group();
+    World.scene.add(this.group);
+    this.streakGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.streakGeo.translate(0, 0, 0.5);
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    this.smoke = makePuffPool(260, tex, false);
+    this.flames = makePuffPool(160, tex, true);
+    this.group.add(this.smoke.pts, this.flames.pts);
+  },
+
+  /** owner fires weapon `id` from o (the eye) at velocity vel. opt: mult (the Bow's charge: damage times),
+      from (where it's seen leaving: the muzzle), back (the RPG's tube's back end: its blast), remote
+      (someone else's, online: only seen here) */
+  fire(owner, id, o, vel, opt) {
+    if (!this.group) this.init();
+    const def = WEAPON_DEFS[id], P = def.proj, op = opt || {};
+    const mesh = Assets.projPart(def.model) || new THREE.Group();
+    mesh.traverse(m => { if (m.isMesh) m.castShadow = true; });
+    this.group.add(mesh);
+    if (!(def.model in this.tails)) { const t = Assets.points(def.model).ptail; this.tails[def.model] = t ? t.length() : 0.5; }
+    const p = { owner, id, def, P, kind: P.kind, pos: o.clone(), vel: vel.clone(), age: 0, mult: op.mult || 1, remote: !!op.remote,
+      mesh, off: op.from ? op.from.clone().sub(o) : new THREE.Vector3(), roll: Math.random() * 6.28, tail: this.tails[def.model],
+      stuck: 0, gone: false, landed: false, trail: null, flame: null, fireT: 0, smokeT: 0,
+      o: o.clone(), dir: vel.clone().normalize(), meet: PROJ_MEET[P.kind] || 12, along: 0, lat: null };
+    // where it's seen leaving, from its real line: how far ahead along it (it waits at the muzzle till it's
+    // that far) and how far off to the side (gone by the time it's flown PROJ_MEET)
+    p.along = Math.max(0, p.off.dot(p.dir));
+    p.lat = p.off.clone().addScaledVector(p.dir, -p.along);
+    const T = PROJ_TRAIL[p.kind];
+    if (T) {
+      // (a charged arrow's streak goes gold with its charge)
+      const col = new THREE.Color(T[2]).lerp(new THREE.Color(0xffc93d), clamp(p.mult - 1, 0, 1));
+      p.trail = new THREE.Mesh(this.streakGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: T[3], depthWrite: false, toneMapped: false }));
+      p.trail.frustumCulled = false; p.trail.visible = false;
+      this.group.add(p.trail);
+    }
+    if (p.kind === 'rocket') {
+      p.flame = makeFlashSprite(0.6);       // (its own material: character.js)
+      p.flame.visible = true;
+      this.group.add(p.flame);
+      if (op.back) this.backBlast(op.back, vel);
+    }
+    this.list.push(p);
+    this.draw(p, 0);
+    return p;
+  },
+
+  /** the RPG's back end: a cloud of smoke and a jet of fire out behind the tube */
+  backBlast(at, vel) {
+    const b = _pe.copy(vel).normalize().multiplyScalar(-1);
+    for (let i = 0; i < 12; i++) {
+      const s = rand(2, 7);
+      this.puff(this.smoke, at, b.x * s + rand(-1.2, 1.2), b.y * s + rand(-0.6, 1.4), b.z * s + rand(-1.2, 1.2), rand(0.8, 1.4), 0.35, rand(1.2, 2.0), 0.4, 0xc9c9c9, 2.2, 0.6);
+    }
+    for (let i = 0; i < 6; i++) {
+      const s = rand(4, 9);
+      this.puff(this.flames, at, b.x * s + rand(-0.8, 0.8), b.y * s + rand(-0.4, 0.8), b.z * s + rand(-0.8, 0.8), rand(0.1, 0.18), 0.35, 0.9, 0.9, 0xffa040, 4, 0);
+    }
+  },
+
+  /** one puff: where, its velocity, how long it lasts, its size from s0 to s1 (units across), its strongest
+      alpha, colour, how fast it slows, how fast it rises */
+  puff(pool, at, vx, vy, vz, life, s0, s1, a0, col, drag, rise) {
+    if (pool.list.length >= pool.n) pool.list.shift();
+    const c = _pcol.set(col);
+    pool.list.push({ x: at.x, y: at.y, z: at.z, vx, vy, vz, life, max: life, s0, s1, a0, r: c.r, g: c.g, b: c.b, drag, rise });
+  },
+
+  update(dt) {
+    if (!this.group) return;
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const p = this.list[i];
+      p.age += dt;
+      if (p.stuck > 0) {
+        p.stuck -= dt;
+        if (p.stuck < 0.3) p.mesh.scale.setScalar(Math.max(0.01, p.stuck / 0.3));
+        if (p.stuck <= 0) this.drop(p, i);
+        continue;
+      }
+      let left = dt;
+      while (left > 1e-6 && !p.gone && !(p.stuck > 0)) { const h = Math.min(left, PROJ_DT); left -= h; this.step(p, h); }
+      if (p.gone) { this.drop(p, i); continue; }
+      if (p.stuck > 0) continue;
+      if (p.age >= p.P.life) { if (p.kind === 'rocket') this.explode(p, null); this.drop(p, i); continue; }
+      this.draw(p, dt);
+    }
+    // the puffs
+    const cam = World.camera, H = World.renderer.domElement.height;
+    const scale = H / 2 / Math.tan(cam.fov * Math.PI / 360);
+    for (const pool of [this.smoke, this.flames]) {
+      pool.pts.material.uniforms.scale.value = scale;
+      let n = 0;
+      for (let i = pool.list.length - 1; i >= 0; i--) {
+        const q = pool.list[i];
+        q.life -= dt;
+        if (q.life <= 0) { pool.list.splice(i, 1); continue; }
+        const k = Math.exp(-q.drag * dt);
+        q.vx *= k; q.vz *= k; q.vy = q.vy * k + q.rise * dt;
+        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+      }
+      for (const q of pool.list) {
+        const t = 1 - q.life / q.max, grow = 1 - (1 - t) * (1 - t);
+        pool.pos[n * 3] = q.x; pool.pos[n * 3 + 1] = q.y; pool.pos[n * 3 + 2] = q.z;
+        pool.size[n] = q.s0 + (q.s1 - q.s0) * grow;
+        pool.alpha[n] = q.a0 * Math.min(1, t / 0.08) * (1 - t);
+        pool.tint[n * 3] = q.r; pool.tint[n * 3 + 1] = q.g; pool.tint[n * 3 + 2] = q.b;
+        n++;
+      }
+      pool.geo.setDrawRange(0, n);
+      for (const k of ['position', 'size', 'alpha', 'tint']) pool.geo.attributes[k].needsUpdate = true;
+    }
+  },
+
+  step(p, h) {
+    const P = p.P, a = _pa.copy(p.pos);
+    if (P.gravity) p.vel.y -= P.gravity * h;
+    const b = _pb.copy(a).addScaledVector(p.vel, h);
+    const hit = this.sweep(p, a, b);
+    if (!hit) { p.pos.copy(b); return; }
+    p.pos.copy(a).addScaledVector(hit.dir, hit.dist);
+    if (hit.agent) this.hitAgent(p, hit);
+    else this.hitWall(p, hit);
+  },
+
+  /** the step a -> b against the walls and the bodies it can hurt: {dist, dir, agent, head} or null */
+  sweep(p, a, b) {
+    const d = _pd.copy(b).sub(a), len = d.length();
+    if (len < 1e-7) return null;
+    d.divideScalar(len);
+    const wall = World.raycast(a, d, len);
+    let best = wall, who = null, head = false;
+    const R = p.P.radius;
+    const ix = Math.abs(d.x) > 1e-9 ? 1 / d.x : 1e12, iy = Math.abs(d.y) > 1e-9 ? 1 / d.y : 1e12, iz = Math.abs(d.z) > 1e-9 ? 1 / d.z : 1e12;
+    for (const ag of G.agents) {
+      if (!ag.alive || ag === p.owner || ag.netHidden || !Combat.canHurt(p.owner, ag)) continue;
+      const r = (ag.sliding ? 0.7 : 0.58) + R, h = ag.height + 0.05;
+      let t1 = (ag.pos.x - r - a.x) * ix, t2 = (ag.pos.x + r - a.x) * ix;
+      let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2);
+      t1 = (ag.pos.y - R - a.y) * iy; t2 = (ag.pos.y + h + R - a.y) * iy;
+      tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+      t1 = (ag.pos.z - r - a.z) * iz; t2 = (ag.pos.z + r - a.z) * iz;
+      tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+      const t0 = Math.max(tmin, 0);
+      if (tmax >= t0 && t0 < best) { best = t0; who = ag; head = a.y + d.y * t0 >= ag.pos.y + h - 0.66; }
+    }
+    if (!who && wall >= len) return null;
+    return { dist: best, dir: d, agent: who, head };
+  },
+
+  hitAgent(p, hit) {
+    const def = p.def, ag = hit.agent, at = p.pos.clone(), dir = hit.dir.clone();
+    p.gone = true;
+    if (p.kind === 'rocket') {
+      // it goes off on them: the blast hurts them as it does everyone in it, like a grenade's (their ask,
+      // 2026-12-14: "the RPG's rocket should do explosion damage like grenade")
+      this.explode(p, null);
+      return;
+    }
+    const dmg = def.damage * (hit.head ? def.head : 1) * p.mult;
+    Combat.damage(ag, dmg, p.owner, hit.head, at, p.id, dir);
+    FX.sparks(at, hit.head ? 0xffe14a : 0xff6b6b, 5);
+  },
+
+  hitWall(p, hit) {
+    if (p.kind === 'rocket') { p.gone = true; this.explode(p, null); return; }
+    // an arrow or a dagger sticks where it hit, its point in, for a moment
+    FX.sparks(p.pos, 0xd8dde6, 3);
+    Sfx.play('thunk', p.owner && p.owner.isPlayer ? 0.7 : 0.5, p.pos);
+    p.pos.addScaledVector(hit.dir, Math.min(0.14, p.tail * 0.25));
+    p.stuck = PROJ_STUCK;
+    p.landed = true;                           // (seen where it really is now: it's where it hit)
+    if (p.trail) p.trail.visible = false;
+    this.draw(p, 0);
+  },
+
+  /** the rocket goes off: fire, smoke, and the blast (Combat.detonate, a grenade's: everyone in it is thrown,
+      so you can rocket jump, and every enemy in it takes its damage, the same anywhere in it) */
+  explode(p, direct) {
+    const def = p.def, at = p.pos.clone().addScaledVector(_pd.copy(p.vel).normalize(), -0.2);
+    if (at.y < 0.15) at.y = 0.15;
+    for (let i = 0; i < 16; i++) {
+      this.puff(this.smoke, at, rand(-4, 4), rand(-1, 5), rand(-4, 4), rand(1.2, 2.2), 1.0, rand(2.6, 4.2), 0.55, i % 3 ? 0x6f6a66 : 0x3e3b39, 1.8, 0.9);
+    }
+    for (let i = 0; i < 12; i++) {
+      this.puff(this.flames, at, rand(-7, 7), rand(-2, 7), rand(-7, 7), rand(0.18, 0.34), 0.8, rand(2.2, 3.4), 0.9, i % 2 ? 0xff8a2a : 0xffd27a, 5, 1);
+    }
+    const b = this.blasts[p.id] || (this.blasts[p.id] = { radius: def.blast.radius, damage: def.blast.damage });
+    Combat.detonate({ owner: p.owner, id: p.id, def: b, pos: at, skip: direct });
+  },
+
+  /** where it's seen: on the way from the muzzle into its real line (PROJ_MEET), then on it; pointed the
+      way it's seen going */
+  draw(p, dt) {
+    const d = p.landed ? Infinity : p.pos.distanceTo(p.o), w = d < p.meet ? 1 - d / p.meet : 0;
+    const m = p.mesh;
+    m.position.copy(p.pos);
+    const v = _pd.copy(p.vel);
+    if (w > 0) {
+      m.position.addScaledVector(p.lat, w);
+      if (d < p.along) m.position.addScaledVector(p.dir, p.along - d);
+      v.addScaledVector(p.lat, -p.vel.length() / p.meet);
+    }
+    if (v.lengthSq() > 1e-8) {
+      v.normalize();
+      m.quaternion.setFromUnitVectors(PROJ_FWD, v);
+      if (p.kind === 'rocket') { p.roll += dt * 9; m.quaternion.multiply(_pq.setFromAxisAngle(PROJ_FWD, p.roll)); }
+    }
+    const tail = _pc.copy(m.position).addScaledVector(v, -p.tail);
+    if (p.trail) {
+      const T = PROJ_TRAIL[p.kind], gone = p.landed ? p.age * p.vel.length() : Math.max(0, d - p.along);   // (from the muzzle)
+      const L = Math.min(T[0], Math.max(0, gone - p.tail));
+      p.trail.visible = L > 0.05 && !(p.stuck > 0);
+      if (p.trail.visible) {
+        p.trail.position.copy(tail).addScaledVector(v, -L);
+        p.trail.lookAt(tail);
+        p.trail.scale.set(T[1], T[1], L);
+      }
+    }
+    if (p.flame) {
+      // the rocket's motor: a flickering flame at its back, fire spitting out of it, smoke left behind
+      p.flame.position.copy(tail).addScaledVector(v, -0.12);
+      p.flame.scale.setScalar(rand(0.5, 0.78));
+      p.flame.material.rotation = Math.random() * 6.28;
+      p.fireT -= dt; p.smokeT -= dt;
+      while (p.fireT <= 0) {
+        p.fireT += 0.012;
+        this.puff(this.flames, tail, -v.x * 6 + rand(-1, 1), -v.y * 6 + rand(-1, 1), -v.z * 6 + rand(-1, 1), rand(0.06, 0.12), 0.32, 0.12, 0.95, Math.random() < 0.5 ? 0xffb347 : 0xffe08a, 3, 0);
+      }
+      while (p.smokeT <= 0) {
+        p.smokeT += 0.009;
+        _pe.copy(tail).addScaledVector(v, -rand(0, 0.4));
+        this.puff(this.smoke, _pe, rand(-0.35, 0.35), rand(-0.1, 0.5), rand(-0.35, 0.35), rand(0.7, 1.1), 0.22, rand(0.8, 1.2), 0.32, 0xbdbdbd, 1.2, 0.35);
+      }
+    }
+  },
+
+  drop(p, i) {
+    this.group.remove(p.mesh);
+    if (p.trail) { this.group.remove(p.trail); p.trail.material.dispose(); }
+    if (p.flame) { this.group.remove(p.flame); p.flame.material.dispose(); }
+    this.list.splice(i, 1);
+  },
+
+  clear() {
+    if (!this.group) return;
+    for (let i = this.list.length - 1; i >= 0; i--) this.drop(this.list[i], i);
+    for (const pool of [this.smoke, this.flames]) { pool.list.length = 0; pool.geo.setDrawRange(0, 0); }
+  }
+};

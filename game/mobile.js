@@ -236,7 +236,7 @@ const Mobile = {
     if (this.shown !== true || this.placedIn !== st) { this.shown = true; this.placedIn = st; this.el.classList.remove('hidden'); this.place(); }
     const when = {
       fight, move: play && p.alive, gun: fight && !!def.mag,
-      aim: fight && (!def.melee && !def.throwable || def.cls === 'knife'),
+      aim: fight && (!def.melee && !def.throwable && !def.noAds || def.cls === 'knife'),     // (the Bow's: it draws it; the Daggers have none)
       pick: play && (st === 'range' || (st === 'match' && typeof Match.canRepick === 'function' && Match.canRepick())),
       board: play && st !== 'lobby', view: play && st !== 'lobby' && p.alive
     };

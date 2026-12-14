@@ -13,9 +13,9 @@
 // everyone has these from the start (their list: assault rifle, handgun, fists, grenade); the rest
 // are unlocked with cubes in the Weapons menu, at Rivals' own prices in keys, one cube a key (their
 // ask, 2026-12-09; bloxodes.com/wiki/rivals/weapons: Shotgun 20, Uzi 20, Flashbang 15, Knife 20,
-// Revolver 25, Sniper 75)
+// Revolver 25, Sniper 75; and for the ones added 2026-12-14: RPG 25, Bow 15, Daggers 30)
 const FREE_WEAPONS = ['ak', 'g17', 'fists', 'grenade'];
-const WEAPON_PRICES = { shotgun: 20, mp: 20, flash: 15, knife: 20, revolver: 25, sniper: 75 };
+const WEAPON_PRICES = { shotgun: 20, mp: 20, flash: 15, knife: 20, revolver: 25, sniper: 75, rpg: 25, bow: 15, dagger: 30 };
 
 // (their colours: green, the cube's cyan, pink; gold on top)
 const RARITIES = [
@@ -108,6 +108,9 @@ const Progress = {
       if (!d[on] || typeof d[on] !== 'object') d[on] = {};
       for (const k in d[on]) { const v = d[on][k]; if (!WEAPON_DEFS[k] || !d[own].includes(v) || BY[v].w !== k) delete d[on][k]; }
     }
+    // new ones you haven't seen yet ('wrap:ak_x', 'charm:..', 'fin:..'): only ones you still have (newItem)
+    if (!Array.isArray(d.fresh)) d.fresh = [];
+    d.fresh = d.fresh.filter(k => { if (typeof k !== 'string') return false; const i = k.indexOf(':'), c = k.slice(0, i); return (c === 'wrap' || c === 'charm' || c === 'fin') && this.listOf(c).includes(k.slice(i + 1)); }).slice(-300);
     if (!d.boxes || typeof d.boxes !== 'object') d.boxes = {};          // box -> how many you have (charms.js BOXES)
     for (const k in d.boxes) { const n = Math.floor(+d.boxes[k]); if (!BOXES[k] || !(n > 0)) delete d.boxes[k]; else d.boxes[k] = Math.min(999, n); }
     if (!Array.isArray(d.paints)) d.paints = [];
@@ -178,7 +181,7 @@ const Progress = {
     }
     if (r.w) {
       if (d.wraps.includes(r.w)) { Tasks.give(Math.max(5, (WRAP_BY_ID[r.w].price || 30) >> 1), title || 'Reward'); return; }
-      d.wraps.push(r.w); Settings.save();
+      this.addItem('wrap', r.w);
       Tasks.toast(title || 'New Wrap', `<b>${escapeHtml(WRAP_BY_ID[r.w].name)}</b> wrap for the ${escapeHtml(WEAPON_DEFS[WRAP_BY_ID[r.w].w].name)} is yours: put it on in Weapons!`, this.wrapSwatch(r.w));
     } else if (r.n) {
       if (d.paints.includes(r.n)) { Tasks.give(10, title || 'Reward'); return; }
@@ -203,7 +206,7 @@ const Progress = {
   buyWrap(id) {
     const w = WRAP_BY_ID[id];
     if (!w || w.shop === false || this.hasWrap(id) || !this.inDaily('wrap', id) || !this.spend(w.price)) return false;
-    Settings.data.wraps.push(id); Settings.save();
+    this.addItem('wrap', id);
     Tasks.toast('Wrap Bought', `<b>${escapeHtml(w.name)}</b> for the ${escapeHtml(WEAPON_DEFS[w.w].name)} is yours: put it on in Weapons!`, this.wrapSwatch(id));
     return true;
   },
@@ -310,17 +313,19 @@ const Progress = {
       return (this.icons[key] = UI.shoot(scene, grp, kind === 'big' ? 512 : 256, kind === 'hot' ? 256 : kind === 'big' ? 256 : 128, 0, fit));
     }
     const grp = new THREE.Group(), nade = def.cls === 'grenade', parts = Assets.weaponParts(def.model);
+    crossPair(def, parts);                           // (the Daggers: the pair, crossed)
     for (const k in parts) grp.add(parts[k]);
     if (p) Wraps.apply({ id: weaponId, objects: grp.children }, wear);
     scene.add(grp);
     let src;
     if (kind === 'hot' || kind === 'feat') {
       const rim = new THREE.DirectionalLight(0xdfe8ff, 0.9); rim.position.set(-3, 2.5, -3); scene.add(rim);
-      const tilt = def.cls === 'knife' ? 0.75 : def.slot === 0 ? 0.62 : 0.2, sz = kind === 'feat' ? 384 : 256;
+      const tilt = def.cls === 'knife' ? 0.75 : def.cls === 'daggers' ? Math.PI / 2 : def.slot === 0 ? 0.62 : 0.2, sz = kind === 'feat' ? 384 : 256;
       grp.rotation.set(nade ? 0.2 : 0.15, nade ? 0.5 : Math.PI / 2 - 0.35, nade ? -0.1 : -tilt, 'XZY');
       src = UI.shoot(scene, grp, sz, sz, nade ? 1.2 : 1.04);
     } else {
       grp.rotation.set(0, nade ? 0.4 : -Math.PI / 2, def.cls === 'knife' ? 0.5 : 0);
+      if (def.cls === 'bow') grp.rotation.set(0, -Math.PI / 2, 1.13, 'ZYX');      // (tipped back, as ui.js's)
       src = kind === 'big' ? UI.shoot(scene, grp, 512, 256, 0) : UI.shoot(scene, grp, 256, 128, 0);
     }
     return (this.icons[key] = src);
@@ -339,11 +344,37 @@ const Progress = {
   hasItem(cat, id) { return this.listOf(cat).includes(id); },
   hasCharm(id) { return Settings.data.charms.includes(id); },
   hasFin(id) { return Settings.data.fins.includes(id); },
-  /** yours now (quiet: no save yet, the caller saves) */
+  /** yours now (quiet: no save yet, the caller saves). Every wrap, charm and finisher you get comes
+      through here: it's new (a red count on Weapons, its weapon, its button; NEW on its tile) until
+      you open its weapon's picker for that kind (their ask, 2026-12-14, Rivals') */
   addItem(cat, id, quiet) {
-    const l = this.listOf(cat);
-    if (!l.includes(id)) l.push(id);
+    const l = this.listOf(cat), d = Settings.data;
+    if (!l.includes(id)) {
+      l.push(id);
+      if (!Array.isArray(d.fresh)) d.fresh = [];
+      const k = cat + ':' + id;
+      if (!d.fresh.includes(k)) d.fresh.push(k);
+    }
     if (!quiet) Settings.save();
+  },
+  /** the weapon a wrap, charm or finisher is for */
+  itemWeapon(cat, id) { const it = cat === 'wrap' ? WRAP_BY_ID[id] : cat === 'charm' ? CHARM_BY_ID[id] : FIN_BY_ID[id]; return it ? it.w : null; },
+  /** the new ones (not seen yet): all of them, a weapon's, a weapon's of one kind -> [{ cat, id }] */
+  newItems(w, cat) {
+    const out = [];
+    for (const k of Settings.data.fresh || []) {
+      const i = k.indexOf(':'), c = k.slice(0, i), id = k.slice(i + 1);
+      if ((!cat || c === cat) && (!w || this.itemWeapon(c, id) === w)) out.push({ cat: c, id });
+    }
+    return out;
+  },
+  newCount(w, cat) { return this.newItems(w, cat).length; },
+  /** seen: a weapon's of one kind (its picker opened), a weapon's, or all of them (Dismiss) */
+  seenNew(w, cat) {
+    const d = Settings.data, gone = new Set(this.newItems(w, cat).map(x => x.cat + ':' + x.id));
+    if (!gone.size) return;
+    d.fresh = d.fresh.filter(k => !gone.has(k));
+    Settings.save();
   },
   /** buy a charm or a finisher (from the Daily Shop: today's only) */
   buyItem(cat, id) {

@@ -21,6 +21,7 @@ const SLIDE_JUMP_MAX = 1.6;      // fastest a slide (jump) gets, x your run spee
 const SLIDE_MIN_SPEED = 5.5;
 const SLIDE_RUN_THRESHOLD = 6.0;
 const SLIDE_FRICTION = 11.0;
+const AIR_BRAKE = 70;            // in the air with no keys held you slow by this much a second (from a run: stopped in 0.16 s)
 const SLIDE_COOLDOWN = 0.45;
 const PLAYER_RADIUS = 0.45;
 const STEP_LEN = 3.4;            // distance between footstep sounds (a run: ~3 a second)
@@ -113,6 +114,19 @@ const Settings = {
       ctrlScheme: 'auto', padSens: 1.0, padDead: 0.15, aimAssist: 1.0, autoShoot: 'dynamic', autoShootMs: 100,     // (controller, aim assist, auto shoot: pad.js, assist.js)
       touchSens: 1.0, touchShoot2: true, touchSink: true, touchLeft: false, touchDead: 0.15, touchLayout: null, binds: null,
       touchOpaque: false, touchAlpha: 0.15, touchAmmo: true, touchSlot: 0, touchView: 'first',     // (mobile.js: their Rivals video's Layout Editor settings; touchLayouts, its three layouts, made there)
+      // (their ask, 2026-12-14: the rest of Rivals' settings, in our words: settings_ui.js)
+      fovNonScoped: 1, fovScoped: 1, hideHud: false, hideTasks: false, padHud: false,
+      dmgFlash: true, dmgFlashBase: '#ff2a44', dmgFlashColor: '#ffffff', darkBlinds: false,
+      sfxVolume: 1, finVolume: 1, finMuteOthers: false,
+      dmgColor: '#ffffff', dmgCritColor: '#ff3b3b', hideTeam: false, hpSide: 'left', ammoSide: 'right', keysShow: true,
+      easyQuick: false, quickKeep: false, scrollEquip: true,
+      chOff: false, chScale: 1, chRot: 0, chInspect: false, chBars: true, chAlpha: 0, chShape: 'sharp',
+      chTop: true, chBottom: true, chLeft: true, chRight: true,
+      chDotColor: '#ffffff', chDotSize: 3, chDotAlpha: 0, chDotShape: 'round',
+      chCircle: false, chCircleColor: '#ffffff', chCircleSize: 14, chCircleThick: 2, chCircleAlpha: 0,
+      hmOn: true, hmScale: 1, hmRot: 0, hmAlpha: 0, hmColor: '#ffffff', hmCritAlpha: 0, hmCritColor: '#ff3b3b',
+      scBars: true, scDot: false, scColor: '#000000',
+      duelReq: 'everyone', recvGifts: true,
       setProfile: 0, setProfiles: [null, null, null],     // (three sets of settings: settings_ui.js)
       skin: '#f5cd30', shirt: '#f4f5f7', pants: '#2b3445',
       loadout: DEFAULT_LOADOUT.slice(),
@@ -129,6 +143,9 @@ const Settings = {
         Object.assign(this.data, d);
         this.data.stats = Object.assign({ matches: 0, wins: 0, kills: 0, deaths: 0 }, d.stats || {});
         if (!this.data.wstats || typeof this.data.wstats !== 'object') this.data.wstats = {};
+        // (the dot got its own colour and size, 2026-12-14: a save from before keeps the dot it had)
+        if (d.chDotColor === undefined && typeof d.chColor === 'string') this.data.chDotColor = d.chColor;
+        if (d.chDotSize === undefined && d.chThick > 0) this.data.chDotSize = Math.max(2, (d.chThick | 0) + 1);
       }
     } catch (e) { /* private mode: keep defaults */ }
     if (Account.user) this.data.name = Account.shownName();      // (your Display Name)
@@ -136,7 +153,7 @@ const Settings = {
     // the default went from 240 to 60 (2026-12-09): every save starts on 60 once (a 240 kept from
     // before can't be told apart from one picked), then whatever you pick stays
     if (!(this.data.fpsV >= 1)) { this.data.fpsCap = 60; this.data.fpsV = 1; }
-    this.data.sens = clamp(+this.data.sens || 1, 0.1, 4);
+    this.data.sens = clamp(+this.data.sens || 1, 0.01, 4);     // (as Settings' row: it was 0.1 here, so a 0.05 picked there came back 0.1)
     const lo = this.data.loadout;
     for (let s = 0; s < 4; s++) {
       if (!WEAPON_DEFS[lo[s]] || WEAPON_DEFS[lo[s]].slot !== s) lo[s] = DEFAULT_LOADOUT[s];
@@ -194,12 +211,12 @@ const Input = {
       this.phys('Mouse' + e.button, true);
       if (e.button > 2) e.preventDefault();
       if (G.uiOpen || Chat.isTyping()) return;
-      if (G.cam.mode === 'fp') { if (!this.locked && this.scheme === 'mkb') this.lock(); }
+      if (G.cam.mode === 'fp' && !this.cursorFree()) { if (!this.locked && this.scheme === 'mkb') this.lock(); }
       else if (e.button === 2) { this.dragLock = true; this.lock(); }       // (the lobby: the right button turns the camera, whatever it's bound to)
     });
     addEventListener('mouseup', e => {
       this.phys('Mouse' + e.button, false);
-      if (e.button === 2 && this.dragLock) { this.dragLock = false; if (G.cam.mode === 'tp') this.unlock(); }
+      if (e.button === 2 && this.dragLock) { this.dragLock = false; if (G.cam.mode === 'tp' || this.cursorFree()) this.unlock(); }
     });
     // A locked mouse's moves come in as they happen where the browser can (pointerrawupdate:
     // Chrome / Edge, on https or localhost) instead of gathered up once per screen refresh, so with
@@ -259,6 +276,11 @@ const Input = {
     else this.raw = false;
   },
   unlock() { if (document.pointerLockElement) document.exitPointerLock(); },
+  /** out of a match's round, watching someone: the cursor shows (their ask, 2026-12-14: "while spectating
+      other player the spectator should be able to see their mouse"), as it does watching from the lobby
+      (spectate.js). A click still goes to the next one, the bar's arrows too; the right button held turns
+      the camera when there's nobody left to watch. Back in, it's locked again (match.js) */
+  cursorFree() { return G.state === 'match' && !!G.player && !G.player.alive; },
   /** a key, mouse button ('Mouse0'...) or controller button ('Pad0'...) of yours down or up: what it's
       bound to (Hotkeys, binds.js) goes down or up */
   phys(code, down) { for (const g of Binds.of(code)) this.src(g, code, down); },

@@ -89,7 +89,10 @@ const Assets = {
         mesh.position.copy(node.position); mesh.quaternion.copy(node.quaternion); mesh.scale.copy(node.scale);
         this.templates[parts[k]] = laid[k] = mesh;
       }
-      Wraps.layout(id, laid);     // (where a wrap's pattern lies on it: wraps.js)
+      // (where a wrap's pattern lies on it: wraps.js. Not what it fires: that flies in its own colours)
+      const wrapped = Object.assign({}, laid);
+      delete wrapped.proj;
+      Wraps.layout(id, wrapped);
     }
   },
 
@@ -262,16 +265,23 @@ const Assets = {
     rig.root.traverse(o => { if (o.isMesh) { o.receiveShadow = true; if (o !== rig.face && !o.userData.ring) o.castShadow = cast; } });     // (a charm's glass ring casts none: clear glass)
   },
 
-  /** Weapon parts as fresh Object3Ds keyed by part name (body, mag, slide, pump, pin, spoon). */
+  /** Weapon parts as fresh Object3Ds keyed by part name (body, mag, slide, pump, pin, spoon, string, left).
+      Not what it fires ("proj": the RPG's rocket in flight, an arrow, a dagger): projPart */
   weaponParts(id) {
     const w = this.data.weapons[id];
     if (!w) return null;
     const out = {};
     for (const k in w.parts) {
+      if (k === 'proj') continue;
       const t = this.templates[w.parts[k]];
       if (t) out[k] = t.clone(true);
     }
     return out;
+  },
+  /** what a weapon fires, as it flies: its point at the origin, along -z (projectiles.js) */
+  projPart(id) {
+    const w = this.data.weapons[id], t = w && w.parts.proj && this.templates[w.parts.proj];
+    return t ? t.clone(true) : null;
   },
   points(id) {
     const w = this.data.weapons[id];

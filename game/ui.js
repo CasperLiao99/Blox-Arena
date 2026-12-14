@@ -13,6 +13,9 @@ const DMG_ARC_SVG = '<svg viewBox="0 0 128 44"><path d="M5.3 10.1A176 176 0 0 1 
   + '<path d="M54 -2 64 -14 74 -2z" fill="rgb(255,59,59)"/></svg>';
 
 const UI_REF_W = 1366, UI_REF_H = 768;          // the screen the UI is laid out for (it scales to yours)
+/* the settings that only change how the page looks (UI.applyLook) */
+const UI_LOOK_KEYS = ['hideHud', 'hideTasks', 'padHud', 'hpSide', 'ammoSide', 'keysShow', 'darkBlinds'];
+
 const UI = {
   icons: {}, mapThumbs: {}, el: {}, last: {}, scale: 1, fpsAcc: 0, fpsN: 0, hurtT: 0, flashT: 0, flashMax: 1, hmT: 0, spread: 0,
   promptHtml: null, losT: 0, toastT: 0, picker: null, hotT: 0,
@@ -23,7 +26,7 @@ const UI = {
       'lockhint', 'hint-range', 'board', 'vote', 'vote-top', 'vote-maps', 'vsbar', 'vs-row', 'vs-count', 'avatar', 'av-body',
       'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub',
       'menu', 'results', 'r-title', 'r-sub', 'r-score', 'r-card', 'r-t', 'nametags', 'bubbles', 'cook', 'toast',
-      'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body',
+      'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body', 'bowchg', 'bc-pct', 'bc-fill',
       'lowhp', 'adsvig', 'dmgdir', 'roundbox', 'mpoint', 'killer', 'swap', 'curtain', 'boardbg', 'pkblur', 'spec-keys'];
     for (const id of ids) this.el[id] = $(id);
     // the whole UI scales with the window, keeping its shape, like Roblox's Scale (their ask,
@@ -37,6 +40,7 @@ const UI = {
     this.makeIcons();
     this.makeMapThumbs();
     this.buildCrosshair();
+    this.applyLook();
     $('btn-menu').onclick = () => this.toggleMenu();
     $('btn-chat').onclick = () => Chat.toggle();
     $('btn-avatar').onclick = () => { if (G.state === 'lobby') this.openAvatar(); else Chat.system('Edit your avatar in the lobby.'); };
@@ -54,6 +58,9 @@ const UI = {
     // (on touch the gear opens its pill first, as their Rivals video's: close, Settings, edit the button layout. mobile.js)
     $('btn-gear').onclick = () => { if (Input.scheme === 'touch' && typeof Mobile !== 'undefined') Mobile.gear(!Mobile.gearOn); else this.toggleMenu(true); };
     $('btn-leave').onclick = () => { if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); };
+    // spectating: the bar's arrows, for the cursor that shows then (match.js, spectate.js read them: takeSpecTap)
+    $('spec-prev').onclick = () => { this.specTap = -1; };
+    $('spec-next').onclick = () => { this.specTap = 1; };
     // weapon stats count in matches only (range dummies don't count)
     Combat.onKill.push((v, k, w) => {
       if (k && k.isPlayer && v !== k && G.state === 'match' && !Net.ps && WEAPON_DEFS[w]) { this.wst(w).k++; Settings.save(); Progress.conTick(w, 'e'); }   // (not in a private server)
@@ -130,14 +137,19 @@ const UI = {
       let fit = null;
       if (def.model) {
         const parts = Assets.weaponParts(def.model);
+        crossPair(def, parts);                       // (the Daggers: the pair, crossed)
         for (const k in parts) grp.add(parts[k]);
         grp.rotation.set(0, nade ? 0.4 : -Math.PI / 2, def.cls === 'knife' ? 0.5 : 0);
+        // (the Bow, side on, stands tall and thin in this wide picture: tipped back 65 degrees instead, its
+        // arrow pointing up to the right; Progress.wrapIcon's wrapped ones the same)
+        if (def.cls === 'bow') grp.rotation.set(0, -Math.PI / 2, 1.13, 'ZYX');
       } else fit = this.addFists(grp);
       scene.add(grp);
       this.icons[id] = this.shoot(scene, grp, 256, 128, 0, fit);
       // turn first (Y: left side to us, muzzle left and a little away), then tip the muzzle up in
       // the picture (Z, clockwise), then lean the top toward us (X). Grenades stand upright.
-      const tilt = def.cls === 'knife' ? 0.75 : def.slot === 0 ? 0.62 : 0.2;
+      // (the Daggers' crossed pair stands points up)
+      const tilt = def.cls === 'knife' ? 0.75 : def.cls === 'daggers' ? Math.PI / 2 : def.slot === 0 ? 0.62 : 0.2;
       if (def.model) grp.rotation.set(nade ? 0.2 : 0.15, nade ? 0.5 : Math.PI / 2 - 0.35, nade ? -0.1 : -tilt, 'XZY');
       scene.add(rim);
       // (the Fists stay orthographic: in perspective the forearms coming at you would loom)
@@ -213,23 +225,60 @@ const UI = {
     }
   },
 
-  /** a cross with an optional centre dot (never a round reticle); built from the crosshair settings */
+  /** a cross with an optional centre dot (a ring only if you turn the Circle on); built from the
+      crosshair settings (Settings, Crosshair) */
   buildCrosshair() {
-    const S = Settings.data;
-    const L = S.chSize, T = S.chThick;
-    this.el.crosshair.innerHTML = '';
-    this.chArms = [];
-    const shadow = S.chOutline ? '0 0 0 1px rgba(0,0,0,.85)' : 'none';
-    for (const [w, h] of [[T, L], [T, L], [L, T], [L, T]]) {
-      const i = document.createElement('i');
-      i.style.width = w + 'px'; i.style.height = h + 'px'; i.style.background = S.chColor; i.style.boxShadow = shadow;
-      this.el.crosshair.appendChild(i); this.chArms.push(i);
-    }
-    this.chDot = document.createElement('i'); this.chDot.className = 'dot';
-    const d = Math.max(2, T + 1);
-    Object.assign(this.chDot.style, { width: d + 'px', height: d + 'px', left: -d / 2 + 'px', top: -d / 2 + 'px', background: S.chColor, boxShadow: shadow, display: S.chDot ? '' : 'none' });
-    this.el.crosshair.appendChild(this.chDot);
-    this.last.ch = null;
+    this.ch = this.chParts(this.el.crosshair, 1);
+    this.chArms = this.ch.arms;
+    this.last.ch = null; this.last.chRot = null;
+  },
+  /** the crosshair's parts in el (the game's, or the Settings picture's; z: one screen pixel there):
+      four bars, a dot, a ring. Returns the bars and their size, for chPlace */
+  chParts(el, z) {
+    const S = Settings.data, k = S.chScale || 1;
+    const px = v => Math.max(1, Math.round(v * k)) * z;
+    const L = px(S.chSize), T = px(S.chThick), o = S.chOutline ? `0 0 0 ${z}px rgba(0,0,0,.85)` : 'none';
+    el.innerHTML = '';
+    const on = [S.chTop, S.chBottom, S.chLeft, S.chRight], arms = [];
+    [[T, L], [T, L], [L, T], [L, T]].forEach(([w, h], i) => {
+      const a = document.createElement('i');
+      Object.assign(a.style, { left: '0', top: '0', width: w + 'px', height: h + 'px', background: S.chColor, boxShadow: o, opacity: 1 - (S.chAlpha || 0),
+        borderRadius: S.chShape === 'round' ? Math.min(w, h) / 2 + 'px' : '0', display: S.chBars && on[i] ? '' : 'none' });
+      el.appendChild(a); arms.push(a);
+    });
+    const d = px(S.chDotSize), dot = document.createElement('i');
+    Object.assign(dot.style, { width: d + 'px', height: d + 'px', left: -d / 2 + 'px', top: -d / 2 + 'px', background: S.chDotColor, boxShadow: o,
+      opacity: 1 - (S.chDotAlpha || 0), borderRadius: S.chDotShape === 'square' ? '0' : '50%', display: S.chDot ? '' : 'none' });
+    el.appendChild(dot);
+    // (the ring: a <b>, so the bars' look (#crosshair i) isn't on it)
+    const R = px(S.chCircleSize), ct = px(S.chCircleThick), ring = document.createElement('b');
+    Object.assign(ring.style, { position: 'absolute', left: -R + 'px', top: -R + 'px', width: 2 * R + 'px', height: 2 * R + 'px', boxSizing: 'border-box',
+      border: `${ct}px solid ${S.chCircleColor}`, borderRadius: '50%', opacity: 1 - (S.chCircleAlpha || 0), display: S.chCircle ? '' : 'none',
+      boxShadow: S.chOutline ? `0 0 0 ${z}px rgba(0,0,0,.85), inset 0 0 0 ${z}px rgba(0,0,0,.85)` : 'none' });
+    el.appendChild(ring);
+    return { arms, L, T };
+  },
+  /** the bars, gap pixels out from the middle */
+  chPlace(c, gap) {
+    const [t, b, l, r] = c.arms, L = c.L, h = c.T / 2;
+    t.style.transform = `translate(${-h}px, ${-gap - L}px)`; b.style.transform = `translate(${-h}px, ${gap}px)`;
+    l.style.transform = `translate(${-gap - L}px, ${-h}px)`; r.style.transform = `translate(${gap}px, ${-h}px)`;
+  },
+  /** the settings that are a look: classes on the page, colours, sizes (Settings; UI.applySetting) */
+  applyLook() {
+    const d = Settings.data, b = document.body.classList;
+    b.toggle('hidehud', !!d.hideHud); b.toggle('hidetasks', !!d.hideTasks); b.toggle('padhud', !!d.padHud);
+    b.toggle('hp-right', d.hpSide === 'right'); b.toggle('ammo-left', d.ammoSide === 'left'); b.toggle('nokeys', !d.keysShow);
+    const hm = this.el.hitmarker.style;
+    hm.setProperty('--hm-c', d.hmColor); hm.setProperty('--hm-cc', d.hmCritColor);
+    hm.setProperty('--hm-o', String(1 - (d.hmAlpha || 0))); hm.setProperty('--hm-co', String(1 - (d.hmCritAlpha || 0)));
+    hm.setProperty('scale', String(d.hmScale || 1)); hm.setProperty('rotate', (d.hmRot || 0) + 'deg');
+    const sc = this.el.scope;
+    if (!sc.querySelector('.sc-dot')) sc.innerHTML = '<i class="sc-dot"></i>';
+    sc.style.setProperty('--sc', d.scColor); sc.classList.toggle('nobars', !d.scBars); sc.classList.toggle('dot', !!d.scDot);
+    const dl = $('damage-layer').style;
+    dl.setProperty('--dmg-c', d.dmgColor); dl.setProperty('--dmg-cc', d.dmgCritColor);
+    this.el.flash.style.background = d.darkBlinds ? '#000' : '#fff';
   },
 
   /** reload HUD: phase 1 = ring + bullets filling while the new mag goes in,
@@ -251,6 +300,21 @@ const UI = {
     this.el['rld-clock'].style.display = loading ? 'none' : '';
     this.el.rld.classList.toggle('cool', !loading);
     this.el['rld-fill'].style.width = Math.round(r.p * 100) + '%';
+  },
+
+  /** the Bow drawn: how far it's charged, under the crosshair (100% -> 125% -> 150% -> 200%; gold once full) */
+  updateCharge(p) {
+    const ch = p.weapon && p.weapon.charge;
+    const on = !!ch && p.alive && p.drawing && (G.cam.mode === 'fp' || PlayerCtl.tpFight);
+    const k = on ? clamp(p.drawT / ch.time, 0, 1) : 0, m = on ? p.chargeMult() : 1;
+    const key = on ? Math.round(k * 60) + ':' + m : 'none';
+    if (key === this.last.bc) return;
+    this.last.bc = key;
+    this.el.bowchg.classList.toggle('hidden', !on);
+    if (!on) return;
+    this.el['bc-pct'].textContent = Math.round(m * 100) + '%';
+    this.el['bc-fill'].style.width = Math.round(k * 100) + '%';
+    this.el.bowchg.classList.toggle('full', k >= 1);
   },
 
   // ------------------------------------------------------------ places
@@ -437,6 +501,7 @@ const UI = {
   setText(id, v) { const s = String(v); if (this.last[id] !== s) { this.el[id].textContent = s; this.last[id] = s; } },
   crosshairKick(px) { this.spread = Math.min(26, this.spread + px); },
   hitmarker(head, kill) {
+    if (Settings.data.hmOn === false) return;       // (Settings, Crosshair, Hit Marker: its look is applyLook's)
     const h = this.el.hitmarker;
     h.className = kill ? 'kill' : (head ? 'head' : '');
     h.style.opacity = 1;
@@ -698,6 +763,8 @@ const UI = {
   onPlayerDied(killer, wid) { if (killer && killer !== G.player) this.killerCard(killer, wid); },
   /** the SPECTATING bar: out of a match round (dead), or watching someone's match from the lobby
       (spectate.js) */
+  /** the spectate bar's arrow clicked since last asked: -1 previous, 1 next, 0 none */
+  takeSpecTap() { const t = this.specTap | 0; this.specTap = 0; return t; },
   spectating(a) {
     const lobby = !!a && G.state === 'lobby' && PlayerCtl.watchA === a, watch = !!a && G.state === 'spec';
     const show = lobby || watch || (!!a && G.state === 'match' && !G.player.alive && Match.phase !== 'results');
@@ -961,13 +1028,6 @@ const UI = {
     if (G.uiOpen === 'picker' && this.picker && this.picker.mode === 'repick')
       this.setText('pk-timer', Math.max(0, Math.ceil(t)) + 's');
   },
-  /** the round started with the picker still open: it stays, and what you pick counts on closing */
-  pickerLate() {
-    if (G.uiOpen !== 'picker' || !this.picker) return;
-    this.picker.closable = true;
-    this.setText('pk-timer', '');
-    this.el['pk-sub'].textContent = `The round has started: close this (${Binds.label(this.picker.key === 'Act:weapons' ? 'weapons' : 'swap')} or Esc) to fight with what you picked.`;
-  },
   pickSlot(s) { if (!this.picker || this.picker.done) return; this.picker.slot = s; this.renderPicker(); Sfx.play('click', 0.5); },
   /** the four the picker fills: the range's own, or your match loadout */
   pickLoadout(pk) { return pk && pk.range ? Settings.data.rangeLoadout : matchLoadout(); },
@@ -1163,6 +1223,8 @@ const UI = {
   refreshSettings() {
     SetUI.clean();
     $('tr-fps').classList.toggle('hidden', !Settings.data.showFps);
+    this.buildCrosshair(); this.applyLook();
+    if (Sfx.master) Sfx.master.gain.value = Settings.data.volume;
     if (G.uiOpen === 'menu') SetUI.render();
   },
   applySetting(key) {
@@ -1171,6 +1233,9 @@ const UI = {
     if (key === 'quality' || key === 'dynRes') World.applyQuality();
     if (key === 'showFps') $('tr-fps').classList.toggle('hidden', !d.showFps);
     if (key.startsWith('ch')) this.buildCrosshair();
+    if (UI_LOOK_KEYS.includes(key) || /^(hm|sc[A-Z]|dmg[A-Z])/.test(key)) this.applyLook();
+    if (key === 'duelReq' && typeof Net !== 'undefined') Net.sendMe();          // (the server says no to a challenge for you)
+    if (key === 'recvGifts') Account.saveNow();                                  // (the server reads it in your save)
     if (key === 'staticCrosshair' || key === 'crosshairWhileAiming') this.last.ch = null;
     if (key === 'ctrlScheme') Input.setScheme();
     if (key === 'binds') { Input.clearHeld(); Binds.build(); this.keyHints(); }
@@ -1267,7 +1332,9 @@ const UI = {
       if (!a.isPlayer) {
         // in a match you see your teammates' tags only, never an enemy's (their ask, 2026-12-09)
         const maxD = a.kind === 'dummy' ? 140 : 70;
-        const show = a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < maxD && a.tagVisible && !(G.state === 'match' && Match.phase === 'results');
+        // (Hide Teammate Display, Settings: none of theirs either, in a match)
+        const show = a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < maxD && a.tagVisible && !(G.state === 'match' && Match.phase === 'results')
+          && !(Settings.data.hideTeam && (G.state === 'match' || G.state === 'spec'));
         if (!a.tagEl) {
           a.tagEl = document.createElement('div'); a.tagEl.className = 'tag' + (a.kind === 'dummy' ? ' dummy' : '');
           const col = a.kind === 'dummy' ? '#ffffff' : (G.state === 'lobby' ? Progress.nameColorOf(a) : this.teamColor(a));
@@ -1351,17 +1418,16 @@ const UI = {
     this.spread = Math.max(0, this.spread - dt * 60);
     const cw = wch || p;
     const move = Math.min(8, Math.hypot(cw.vel.x, cw.vel.z) * 0.5);
-    const gap = S.staticCrosshair ? S.chGap : Math.round((S.chGap + this.spread + move + (cw.grounded ? 0 : 6)) * (1 - cw.ads * 0.7));
+    const g0 = Math.round(S.chGap * (S.chScale || 1));
+    const gap = S.staticCrosshair ? g0 : Math.round((g0 + this.spread + move + (cw.grounded ? 0 : 6)) * (1 - cw.ads * 0.7));
     // no crosshair while emoting; the Uzi aims over its sights, so it keeps the crosshair
-    // (Aiming Animation off: no sights come up, so the crosshair stays)
-    const hideCh = VM.scoped() || (cw.ads > 0.5 && !S.crosshairWhileAiming && !cw.weapon.adsCross && (S.aimAnim !== false || cw.weapon.scope)) || (!wch && G.cam.mode !== 'fp' && !PlayerCtl.tpFight);
+    // (Aiming Animation off: no sights come up, so the crosshair stays). Disabled, or inspecting
+    // (unless Show While Inspecting): none (Settings, Crosshair)
+    const hideCh = S.chOff || VM.scoped() || (cw.inspecting > 0 && !S.chInspect) || (cw.ads > 0.5 && !S.crosshairWhileAiming && !cw.weapon.adsCross && (S.aimAnim !== false || cw.weapon.scope)) || (!wch && G.cam.mode !== 'fp' && !PlayerCtl.tpFight);
     const key = gap + ':' + (hideCh ? 1 : 0);
     if (key !== this.last.ch) {
       this.last.ch = key;
-      const [t, b, l, r] = this.chArms;
-      const L = S.chSize, h = S.chThick / 2;
-      t.style.transform = `translate(${-h}px, ${-gap - L}px)`; b.style.transform = `translate(${-h}px, ${gap}px)`;
-      l.style.transform = `translate(${-gap - L}px, ${-h}px)`; r.style.transform = `translate(${gap}px, ${-h}px)`;
+      this.chPlace(this.ch, gap);
       this.el.crosshair.style.opacity = hideCh ? 0 : 1;
     }
     // aiming a gun: the screen's edge darkens a little as the view zooms in (their ask, 2026-12-10, measured
@@ -1376,9 +1442,11 @@ const UI = {
     } else if (this.slOn) { this.slOn = false; this.drawSpeedLines(0); }
     this.updateWeaponStats(dt);
     // crosshair turns to an X while sliding, easing with the camera tilt (Static: it doesn't, their ask 2026-12-10)
-    const rot = S.staticCrosshair ? 0 : Math.round(clamp((PlayerCtl.slideRoll || 0) / PlayerCtl.SLIDE_ROLL, 0, 1) * 45);
+    // (and its own Rotation, Settings)
+    const rot = (S.chRot || 0) + (S.staticCrosshair ? 0 : Math.round(clamp((PlayerCtl.slideRoll || 0) / PlayerCtl.SLIDE_ROLL, 0, 1) * 45));
     if (this.last.chRot !== rot) { this.last.chRot = rot; this.el.crosshair.style.rotate = rot + 'deg'; }
     this.updateReload(p);
+    this.updateCharge(p);
     if (this.hmT > 0) { this.hmT -= dt; if (this.hmT <= 0) this.el.hitmarker.style.opacity = 0; }
     // grenade: aim arc + fuse countdown
     const cooking = p.alive && (p.nadeState === 'pull' || p.nadeState === 'cocked') && (G.cam.mode === 'fp' || PlayerCtl.tpFight);
@@ -1404,7 +1472,7 @@ const UI = {
     if (this.hurtT > 0) { this.hurtT = Math.max(0, this.hurtT - dt); this.el.hurt.style.opacity = Math.min(1, this.hurtT * 2.5).toFixed(2); }
     if (this.flashT > 0) { this.flashT = Math.max(0, this.flashT - dt); this.el.flash.style.opacity = Math.min(1, this.flashT / FLASH_FADE).toFixed(2); this.last.flash = 1; }
     else if (this.last.flash !== 0) { this.el.flash.style.opacity = 0; this.last.flash = 0; }
-    const hint = G.cam.mode === 'fp' && G.state !== 'lobby' && !Input.locked && Input.scheme === 'mkb' && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results';
+    const hint = G.cam.mode === 'fp' && G.state !== 'lobby' && !Input.locked && Input.scheme === 'mkb' && !G.uiOpen && !Chat.isTyping() && Match.phase !== 'results' && !Input.cursorFree();     // (watching, the cursor is meant to show)
     if (this.last.lock !== hint) { this.last.lock = hint; this.el.lockhint.classList.toggle('hidden', !hint); }
     this.updatePlayerList(dt);
     // Tab: the board, the world blurred behind it (also on the results screen)

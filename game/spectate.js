@@ -135,8 +135,9 @@ const Spec = {
       const f = this.first && Net.agentOf(this.first);
       if (f && f.alive && !f.netHidden) { this.target = f; this.first = 0; } else this.target = this.next(0);
     }
+    const tap = UI.takeSpecTap();                               // (the bar's arrows)
     if (!G.uiOpen && !Chat.isTyping()) {
-      const fwd = Input.mouse.lmbPressed || Input.pressed('Act:specNext'), back = Input.pressed('Act:specPrev');
+      const fwd = Input.mouse.lmbPressed || Input.pressed('Act:specNext') || tap > 0, back = Input.pressed('Act:specPrev') || tap < 0;
       if (fwd || back) {
         this.first = 0;
         const n = this.next(fwd ? 1 : -1);

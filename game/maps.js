@@ -59,7 +59,8 @@ function teamSpawns(z, yaw, count, spread, y) {
   return out;
 }
 const faceCentre = (x, z) => Math.atan2(x, z);
-function spots(list) { return list.map(([x, z, y]) => ({ x, z, y: y || 0, yaw: faceCentre(x, z) })); }
+/** [x, z, y, yaw]: facing the middle unless a yaw is given */
+function spots(list) { return list.map(([x, z, y, yaw]) => ({ x, z, y: y || 0, yaw: yaw !== undefined ? yaw : faceCentre(x, z) })); }
 
 // ============================================================ LOBBY
 /* An indoor hub (2026-12-07, their screenshots of a hall with queue bays; the look is ours).
@@ -216,6 +217,24 @@ function spawnBase(z, w, col) {
   const blue = z < 0;
   return [B(0, z, w, 7, 0.05, col || PAL.floor2, 0, 'tile', false), B(0, z + (blue ? 3.5 : -3.5), w, 0.3, 0.08, blue ? PAL.A : PAL.B, 0, 'neon', false)];
 }
+/* Spawn cover (their ask, 2026-12-14: at the start nobody should be able to see, or shoot, the
+   other side). Every arena has a screen across the front of each team's spawn line: wider than the
+   line and too tall to see over, so every line from one side's spawns to the other's passes through
+   one. You walk out round either end; bots are sent round it too (the map's exits, bots.js viaFor).
+   The FFA spots are places none of the others can see (found by a search over each floor: six on the
+   open Courtyard, ten elsewhere), in an order where five in a row (an FFA start) can't see each other
+   a step off them either, mostly. Checked with the game's own bullet ray between every pair. */
+/** the team's colour in a line along both faces of a screen (`half` each way of x 0 at z, `t` thick) */
+function screenLines(z, half, t, y) {
+  const c = z < 0 ? PAL.A : PAL.B;
+  return [D(0, z - t / 2 - 0.03, half * 2 - 0.6, 0.06, 0.16, c, y, 'neon'), D(0, z + t / 2 + 0.03, half * 2 - 0.6, 0.06, 0.16, c, y, 'neon')];
+}
+/** a panelled screen wall with a trim cap and the team's lines */
+function spawnScreen(z, half, h, col) {
+  return [...W(0, z, half * 2, 0.8, h, 0, col || PAL.wall2), ...screenLines(z, half, 0.8, h - 0.55)];
+}
+/** where a bot walks to get round the two screens at ±z: past each end */
+const screenExits = (z, half) => [[-half - 1.8, z], [half + 1.8, z], [-half - 1.8, -z], [half + 1.8, -z]];
 
 /* ---- Arena: light panels, tall walls. A gate in the middle (walk through it, or up the ramps
    onto its roof), a walkway along one wall with a ramp at each end, a small house with doors and
@@ -224,11 +243,12 @@ function mapArena() {
   const b = [B(0, 0, 60, 60, 0.03, PAL.floor, 0, 'tile', false)];
   for (const [x, z, sx, sz] of [[0, -31, 64, 2], [0, 31, 64, 2], [-31, 0, 2, 60], [31, 0, 2, 60]]) b.push(...W(x, z, sx, sz, 8));
   b.push(...spawnBase(-26.5, 30), ...spawnBase(26.5, 30));
+  // (the screens stand where window walls did: through their windows each side's spawn saw the other's)
+  b.push(...spawnScreen(-20.5, 9, 3.6), ...spawnScreen(20.5, 9, 3.6));
   b.push(T(-4, 0, 0.8, 10, 3.2, PAL.wall2), T(4, 0, 0.8, 10, 3.2, PAL.wall2), T(0, 0, 8.8, 10, 0.6, PAL.wall, 3.2));
   b.push(RAMP(-8.2, 0, 7.6, 4, 3.8, '+x', PAL.ramp), RAMP(8.2, 0, 7.6, 4, 3.8, '-x', PAL.ramp));
   b.push(...W(0, -4.3, 3.4, 0.6, 1.1, 3.8), ...W(0, 4.3, 3.4, 0.6, 1.1, 3.8));
   const s = [];
-  s.push(...PW(0, -20.5, 16, false, 3.2, [[-4.6, 2.4, 1.1, 2.5], [0, 2.4, 1.1, 2.5], [4.6, 2.4, 1.1, 2.5]]));
   s.push(...W(-26.5, -7, 7, 18, 3.2, 0, PAL.wall2));
   s.push(RAMP(-28, -19.5, 4, 7, 3.2, '+z', PAL.ramp), RAMP(-28, 5, 4, 6, 3.2, '-z', PAL.ramp));
   s.push(...W(-23.3, -7, 0.6, 9, 1.1, 3.2));
@@ -243,7 +263,8 @@ function mapArena() {
     id: 'arena', name: 'Arena', size: [60, 60], boxes: b,
     theme: { skyTop: '#3f8ff0', skyHorizon: '#d3e8ff', ground: '#cfd6df' },
     spawns: { a: teamSpawns(-26.5, Math.PI, 5, 3.6), b: teamSpawns(26.5, 0, 5, 3.6),
-      ffa: spots([[-20, -25], [20, 25], [20, -24], [-20, 24], [-9, -9], [9, 9], [-27, -8, 3.2], [27, 8, 3.2], [0, -12], [0, 12]]) },
+      ffa: spots([[18, -16.5, 0, 1.571], [0, -3, 0, 2.88], [18, 16.5, 0, 1.047], [25.5, -9, 0, 0], [-21, -3, 0, 4.974], [1.5, -24, 0, 1.833], [-22.5, 28.5, 0, 5.498], [-9, -4.5, 0, 4.974], [19.5, -9, 0, 1.309], [-16.5, 13.5, 0, 0]]) },
+    exits: screenExits(-20.5, 9),
     waypoints: [[0, -12], [0, 12], [0, 0], [-13, -3], [13, 3], [19, -11], [-19, 11], [-24, -24], [24, 24], [-12, -4], [12, 4],
       [-20, -20], [20, 20], [-6, -23], [6, 23], [-21, 0], [21, 0], [26, -12], [-26, 12]]
   };
@@ -279,6 +300,12 @@ function mapDocks() {
     b.push(B(x, z, sx, sz, 8, C.wall, 0, 'tile'), D(x, z, sx + 0.12, sz + 0.12, 1.0, '#5d646e', 0), D(x, z, sx + 0.1, sz + 0.1, 0.3, C.line, 8));
   }
   b.push(...spawnBase(-28.5, 34, '#959ca5'), ...spawnBase(28.5, 34, '#959ca5'));
+  // the spawn screens: a row of containers, the middle one two high, with the team's lines along the top
+  for (const z of [-24, 24]) {
+    const k = z < 0 ? 1 : -1;
+    b.push(...container(-6 * k, z, false, '#5d6d7e'), ...container(0, z, false, '#d35400'), ...container(0, z, false, '#2c3e50', 2.6), ...container(6 * k, z, false, '#16a085'));
+    b.push(...screenLines(z, 9, 2.6, 2.0));
+  }
   for (const x of [-12.5, 12.5]) b.push(D(x, 0, 0.3, 44, 0.04, C.line, 0));
   for (const z of [-12, 12]) b.push(D(0, z, 18, 0.3, 0.04, C.line, 0));
   // the warehouse
@@ -292,7 +319,7 @@ function mapDocks() {
   s.push(D(-25.25, -16.5, 0.1, 7, 0.08, C.line, 0), D(-22.75, -16.5, 0.1, 7, 0.08, C.line, 0));
   s.push(...container(20, -8, true, '#e67e22'), ...container(20, -8, true, '#b9561d', 2.6));
   s.push(...container(-16.5, -4.6, false, '#8e44ad'));
-  s.push(...crates(-4, -16, 2), ...crates(6.5, -13, 1), ...crates(27, -22.5, 2), ...barrels(-28, -24), ...barrels(8.5, -25.5));
+  s.push(...crates(-4, -16, 2), ...crates(6.5, -13, 1), ...crates(27, -22.5, 2), ...barrels(-28, -24), ...barrels(13, -30.6));
   b.push(...s, ...rot180(s));
   // a gantry crane across the yard (its legs are posts in the way)
   for (const x of [-30.5, 30.5]) for (const z of [-3, 3]) b.push(B(x, z, 0.8, 0.8, 15, '#f2b134', 0, 'smooth'));
@@ -301,7 +328,8 @@ function mapDocks() {
     id: 'docks', name: 'Docks', size: [64, 64], boxes: b,
     theme: { skyTop: '#3d86e0', skyHorizon: '#d6e7f7', ground: '#8f969e' },
     spawns: { a: teamSpawns(-28.5, Math.PI, 5, 3.6), b: teamSpawns(28.5, 0, 5, 3.6),
-      ffa: spots([[-24, -27], [24, 27], [24, -26], [-24, 26], [-24, -10, 2.6], [24, 10, 2.6], [0, -10], [0, 10], [-28, 3], [28, -3]]) },
+      ffa: spots([[5.5, -15.5, 0, 2.88], [16, 8.5, 0, 1.571], [25, -30.5, 0, 2.618], [-11, 29.5, 0, 6.021], [4, 5.5, 0, 0.524], [-12.5, 5.5, 0, 5.76], [-21.5, -20, 0, 4.189], [29.5, -8, 0, 2.618], [-27.5, 7, 0, 5.76], [13, 23.5, 0, 1.047]]) },
+    exits: screenExits(-24, 9),
     waypoints: [[2, -3], [-2, 3], [-6, -4], [6, 4], [0, -10], [0, 10], [-14, 0], [14, 0], [-20.5, -16], [20.5, 16], [-21, -9], [21, 9],
       [-12, -14], [12, 14], [26, -14], [-26, 14], [-8, -22], [8, 22], [-28, 0], [28, 0]]
   };
@@ -352,6 +380,7 @@ function mapPlaza() {
     b.push(...house(x, z, sx, sz, h, col));
   }
   b.push(...spawnBase(-28, 30, C.street), ...spawnBase(28, 30, C.street));
+  b.push(...spawnScreen(-23.5, 8.5, 3.4, '#e3d3b8'), ...spawnScreen(23.5, 8.5, 3.4, '#e3d3b8'));
   b.push(B(0, 0, 64, 9, 0.04, C.street, 0, 'tile', false), B(0, 0, 9, 64, 0.04, C.street, 0, 'tile', false));
   // fountain
   b.push(B(0, 0, 7, 7, 0.8, '#d8d0c2', 0, 'tile'), B(0, 0, 6, 6, 0.06, '#5bb8f0', 0.8, 'glass', false), T(0, 0, 1.2, 1.2, 2.4, '#e8e1d4'),
@@ -362,7 +391,7 @@ function mapPlaza() {
   s.push(T(-10.8, -14, 2.4, 12, 3.2, '#d8c9b2'), RAMP(-10.8, -5, 2.4, 6, 3.2, '-z', '#cdbea7'), ...W(-9.75, -15, 0.3, 7, 1.0, 3.2, '#f4efe6'));
   s.push(...stall(-6.5, -16, '#e74c3c'), ...stall(7, -19, '#2e86de'));
   s.push(...crates(5, -9, 1), ...crates(-27, -9, 2), ...barrels(26, -24));
-  s.push(B(-10.5, -24, 2, 2, 0.7, '#b8a58a', 0, 'tile'), ...tree(-10.5, -24, 1, 0.7), B(10.5, -9, 2, 2, 0.7, '#b8a58a', 0, 'tile'), ...tree(10.5, -9, 1, 0.7));
+  s.push(B(-12.5, -28.5, 2, 2, 0.7, '#b8a58a', 0, 'tile'), ...tree(-12.5, -28.5, 1, 0.7), B(10.5, -9, 2, 2, 0.7, '#b8a58a', 0, 'tile'), ...tree(10.5, -9, 1, 0.7));
   s.push(...lamp(-5.5, -6), ...lamp(25, -5.5), ...lamp(-25, -26));
   s.push(...W(-28, -4, 1, 5, 1.4, 0, '#d8c9b2'));
   b.push(...s, ...rot180(s));
@@ -370,7 +399,8 @@ function mapPlaza() {
     id: 'plaza', name: 'Plaza', size: [64, 64], boxes: b,
     theme: { skyTop: '#4a92ee', skyHorizon: '#e3eefb', ground: '#b9ad9c' },
     spawns: { a: teamSpawns(-28, Math.PI, 5, 3.4), b: teamSpawns(28, 0, 5, 3.4),
-      ffa: spots([[-27, -27], [27, 27], [27, -27], [-27, 27], [-27, 0], [27, 0], [-5, -12], [5, 12], [-10.8, -14, 3.2], [10.8, 14, 3.2]]) },
+      ffa: spots([[-21.5, 4, 0, 4.974], [2.5, 16, 0, 0.262], [-8, 29.5, 0, 4.974], [-29, -30.5, 0, 4.451], [28, -18.5, 0, 2.88], [19, -3.5, 0, 1.833], [-2, -14, 0, 3.403], [-26, 10, 0, 0], [8.5, -26, 0, 1.571], [26.5, 13, 0, 0.262]]) },
+    exits: screenExits(-23.5, 8.5),
     waypoints: [[0, -6], [0, 6], [-6, 0], [6, 0], [-16, 0], [16, 0], [-27, 0], [27, 0], [-8, -12], [8, 12], [-27, -14], [27, 14],
       [0, -20], [0, 20], [-9, -22], [9, 22], [8, -14], [-8, 14], [27, -16], [-27, 16]]
   };
@@ -383,6 +413,8 @@ function mapCourtyard() {
   const b = [B(0, 0, 60, 60, 0.03, C.floor, 0, 'tile', false)];
   for (const [x, z, sx, sz] of [[0, -31, 64, 2], [0, 31, 64, 2], [-31, 0, 2, 60], [31, 0, 2, 60]]) b.push(B(x, z, sx, sz, 7, C.wall, 0, 'tile'), B(x, z, sx + 0.4, sz + 0.4, 0.5, C.roof, 7, 'smooth'));
   b.push(...spawnBase(-26.5, 26, C.path), ...spawnBase(26.5, 26, C.path));
+  // the spawn screens: a tall hedge (in place of two low ones)
+  for (const z of [-21.8, 21.8]) b.push(B(0, z, 18, 1.6, 3.6, C.hedge2, 0, 'smooth'), ...screenLines(z, 9, 1.6, 3.05));
   b.push(B(0, 0, 4, 46, 0.04, C.path, 0, 'tile', false), B(0, 0, 40, 4, 0.04, C.path, 0, 'tile', false));
   // pavilion: a step, a platform, four pillars and a tiled roof
   b.push(T(0, 0, 13, 13, 0.5, C.stone), T(0, 0, 11, 11, 1.0, C.stone));
@@ -395,8 +427,7 @@ function mapCourtyard() {
   s.push(B(-27.5, -12, 6, 20, 0.4, C.roof, 4, 'tile'), ...W(-25, -15, 0.6, 4.6, 1.1, 0, C.stone));
   // hedges
   s.push(B(-14, -13, 8, 1.4, 1.6, C.hedge, 0, 'smooth'), B(-17.3, -16.3, 1.4, 5.2, 1.6, C.hedge, 0, 'smooth'));
-  s.push(B(11, -15, 1.4, 7, 2.6, C.hedge2, 0, 'smooth'), B(14, -9, 7, 1.4, 1.6, C.hedge, 0, 'smooth'), B(4.5, -21, 5, 1.4, 1.6, C.hedge, 0, 'smooth'));
-  s.push(B(-6, -20.5, 3, 1.4, 1.6, C.hedge, 0, 'smooth'));
+  s.push(B(11, -15, 1.4, 7, 2.6, C.hedge2, 0, 'smooth'), B(14, -9, 7, 1.4, 1.6, C.hedge, 0, 'smooth'));
   // pond with a stone rim (step over it), a lantern, trees
   s.push(B(17.5, -21, 8, 6, 0.35, C.stone, 0, 'tile'), B(17.5, -21, 7, 5, 0.06, '#5bb8f0', 0.35, 'glass', false));
   s.push(...lamp(-9, -7), ...tree(-25.5, -27, 1.1), ...tree(24, -14, 0.9), ...crates(-20, -6, 1));
@@ -405,7 +436,8 @@ function mapCourtyard() {
     id: 'courtyard', name: 'Courtyard', size: [60, 60], boxes: b,
     theme: { skyTop: '#3d8de8', skyHorizon: '#e4eefb', ground: '#c8bea9' },
     spawns: { a: teamSpawns(-26.5, Math.PI, 5, 3.4), b: teamSpawns(26.5, 0, 5, 3.4),
-      ffa: spots([[-22, -24], [22, 24], [22, -25], [-22, 25], [-27, -12], [27, 12], [-8, -8], [8, 8], [0, 0, 1.0], [-14, 6]]) },
+      ffa: spots([[3, 28.5, 0, 5.236], [-22.5, -28.5, 0, 3.927], [28.5, -16.5, 0, 2.618], [-28.5, 10.5, 0, 5.236], [9, -13.5, 0, 2.356], [21, -12, 0, 2.094]]) },
+    exits: screenExits(-21.8, 9),
     waypoints: [[0, -9], [0, 9], [-9, 0], [9, 0], [0, 0, 1.0], [-20, -12], [20, 12], [-14, -18], [14, 18], [17, -12], [-17, 12],
       [-27, -12], [27, 12], [6, -18], [-6, 18], [-10, -24], [10, 24], [22, -6], [-22, 6]]
   };

@@ -128,6 +128,7 @@ const Boot = {
       Pad.init(); Mobile.init();            // (a controller, the touch buttons: pad.js, mobile.js)
       UI.keyHints(); Input.onScheme.push(() => UI.keyHints());
       Social.init();
+      Admin.init();
       Lobby.enter();
       World.prewarm();
       addEventListener('pointerdown', () => Sfx.init());

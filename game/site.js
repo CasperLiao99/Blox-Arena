@@ -39,7 +39,8 @@
     if (!tok.get()) return null;
     try { const w = JSON.parse(lsGet('bloxarena.who') || 'null'); return w && typeof w.name === 'string' ? w : null; } catch (e) { return null; }
   }
-  const setWho = r => lsSet('bloxarena.who', JSON.stringify({ name: String(r.name), dn: String(r.dn || r.name), id: +r.id || null, dnNext: +r.dnNext || 0 }));
+  const setWho = r => lsSet('bloxarena.who', JSON.stringify({ name: String(r.name), dn: String(r.dn || r.name), id: +r.id || null, dnNext: +r.dnNext || 0,
+    role: r.role === 'owner' || r.role === 'admin' ? r.role : null }));      // (role: the Owner or an admin, server.js roleOf)
 
   // ---------------------------------------------------------------- the theme
   /* Roblox's (their ask, 2026-12-09): System, the default, follows the computer's light or dark
@@ -281,6 +282,35 @@
   #toast.on { opacity: 1; scale: 1; } #toast.bad { border-color: rgb(255,85,127); }
   .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--rule); border-top-color: var(--fg); animation: spin .8s linear infinite; margin: 30px auto; }
   @keyframes spin { to { rotate: 360deg; } }
+  /* the Owner's and admins' (their ask, 2026-12-13): Kick (orange) and Ban (red) open a box in the middle of the page
+     (the reason, a ban's length years to seconds, Cancel and Kick / Ban, an X at its top right; a click off it closes it) */
+  .btn.red { background: rgba(232,46,62,.7); } .btn.gold { background: rgba(255,200,60,.6); } .btn.purple { background: rgba(170,110,255,.6); }
+  html[data-theme=light] .btn.red { background: rgba(222,38,55,.9); } html[data-theme=light] .btn.gold { background: rgba(232,170,20,.92); } html[data-theme=light] .btn.purple { background: rgba(140,80,240,.88); }
+  .mod { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; background: rgba(8,10,15,.55); animation: fade .16s var(--sine); }
+  @keyframes fade { from { opacity: 0; } }
+  .mbox { position: relative; width: 460px; max-width: 100%; max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 8px; animation: pop .3s var(--back); }
+  .mbox.wide { width: 600px; }
+  .mbox h2 { margin: 0 44px 0 0; font-size: 22px; overflow-wrap: anywhere; }
+  .mx { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; padding: 0; border-radius: 6px; border: 2px solid var(--line); background: rgba(0,0,0,.6);
+    display: grid; place-items: center; cursor: pointer; transition: scale .1s var(--sine), background .15s var(--sine); }
+  .mx:hover { background: var(--pink); } .mx:active { scale: .9; }
+  .mx svg { width: 17px; height: 17px; fill: #fff; }
+  .mbox textarea { min-height: 0; resize: none; }
+  .mlen { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .mlen label { display: grid; gap: 4px; justify-items: center; min-width: 0; font: 700 11px Montserrat, sans-serif; color: var(--fg2); }
+  .mlen input { width: 100%; height: 40px; padding: 0; text-align: center; border-radius: 6px; border: 2px solid var(--line); background: var(--field); color: var(--fg);
+    font: 800 16px Montserrat, sans-serif; outline: none; }
+  .mlen input:focus { border-color: rgb(255,85,127); background: var(--field-on); }
+  .msum { padding: 8px 10px; border-radius: 6px; background: var(--well2); font-weight: 700; font-size: 13px; text-align: center; }
+  .msum.perm, .msum.bad { color: var(--ink-red); }
+  .macts { display: flex; gap: 10px; margin-top: 4px; } .macts .btn { flex: 1; height: 42px; font-size: 15px; }
+  .mamt { display: flex; gap: 8px; justify-content: center; } .mamt input { width: 180px; text-align: center; font-size: 20px; font-weight: 800; }
+  .mq { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .bannote { padding: 10px 12px; border-radius: 6px; background: rgba(232,46,62,.18); border: 2px solid rgba(232,46,62,.6); font-weight: 700; line-height: 1.45; }
+  .tag.ban { background: rgba(232,46,62,.6); } .tag.adm { background: rgba(255,200,60,.5); }
+  .bl .li { align-items: flex-start; } .bl .nm { gap: 3px; } .bl .nm .why { font-size: 13px; color: var(--fg); white-space: normal; overflow-wrap: anywhere; }
+  .bl .nm .perm { color: var(--ink-red); font-weight: 800; } .bl .acts { display: grid; gap: 6px; flex: none; width: 110px; }
+  @media (max-width: 720px) { .mlen { grid-template-columns: repeat(4, 1fr); } }
   @media (max-width: 720px) { .nav { gap: 10px; padding: 0 10px; } .logo { font-size: 16px; } .srch { flex-basis: 150px; min-width: 120px; } .nav-r .me span { display: none; } h1 { font-size: 24px; } .body { width: 150px; height: 225px; } }
   `;
 
@@ -392,7 +422,7 @@
     const q = active === 'search' ? (new URLSearchParams(location.search).get('q') || '') : '';
     $('#nav').innerHTML = `<a class="logo" href="/home">BLOX <b>ARENA</b></a><nav>`
       + link('/home', 'Home', 'home') + (me ? link(profUrl(me.name, me.id), 'Profile', 'me') : '') + link('/friends', 'Friends', 'friends')
-      + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + `</nav>`
+      + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + (me && me.role ? link('/bans', 'Bans', 'bans') : '') + `</nav>`
       + `<form class="srch" role="search" action="/search" autocomplete="off"><svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>`
       + `<input type="search" name="q" maxlength="20" placeholder="Search players" aria-label="Search players" spellcheck="false" value="${esc(q)}"><div class="sdrop hidden" role="listbox"></div></form>`
       + `<div class="nav-r"><a class="btn" href="/play">PLAY</a>`
@@ -454,7 +484,7 @@
     const w = who();
     if (w && w.name) return w;
     const r = await call('acct');
-    if (r.ok && r.card) { setWho({ name: r.card.n, dn: r.card.dn, id: r.card.id }); nav(); return who(); }
+    if (r.ok && r.card) { setWho({ name: r.card.n, dn: r.card.dn, id: r.card.id, role: r.role }); nav(); return who(); }
     if (r.out) tok.drop();
     return null;
   }
@@ -644,15 +674,18 @@
     // (found by username: the address becomes the User ID one, as Roblox's)
     if (c.id && location.pathname !== profUrl(c.n, c.id)) history.replaceState(null, '', profUrl(c.n, c.id));
     if (self) {
-      setWho({ name: c.n, dn: c.dn, id: c.id, dnNext: (who() || {}).dnNext });
+      setWho({ name: c.n, dn: c.dn, id: c.id, dnNext: (who() || {}).dnNext, role: r.mod ? r.mod.me : null });
       if (active !== 'me') { active = 'me'; nav(); }
     }
     const online = r.on !== undefined ? (r.on ? `<span class="tag on">${esc(where(r.on).toUpperCase())}</span>` : `<span class="tag">OFFLINE</span>`) : '';
+    const md = r.mod || null;           // (to an admin: roles, whether they're in the game, their ban)
     page().innerHTML = `<div class="panel prof">${avatar(c, true)}<div class="info">`
       + `<div><h1>${esc(nameOf(c))}</h1><div class="sub">@${esc(c.n)}</div></div>`
-      + `<div class="tags"><span class="tag lv">LEVEL ${num(c.lv)}</span>${c.prem ? '<span class="tag prem">PREMIUM</span>' : ''}${online}</div>`
+      + `<div class="tags"><span class="tag lv">LEVEL ${num(c.lv)}</span>${c.prem ? '<span class="tag prem">PREMIUM</span>' : ''}${online}`
+      + (md && md.r ? `<span class="tag adm">${md.r === 'owner' ? 'OWNER' : 'ADMIN'}</span>` : '') + (md && md.ban ? '<span class="tag ban">BANNED</span>' : '') + `</div>`
       + `<div class="meta"><span>Friends</span><span>${num(r.nf)}</span><span>Joined</span><span>${date(c.at)}</span>`
       + `<span>User ID</span><span>${num(c.id)}</span>${r.on === undefined || !r.on ? `<span>Last online</span><span>${c.seen ? ago(c.seen) : '—'}</span>` : ''}</div>`
+      + (md && md.ban ? `<div class="bannote">${banText(md.ban)}</div>` : '')
       + `<div class="row" id="acts"></div></div></div>`
       + `<div class="panel" style="--i:1"><h2>About</h2><div id="about"></div></div>`
       + `<div class="panel" style="--i:2"><h2>Stats</h2><div class="stats">`
@@ -696,8 +729,16 @@
       else if (rel !== 'blocked') h += B('add', '', 'ADD FRIEND');
       h += rel === 'blocked' ? B('unblock', 'dark', 'UNBLOCK') : B('block', 'pink', 'BLOCK');
     }
+    // the Owner's and admins': Kick (in the game now), Ban (or their ban: Change it, Unban); the Owner's
+    // Make Admin and Send Cubes
+    const md = r.mod;
+    if (md && rel !== 'self') {
+      if (md.can) h += (md.ing ? B('kick', 'orange', 'KICK') : '') + (md.ban ? B('banedit', 'blue', 'CHANGE BAN') + B('unban', '', 'UNBAN') : B('ban', 'red', 'BAN'));
+      if (md.me === 'owner') h += B('admin', 'gold', md.r === 'admin' ? 'REMOVE ADMIN' : 'MAKE ADMIN') + B('cubes', 'purple', 'SEND CUBES');
+    }
     el.innerHTML = h;
     const redo = async (res, ok) => { if (said(res, ok)) profile(c.id ? { id: c.id } : { name: c.n }); };
+    const again = () => profile(c.id ? { id: c.id } : { name: c.n }), t = { name: c.n, dn: nameOf(c) };
     const act = {
       add: () => call('freq', { name: c.n }).then(x => redo(x, 'Friend request sent')),
       acc: () => call('facc', { name: c.n }).then(x => redo(x, 'You\'re friends now!')),
@@ -708,10 +749,148 @@
     $$('button[data-k]', el).forEach(b => {
       const k = b.dataset.k;
       if (!me && k !== 'unblock') { b.onclick = goLogin; return; }
-      if (k === 'unf') twice(b, 'UNFRIEND? CLICK AGAIN', () => call('fdel', { name: c.n }).then(x => redo(x, 'Unfriended')));
+      if (k === 'kick' || k === 'ban') b.onclick = () => modBox(k, t, null, again);
+      else if (k === 'banedit') b.onclick = () => modBox('edit', t, md.ban, again);
+      else if (k === 'unban') twice(b, 'UNBAN? CLICK AGAIN', () => call('unban', { id: md.ban.id }).then(x => redo(x, nameOf(c) + ' can play again')));
+      else if (k === 'admin') twice(b, md.r === 'admin' ? 'REMOVE? CLICK AGAIN' : 'MAKE ADMIN? CLICK AGAIN',
+        () => call('setadmin', { name: c.n, on: md.r === 'admin' ? 0 : 1 }).then(x => redo(x, md.r === 'admin' ? nameOf(c) + ' isn\'t an admin any more' : nameOf(c) + ' is an admin now')));
+      else if (k === 'cubes') b.onclick = () => cubesBox(t);
+      else if (k === 'unf') twice(b, 'UNFRIEND? CLICK AGAIN', () => call('fdel', { name: c.n }).then(x => redo(x, 'Unfriended')));
       else if (k === 'block') twice(b, 'BLOCK? CLICK AGAIN', () => call('block', { name: c.n, on: 1 }).then(x => redo(x, 'Blocked')));
       else b.onclick = busy(b, act[k]);
     });
+  }
+
+  // ---------------------------------------------------------------- the Owner's and admins' (server.js roleOf)
+  /* Their ask (2026-12-13): an admin's Ban on a profile opens the game's box (admin.js): the reason, how
+     long (years down to seconds; every box at 0: for good), Cancel and Ban, an X at its top right; Kick too
+     when they're in the game. /bans: every ban, who made it, why, from when until when; Change and Unban */
+  const UNITS = [['y', 'Years', 31536000, 100], ['mo', 'Months', 2592000, 1200], ['w', 'Weeks', 604800, 5200], ['d', 'Days', 86400, 36500],
+    ['h', 'Hours', 3600, 99999], ['m', 'Minutes', 60, 99999], ['s', 'Seconds', 1, 99999]];
+  const BAN_MAX = 100 * 31536000;
+  const X_SVG = '<svg viewBox="0 0 24 24"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z"/></svg>';
+  const when = ms => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  function lenWords(sec) {
+    const out = [];
+    for (const [, nm, u] of UNITS) { const k = Math.floor(sec / u); sec -= k * u; if (k > 0) out.push(`${k.toLocaleString()} ${(k === 1 ? nm.slice(0, -1) : nm).toLowerCase()}`); }
+    return out.slice(0, 2).join(', ') || '0 seconds';
+  }
+  /** a ban in a line: until when (or for good), who by, why */
+  function banText(b) {
+    return (b.until ? `Banned until <b>${esc(when(b.until))}</b>` : 'Banned <b>for good</b>') + ` by <b>${esc(b.byDn || b.by)}</b> on ${esc(when(b.at))}`
+      + (b.why ? `<br>Reason: ${esc(b.why)}` : '');
+  }
+  /** a box in the middle of the page: an X at its top right; a click off it, or Esc, closes it */
+  function modal(html, cls) {
+    closeModal();
+    const ov = document.createElement('div');
+    ov.className = 'mod'; ov.id = 'mod';
+    ov.innerHTML = `<div class="panel mbox ${cls || ''}" role="dialog" aria-modal="true"><button class="mx" data-x aria-label="Close">${X_SVG}</button>${html}</div>`;
+    document.body.appendChild(ov);
+    let downOff = false;
+    ov.addEventListener('mousedown', e => { downOff = e.target === ov; });
+    ov.addEventListener('click', e => { if (e.target === ov && downOff) closeModal(); downOff = false; });
+    $$('[data-x]', ov).forEach(b => { b.onclick = closeModal; });
+    return $('.mbox', ov);
+  }
+  function closeModal() { const m = $('#mod'); if (m) m.remove(); }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#mod')) closeModal(); });
+  /** Kick, Ban, or Change a ban (b): t = { name: their username, dn: their name }; done: after it worked */
+  function modBox(kind, t, b, done) {
+    const ban = kind !== 'kick', edit = kind === 'edit';
+    const go = kind === 'kick' ? ['orange', 'KICK'] : edit ? ['blue', 'SAVE'] : ['red', 'BAN'];
+    const box = modal(`<h2>${kind === 'kick' ? 'Kick ' + esc(t.dn) : edit ? 'Change ' + esc(t.dn) + '\'s Ban' : 'Ban ' + esc(t.dn)}</h2>`
+      + `<div class="sub">${t.name ? '@' + esc(t.name) : 'Guest'}${edit ? ' · banned ' + esc(when(b.at)) + ' by ' + esc(b.byDn || b.by) : ''}</div>`
+      + `<label class="f">Reason<textarea maxlength="200" rows="3" placeholder="Why${kind === 'kick' ? ' kick them' : ' ban them'}? They'll see this."></textarea></label>`
+      + (ban ? `<label class="f">${edit ? 'Ban length, from when it started' : 'Ban length'}</label><div class="mlen">`
+        + UNITS.map(([k, nm]) => `<label><input type="text" inputmode="numeric" maxlength="5" value="0" data-u="${k}" autocomplete="off">${nm}</label>`).join('') + `</div><div class="msum"></div>` : '')
+      + `<div class="err"></div><div class="macts"><button class="btn dark" data-x>CANCEL</button><button class="btn ${go[0]}" data-go>${go[1]}</button></div>`, ban ? 'wide' : '');
+    $$('[data-x]', box).forEach(x => { x.onclick = closeModal; });
+    const why = $('textarea', box), ins = $$('.mlen input', box), sum = $('.msum', box), err = $('.err', box), btn = $('[data-go]', box);
+    if (edit) {
+      why.value = b.why || '';
+      let left = b.until ? Math.max(0, Math.round((b.until - b.at) / 1000)) : 0;
+      for (const [k, , u] of UNITS) { const q = Math.floor(left / u); left -= q * u; ins.find(i => i.dataset.u === k).value = String(q); }
+    }
+    const lenS = () => { let x = 0; for (const [k, , u, max] of UNITS) x += Math.min(max, Math.floor(+ins.find(i => i.dataset.u === k).value || 0)) * u; return x > BAN_MAX ? null : x; };
+    const sumUp = () => {
+      if (!sum) return;
+      const x = lenS(), from = edit ? b.at : Date.now();
+      sum.classList.toggle('perm', x === 0); sum.classList.toggle('bad', x === null);
+      sum.textContent = x === null ? 'That\'s longer than a ban can be (100 years).' : x === 0 ? 'Permanent: with every box at 0, the ban is for good.'
+        : from + x * 1000 <= Date.now() ? lenWords(x) + ': that\'s over already, so saving ends the ban now.' : `${lenWords(x)} · ends ${when(from + x * 1000)}`;
+    };
+    for (const i of ins) {
+      i.addEventListener('input', () => { i.value = i.value.replace(/\D/g, '').replace(/^0+(?=\d)/, ''); sumUp(); });
+      i.addEventListener('focus', () => i.select());
+      i.addEventListener('blur', () => { if (!i.value) i.value = '0'; });
+    }
+    sumUp();
+    btn.onclick = busy(btn, async () => {
+      const dur = ban ? lenS() : 0;
+      if (dur === null) { err.textContent = 'That\'s longer than a ban can be (100 years).'; return; }
+      err.textContent = '';
+      const body = edit ? { id: b.id, dur, why: why.value.trim() } : Object.assign({ name: t.name, why: why.value.trim() }, ban ? { dur } : {});
+      const r = await call(edit ? 'banedit' : kind, body);
+      if (r.out) { goLogin(); return; }
+      if (!r.ok) { err.textContent = r.error || 'That didn\'t work.'; return; }
+      closeModal();
+      toast(kind === 'kick' ? 'You kicked ' + t.dn : edit ? t.dn + '\'s ban is changed' : 'You banned ' + t.dn + (r.ban && r.ban.until ? ' until ' + when(r.ban.until) : ' for good'));
+      if (done) done();
+    });
+    why.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); btn.click(); } });
+    why.focus();
+  }
+  /** the Owner's Send Cubes: free, to anyone (the game's Send Gift, server.js gift) */
+  function cubesBox(t) {
+    const box = modal(`<h2>Send ${esc(t.dn)} Cubes</h2><div class="sub">As the Owner, yours are free. They get them the next time they're in the game.</div>`
+      + `<div class="mamt"><input type="text" inputmode="numeric" maxlength="7" value="100" autocomplete="off"></div>`
+      + `<div class="mq">${[10, 100, 500, 1000, 10000, 100000].map(q => `<button class="btn sm dark" data-q="${q}">${q.toLocaleString()}</button>`).join('')}</div>`
+      + `<div class="err"></div><div class="macts"><button class="btn dark" data-x>CANCEL</button><button class="btn purple" data-go>SEND</button></div>`);
+    $$('[data-x]', box).forEach(x => { x.onclick = closeModal; });
+    const inp = $('.mamt input', box), err = $('.err', box), btn = $('[data-go]', box);
+    inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, ''); });
+    $$('[data-q]', box).forEach(q => { q.onclick = () => { inp.value = q.dataset.q; }; });
+    btn.onclick = busy(btn, async () => {
+      const k = Math.floor(+inp.value) || 0;
+      if (k < 1) { err.textContent = 'Pick how many.'; return; }
+      const r = await call('gift', { name: t.name, cubes: k });
+      if (r.out) { goLogin(); return; }
+      if (!r.ok) { err.textContent = r.error || 'That didn\'t work.'; return; }
+      closeModal();
+      toast(`Sent ${t.dn} ${k.toLocaleString()} cubes`);
+    });
+    inp.focus(); inp.select();
+  }
+  /** /bans: every ban on now, then the latest ones over (admins only) */
+  let banTab = 'on';
+  async function bansPage() {
+    title('Bans');
+    const me = await ensureWho();
+    if (!me) { needLogin('The Bans page is for admins.'); return; }
+    const r = await call('bans');
+    if (r.out) { goLogin(); return; }
+    if (!r.ok) { page().innerHTML = `<div class="panel hero"><h1>Bans</h1><div class="sub">${esc(r.error || 'That didn\'t work.')}</div><a class="btn" href="/home">HOME</a></div>`; return; }
+    const list = banTab === 'on' ? r.on : r.past, now = Date.now();
+    const row = (b, i) => {
+      const nm = b.n ? `<a href="${profUrl(b.n, b.uid)}">${esc(b.dn || b.n)}</a><span>@${esc(b.n)}</span>` : `<b>${esc(b.dn || 'Guest')}</b><span>Guest (by their device)</span>`;
+      const end = b.off ? `Lifted by <b>${esc(b.off.byDn || b.off.by)}</b> · ${esc(when(b.off.at))}` : !b.until ? '<span class="perm">For good</span>'
+        : b.until > now ? `Until <b>${esc(when(b.until))}</b> · ${esc(lenWords(Math.ceil((b.until - now) / 60000) * 60))} left` : `Ended ${esc(when(b.until))}`;
+      return `<div class="li" style="--i:${Math.min(i, 12)}"><div class="nm">${nm}<span class="why">${b.why ? 'Reason: ' + esc(b.why) : 'No reason given'}</span>`
+        + `<span>Banned by <b>${esc(b.byDn || b.by)}</b> · ${esc(when(b.at))}</span><span>${end}</span>`
+        + (b.ed ? `<span>Changed by <b>${esc(b.ed.byDn || b.ed.by)}</b> · ${esc(when(b.ed.at))}</span>` : '') + `</div>`
+        + (b.live ? `<div class="acts"><button class="btn sm blue" data-e="${b.id}">CHANGE</button><button class="btn sm" data-u="${b.id}">UNBAN</button></div>` : '') + `</div>`;
+    };
+    page().innerHTML = `<div class="panel"><h1>Bans</h1><div class="sub" style="margin:4px 0 14px">Every ban, who made it and why. Change a ban's length or reason, or lift it.</div>`
+      + `<div class="tabs" style="margin-bottom:12px"><a href="#" data-t="on"${banTab === 'on' ? ' class="on"' : ''}>On now<span class="dot">${r.on.length}</span></a>`
+      + `<a href="#" data-t="past"${banTab === 'past' ? ' class="on"' : ''}>Over</a></div>`
+      + `<div class="list bl">${list.length ? list.map(row).join('') : `<div class="empty">${banTab === 'on' ? 'Nobody is banned.' : 'No bans are over yet.'}</div>`}</div></div>`;
+    $$('[data-t]').forEach(a => { a.onclick = e => { e.preventDefault(); banTab = a.dataset.t; bansPage(); }; });
+    $$('[data-e]').forEach(btn => { btn.onclick = () => { const b = r.on.find(x => x.id === +btn.dataset.e); if (b) modBox('edit', { name: b.n, dn: b.dn || b.n || 'Guest' }, b, bansPage); }; });
+    $$('[data-u]').forEach(btn => twice(btn, 'SURE?', async () => {
+      const b = r.on.find(x => x.id === +btn.dataset.u), x = await call('unban', { id: +btn.dataset.u });
+      if (said(x, (b ? b.dn || b.n || 'Guest' : 'They') + ' can play again')) bansPage();
+    }));
   }
 
   // ---------------------------------------------------------------- /search?q=
@@ -860,7 +1039,8 @@
     if (r.out) { goLogin(); return; }
     if (!r.ok) { page().innerHTML = `<div class="panel empty">${esc(r.error)}</div>`; return; }
     const c = r.card, w = who();
-    setWho({ name: c.n, dn: c.dn, id: c.id, dnNext: w ? w.dnNext : 0 });
+    setWho({ name: c.n, dn: c.dn, id: c.id, dnNext: w ? w.dnNext : 0, role: r.role });
+    if (!w || (w.role || null) !== (r.role || null)) nav();           // (made an admin, or not one now: the Bans link)
     const next = w && w.dnNext > Date.now() ? w.dnNext : 0;
     const pr = r.pr || { req: 1, join: 1 };
     page().innerHTML = `<div class="panel"><div class="row"><div class="grow"><h1>Account</h1><div class="sub">@${esc(c.n)}</div></div><button class="btn pink" id="out">LOG OUT</button></div>`
@@ -1063,11 +1243,11 @@
     const me = who();
     active = mi ? (me && +me.id === +mi[1] ? 'me' : '') : mn ? (me && me.name.toLowerCase() === mn[1].toLowerCase() ? 'me' : '')
       : p === '/home' || (p === '/' && !q.get('ps')) ? 'home' : p.startsWith('/friends') ? 'friends' : p === '/private-server' ? 'ps' : p === '/account' ? 'account'
-      : p === '/login' ? 'login' : p === '/signup' ? 'signup' : p === '/search' ? 'search' : '';
+      : p === '/login' ? 'login' : p === '/signup' ? 'signup' : p === '/search' ? 'search' : p === '/bans' ? 'bans' : '';
     frame();
     const go = mi ? profile({ id: mi[1] }) : mn ? profile({ name: mn[1] }) : p === '/search' ? search()
       : p === '/friends' ? friends('friends') : p === '/friends/requests' ? friends('requests') : p === '/friends/blocked' ? friends('blocked')
-      : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : p === '/signup' ? signup()
+      : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : p === '/signup' ? signup() : p === '/bans' ? bansPage()
       : p === '/share' || (p === '/' && q.get('ps')) ? share(q.get('ps')) : p === '/' && q.get('join') ? joinLink(q.get('join')) : home();
     // (the page pops in once; drawn again after a change, it just changes)
     Promise.resolve(go).catch(e => { page().innerHTML = `<div class="panel empty">Something went wrong: ${esc(e && e.message)}</div>`; })

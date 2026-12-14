@@ -74,13 +74,14 @@ const VM = {
     detachWeapon(this.att);
     this.weaponId = id;
     this.att = attachWeapon(this.rig, id);
+    if (WEAPON_DEFS[id].charge) Bow.setup(this.att);                  // (it bends as it's drawn: bow.js)
     this.attFor = this.owner();
     Progress.applyWrap(this.att, Progress.wrapFor(this.attFor, id));
     Charms.put(this.att, Progress.charmFor(this.attFor, id), true);
     for (const o of this.att.objects) o.traverse(m => { if (m.isMesh && !m.userData.charm) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; } });     // (its charm keeps its own: no shadows in first person)
     const def = WEAPON_DEFS[id];
     if (this.flash.parent) this.flash.parent.remove(this.flash);
-    if (this.att.parts.body && def.mag) {
+    if (this.att.parts.body && def.mag && !def.noFlash) {             // (no flash off a bow or a dagger)
       const pts = Assets.points(def.model);
       this.flash.position.copy(pts.muzzle).add(new THREE.Vector3(0, 0, -0.06));
       this.att.parts.body.add(this.flash);
@@ -141,6 +142,12 @@ const VM = {
       case 'pull': this.anim.play('act', c.pull, { fade: 0.04, restart: true, onEnd: hold }); break;
       case 'cocked': this.anim.play('act', c.cocked, { fade: 0.06, onEnd: hold }); break;
       case 'release': this.anim.play('act', c.release, { fade: 0.03, restart: true, onEnd: hold }); break;
+      // the Bow: drawn while the right button's held (it stays drawn at the end), loosed from the draw
+      case 'draw': if (c.draw) this.anim.play('act', c.draw, { fade: 0.08, restart: true, onEnd: hold }); break;
+      case 'loose':
+        this.anim.play('act', c.loose || c.fire, { fade: 0.03, restart: true, onEnd: end });
+        PlayerCtl.impact(0.012, (Math.random() - 0.5) * 0.01, 0.14);
+        break;
     }
   },
 
@@ -177,6 +184,21 @@ const VM = {
     return out.sub(cp).normalize().multiplyScalar(1.1).add(cp);
   },
 
+  /** where what the weapon fires (the RPG's rocket, an arrow, a dagger; left: the Daggers' left one) leaves
+      it on screen, put into the world as far from the camera as it is from the arms' camera, so what flies
+      off takes over from it where it was (projectiles.js) */
+  launchWorld(out, left) {
+    const cp = World.camera.position;
+    if (!this.att) return out.copy(cp);
+    this.holder.updateMatrixWorld(true);
+    if (!launchPoint(this.att, WEAPON_DEFS[this.weaponId], left, out)) return out.copy(cp);
+    const dist = clamp(out.distanceTo(World.vmCamera.getWorldPosition(_vft)), 0.6, 2.5);
+    out.project(World.vmCamera);
+    out.z = 0.2;
+    out.unproject(World.camera);
+    return out.sub(cp).normalize().multiplyScalar(dist).add(cp);
+  },
+
   /** look: how the view turned this frame, in mouse pixels (default: your mouse) */
   update(dt, agent, adsTarget, look) {
     if (!this.rig) return;
@@ -189,6 +211,11 @@ const VM = {
     if (this.ads > 0.4 && busy && busy.clip.name === this.clips().inspect) a.stop('act', 0.1);
     a.update(dt);
     a.apply();
+    // (the RPG's rocket, the arrow, the Daggers: in hand by what's left: ammoLook; the Bow bent: bow.js)
+    if (def && def.proj) {
+      ammoLook(this.att, def, agent.ammo[def.id] || 0, !!agent.rl);
+      if (def.charge) Bow.pose(this.att, this.rig.joints.VM_Pin);
+    }
     const sp = Math.hypot(agent.vel.x, agent.vel.z);
     const walking = agent.grounded && sp > 1 && !agent.sliding;
     this.bobT += dt * (walking ? sp * 0.95 : 1.2);

@@ -72,7 +72,17 @@ const ST_ICONS = {
   still: '<path d="M12 4v5M12 15v5M4 12h5M15 12h5"/>',
   key: '<rect x="4" y="6" width="16" height="12" rx="2.5"/><path d="M9 12h6"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
-  sets: '<path d="M4 6h16M4 12h16M4 18h10"/>'
+  sets: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  hud: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 16h5M14 16h4M6 8h3"/>',
+  pad: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="7" y="8" width="10" height="8" rx="1" stroke-dasharray="2 2"/>',
+  mute: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>',
+  team: '<circle cx="8.5" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19a5.5 5.5 0 0 1 11 0M14 19a4.5 4.5 0 0 1 7.5-3.3"/>',
+  side: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 16h5"/><path d="M14 13l3 3-3 3" transform="translate(0 -2)"/>',
+  scale: '<path d="M4 20l6-6M4 20v-5M4 20h5"/><path d="M20 4l-6 6M20 4v5M20 4h-5"/>',
+  rot: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M20 4.5v5h-5"/><path d="M12 9v6M9 12h6"/>',
+  ring: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
+  duel: '<path d="M4 4l9 9M4 4h4M4 4v4M20 4l-9 9M20 4h-4M20 4v4"/><path d="M8 16l-3 3M16 16l3 3M7 13l4 4M17 13l-4 4"/>',
+  gift: '<rect x="3.5" y="9" width="17" height="11" rx="1.5"/><path d="M2.5 9h19M12 9v11M12 9c-1.5-4-6-4.5-6-1.8C6 9 12 9 12 9zM12 9c1.5-4 6-4.5 6-1.8C18 9 12 9 12 9z"/>'
 };
 const stIcon = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ST_ICONS[k] || ST_ICONS.info}</svg>`;
 
@@ -99,8 +109,8 @@ const SET_TABS = [
         d: 'Fills the whole screen. A browser shows a fullscreen game with less delay than one in a window.' },
       { k: 'showFps', t: 'toggle', n: 'Show FPS', i: 'fps', d: 'The frame rate, in the top right corner.' }]],
     ['Camera', [
-      { k: 'sens', t: 'num', n: 'Sensitivity', i: 'mouse', min: 0.05, max: 4, step: 0.05, u: '.',
-        d: 'How fast the camera turns with your mouse. 1.00 turns as far as Roblox\'s does.' },
+      { k: 'sens', t: 'num', n: 'Sensitivity', i: 'mouse', min: 0.01, max: 4, step: 0.01, u: '.',
+        d: 'How fast the camera turns with your mouse, worked out as Roblox does it: the same number as your Roblox Camera Sensitivity turns just as far.' },
       { k: 'aimSens', t: 'num', n: 'While Aiming', i: 'aim', sub: true, min: 0.1, max: 2, step: 0.05, u: '%',
         d: 'How fast it turns while you aim down a gun\'s sights, as a share of your sensitivity.' },
       { k: 'scopedSens', t: 'num', n: 'While Scoped', i: 'scope', sub: true, min: 0.1, max: 2, step: 0.05, u: '%',
@@ -110,25 +120,59 @@ const SET_TABS = [
       { k: 'invertX', t: 'toggle', n: 'Inverted X', i: 'horiz', sub: true, d: 'Moving your mouse right turns you left.' },
       { k: 'invertY', t: 'toggle', n: 'Inverted Y', i: 'vert', sub: true, d: 'Moving your mouse up looks down.' },
       { k: 'fov', t: 'num', n: 'Field Of View', i: 'eye', min: 60, max: 110, step: 1, u: '',
-        d: 'How much of the world you see at once. Wider shows more, and everything looks a little smaller.' }]],
-    ['Effects', [
-      { k: 'fovEffects', t: 'toggle', n: 'Gameplay Effects', i: 'zoom', d: 'The view zooms a little as you slide, aim and so on.' },
-      { k: 'cameraShake', t: 'toggle', n: 'Camera Shake', i: 'shake', d: 'The view shakes when you shoot, land and get hit.' },
-      { k: 'hideMuzzleFlash', t: 'toggle', n: 'Hide Muzzle Flashes', i: 'flash', d: 'No flash out of the end of your gun when it fires.' }]]
+        d: 'How much of the world you see at once. Wider shows more, and everything looks a little smaller.' },
+      { k: 'fovEffects', t: 'toggle', n: 'Gameplay Effects', i: 'zoom', d: 'The view widens a little when you go fast: sliding, slide jumps, blasts.' },
+      { k: 'fovNonScoped', t: 'num', n: 'Non-Scoped Weapons', i: 'aim', sub: true, min: 0, max: 1, step: 0.05, u: '%',
+        d: 'How far the view zooms in when you aim down a gun\'s sights. 0%: it doesn\'t zoom at all (it turns as fast as when you don\'t aim, times While Aiming).' },
+      { k: 'fovScoped', t: 'num', n: 'Scoped Weapons', i: 'scope', sub: true, min: 0, max: 1, step: 0.05, u: '%',
+        d: 'How far the view zooms in when you look through a scope. Less zoom turns faster, to match.' },
+      { k: 'cameraShake', t: 'toggle', n: 'Camera Shake', i: 'shake', d: 'The view shakes when you shoot, land and get hit.' }]],
+    ['Interface', [
+      { k: 'hideHud', t: 'toggle', n: 'Hide HUD', i: 'hud',
+        d: 'Hides your health, ammo, hotbar and keys, the kill feed and the score: only the crosshair stays. For clips and screenshots. (Not with the touch buttons: you need them to play.)' },
+      { k: 'hideTasks', t: 'toggle', n: 'Hide Side Tasks', i: 'sets', d: 'Hides the tasks and the weapon stats on the left of the screen.' },
+      { k: 'padHud', t: 'toggle', n: 'Padded HUD', i: 'pad', d: 'Moves the HUD in from the edges of the screen: for a TV, or a screen whose edges are cut off.' }]],
+    ['Graphics', [
+      { k: 'hideMuzzleFlash', t: 'toggle', n: 'Hide Muzzle Flashes', i: 'flash', d: 'No flash out of the end of your gun when it fires.' }]],
+    ['Accessibility', [
+      { k: 'dmgFlash', t: 'toggle', n: 'Damage Flashing', i: 'bolt', d: 'Whoever you hit flashes for a moment: the Flash Color, then the Base Color, fading out. Off: no flashing.' },
+      { k: 'dmgFlashBase', t: 'color', n: 'Base Color', i: 'color', sub: true, dim: () => !Settings.data.dmgFlash, d: 'The colour the flash fades through.' },
+      { k: 'dmgFlashColor', t: 'color', n: 'Flash Color', i: 'color', sub: true, dim: () => !Settings.data.dmgFlash, d: 'The colour of the flash itself, the moment you hit.' },
+      { k: 'darkBlinds', t: 'toggle', n: 'Dark Blinds', i: 'eye', d: 'A Flashbang blinds you with black instead of white: easier on the eyes.' }]]
   ] },
   { id: 'audio', n: 'Audio', i: 'audio', d: 'How loud it all is.', secs: [
     ['Volume', [
-      { k: 'volume', t: 'num', n: 'Master Volume', i: 'audio', min: 0, max: 1, step: 0.05, u: '%', d: 'How loud the whole game is.' }]]
+      { k: 'volume', t: 'num', n: 'Master Volume', i: 'audio', min: 0, max: 1, step: 0.05, u: '%', d: 'How loud the whole game is.' },
+      { k: 'sfxVolume', t: 'num', n: 'SFX Volume', i: 'audio', sub: true, min: 0, max: 1, step: 0.05, u: '%',
+        d: 'Every sound but the finishers\': shots, hits, footsteps, the menus. A share of the Master Volume.' },
+      { k: 'finVolume', t: 'num', n: 'Finisher Volume', i: 'sparkle', sub: true, min: 0, max: 1, step: 0.05, u: '%',
+        d: 'How loud finishers are, yours and everyone else\'s. A share of the Master Volume.' },
+      { k: 'finMuteOthers', t: 'toggle', n: 'Mute Other Finishers', i: 'mute', sub: true, d: 'Only your own finishers make a sound.' }]]
   ] },
   { id: 'game', n: 'Game', i: 'game', d: 'How you play: the controls, a controller, the buttons on a touch screen, and help aiming.', secs: [
     ['Gameplay', [
       { k: 'damageNumbers', t: 'toggle', n: 'Damage Numbers', i: 'nums', d: 'Shows the damage each hit does, where it lands.' },
+      { k: 'dmgColor', t: 'color', n: 'Color', i: 'color', sub: true, dim: () => !Settings.data.damageNumbers, d: 'The colour of your damage numbers.' },
+      { k: 'dmgCritColor', t: 'color', n: 'Critical Color', i: 'color', sub: true, dim: () => !Settings.data.damageNumbers,
+        d: 'The colour of a critical hit\'s number: a headshot, a backstab.' },
+      { k: 'hideTeam', t: 'toggle', n: 'Hide Teammate Display', i: 'team', d: 'No name tags or health bars over your teammates\' heads in a match.' },
       { k: 'aimAnim', t: 'toggle', n: 'Aiming Animation', i: 'aim',
         d: 'Your gun comes up to your eye when you aim. Off: it stays where it is, your crosshair stays, and only the view zooms in. A scope still comes up.' }]],
+    ['Interface', [
+      { k: 'hpSide', t: 'select', n: 'Health Display', i: 'side', o: [['left', 'Bottom Left'], ['right', 'Bottom Right']],
+        d: 'Where your health bar sits: the bottom left, or the bottom right, over your hotbar. (Not with the touch buttons: their layout has its own.)' },
+      { k: 'ammoSide', t: 'select', n: 'Equipped Display', i: 'side', o: [['right', 'Bottom Right'], ['left', 'Bottom Left']],
+        d: 'Where your weapon\'s ammo and name sit: by your hotbar, or the bottom left, over your health bar. (Not with the touch buttons.)' },
+      { k: 'keysShow', t: 'toggle', n: 'Keybinds Display', i: 'key', d: 'The keys along the bottom right of the screen (Emote, Inspect...).' }]],
     ['Controls', [
       { k: 'toggleAim', t: 'toggle', n: 'Toggle Aim', i: 'aim', d: 'Click once to aim and again to stop, instead of holding the button.' },
       { k: 'toggleCrouch', t: 'toggle', n: 'Toggle Crouch', i: 'crouch', d: 'Press once to crouch and again to stand, instead of holding the key.' },
       { k: 'easySlide', t: 'toggle', n: 'Easy Slide', i: 'slide', d: 'Crouching while you run slides as well.' },
+      { k: 'easyQuick', t: 'toggle', n: 'Easy Quick Attack', i: 'melee',
+        d: 'Your melee\'s key (3) attacks with it straight away, as Quick Melee (F) does, then you\'re back on the gun you had.' },
+      { k: 'quickKeep', t: 'toggle', n: 'Quick Attack Keeping', i: 'melee',
+        d: 'After a quick melee, keep holding its key (F, or 3 with Easy Quick Attack) and your melee stays in your hand instead of going back to your gun.' },
+      { k: 'scrollEquip', t: 'toggle', n: 'Scroll Equip', i: 'mouse', d: 'The mouse wheel goes round your weapons. Off: it doesn\'t (Equip Next / Previous Weapon still do, in Hotkeys).' },
       { k: 'ctrlScheme', t: 'select', n: 'Control Scheme', i: 'game', o: [['auto', 'Automatic'], ['mkb', 'Mouse & Keyboard'], ['pad', 'Controller'], ['touch', 'Touch Buttons']],
         d: 'What you play with. Automatic: whatever you used last (a mouse and keyboard, a controller, or a touch screen, which shows the touch buttons). Aim Assist and Auto Shoot only help with a controller or the touch buttons.' }]],
     ['Controller', [
@@ -167,14 +211,50 @@ const SET_TABS = [
   ] },
   { id: 'crosshair', n: 'Crosshair', i: 'crosshair', d: 'The crosshair in the middle of your screen.', secs: [
     ['Crosshair', [
-      { k: 'chColor', t: 'color', n: 'Color', i: 'color', d: 'The crosshair\'s colour.' },
-      { k: 'chSize', t: 'num', n: 'Length', i: 'length', min: 2, max: 20, step: 1, u: '', d: 'How long each of its lines is.' },
-      { k: 'chGap', t: 'num', n: 'Spacing', i: 'gap', min: 0, max: 20, step: 1, u: '', d: 'The space in its middle.' },
-      { k: 'chThick', t: 'num', n: 'Thickness', i: 'thick', min: 1, max: 6, step: 1, u: '', d: 'How thick its lines are.' },
-      { k: 'chDot', t: 'toggle', n: 'Dot', i: 'dot', d: 'A dot in its middle.' },
-      { k: 'chOutline', t: 'toggle', n: 'Outline', i: 'outline', d: 'A dark edge round it, so it shows on bright places too.' },
-      { k: 'staticCrosshair', t: 'toggle', n: 'Static', i: 'still', d: 'It stays the same: it doesn\'t spread as you move and shoot.' },
-      { k: 'crosshairWhileAiming', t: 'toggle', n: 'Show While Aiming', i: 'aim', d: 'Keeps it on the screen while you aim down sights.' }]]
+      { k: 'chOff', t: 'toggle', n: 'Disabled', i: 'x', d: 'No crosshair at all (a scope still has its own lines).' },
+      { k: 'chScale', t: 'num', n: 'Scale', i: 'scale', min: 0.5, max: 3, step: 0.05, u: '.', d: 'Makes the whole crosshair bigger or smaller.' },
+      { k: 'chRot', t: 'num', n: 'Rotation', i: 'rot', min: 0, max: 90, step: 1, u: '°', d: 'Turns it round its middle: 45° makes an X.' },
+      { k: 'staticCrosshair', t: 'toggle', n: 'Static', i: 'still', d: 'It stays the same: it doesn\'t spread as you move and shoot, or turn as you slide.' },
+      { k: 'crosshairWhileAiming', t: 'toggle', n: 'Show While Aiming', i: 'aim', d: 'Keeps it on the screen while you aim down sights.' },
+      { k: 'chInspect', t: 'toggle', n: 'Show While Inspecting', i: 'eye', d: 'Keeps it on the screen while you inspect your weapon.' },
+      { k: 'chOutline', t: 'toggle', n: 'Outline', i: 'outline', d: 'A dark edge round every part of it, so it shows on bright places too.' }]],
+    ['Bars', [
+      { k: 'chBars', t: 'toggle', n: 'Bars Enabled', i: 'still', d: 'Its four lines.' },
+      { k: 'chColor', t: 'color', n: 'Color', i: 'color', sub: true, d: 'The lines\' colour.' },
+      { k: 'chGap', t: 'num', n: 'Spacing', i: 'gap', sub: true, min: 0, max: 20, step: 1, u: '', d: 'The space in its middle.' },
+      { k: 'chSize', t: 'num', n: 'Length', i: 'length', sub: true, min: 2, max: 20, step: 1, u: '', d: 'How long each of its lines is.' },
+      { k: 'chThick', t: 'num', n: 'Thickness', i: 'thick', sub: true, min: 1, max: 6, step: 1, u: '', d: 'How thick its lines are.' },
+      { k: 'chAlpha', t: 'num', n: 'Transparency', i: 'eye', sub: true, min: 0, max: 0.95, step: 0.05, u: '%', d: 'How see-through the lines are.' },
+      { k: 'chShape', t: 'select', n: 'Shape', i: 'length', sub: true, o: [['sharp', 'Sharp'], ['round', 'Rounded']], d: 'Square ends, or round ones.' },
+      { k: 'chTop', t: 'toggle', n: 'Top Enabled', i: 'up', sub: true, d: 'The line above the middle.' },
+      { k: 'chBottom', t: 'toggle', n: 'Bottom Enabled', i: 'down', sub: true, d: 'The line below the middle.' },
+      { k: 'chLeft', t: 'toggle', n: 'Left Enabled', i: 'lt', sub: true, d: 'The line on the left.' },
+      { k: 'chRight', t: 'toggle', n: 'Right Enabled', i: 'rt', sub: true, d: 'The line on the right.' }]],
+    ['Dot', [
+      { k: 'chDot', t: 'toggle', n: 'Dot Enabled', i: 'dot', d: 'A dot in its middle.' },
+      { k: 'chDotColor', t: 'color', n: 'Color', i: 'color', sub: true, d: 'The dot\'s colour.' },
+      { k: 'chDotSize', t: 'num', n: 'Size', i: 'thick', sub: true, min: 1, max: 12, step: 1, u: '', d: 'How big the dot is.' },
+      { k: 'chDotAlpha', t: 'num', n: 'Transparency', i: 'eye', sub: true, min: 0, max: 0.95, step: 0.05, u: '%', d: 'How see-through the dot is.' },
+      { k: 'chDotShape', t: 'select', n: 'Shape', i: 'dot', sub: true, o: [['round', 'Round'], ['square', 'Square']], d: 'A round dot or a square one.' }]],
+    ['Circle', [
+      { k: 'chCircle', t: 'toggle', n: 'Circle Enabled', i: 'ring', d: 'A ring round the middle.' },
+      { k: 'chCircleColor', t: 'color', n: 'Color', i: 'color', sub: true, d: 'The ring\'s colour.' },
+      { k: 'chCircleSize', t: 'num', n: 'Size', i: 'scale', sub: true, min: 4, max: 40, step: 1, u: '', d: 'How far the ring is from the middle.' },
+      { k: 'chCircleThick', t: 'num', n: 'Thickness', i: 'thick', sub: true, min: 1, max: 6, step: 1, u: '', d: 'How thick the ring\'s line is.' },
+      { k: 'chCircleAlpha', t: 'num', n: 'Transparency', i: 'eye', sub: true, min: 0, max: 0.95, step: 0.05, u: '%', d: 'How see-through the ring is.' }]],
+    ['Hit Marker', [
+      { k: 'hmOn', t: 'toggle', n: 'Hit Marker Enabled', i: 'x', d: 'The X that flashes on your crosshair when you hit someone.' },
+      { k: 'hmScale', t: 'num', n: 'Scale', i: 'scale', sub: true, min: 0.5, max: 3, step: 0.05, u: '.', d: 'Makes the hit marker bigger or smaller.' },
+      { k: 'hmRot', t: 'num', n: 'Rotation', i: 'rot', sub: true, min: 0, max: 90, step: 1, u: '°', d: 'Turns it: 45° makes it a +.' },
+      { k: 'hmAlpha', t: 'num', n: 'Transparency', i: 'eye', sub: true, min: 0, max: 0.95, step: 0.05, u: '%', d: 'How see-through it is for a normal hit.' },
+      { k: 'hmColor', t: 'color', n: 'Color', i: 'color', sub: true, d: 'Its colour for a normal hit.' },
+      { k: 'hmCritAlpha', t: 'num', n: 'Critical Transparency', i: 'eye', sub: true, min: 0, max: 0.95, step: 0.05, u: '%',
+        d: 'How see-through it is for a critical hit (a headshot, a backstab) and a knockout.' },
+      { k: 'hmCritColor', t: 'color', n: 'Critical Color', i: 'color', sub: true, d: 'Its colour for a critical hit and a knockout.' }]],
+    ['Scoped', [
+      { k: 'scBars', t: 'toggle', n: 'Bars Enabled', i: 'scope', d: 'The lines across a scope.' },
+      { k: 'scDot', t: 'toggle', n: 'Dot Enabled', i: 'dot', d: 'A dot in the middle of a scope.' },
+      { k: 'scColor', t: 'color', n: 'Color', i: 'color', d: 'The colour of a scope\'s lines and dot.' }]]
   ] },
   // Hotkeys, as Rivals' (their ask, 2026-12-10): each action, its key or mouse button and its controller
   // button, both yours to change: click one, press the new one (binds.js)
@@ -185,7 +265,13 @@ const SET_TABS = [
       { id: 'k-wheel', x: true, t: 'keys', n: 'Next / Previous Weapon', i: 'mouse', keys: ['Wheel'], d: 'The mouse wheel goes round your weapons (in the lobby it zooms the camera).' },
       { id: 'k-chat', x: true, t: 'keys', n: 'Chat', i: 'key', keys: ['/'], d: 'Type in the chat.' },
       { id: 'k-menu', x: true, t: 'keys', n: 'Settings', i: 'key', keys: ['Esc', 'Menu'], d: 'These settings.' }]]]) },
-  { id: 'account', n: 'Account', i: 'account', d: 'Your account: your Display Name, your Username and your User ID.', reset: false, secs: [] }
+  { id: 'account', n: 'Account', i: 'account', d: 'Your account: your Display Name, your Username and your User ID, and who can ask you for what.', reset: false, secs: [
+    ['Privacy', [
+      { k: 'duelReq', t: 'select', n: 'Challenge Requests', i: 'duel', o: [['everyone', 'Everyone'], ['friends', 'Friends'], ['nobody', 'Nobody']],
+        d: 'Who can challenge you to a 1v1 from the player list. Nobody: no one can.' },
+      { k: 'recvGifts', t: 'toggle', n: 'Receive Gifts', i: 'gift', show: () => !!Account.user,
+        d: 'Friends can send you cubes. Off: nobody can (the Owner\'s gifts still come).' }]]
+  ] }
 ];
 // (what the left side's buttons say)
 const ST_EXTRA = {
@@ -355,7 +441,7 @@ const SetUI = {
     return `<div class="st-row${r.sub ? ' sub' : ''}${this.changed(r) ? ' ch' : ''}${r.dim && r.dim() ? ' dim' : ''}" data-k="${r.id}"><div class="st-box"><div class="st-in">`
       + `<button class="st-rs" data-rs title="Back to how it started">${stIcon('reset')}</button><span class="st-ic">${stIcon(r.i)}</span><span class="st-n">${r.n}</span>${ctl}</div>${under}</div></div>`;
   },
-  fmt(r, v) { return r.u === '%' ? Math.round(v * 100) + '%' : r.u === '.' ? (+v).toFixed(2) : r.u === 'ms' ? Math.round(v) + ' ms' : String(Math.round(v)); },
+  fmt(r, v) { return r.u === '%' ? Math.round(v * 100) + '%' : r.u === '.' ? (+v).toFixed(2) : r.u === 'ms' ? Math.round(v) + ' ms' : r.u === '°' ? Math.round(v) + '°' : String(Math.round(v)); },
   parse(r, s) { const n = parseFloat(String(s).replace(',', '.')); return isFinite(n) ? (r.u === '%' ? n / 100 : n) : Settings.data[r.k]; },
   fit(r, v) {
     v = clamp(+v, r.min, r.max);
@@ -430,11 +516,11 @@ const SetUI = {
   preview() {
     const el = $('st-pvch');
     if (!el) return;
-    const S = Settings.data, z = 1 / (UI.scale || 1), L = S.chSize * z, T = S.chThick * z, g = S.chGap * z;
-    const sh = S.chOutline ? `0 0 0 ${z}px rgba(0,0,0,.85)` : 'none';
-    const bar = (x, y, w, h, round) => `<i style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${S.chColor};box-shadow:${sh}${round ? ';border-radius:50%' : ''}"></i>`;
-    const d = Math.max(2, S.chThick + 1) * z;
-    el.innerHTML = bar(-T / 2, -g - L, T, L) + bar(-T / 2, g, T, L) + bar(-g - L, -T / 2, L, T) + bar(g, -T / 2, L, T) + (S.chDot ? bar(-d / 2, -d / 2, d, d, true) : '');
+    // (the game's own builder, UI.chParts: the same parts, the same sizes on the screen)
+    const S = Settings.data, z = 1 / (UI.scale || 1);
+    UI.chPlace(UI.chParts(el, z), Math.round(S.chGap * (S.chScale || 1)) * z);
+    el.style.rotate = (S.chRot || 0) + 'deg';
+    el.style.opacity = S.chOff ? 0.25 : 1;
   },
 
   // ------------------------------------------------------------ the three sets, the code

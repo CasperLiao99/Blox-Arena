@@ -14,6 +14,7 @@ const SOC_ICONS = {
   pad: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 3v12h14V6zm6 13h2v1h-2z',
   friend: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9c0-3.3 3.1-6 7-6s7 2.7 7 6zm15-9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm1.2 2.1c2.3.5 3.8 2.5 3.8 4.9v2h-4c0-2.6-1-4.9-2.8-6.6.9-.3 2-.4 3-.3z',
   lock: 'M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z',
+  shield: 'M12 2 4 5.2V11c0 5 3.4 9.5 8 11 4.6-1.5 8-6 8-11V5.2z',
   gear: 'M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z'
 };
 const socSvg = (k, cls) => `<svg class="${cls || 'si'}" viewBox="0 0 24 24"><path d="${SOC_ICONS[k] || MB_ICONS[k]}"/></svg>`;
@@ -26,7 +27,11 @@ const PC_ICONS = {
   eye: 'M12 5C7 5 3 9.5 2 12c1 2.5 5 7 10 7s9-4.5 10-7c-1-2.5-5-7-10-7zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-2.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   open: 'M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
   shirt: 'M8.5 3 3 6l2 5 3-1.2V21h8V9.8l3 1.2 2-5-5.5-3c-.6 1.4-1.9 2.3-3.5 2.3S9.1 4.4 8.5 3z',
-  block: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.5c1.7 0 3.3.6 4.6 1.6L6.1 16.6A7.5 7.5 0 0 1 12 4.5zm0 15c-1.7 0-3.3-.6-4.6-1.6L17.9 7.4A7.5 7.5 0 0 1 12 19.5z'
+  block: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.5c1.7 0 3.3.6 4.6 1.6L6.1 16.6A7.5 7.5 0 0 1 12 4.5zm0 15c-1.7 0-3.3-.6-4.6-1.6L17.9 7.4A7.5 7.5 0 0 1 12 19.5z',
+  // (the Owner's and admins', admin.js: out of the door, a judge's hammer, a crown)
+  kick: 'M10 3h9a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-9v-2.5h8.5v-13H10zM8 7.5l1.8 1.8-1.5 1.5H15v2.4H8.3l1.5 1.5L8 16.5 3.5 12z',
+  ban: 'M12.73 3.2 19.8 10.27 16.27 13.8 9.2 6.73zM12.02 9.56l1.42 1.42-6.36 6.36-1.42-1.42zM3 19.5h10V22H3z',
+  crown: 'M3 7l4.5 4L12 4l4.5 7L21 7l-2 11H5zM5 19.5h14V22H5z'
 };
 /** a card icon; 'duel' is two guns crossed (from the menu bar's weapons icon) */
 // a pistol pointing right, its back at 0,0: two of them, mirrored, cross for Challenge
@@ -56,10 +61,10 @@ const Social = {
     pop.addEventListener('mousedown', e => { if (e.target === pop) this.closePop(); });
     // a click anywhere else closes the card; Esc closes the card / the popup before anything else
     addEventListener('mousedown', e => {
-      if (this.card && !card.contains(e.target) && !e.target.closest('#plist .pr') && !pop.contains(e.target)) this.closeCard();
+      if (this.card && !card.contains(e.target) && !e.target.closest('#plist .pr') && !pop.contains(e.target) && !e.target.closest('#admpop')) this.closeCard();
     }, true);
     addEventListener('keydown', e => {
-      if (e.code !== 'Escape' || Chat.isTyping()) return;
+      if (e.code !== 'Escape' || Chat.isTyping() || G.uiOpen === 'adm') return;
       if (G.uiOpen === 'soc') { this.closePop(); e.stopImmediatePropagation(); }
       else if (this.card) { this.closeCard(); e.stopImmediatePropagation(); }
       else if (PlayerCtl.watchA) { this.stopWatch(); e.stopImmediatePropagation(); }
@@ -74,6 +79,7 @@ const Social = {
   /** logged in to the server's accounts: your friends, gifts waiting, your pictures for the website */
   start() {
     this.on = !!(Account.server && Account.token && Account.user);
+    Admin.sync();                                    // (the Owner's and admins' shield: admin.js)
     if (!this.on) return;
     this.refresh();
     this.claimGifts();
@@ -104,13 +110,17 @@ const Social = {
   /** the server: something of yours changed (net.js 'soc'). note: a friend request, accepted, a
       gift, added to a private server; on: a friend came, went or moved */
   onPush(m) {
+    // (the Owner made you an admin, or took it back: the card's and the top bar's admin buttons)
+    if (m.role !== undefined && Account.user) { Account.user.role = m.role === 'owner' || m.role === 'admin' ? m.role : null; lsSet('bloxarena.who', JSON.stringify(Account.user)); Admin.sync(); if (this.card) this.renderCard(); }
     // (who: their Display Name, and their @username when it's another)
     const un = String(m.from || '').slice(0, 20), dn = String(m.dn || '').slice(0, 20);
     const from = escapeHtml(dn || un) + (dn && un && dn !== un ? ` <span class="tn-u">@${escapeHtml(un)}</span>` : '');
     const n = {
       req: ['Friend Request', `<b>${from}</b> wants to be friends. Click their name in the player list, or see Friends on the website.`, 'friend'],
       acc: ['New Friend', `You and <b>${from}</b> are friends now!`, 'friend'],
-      gift: ['A Gift!', `<b>${from}</b> sent you a gift.`, 'gift'],
+      gift: ['A Gift!', `<b>${from}</b> sent you ${m.cubes > 0 ? `<b>${(+m.cubes).toLocaleString()}</b> cubes` : 'a gift'}!`, 'gift'],
+      admin: ['You\'re an Admin', `<b>${from}</b> made you an admin: Kick and Ban are on the player card, and the shield at the top shows the bans.`, 'shield'],
+      unadmin: ['Admin Taken Back', `<b>${from}</b> took back your admin.`, 'shield'],
       ps: ['Private Server', `<b>${from}</b> let you into their private server: find it in the server list.`, 'lock']
     }[m.note];
     if (n) { Tasks.toast(n[0], n[1], socIcon(n[2])); Sfx.play('click', 0.6); }
@@ -119,23 +129,28 @@ const Social = {
     this.refT = setTimeout(() => { this.refresh(); if (G.uiOpen === 'servers') this.loadServers(); }, 250);
   },
 
-  /** gifts your friends sent: into your Backpack, then the server lets them go */
+  /** gifts sent to you: cubes (and a wrap sent before gifts were cubes only, into your Backpack), into
+      your save; then the server lets them go */
   async claimGifts() {
-    if (!this.on) return;
-    const r = await this.call('gifts');
-    if (!r.ok || !Array.isArray(r.gifts) || !r.gifts.length) return;
-    const d = Settings.data, ids = [];
-    for (const g of r.gifts) {
-      ids.push(String(g.id));
-      const w = WRAP_BY_ID[g.item];
-      if (!w) continue;
-      if (!d.wraps.includes(w.id)) d.wraps.push(w.id);
-      Tasks.toast('Gift from ' + escapeHtml(String(g.dn || g.from || 'a friend')),
-        `The <b>${escapeHtml(w.name)}</b> wrap for the ${escapeHtml(WEAPON_DEFS[w.w].name)} is in your Backpack!`, socIcon('gift'));
-    }
-    Settings.save();
-    await Account.sync();                       // (in your save on the server first, then they go)
-    await this.call('giftok', { ids });
+    if (!this.on || this.claiming) return;
+    this.claiming = true;
+    try {
+      const r = await this.call('gifts');
+      if (!r.ok || !Array.isArray(r.gifts) || !r.gifts.length) return;
+      const d = Settings.data, ids = [];
+      for (const g of r.gifts) {
+        ids.push(String(g.id));
+        const from = 'Gift from ' + escapeHtml(String(g.dn || g.from || 'a friend')), n = Math.floor(+g.cubes) || 0;
+        if (n > 0) { Tasks.give(n, from); continue; }
+        const w = WRAP_BY_ID[g.item];
+        if (!w) continue;
+        if (!d.wraps.includes(w.id)) Progress.addItem('wrap', w.id, true);
+        Tasks.toast(from, `The <b>${escapeHtml(w.name)}</b> wrap for the ${escapeHtml(WEAPON_DEFS[w.w].name)} is in your Backpack!`, socIcon('gift'));
+      }
+      Settings.save();
+      await Account.sync();                       // (in your save on the server first, then they go)
+      await this.call('giftok', { ids });
+    } finally { this.claiming = false; }
   },
 
   /** your avatar's pictures for your profile on the website (the game draws them: the server can't),
@@ -178,7 +193,7 @@ const Social = {
     if (id && !p) return;
     const u = id ? p.u : (Account.user && Account.server ? Account.user.name : null);
     this.card = { id, u, uid: id ? p.uid : (Account.user && Account.server ? Account.user.id : null), name: id ? p.name : (Account.user ? Account.shownName() : G.player.name), row };
-    this.blockAsk = false;
+    this.blockAsk = false; this.adminAsk = false;
     this.renderCard();
     // (rects are screen pixels; the page is zoomed by UI.scale, so the card's own are those over it)
     const el = this.cardEl, z = UI.scale || 1, r = row.getBoundingClientRect(), list = $('plist').getBoundingClientRect();
@@ -200,7 +215,8 @@ const Social = {
     el._t = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('out'); }, 150);
   },
   /** the card: their picture, their name and @username, and Add Friend, Challenge (or Spectate: they're
-      in a match), View Profile, View Avatar, Send Gift, Block (Roblox's card, our colours) */
+      in a match), View Profile, View Avatar, Send Gift, Block (Roblox's card, our colours). An admin's
+      has Kick (orange) and Ban (red) too (their ask, 2026-12-13: admin.js), and the Owner's Make Admin */
   renderCard() {
     const c = this.card;
     if (!c) return;
@@ -233,15 +249,23 @@ const Social = {
       else duel = b('duel', 'orange', 'Challenge', 'duel', !Net.online || busy || rel === 'blocked',
         rel === 'blocked' ? 'You blocked them' : busy ? 'You\'re busy' : 'Challenge them to a 1v1');
     }
+    // the Owner's and admins': Kick and Ban (not the Owner; an admin, only by the Owner), and the Owner's
+    // Make Admin / Remove Admin (an account: a second click does it)
+    const owner = Account.isOwner();
+    let adm = '';
+    if (!me && p && Account.isAdmin() && Net.online) {
+      if (!p.r || (p.r === 'admin' && owner)) adm += b('kick', 'orange', 'Kick', 'kick') + b('ban', 'bred', 'Ban', 'ban');
+      if (owner && u) adm += b('admin', 'gold', (p.r === 'admin' ? 'Remove Admin' : 'Make Admin') + (this.adminAsk ? '? Click again' : ''), 'crown');
+    }
     c.html = `<div class="pc-top"><img class="pc-pic" src="${UI.headshot({ colors })}" alt="">`
       + `<div class="pc-id"><div class="pc-n">${escapeHtml(c.name)}</div><div class="pc-u">${u ? '@' + escapeHtml(u) : 'Guest'}</div>`
       + `${rel === 'friend' ? `<div class="pc-f">${socSvg('friend')} Friends</div>` : where ? `<div class="pc-w">${where}</div>` : ''}</div></div>`
       + `<div class="pc-btns">${friend}${duel}`
       + b('profile', 'blue', 'View Profile', 'open', !u || !web, !u ? 'Guests have no profile' : '')
       + b('avatar', 'blue', 'View Avatar', 'shirt')
-      + (me ? '' : b('gift', 'purple', 'Send Gift', 'gift', !this.on || rel !== 'friend', rel === 'friend' ? '' : 'You can send gifts to your friends'))
+      + (me ? '' : b('gift', 'purple', 'Send Gift', 'gift', !this.on || !u || (rel !== 'friend' && !owner), rel === 'friend' || owner ? 'Send them cubes' : 'You can send gifts to your friends'))
       + (me ? '' : b('block', 'red', rel === 'blocked' ? 'Unblock' : this.blockAsk ? 'Block? Click again' : 'Block', 'block', !u || !this.on))
-      + '</div>';
+      + adm + '</div>';
     if (this.cardEl.innerHTML !== c.html) {
       this.cardEl.innerHTML = c.html;
       this.cardEl.querySelectorAll('button[data-a]').forEach(btn => {
@@ -273,7 +297,21 @@ const Social = {
       // (sessionStorage) goes with it)
       case 'profile': if (u) window.open(c.uid ? '/users/' + c.uid + '/profile' : '/profile/' + encodeURIComponent(u), '_blank'); break;
       case 'avatar': this.openAvatar(c, p); break;
-      case 'gift': this.openGift(u); break;
+      case 'gift': this.openGift(u, c.name); break;
+      case 'kick': if (p) Admin.openKick({ pid: p.id, u, dn: c.name }); break;
+      case 'ban': if (p) Admin.openBan({ pid: p.id, u, dn: c.name }); break;
+      case 'admin': {
+        if (!p || !u) break;
+        if (!this.adminAsk) { this.adminAsk = true; this.renderCard(); clearTimeout(this.adminT); this.adminT = setTimeout(() => { this.adminAsk = false; this.renderCard(); }, 3000); break; }
+        this.adminAsk = false;
+        btn.disabled = true;
+        const on = p.r !== 'admin', r = await this.call('setadmin', { name: u, on: on ? 1 : 0 });
+        if (!r.ok) { Chat.system(r.error || 'That didn\'t work.'); this.renderCard(); break; }
+        p.r = r.role || null;
+        UI.toast(on ? `${c.name} is an admin now.` : `${c.name} isn't an admin any more.`);
+        this.renderCard();
+        break;
+      }
     }
   },
 
@@ -301,7 +339,7 @@ const Social = {
     } else {
       if (this.duelTo && this.duelTo.id === m.id) this.duelTo = null;
       const say = { no: `${name} declined your challenge.`, late: `${name} didn't answer your challenge.`, busy: `${name} is in a match.`,
-        blocked: `You can't challenge ${name}.`, gone: `${name} left the server.` }[m.st];
+        blocked: `You can't challenge ${name}.`, gone: `${name} left the server.`, closed: `${name} isn't taking challenges.` }[m.st];
       if (say) { UI.toast(say); Chat.system(say); }
     }
     if (this.card) this.renderCard();
@@ -347,6 +385,7 @@ const Social = {
   /** someone left the server: their challenges go */
   duelLeft(id) {
     this.duelGone({ id });
+    if (this.card && this.card.id === id) this.closeCard();      // (their card goes with them)
     if (this.duelTo && this.duelTo.id === id) { this.duelTo = null; if (this.card) this.renderCard(); }
   },
   /** a match started, or the connection went: every challenge is over */
@@ -371,7 +410,7 @@ const Social = {
     if (moved || G.state !== 'lobby' || !G.agents.includes(a) || a.netHidden || G.uiOpen) this.stopWatch();
   },
 
-  // ---------------------------------------------------------------- popups: their avatar, a gift
+  // ---------------------------------------------------------------- popups: their avatar, a gift (cubes)
   openPop(html, cls) {
     G.uiOpen = 'soc';
     Input.unlock();
@@ -400,50 +439,49 @@ const Social = {
       + `<div class="sub">Colours</div>${sw('Skin', colors.skin)}${sw('Shirt', colors.shirt)}${sw('Pants', colors.pants)}`
       + `<div class="sub" style="margin-top:12px">Wraps on</div>${wl || '<div class="sp-none">None</div>'}</div></div>`, 'sp-avatar');
   },
-  /** Send Gift (friends only): a wrap from the shop they don't have yet, paid with your cubes */
-  async openGift(u) {
-    this.gift = { u, own: null, wid: (WEAPONS_BY_SLOT[0][0] || {}).id };
-    this.openPop(`<div class="row-between"><h2>Send ${escapeHtml(u)} a Gift</h2><button class="btn dark" data-close>CLOSE</button></div><div class="sp-gift"><div class="sub">Loading…</div></div>`, 'sp-giftbox');
-    const r = await this.call('giftinfo', { name: u });
-    if (!this.gift || this.gift.u !== u) return;
-    if (!r.ok) { this.popEl.querySelector('.sp-gift').innerHTML = `<div class="sub">${escapeHtml(r.error || 'That didn\'t work.')}</div>`; return; }
-    this.gift.own = new Set(r.own || []);
-    this.renderGift();
-  },
-  renderGift() {
-    const g = this.gift, box = this.popEl.querySelector('.sp-gift');
-    if (!g || !box) return;
-    const weps = Object.values(WEAPON_DEFS).filter(d => WRAPS.some(w => w.w === d.id && w.shop));
-    const list = WRAPS.filter(w => w.w === g.wid && w.shop);
-    box.innerHTML = `<div class="sp-tabs">${weps.map(d => `<button class="sp-tab${d.id === g.wid ? ' on' : ''}" data-w="${d.id}">${escapeHtml(d.name)}</button>`).join('')}</div>`
-      + `<div class="sp-grid">${list.map((w, i) => {
-        const has = g.own.has(w.id);
-        return `<button class="sp-item${has ? ' has' : ''}" data-id="${w.id}" style="--i:${i}"${has ? ' disabled' : ''}><img src="${Progress.wrapIcon(w.w, w.look)}" alt="">`
-          + `<span class="nm">${escapeHtml(w.name)}</span><span class="pr">${has ? 'They have it' : CUBE_ICON + w.price}</span></button>`;
-      }).join('')}</div><div class="sp-foot">You have ${CUBE_ICON}<b>${Progress.cubes()}</b></div>`;
-    box.querySelectorAll('.sp-tab').forEach(b => b.onclick = () => { g.wid = b.dataset.w; this.renderGift(); Sfx.play('click', 0.4); });
-    box.querySelectorAll('.sp-item').forEach(b => b.onclick = () => this.giftAsk(WRAP_BY_ID[b.dataset.id]));
-  },
-  giftAsk(w) {
-    const g = this.gift, box = this.popEl.querySelector('.sp-gift');
-    if (!g || !w || !box) return;
-    const short = w.price - Progress.cubes();
-    box.innerHTML = `<div class="sp-ask"><img src="${Progress.wrapIcon(w.w, w.look, 'big')}" alt="">`
-      + `<div class="sp-q">Send the <b>${escapeHtml(w.name)}</b> wrap (${escapeHtml(WEAPON_DEFS[w.w].name)}) to <b>${escapeHtml(g.u)}</b>?</div>`
-      + (short > 0 ? `<div class="sp-short">You need ${short} more cubes.</div>` : '')
-      + `<div class="sp-acts"><button class="btn dark" data-back>BACK</button><button class="btn" data-send${short > 0 ? ' disabled' : ''}>SEND ${CUBE_ICON}${w.price}</button></div></div>`;
-    box.querySelector('[data-back]').onclick = () => this.renderGift();
-    const send = box.querySelector('[data-send]');
-    send.onclick = async () => {
-      if (Progress.cubes() < w.price) return;
-      send.disabled = true;
-      const r = await this.call('gift', { name: g.u, item: w.id });
-      if (!r.ok) { box.querySelector('.sp-q').innerHTML = escapeHtml(r.error || 'That didn\'t work.'); return; }
-      Progress.spend(w.price); Settings.save(); Account.saveNow();          // (your cubes go once it's sent)
-      g.own.add(w.id);
-      this.closePop();
-      Tasks.toast('Gift Sent', `<b>${escapeHtml(g.u)}</b> gets the <b>${escapeHtml(w.name)}</b> wrap.`, socIcon('gift'));
+  /** Send Gift: cubes only (their ask, 2026-12-13: a wrap given as a gift skipped the Daily Shop and the
+      Wrap Boxes). Yours come out of your cubes, to a friend; the Owner's are free, to anyone */
+  openGift(u, dn) {
+    const own = Account.isOwner(), max = own ? 1000000 : Math.min(100000, Progress.cubes());
+    this.gift = { u, own, max };
+    const quick = [10, 50, 100, 500, 1000].concat(own ? [10000] : []);
+    this.openPop(`<div class="row-between"><h2>Send ${escapeHtml(dn || u)} Cubes</h2><button class="btn dark" data-close>CLOSE</button></div>`
+      + `<div class="sp-gift sp-cubes"><img class="sp-cube" src="${cubePicture()}" alt="" draggable="false">`
+      + `<div class="sp-q">How many cubes?${own ? ' As the Owner, yours are free.' : ''}</div>`
+      + `<div class="sp-amt"><button class="btn dark" data-d="-1">−</button><input type="text" inputmode="numeric" maxlength="7" spellcheck="false" value="${Math.min(10, max) || 0}"><button class="btn dark" data-d="1">+</button></div>`
+      + `<div class="sp-quick">${quick.map(q => `<button class="sp-tab" data-q="${q}">${q.toLocaleString()}</button>`).join('')}${own ? '' : '<button class="sp-tab" data-q="all">All</button>'}</div>`
+      + (own ? '' : `<div class="sp-foot">You have ${CUBE_ICON}<b>${Progress.cubes().toLocaleString()}</b></div>`)
+      + `<div class="sp-short"></div><div class="sp-acts"><button class="btn dark" data-close>CANCEL</button><button class="btn purple" data-send>SEND ${CUBE_ICON}<span>0</span></button></div></div>`, 'sp-giftbox');
+    const box = this.popEl.querySelector('.sp-gift'), inp = box.querySelector('input'), send = box.querySelector('[data-send]');
+    const amount = () => Math.floor(+inp.value.replace(/\D/g, '')) || 0;
+    const show = () => {
+      const n = amount();
+      send.querySelector('span').textContent = n.toLocaleString();
+      const why = n < 1 ? 'Pick how many.' : !own && n > Progress.cubes() ? `You have ${Progress.cubes().toLocaleString()} cubes.` : n > max ? `At most ${max.toLocaleString()} at a time.` : '';
+      box.querySelector('.sp-short').textContent = why;
+      send.disabled = !!why;
     };
+    const set = v => { inp.value = String(Math.max(0, Math.min(max, Math.floor(v) || 0))); show(); };
+    inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, ''); show(); });
+    // (typing here is for the amount only: not the game's keys. Enter sends)
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !send.disabled) send.click(); else if (e.key === 'Escape') this.closePop(); });
+    inp.addEventListener('keyup', e => e.stopPropagation());
+    box.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { set(amount() + (+b.dataset.d) * (amount() >= 1000 ? 100 : amount() >= 100 ? 10 : 1)); Sfx.play('click', 0.4); });
+    box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { set(b.dataset.q === 'all' ? max : +b.dataset.q); Sfx.play('click', 0.4); });
+    send.onclick = async () => {
+      const n = amount();
+      if (send.disabled || n < 1) return;
+      send.disabled = true;
+      if (!own) await Account.sync();                 // (your cubes as they are now, on the server first)
+      const r = await this.call('gift', { name: u, cubes: n });
+      if (!this.gift || this.gift.u !== u) return;
+      if (!r.ok) { box.querySelector('.sp-short').textContent = r.error || 'That didn\'t work.'; send.disabled = false; return; }
+      if (!own) { Progress.spend(n); Account.saveNow(); }          // (your cubes go once it's sent)
+      this.closePop();
+      Tasks.toast('Gift Sent', `<b>${escapeHtml(dn || u)}</b> gets <b>${n.toLocaleString()}</b> cubes.`, socIcon('gift'));
+    };
+    show();
+    inp.focus(); inp.select();
   },
 
   // ---------------------------------------------------------------- the Servers list: private servers, friends

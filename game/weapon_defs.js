@@ -35,6 +35,38 @@ const WEAPON_DEFS = {
     spread: 15, adsSpread: 0, range: 400, recoil: 0.07, adsFov: 0.45, scope: true, pierce: true, speedMul: 0.8, sound: 'sniper',
     blurb: '150 to the head. Scope in; hip shots go wild.'
   },
+  // their ask (2026-12-14): the RPG, the Bow and the Daggers, from the same wikis (robloxrivals.fandom.com
+  // and .miraheze.org): what they fire flies (projectiles.js). proj: its speed (units/s: the RPG's rocket is
+  // Rivals' 100 studs/s), how much it drops (the Daggers'; their ask: rockets and arrows "just straight
+  // forward"), how far round it hits (a wiki's hitboxes are generous), how long before it's gone
+  rpg: {
+    id: 'rpg', name: 'RPG', slot: 0, cls: 'launcher', model: 'rpg', auto: false,
+    cooldown: 0.25, damage: 100, head: 1, mag: 1, reserve: 17, reload: 1.04, equip: 1.0,
+    spread: 0, adsSpread: 0, range: 300, recoil: 0.06, adsFov: 0.85, speedMul: 0.85, sound: 'rpg',
+    proj: { kind: 'rocket', speed: 50, gravity: 0, radius: 0.25, life: 5 },
+    // it goes off like a grenade (their ask, 2026-12-14): the same 100 to every enemy in the blast, whoever it
+    // hit included (it was Rivals' 100 on a hit and 50 round it); anyone in it is thrown: rocket jumps
+    blast: { radius: 8, damage: 100 },     // (16 studs, the Grenade's)
+    blurb: 'A rocket that goes off like a grenade: 100 to everyone in its blast. Rocket jump with it.'
+  },
+  bow: {
+    id: 'bow', name: 'Bow', slot: 0, cls: 'bow', model: 'bow', auto: true,
+    cooldown: 0.6, damage: 30, head: 2, mag: 1, reserve: 30, reload: 0.45, equip: 0.5,
+    spread: 0, adsSpread: 0, range: 300, recoil: 0.02, speedMul: 1.05, airJump: true, sound: 'bow', noFlash: true,
+    // the right button draws it instead of aiming (player.js): 100% -> 125% -> 150% -> 200% over the time
+    charge: { time: 2.3, steps: [1, 1.25, 1.5, 2] },
+    // (its hitbox: 3 studs, the Fandom wiki's since Update 17, so 0.75 units round it)
+    proj: { kind: 'arrow', speed: 90, gravity: 0, radius: 0.75, life: 4 },
+    blurb: 'Hold right-click to charge it, up to double. Hold left-click to loose fast. Double jump.'
+  },
+  dagger: {
+    id: 'dagger', name: 'Daggers', slot: 1, cls: 'daggers', model: 'dagger', auto: true,
+    cooldown: 0.6, damage: 20, head: 2, mag: 2, reserve: 60, reload: 0.36, equip: 0.4,
+    spread: 0.4, adsSpread: 0.4, range: 200, recoil: 0.012, speedMul: 1.1, airJump: true, sound: 'dagger', noFlash: true, noAds: true,
+    burst: { n: 2, gap: 0.1 },             // one click throws the pair, right hand then left
+    proj: { kind: 'dagger', speed: 65, gravity: 14, radius: 0.25, life: 3 },
+    blurb: 'Throws both: 20 each, 40 to the head. Fast reload. Double jump.'
+  },
   g17: {
     id: 'g17', name: 'Handgun', slot: 1, cls: 'pistol', model: 'g17', auto: false,
     cooldown: 0.13, damage: 12, head: 1.25, falloff: [20, 70, 0.25], mag: 13, reserve: 91, reload: 1.06, equip: 0.2,
@@ -100,7 +132,14 @@ const WEAPON_CLIPS = {
   fists: { idle: 'fists_idle', equip: 'fists_equip', attack: ['fists_punch_r', 'fists_punch_l'], tp: 'tp_fists', tpAttack: ['tp_punch_r', 'tp_punch_l'] },
   knife: { idle: 'knife_idle', equip: 'knife_equip', attack: ['knife_slash1', 'knife_slash2'], heavy: 'knife_stab', inspect: 'knife_inspect',
     tp: 'tp_knife', tpAttack: ['tp_slash', 'tp_slash'], tpHeavy: 'tp_stab' },
-  grenade: GRENADE_CLIPS, flash: GRENADE_CLIPS
+  grenade: GRENADE_CLIPS, flash: GRENADE_CLIPS,
+  // draw: the Bow drawn while the right button's held (its last frame stays), loose: shot from the draw;
+  // tpFire: the body's shot (the guns' is a kick: character.js)
+  rpg: { idle: 'rpg_idle', equip: 'rpg_equip', fire: 'rpg_fire', reload: 'rpg_reload', inspect: 'rpg_inspect', tp: 'tp_rpg', tpReload: 'tp_reload_rpg' },
+  bow: { idle: 'bow_idle', equip: 'bow_equip', fire: 'bow_fire', draw: 'bow_draw', loose: 'bow_release', reload: 'bow_reload', inspect: 'bow_inspect',
+    tp: 'tp_bow', tpDraw: 'tp_bow_draw', tpFire: 'tp_bow_release', tpReload: 'tp_reload_bow' },
+  dagger: { idle: 'dagger_idle', equip: 'dagger_equip', fire: 'dagger_fire', reload: 'dagger_reload', inspect: 'dagger_inspect',
+    tp: 'tp_dagger', tpFire: 'tp_dagger_throw', tpReload: 'tp_reload_dagger' }
 };
 
 /** fraction of a mag reload at which the new magazine is in (from the clip's "magin" marker) */
@@ -112,10 +151,11 @@ function magInFraction(id) {
 }
 
 /** which rig joint each weapon part rides on ("spare" = the copy held in the left hand:
-    a fresh magazine, a shotgun shell, or the pulled grenade pin) */
+    a fresh magazine, a shotgun shell, or the pulled grenade pin; "left": the Daggers' second one.
+    A part not listed rides with the body: the Bow's string) */
 const PART_JOINTS = {
-  vm: { body: 'VM_Gun', mag: 'VM_Mag', slide: 'VM_Slide', pump: 'VM_Slide', bolt: 'VM_Slide', pin: 'VM_Pin', spoon: 'VM_Gun', spare: 'VM_L_Item' },
-  r15: { body: 'RightGrip', mag: 'GunMag', slide: 'GunSlide', pump: 'GunSlide', bolt: 'GunSlide', pin: 'GunPin', spoon: 'RightGrip', spare: 'LeftItem' }
+  vm: { body: 'VM_Gun', mag: 'VM_Mag', slide: 'VM_Slide', pump: 'VM_Slide', bolt: 'VM_Slide', pin: 'VM_Pin', spoon: 'VM_Gun', spare: 'VM_L_Item', left: 'VM_L_Item' },
+  r15: { body: 'RightGrip', mag: 'GunMag', slide: 'GunSlide', pump: 'GunSlide', bolt: 'GunSlide', pin: 'GunPin', spoon: 'RightGrip', spare: 'LeftItem', left: 'LeftItem' }
 };
 
 /** Attach a weapon's parts to a rig. Returns {parts, objects} so it can be removed. */
@@ -137,11 +177,11 @@ function attachWeapon(rig, weaponId) {
     out.objects.push(obj);
   };
   for (const k in parts) {
-    if (k === 'shell') continue;          // only ever seen in the left hand
+    if (k === 'shell' || k === 'proj') continue;          // only ever seen in the left hand / flying (projectiles.js)
     add(parts[k], map[k] || map.body);
     out.parts[k] = parts[k];
   }
-  const spareSrc = parts.mag || parts.pin || parts.shell;
+  const spareSrc = def.charge ? null : parts.mag || parts.pin || parts.shell;      // (the Bow's left hand holds the bow)
   if (spareSrc) {
     const spare = spareSrc === parts.shell ? spareSrc : spareSrc.clone(true);
     add(spare, map.spare);
@@ -150,10 +190,53 @@ function attachWeapon(rig, weaponId) {
   return out;
 }
 
+/** what's still in hand: the RPG's rocket, the Bow's arrow and the Daggers (the right one, then the left)
+    go when they're fired and come back with the reload, whose clip shows them as they come in */
+function ammoLook(att, def, ammo, reloading) {
+  if (!att || !def || !def.proj || att.id !== def.id || att.stowed) return;
+  const P = att.parts;
+  if (def.burst) {
+    if (P.body) P.body.visible = reloading || ammo >= 2;
+    if (P.left) P.left.visible = reloading || ammo >= 1;
+  } else if (P.mag) P.mag.visible = reloading || ammo > 0;
+}
+
+/** where what it fires leaves from, in the world: the front of the rocket in the tube, the arrow's point,
+    a dagger's point (left: the Daggers' left one). Its part's front, the middle of its tip (cached) */
+const _lpv = new THREE.Vector3();
+/** the Daggers on show (their pictures, the armory): the pair crossed in an X at their middles (their ask,
+    2026-12-14: "the dagger should be like double"). parts: Assets.weaponParts', as they came */
+function crossPair(def, parts) {
+  if (def.cls !== 'daggers' || !parts || !parts.body || !parts.left) return;
+  // (crossed on the blades, a third of the way down from the points, so the guards stand apart; each turned
+  // 40 degrees across its flat, a little apart so they don't cut through each other)
+  const bb = new THREE.Box3().setFromObject(parts.body), zm = bb.min.z + (bb.max.z - bb.min.z) * 0.36;
+  for (const [m, a, dx] of [[parts.body, 0.7, 0.025], [parts.left, -0.7, -0.025]]) {
+    m.rotation.set(a, 0, 0);
+    m.position.set(dx, zm * Math.sin(a), zm - zm * Math.cos(a));
+  }
+}
+function launchPoint(att, def, left, out) {
+  const P = att && att.parts, host = P && (def.burst ? (left ? P.left : P.body) : P.mag || P.body);
+  if (!host || !host.geometry) return null;
+  const g = host.geometry;
+  if (!g.userData.front) {
+    g.computeBoundingBox();
+    const b = g.boundingBox, a = g.attributes.position, tip = [];
+    for (let i = 0; i < a.count; i++) if (a.getZ(i) < b.min.z + 0.01) tip.push(_lpv.fromBufferAttribute(a, i).clone());
+    const c = new THREE.Vector3();
+    for (const t of tip) c.add(t);
+    g.userData.front = tip.length ? c.divideScalar(tip.length).setZ(b.min.z) : new THREE.Vector3(0, 0, b.min.z);
+  }
+  host.updateWorldMatrix(true, false);
+  return out.copy(g.userData.front).applyMatrix4(host.matrixWorld);
+}
+
 function detachWeapon(att) {
   if (!att) return;
   if (att.id === 'fists' && att.rig) Wraps.hands(att.rig, null);      // (the Fists' wrap comes off the arms)
   if (att.charm) Charms.put(att, null);                                // (its charm: the Fists' hangs off the arm itself)
+  if (att.bow) Bow.release(att);                                       // (the Bow's own bending copy: bow.js)
   for (const o of att.objects) if (o.parent) o.parent.remove(o);
   att.objects.length = 0;
 }

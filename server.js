@@ -182,9 +182,10 @@ function uniqueName(room, want, self) {
   return name;
 }
 // (name: what they're shown as, a logged-in player's Display Name; u: their username, uid: their User ID; guests: null;
+// r: 'owner' or 'admin' (roleOf), so an admin's player card knows who it can kick and ban;
 // m: in a match (from its map vote on), so the player card offers Spectate, not Challenge)
 const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps, charms: p.charms, fins: p.fins,
-  u: p.uname || null, uid: p.uid || null, dev: p.dev, m: p.match ? 1 : 0 });
+  u: p.uname || null, uid: p.uid || null, r: p.role || null, dev: p.dev, m: p.match ? 1 : 0 });
 /** someone went into a match or came out of one: their server hears (the player card) */
 function tellInMatch(p) { if (p.room) toRoom(p.room, { t: 'pm', id: p.id, m: p.match ? 1 : 0 }); }
 const ID = /^\w{1,16}$/;
@@ -201,6 +202,7 @@ function cleanBadges(p, m) {
     return w;
   };
   p.wraps = looks(m.wraps); p.charms = looks(m.charms); p.fins = looks(m.fins);
+  p.dq = m.dq === 0 || m.dq === 1 ? m.dq : 2;          // (who may challenge them: Settings, Challenge Requests)
 }
 function toRoom(room, msg, except) {
   const s = JSON.stringify(msg);
@@ -520,7 +522,7 @@ const fxVec = v => (Array.isArray(v) && v.length === 3 ? v.map(fxNum) : [0, 0, 0
 const weaponId = w => (typeof w === 'string' && /^\w{1,16}$/.test(w) ? w : '');
 /** only the fields the games use, in their shapes */
 function cleanFx(m) {
-  if (!['shot', 'melee', 'nade', 'rl'].includes(m.k)) return null;
+  if (!['shot', 'melee', 'nade', 'rl', 'proj', 'draw'].includes(m.k)) return null;     // (proj: a rocket, an arrow, a dagger; draw: a Bow drawn / let down)
   return { k: m.k, w: weaponId(m.w), h: m.h ? 1 : 0, o: fxVec(m.o), v: fxVec(m.v), f: Math.min(10, Math.max(0, fxNum(m.f))),
     e: Array.isArray(m.e) ? m.e.slice(0, 4).map(fxVec) : [] };
 }
@@ -582,10 +584,14 @@ async function duelAsk(p, id) {
   if (t.match) return tell('busy');
   if (t.duel && t.duel.to === p.id && now < t.duel.until) return duelGo(t, p);
   if (p.duel && p.duel.to === t.id && now < p.duel.until) return tell('sent');
-  // (someone who blocked you never sees your challenges)
+  // (someone who blocked you never sees your challenges; nor someone whose Challenge Requests setting
+  // (dq: 2 everyone, 1 friends, 0 nobody) leaves you out)
+  if (t.dq === 0) return tell('closed');
+  if (t.dq === 1 && !(t.acct && p.acct)) return tell('closed');
   if (t.acct && p.acct) {
     const ta = await getAccount(t.acct).catch(() => null);
     if (ta && soc(ta).b.includes(p.acct)) return tell('blocked');
+    if (t.dq === 1 && !(ta && inList(soc(ta).f, p.acct))) return tell('closed');
     if (p.conn.dead || p.match || t.match || !t.room || t.room !== p.room) return;
   }
   duelOut(p);
@@ -1048,8 +1054,8 @@ async function byId(id) {
   return a && a.id === n ? a : null;
 }
 /** who you are, for the game: Username, User ID and Display Name; dnNext: when the display name can
-    be changed again (0: now) */
-const whoOf = a => ({ name: a.name, id: a.id || null, dn: shownName(a), dnNext: a.dnAt ? a.dnAt + DN_DAYS * 86400000 : 0 });
+    be changed again (0: now); role: 'owner', 'admin' or null (roleOf) */
+const whoOf = a => ({ name: a.name, id: a.id || null, dn: shownName(a), dnNext: a.dnAt ? a.dnAt + DN_DAYS * 86400000 : 0, role: roleOf(a) });
 async function putAccount(a) {
   remember(accCache, a.key, a);
   // not written (the database didn't answer): this server's copy goes too, so the next read is the
@@ -1452,6 +1458,7 @@ async function handle(req, res) {
    a new one, the old one stops working). Anyone with the link gets in, guests too. In one, any
    weapon can be picked and nothing is counted (the games' rule: net.js Net.ps). */
 const MAX_FRIENDS = 200, MAX_REQS = 100, MAX_BLOCKS = 300, MAX_MEMBERS = 50, MAX_GIFTS = 50;
+const GIFT_MAX = 100000, GIFT_MAX_OWNER = 1000000;     // (the most cubes one gift can be: a player's, the Owner's)
 const DEVICES = ['pc', 'phone', 'pad'];
 const WID = /^\w{1,40}$/;             // a wrap's id (weapon_look) or a spec
 const online = new Map();             // account key -> its games online now (a Set of players)
@@ -1540,7 +1547,16 @@ function tellFriends(key) {
 /** the account a game is logged in to (from its login token; none: a guest) */
 async function link(p, tok) {
   const a = Store.on && isToken(tok) ? await sessionAccount(tok).catch(() => null) : null;
-  if (!p.conn.dead && !p.kicked) setAcct(p, a);
+  await bansLoad().catch(() => null);
+  if (p.conn.dead || p.kicked) return;
+  // (banned, the account or this device: out, before it takes the account from anywhere)
+  const b = banOn(a && a.key, p.did);
+  if (b) {
+    if (a && b.k === a.key && p.did && !b.dev.includes(p.did) && b.dev.length < 10) { b.dev.push(p.did); bansSave().catch(() => {}); }   // (and this device too, now)
+    sendOut(p, banMsg(b));
+    return;
+  }
+  setAcct(p, a);
 }
 /* One game per account, as Roblox's (their ask, 2026-12-09): an account's game joining while it's
    already playing somewhere else takes it over. The other game is told why, in Roblox's words
@@ -1579,7 +1595,7 @@ function setAcct(p, a) {
     if (set) { set.delete(p); if (!set.size) { online.delete(p.acct); lastSeen(p.acct); } }
     tellFriends(p.acct);
   }
-  p.acct = key; p.uname = a ? a.name : null; p.uid = a ? a.id || null : null; p.dn = a ? shownName(a) : null;
+  p.acct = key; p.uname = a ? a.name : null; p.uid = a ? a.id || null : null; p.dn = a ? shownName(a) : null; p.role = roleOf(a);
   if (key && p.gid) { const was = owner.get(key); if (was && was !== p.gid) kicked.set(was, Date.now()); owner.set(key, p.gid); }
   if (key) for (const o of [...(online.get(key) || [])]) if (o !== p) takeOver(o, p);    // (one game per account: first, so its name is free)
   if (a) { p.want = p.dn; if (p.room) p.name = uniqueName(p.room, p.want, p); }      // (shown as their Display Name)
@@ -1592,10 +1608,101 @@ function setAcct(p, a) {
 function lastSeen(key) { if (!stopping) Store.set('seen:' + key, Date.now()).catch(() => {}); }
 const seenOf = async a => Math.max(a.seen || 0, +(await Store.get('seen:' + a.key).catch(() => 0)) || 0);
 
+/* The Owner, admins, kicks and bans (their ask, 2026-12-13). The account with User ID 1 is the
+   game's Owner. The Owner makes other accounts admins (a.admin) and takes that back. Admins kick and
+   ban, from the player card in the game or a profile on the website; nobody acts on the Owner, and
+   only the Owner acts on an admin. A kick sends a player out of the game with its reason (they can
+   come back). A ban keeps them out until it ends (no length: for good): it's on the account and on
+   the devices its games played on (DID: each browser's own id, account.js), so a new account on that
+   device is kept out too; a guest's is on its device only. Every admin sees the bans (who, who by,
+   why, from when until when), and can change a ban's length or lift it. The bans are one record in
+   the database (bans: { n: the next ban's number, list }), kept here and read again now and then
+   (another server running for a moment, during an update, sees the same ones) */
+const roleOf = a => !a ? null : a.id === 1 ? 'owner' : a.admin ? 'admin' : null;
+/** can this account kick and ban that one (them: an account; null: a guest)? */
+function canModerate(me, them) {
+  const r = roleOf(me);
+  if (!r) return false;
+  if (!them) return true;
+  if (them.key === me.key) return false;
+  const tr = roleOf(them);
+  return !tr || (tr === 'admin' && r === 'owner');
+}
+const DID = /^[0-9a-f]{24}$/;
+const MAX_BAN_S = 100 * 365 * 86400;       // (a ban's longest length, seconds: a hundred years)
+let bans = null, bansAt = 0, bansP = null;
+/** the bans (fresh: read again from the database first, as before a change) */
+function bansLoad(fresh) {
+  if (!Store.on) return Promise.resolve(bans || (bans = { n: 1, list: [] }));
+  if (bans && !fresh && Date.now() - bansAt < 30000) return Promise.resolve(bans);
+  if (!bansP) bansP = Store.get('bans').then(v => { bans = v && Array.isArray(v.list) ? v : bans || { n: 1, list: [] }; bansAt = Date.now(); return bans; })
+    .finally(() => { bansP = null; });
+  return bansP;
+}
+/** the bans, written (the ones over, past the latest 300 of them, go) */
+function bansSave() {
+  const over = bans.list.filter(b => !banLive(b));
+  if (over.length > 300) { const drop = new Set(over.slice(0, over.length - 300)); bans.list = bans.list.filter(b => !drop.has(b)); }
+  return Store.set('bans', bans);
+}
+const banLive = (b, now) => !b.off && (!b.until || b.until > (now || Date.now()));
+/** the ban keeping this account or this device out now (null: none) */
+function banOn(key, did) {
+  if (!bans || (!key && !did)) return null;
+  const now = Date.now();
+  return bans.list.find(b => banLive(b, now) && ((key && b.k === key) || (did && b.dev.includes(did)))) || null;
+}
+/** a ban as an admin sees it (the Bans list, a profile) */
+const banView = b => ({ id: b.id, n: b.n, dn: b.dn, uid: b.uid || 0, by: b.by, byDn: b.byDn, why: b.why, at: b.at, until: b.until, live: banLive(b),
+  off: b.off || null, ed: b.ed.length ? b.ed[b.ed.length - 1] : null });
+/** what a kick or a ban says to the game it sends out (net.js onKick; Roblox's codes: 267 a kick, 600 a ban) */
+const kickMsg = why => ({ t: 'kick', kind: 'kick', code: 267, title: 'Disconnected', why, text: 'You were kicked from this experience' + (why ? ': ' + why : '.') });
+const banMsg = b => ({ t: 'kick', kind: 'ban', code: 600, title: 'Banned', why: b.why, until: b.until,
+  text: 'You\'re banned from this experience' + (b.until ? ' until ' + new Date(b.until).toUTCString() : ' for good') + '.' + (b.why ? ' Reason: ' + b.why : '') });
+/** out of the game with that message: it doesn't reconnect by itself (its Leave goes to the website) */
+function sendOut(o, msg) {
+  if (o.kicked) return;
+  o.kicked = true;
+  o.conn.send(msg);
+  setTimeout(() => o.conn.close(4001), 300);          // (once the message is on its way)
+}
+/** a kick's or a ban's reason, as it's kept */
+const cleanWhy = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+/** a ban's length (seconds; 0: for good) in ms, or null: not one */
+function banLen(v) {
+  const n = Math.floor(+v);
+  return n >= 0 && n <= MAX_BAN_S ? n * 1000 : null;
+}
+function playerById(id) {
+  for (const r of rooms.values()) { const p = r.players.get(id); if (p) return p; }
+  return null;
+}
+/** who an admin's kick or ban is for ({name}: an account, and its games in play; {pid}: a player in a
+    server, a guest too): { a: the account (null: a guest), ps: their games, who, dev }, or err: why not */
+async function modTarget(me, m) {
+  if (!roleOf(me)) return { err: no('Only admins can do that.', 403) };
+  let a = null, ps = [];
+  if (m.pid !== undefined && m.pid !== null) {
+    const p = playerById(Math.floor(+m.pid));
+    if (!p || p.kicked) return { err: no('That player isn\'t in the game any more.', 404) };
+    a = p.acct ? await getAccount(p.acct) : null;
+    ps = a ? [...(online.get(a.key) || [])] : [p];
+  } else {
+    a = await byName(m.name);
+    if (!a) return { err: no('No player has that username.', 404) };
+    ps = [...(online.get(a.key) || [])];
+  }
+  if (a && a.key === me.key) return { err: no('That\'s you!') };
+  if (!canModerate(me, a)) return { err: no(roleOf(a) === 'owner' ? 'Nobody can do that to the Owner.' : 'Only the Owner can do that to an admin.', 403) };
+  const who = a ? { k: a.key, n: a.name, dn: shownName(a), uid: a.id || 0 } : { k: null, n: null, dn: ps[0].name, uid: 0 };
+  return { a, ps, who, dev: [...new Set(ps.map(o => o.did).filter(Boolean))] };
+}
+
 /** a game connecting: who it is (logged in, or a guest), then its server: the private server or
     the friend it came for (a link, ?join=), else the one it was in, else the fullest */
 async function hello(p, m) {
   p.gid = typeof m.gid === 'string' && GID.test(m.gid) ? m.gid : null;
+  p.did = typeof m.did === 'string' && DID.test(m.did) ? m.did : null;
   if (p.gid && kicked.has(p.gid)) { kickOut(p); return; }      // (kicked, and back by itself: still kicked)
   p.want = cleanName(m.name); p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
   p.dev = DEVICES.includes(m.dev) ? m.dev : 'pc';
@@ -1781,8 +1888,17 @@ const SOCIAL = {
     if (!t) return no(byNum ? 'No player has that User ID.' : 'No player has that username.', 404);
     const rel = relOf(me, t), ts = soc(t), card = cardOf(t, true);
     card.seen = await seenOf(t);
-    return { ok: true, card, rel, nf: ts.f.length, fr: await cards(ts.f.slice(-9).reverse()),
+    const r = { ok: true, card, rel, nf: ts.f.length, fr: await cards(ts.f.slice(-9).reverse()),
       on: rel === 'self' || rel === 'friend' ? whereIs(t.key) : undefined, me: me ? me.name : null };
+    // (to an admin: your role and theirs, whether you can kick and ban them, whether they're in the game
+    // (Kick), and the ban they have now (change it, lift it))
+    const mr = roleOf(me);
+    if (mr) {
+      await bansLoad().catch(() => null);
+      const b = banOn(t.key, null);
+      r.mod = { me: mr, r: roleOf(t), can: canModerate(me, t), ing: online.has(t.key), ban: b ? banView(b) : null };
+    }
+    return r;
   },
   /** a friend request ({name}); they had asked you: friends now */
   async freq(me, m) {
@@ -1885,7 +2001,7 @@ const SOCIAL = {
   async acct(me) {
     const d = me.data && typeof me.data === 'object' ? me.data : {}, card = cardOf(me, true);
     card.seen = await seenOf(me);
-    return Object.assign({ ok: true, card, cubes: count(d.cubes), paid: paidOf(me), pr: soc(me).pr, theme: me.theme || null }, mailOf(me), walletInfo(me));
+    return Object.assign({ ok: true, card, cubes: count(d.cubes), paid: paidOf(me), pr: soc(me).pr, theme: me.theme || null, role: roleOf(me) }, mailOf(me), walletInfo(me));
   },
   /** the website's look ({theme}: 'system', the default, 'dark' or 'light'; Roblox's Account Info has it) */
   async theme(me, m) {
@@ -2044,33 +2160,114 @@ const SOCIAL = {
     await putAccount(me);
     return SOCIAL.ps(me, m, req);
   },
-  /** what a friend has already ({name}): those can't be given to them */
-  async giftinfo(me, m) {
+  /** send cubes ({name, cubes}): cubes only (their ask, 2026-12-13: a wrap given as a gift skipped the
+      Daily Shop and the Wrap Boxes). Yours come out of your own cubes, to a friend (your game takes
+      them too once this says ok); the Owner's are made for them, to anyone. They go into the other
+      game when it's next in (gifts, giftok) */
+  async gift(me, m) {
+    const t = await byName(m.name), n = Math.floor(+m.cubes), own = roleOf(me) === 'owner';
+    if (!t) return no('No player has that username.', 404);
+    if (t.key === me.key) return no('That\'s you!');
+    if (!(n >= 1 && n <= (own ? GIFT_MAX_OWNER : GIFT_MAX))) return no(`Send 1 to ${(own ? GIFT_MAX_OWNER : GIFT_MAX).toLocaleString('en-US')} cubes.`);
+    const ts = soc(t), d = me.data && typeof me.data === 'object' ? me.data : null;
+    if (!own) {
+      if (!inList(soc(me).f, t.key)) return no('You can only send gifts to your friends.');
+      // (blocked you, or Receive Gifts off in their Settings: their save says it)
+      if (ts.b.includes(me.key) || (t.data && t.data.recvGifts === false)) return no(t.name + ' isn\'t taking gifts.');
+      if (!d || count(d.cubes) < n) return no('You don\'t have that many cubes.');
+    }
+    if (!Array.isArray(t.gifts)) t.gifts = [];
+    if (t.gifts.length >= MAX_GIFTS) return no(t.name + ' has too many gifts waiting to be opened.');
+    if (!own && limited('acct:' + me.key, 'gift', 20, 86400000)) return no('That\'s enough gifts for today: try again tomorrow.', 429);
+    t.gifts.push({ id: crypto.randomBytes(6).toString('hex'), from: me.name, dn: shownName(me), cubes: n, at: Date.now() });
+    await putAccount(t);
+    if (!own) { d.cubes = count(d.cubes) - n; await putAccount(me); }     // (the server's copy of your save too, till your game's next one)
+    poke(t.key, { note: 'gift', from: me.name, dn: shownName(me), cubes: n });
+    log(`gift: ${me.name} -> ${t.name}: ${n} cubes${own ? ' (from the Owner)' : ''}`);
+    return { ok: true, cubes: n };
+  },
+  // ---- the Owner's and admins' (see roleOf)
+  /** an admin's kick ({name} or {pid}, why): out of the game with its reason; they can come back */
+  async kick(me, m) {
+    const t = await modTarget(me, m);
+    if (t.err) return t.err;
+    if (!t.ps.length) return no(t.who.dn + ' isn\'t in the game.');
+    const why = cleanWhy(m.why);
+    for (const o of t.ps) sendOut(o, kickMsg(why));
+    log(`kick: ${me.name} kicked ${t.who.n || t.who.dn + ' (a guest)'}${why ? ': ' + why : ''}`);
+    return { ok: true };
+  },
+  /** an admin's ban ({name} or {pid}, why, dur: seconds, 0 for good): out of the game, and kept out */
+  async ban(me, m) {
+    const t = await modTarget(me, m);
+    if (t.err) return t.err;
+    const len = banLen(m.dur);
+    if (len === null) return no('That ban length doesn\'t work.');
+    if (!t.a && !t.dev.length) return no('That guest\'s game can\'t be told apart from others: kick them instead.');
+    const d = await bansLoad(true), now = Date.now();
+    const had = d.list.find(b => banLive(b, now) && (t.a ? b.k === t.a.key : b.dev.some(x => t.dev.includes(x))));
+    if (had) return no(t.who.dn + ' is banned already: change that ban in the Bans list.');
+    const b = { id: d.n++, k: t.who.k, n: t.who.n, dn: t.who.dn, uid: t.who.uid, dev: t.dev.slice(0, 10), by: me.name, byDn: shownName(me),
+      why: cleanWhy(m.why), at: now, until: len ? now + len : 0, ed: [] };
+    d.list.push(b);
+    await bansSave();
+    for (const o of t.ps) sendOut(o, banMsg(b));
+    log(`ban: ${me.name} banned ${b.n || b.dn + ' (a guest)'} ${b.until ? 'until ' + new Date(b.until).toISOString() : 'for good'}${b.why ? ': ' + b.why : ''}`);
+    return { ok: true, ban: banView(b) };
+  },
+  /** an admin changes a ban ({id}; dur: its new length in seconds from when it started, 0: for good;
+      why: its new reason, if given). A length that's over already ends it now */
+  async banedit(me, m) {
+    if (!roleOf(me)) return no('Only admins can do that.', 403);
+    const d = await bansLoad(true), b = d.list.find(x => x.id === Math.floor(+m.id));
+    if (!b || !banLive(b)) return no('That ban is over already.', 404);
+    const a = b.k ? await getAccount(b.k) : null;
+    if (a && !canModerate(me, a)) return no('Only the Owner can change that ban.', 403);
+    const len = banLen(m.dur);
+    if (len === null) return no('That ban length doesn\'t work.');
+    const now = Date.now(), until = len ? b.at + len : 0;
+    b.ed.push({ by: me.name, byDn: shownName(me), at: now, was: b.until, until });
+    if (b.ed.length > 20) b.ed.splice(0, b.ed.length - 20);
+    b.until = until && until <= now ? now : until;
+    if (m.why !== undefined) b.why = cleanWhy(m.why);
+    await bansSave();
+    log(`ban: ${me.name} changed ${b.n || b.dn}'s ban: ${!b.until ? 'for good' : b.until <= now ? 'over now' : 'until ' + new Date(b.until).toISOString()}`);
+    return { ok: true, ban: banView(b) };
+  },
+  /** an admin lifts a ban ({id}) */
+  async unban(me, m) {
+    if (!roleOf(me)) return no('Only admins can do that.', 403);
+    const d = await bansLoad(true), b = d.list.find(x => x.id === Math.floor(+m.id));
+    if (!b || !banLive(b)) return no('That ban is over already.', 404);
+    const a = b.k ? await getAccount(b.k) : null;
+    if (a && !canModerate(me, a)) return no('Only the Owner can lift that ban.', 403);
+    b.off = { by: me.name, byDn: shownName(me), at: Date.now() };
+    await bansSave();
+    log(`ban: ${me.name} lifted ${b.n || b.dn}'s ban`);
+    return { ok: true, ban: banView(b) };
+  },
+  /** every admin's list of bans: the ones on now, then the latest ones over (ended, or lifted) */
+  async bans(me) {
+    if (!roleOf(me)) return no('Only admins can see the bans.', 403);
+    const d = await bansLoad(true), now = Date.now(), on = [], past = [];
+    for (const b of d.list) (banLive(b, now) ? on : past).push(banView(b));
+    return { ok: true, on: on.reverse(), past: past.reverse().slice(0, 100), now, me: roleOf(me) };
+  },
+  /** the Owner makes an account an admin, or takes it back ({name, on}). Their games hear at once */
+  async setadmin(me, m) {
+    if (roleOf(me) !== 'owner') return no('Only the Owner can do that.', 403);
     const t = await byName(m.name);
     if (!t) return no('No player has that username.', 404);
-    if (!inList(soc(me).f, t.key)) return no('You can only send gifts to your friends.');
-    const d = t.data && typeof t.data === 'object' ? t.data : {};
-    const own = (Array.isArray(d.wraps) ? d.wraps : []).concat((Array.isArray(t.gifts) ? t.gifts : []).map(g => g.item)).filter(x => typeof x === 'string').slice(0, 3000);
-    return { ok: true, own };
-  },
-  /** send a friend a wrap ({name, item: its id}). Your game takes its cubes once this says ok; it
-      goes into theirs when they're next in the game (gifts, giftok) */
-  async gift(me, m) {
-    const t = await byName(m.name), item = String(m.item || '');
-    if (!t) return no('No player has that username.', 404);
-    if (!/^[a-z0-9]{1,16}_[a-z0-9]{1,24}$/.test(item)) return no('That isn\'t something you can give.');
-    if (!inList(soc(me).f, t.key)) return no('You can only send gifts to your friends.');
-    if (soc(t).b.includes(me.key)) return no('You can\'t send ' + t.name + ' a gift.');
-    const d = t.data && typeof t.data === 'object' ? t.data : {};
-    if (!Array.isArray(t.gifts)) t.gifts = [];
-    if ((Array.isArray(d.wraps) && d.wraps.includes(item)) || t.gifts.some(g => g.item === item)) return no(t.name + ' already has that.');
-    if (t.gifts.length >= MAX_GIFTS) return no(t.name + ' has too many gifts waiting to be opened.');
-    if (limited('acct:' + me.key, 'gift', 20, 86400000)) return no('That\'s enough gifts for today: try again tomorrow.', 429);
-    t.gifts.push({ id: crypto.randomBytes(6).toString('hex'), from: me.name, dn: shownName(me), item, at: Date.now() });
+    if (t.key === me.key) return no('That\'s you!');
+    if (m.on) t.admin = true; else delete t.admin;
     await putAccount(t);
-    poke(t.key, { note: 'gift', from: me.name, dn: shownName(me) });
-    log(`gift: ${me.name} -> ${t.name}: ${item}`);
-    return { ok: true };
+    for (const o of online.get(t.key) || []) {
+      o.role = roleOf(t);
+      o.conn.send({ t: 'soc', role: o.role, note: o.role ? 'admin' : 'unadmin', from: me.name, dn: shownName(me) });
+      if (o.room) toRoom(o.room, Object.assign({ t: 'me' }, info(o)));
+    }
+    log(`admin: ${me.name} ${m.on ? 'made' : 'took back'} ${t.name}${m.on ? ' an admin' : '\'s admin'}`);
+    return { ok: true, role: roleOf(t) };
   },
   /** gifts waiting for you */
   async gifts(me) { return { ok: true, gifts: Array.isArray(me.gifts) ? me.gifts : [] }; },
@@ -2100,7 +2297,7 @@ const SOCIAL = {
    its front page (sign up, or your home), a shared link is /share, and PLAY opens the game at /play.
    These paths get one small page that runs game/site.js (Publish.bat only uploads index.html and
    game/*.js, so the site lives in game/). */
-const SITE = /^\/(|home|signup|share|friends(\/(requests|blocked))?|private-server|account|login|search|users\/\d{1,12}\/profile)\/?$/;
+const SITE = /^\/(|home|signup|share|friends(\/(requests|blocked))?|private-server|account|login|search|bans|users\/\d{1,12}\/profile)\/?$/;
 function sitePage(req, res) {
   const body = Buffer.from(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Blox Arena</title><meta name="color-scheme" content="dark light">
@@ -2138,7 +2335,7 @@ server.on('upgrade', (req, socket) => {
   const conn = new Conn(socket);
   conns.add(conn);
   const p = { id: nextId++, conn, room: null, match: null, mm: null, want: 'Guest', name: 'Guest', colors: cleanColors(), wins: 0, kills: 0, w: 0, d: null, rateT: 0, rateN: 0, chatT: 0,
-    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, uid: null, dn: null, dev: 'pc', hello: false, moving: false, gid: null, kicked: false,
+    lv: 1, sk: 0, paint: null, wraps: {}, ping: 0, acct: null, uname: null, uid: null, dn: null, role: null, dev: 'pc', hello: false, moving: false, gid: null, did: null, kicked: false,
     spec: null, duel: null, duelT: 0 };     // (the match they're watching; their challenge out: { to: id, until })
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };

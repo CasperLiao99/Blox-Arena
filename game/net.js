@@ -46,7 +46,7 @@ const Net = {
   hits: new Map(),           // your hits this frame, one message per victim (a shotgun's pellets add up)
   ps: null,                  // the private server you're in: { owner, name, mine } (null: a public one)
   psWant: null, psAsk: null, // what brings you back into it if the link drops ({ code } or { own }); what you last asked for
-  kicked: null,              // your account joined from another game, which has it now: { code, title, text } (onKick)
+  kicked: null,              // out of the game: { code, title, text, kind } (onKick: your account joined from another game, or an admin's kick or ban)
 
   /** after log in / guest: connect (and keep trying if the link drops) */
   start() { if (this.enabled) { this.wanted = true; this.connect(); } },
@@ -57,7 +57,7 @@ const Net = {
     this.ws = ws;
     this.info('Connecting…');
     // (who you are: your login, so your friends see you; and where to go first: see where())
-    ws.onopen = () => this.send(Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0, tok: Account.token || null, gid: GAME_ID }, this.where(), this.me()));
+    ws.onopen = () => this.send(Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0, tok: Account.token || null, gid: GAME_ID, did: DEVICE_ID || undefined }, this.where(), this.me()));
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (m && typeof m.t === 'string') this.onMessage(m); };
     ws.onclose = e => this.onClose(e);
   },
@@ -87,7 +87,7 @@ const Net = {
     // (and what the others show of you: level, win streak, name colour, your wraps)
     return { name: Account.user ? Account.shownName() : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
       wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll(),
-      charms: Progress.charmAll(), fins: Progress.finAll() };
+      charms: Progress.charmAll(), fins: Progress.finAll(), dq: { nobody: 0, friends: 1 }[s.duelReq] ?? 2 };     // (dq: who may challenge you, Settings)
   },
   /** your name, look or totals changed */
   sendMe() { if (this.online) this.send(Object.assign({ t: 'me' }, this.me())); },
@@ -147,7 +147,7 @@ const Net = {
       case 'me': {
         if (m.id === this.id) { if (m.name) G.player.name = m.name; break; }     // yours back (the name made unique)
         const p = this.players.get(m.id);
-        if (p) this.setInfo(p, m);
+        if (p) { this.setInfo(p, m); if (Social.card && Social.card.id === p.id) Social.renderCard(); }
         break;
       }
       case 'snap': this.snap(m.p); break;
@@ -205,17 +205,25 @@ const Net = {
     this.retryT = this.restarting ? 1 : was ? 2 : 5;
     this.restarting = false;
   },
-  /** your account joined from another game (another device, or another tab): that game has it now
-      (server.js takeOver). As Roblox's: "Disconnected", why, (Error Code: 273), and Leave or
-      Reconnect. This game saves nothing more (Account.kick) and doesn't reconnect by itself */
+  /** out of the game, as Roblox's: "Disconnected", why, (Error Code: N), and Leave (and Reconnect).
+      Your account joined from another game (another device, or another tab), which has it now
+      (server.js takeOver, Error Code 273): this game saves nothing more (Account.kick); Reconnect
+      takes the account back. An admin's kick (267) or ban (600, until when, why: said here, in your
+      own time and date): your save goes up as it is, and Leave only (a kick: come back from the
+      website; a ban: it says when). Never reconnects by itself */
   onKick(m) {
     if (this.kicked) return;
-    this.kicked = {
-      code: m.code | 0 || 273, title: String(m.title || 'Disconnected'),
-      text: String(m.text || 'Same account launched experience from different device. Reconnect if you prefer to use this device.')
-    };
+    const kind = m.kind === 'kick' || m.kind === 'ban' ? m.kind : null, why = String(m.why || '').slice(0, 200);
+    let text = String(m.text || 'Same account launched experience from different device. Reconnect if you prefer to use this device.');
+    if (kind === 'kick') text = 'You were kicked from this experience' + (why ? ': ' + why : '.');
+    if (kind === 'ban') {
+      const until = +m.until || 0, days = Math.ceil((until - Date.now()) / 86400000);
+      text = 'You\'re banned from this experience ' + (until ? 'until ' + new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+        + (days > 1 ? ` (${days.toLocaleString()} days)` : '') : 'for good') + '.' + (why ? ' Reason: ' + why : '');
+    }
+    this.kicked = { code: m.code | 0 || 273, title: String(m.title || 'Disconnected'), text, kind };
     this.wanted = false;
-    Account.kick();
+    if (kind) Account.saveNow(); else Account.kick();
     if (this.ws) this.ws.close();
     this.kickScreen();
   },
@@ -227,6 +235,7 @@ const Net = {
     $('kick-m').textContent = `${k.text} (Error Code: ${k.code})`;
     $('kick-leave').onclick = () => { location.href = '/home'; };      // (the website's home, as Roblox's app goes home)
     $('kick-again').onclick = () => this.rejoin();
+    $('kick-again').classList.toggle('hidden', !!k.kind);
     el.classList.remove('hidden');
     G.uiOpen = 'kick';
     Input.keys = {}; Input.mouse.lmb = Input.mouse.rmb = false;
@@ -278,6 +287,7 @@ const Net = {
     // their username (logged in; null: a guest) and what they play on (the player list's icon)
     p.u = typeof d.u === 'string' && /^\w{1,20}$/.test(d.u) ? d.u : null;
     p.uid = Number.isInteger(d.uid) && d.uid > 0 ? d.uid : null;          // (their User ID)
+    p.r = d.r === 'owner' || d.r === 'admin' ? d.r : null;                  // (the Owner or an admin: admin.js)
     p.dev = d.dev === 'phone' || d.dev === 'pad' ? d.dev : 'pc';
     if (d.m !== undefined) p.m = d.m ? 1 : 0;                              // in a match (then 'pm' says when it changes)
     const badge = [p.lv, p.sk, p.paint].join();
@@ -449,11 +459,13 @@ const Net = {
   vec(v) { return [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100]; },
   onFx(m) {
     const p = this.players.get(m.id), a = p && p.agent;
-    if (!a || !(this.inMatch(p) || this.inWatch(p)) || a.netHidden || (!a.alive && m.k !== 'nade')) return;   // (a grenade can land after its thrower died)
+    if (!a || !(this.inMatch(p) || this.inWatch(p)) || a.netHidden || (!a.alive && m.k !== 'nade' && m.k !== 'proj')) return;   // (a grenade can land after its thrower died; so can a rocket)
     if (m.k === 'shot') a.remoteShot(m.w, m.e);
     else if (m.k === 'melee') a.remoteMelee(m.w, !!m.h);
     else if (m.k === 'nade') a.remoteThrow(m.w, m.o, m.v, m.f);
     else if (m.k === 'rl') a.remoteReload();
+    else if (m.k === 'proj') a.remoteProj(m.w, m.o, m.v, m.f, !!m.h);     // (the RPG, the Bow, the Daggers: projectiles.js)
+    else if (m.k === 'draw') a.remoteDraw(m.w, !!m.h);
   },
   place(p, rt, dt) {
     const inMatch = this.inMatch(p) || this.inWatch(p);

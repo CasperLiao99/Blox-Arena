@@ -77,9 +77,9 @@ const Armory = {
       + '<div class="ar-left"><div class="ar-box ar-me"></div><div class="ar-box ar-list"></div></div>'
       + '<div class="ar-right"></div>'
       + `<div class="ar-bar"><button class="arb leave" data-act="close">${svgI('close')}<span>Leave</span></button>`
-      + `<button class="arb wrap" data-act="wraps"><img alt="">${svgI('wrap')}<span>Wrap</span></button>`
-      + `<button class="arb charm" data-act="charms"><img alt="">${armI('charm')}<span>Charm</span></button>`
-      + `<button class="arb fin" data-act="fins"><img alt="">${armI('fin')}<span>Finisher</span></button>`
+      + `<button class="arb wrap" data-act="wraps"><img alt="">${svgI('wrap')}<span>Wrap</span><i class="arn hidden"></i></button>`
+      + `<button class="arb charm" data-act="charms"><img alt="">${armI('charm')}<span>Charm</span><i class="arn hidden"></i></button>`
+      + `<button class="arb fin" data-act="fins"><img alt="">${armI('fin')}<span>Finisher</span><i class="arn hidden"></i></button>`
       + `<button class="arb shop" data-act="shop">${armI('shop')}<span>Shop</span></button></div>`
       + '<div class="aw-title"></div>'
       + `<div class="aw-low"><div class="aw-opts"><button class="aw-opt" data-act="inv"><span>Inverted</span><i></i></button><button class="aw-opt" data-act="fav"><span>Favorited</span><i></i></button></div>`
@@ -230,9 +230,10 @@ const Armory = {
     this.parts = null; this.fists = null;
     if (def.model) {
       const parts = this.parts = Assets.weaponParts(def.model);
+      crossPair(def, parts);                         // (the Daggers: the pair, crossed)
       for (const k in parts) inner.add(parts[k]);
       // like the hotbar's picture (left side to you, muzzle up to the left), a little flatter
-      const tilt = def.cls === 'knife' ? 0.62 : def.slot === 0 ? 0.42 : 0.24;
+      const tilt = def.cls === 'knife' ? 0.62 : def.cls === 'daggers' ? Math.PI / 2 : def.slot === 0 ? 0.42 : 0.24;     // (the Daggers' pair: points up)
       inner.rotation.set(nade ? 0.25 : 0.12, nade ? 0.55 : Math.PI / 2 - 0.42, nade ? -0.12 : -tilt, 'XZY');
     } else { fit = UI.addFists(inner); this.fists = fit.rig; }
     pivot.add(inner);
@@ -468,13 +469,15 @@ const Armory = {
     const name = Account.user ? Account.shownName() : G.player.name;
     this.el.querySelector('.ar-me').innerHTML = `<div class="am-who"><span class="am-n">${Progress.badgeHtml(Progress.level().lv, d.streak | 0, `<b>${escapeHtml(name)}</b>`)}</span>`
       + `<span class="am-c">${d.owned.length} / ${Object.keys(WEAPON_DEFS).length} weapons</span></div>`
+      // (new wraps, charms, finishers: all of them seen at once, as Rivals' Dismiss)
+      + ((nn => nn ? `<button class="am-dis" data-act="dismiss">Dismiss <b>${nn}</b> Notification${nn === 1 ? '' : 's'}</button>` : '')(Progress.newCount()))
       + `<div class="am-f">${ARM_FILTERS.map(([k, n, p]) => `<button class="amf${String(k) === String(this.filter) ? ' on' : ''}" data-act="filter" data-k="${k}" title="${n}"><svg viewBox="0 0 24 24"><path d="${p}"/></svg></button>`).join('')}</div>`;
     const slots = this.filter === 'all' ? [0, 1, 2, 3] : [+this.filter];
     let i = 0;
     this.el.querySelector('.ar-list').innerHTML = slots.map(s => `<div class="al-h">${SLOT_NAMES[s]}</div>` + WEAPONS_BY_SLOT[s].map(w => {
       const o = Progress.owns(w.id), on = w.id === sel;
       const claim = Progress.conState(w.id, 'e').ready || Progress.conState(w.id, 't').ready;
-      return `<button class="alw pop${on ? ' on' : ''}${o ? '' : ' locked'}" data-act="pick" data-id="${w.id}" style="--i:${i++}"><img src="${Progress.wrapIcon(w.id, o ? Progress.wearOf(w.id) : null)}" alt=""><span class="aln">${w.name}</span>${claim ? '<i class="ald"></i>' : ''}`
+      return `<button class="alw pop${on ? ' on' : ''}${o ? '' : ' locked'}" data-act="pick" data-id="${w.id}" style="--i:${i++}"><img src="${Progress.wrapIcon(w.id, o ? Progress.wearOf(w.id) : null)}" alt=""><span class="aln">${w.name}</span>${(n => n ? `<i class="alb">${n > 9 ? '9+' : n}</i>` : '')(Progress.newCount(w.id))}${claim ? '<i class="ald"></i>' : ''}`
         + (o ? '' : `<span class="alp">${svgI('lock', 'lk')}${Progress.price(w.id)}</span>`) + '</button>';
     }).join('')).join('');
     // right: its card, what it does, what you've done with it, contracts, wraps; unlock. (No Equip:
@@ -507,6 +510,11 @@ const Armory = {
     fb.classList.toggle('hidden', noFin);              // (their ask, 2026-12-10: none for the Flashbang: no button, not a grey one)
     fb.classList.toggle('has', !!fn && !noFin);
     if (fn) fb.querySelector('img').src = Charms.finSrc(fn.look);
+    // (their red counts: what's new of each kind for this weapon)
+    for (const [cls, cat] of [['wrap', 'wrap'], ['charm', 'charm'], ['fin', 'fin']]) {
+      const b = this.el.querySelector('.arb.' + cls + ' .arn'), n = Progress.newCount(sel, cat);
+      b.classList.toggle('hidden', !n); b.textContent = n > 9 ? '9+' : String(n);
+    }
     if (this.mode === 'wraps') this.renderWraps();
   },
 
@@ -521,6 +529,9 @@ const Armory = {
   openPicker(kind) {
     if (kind === 'fin' && !FIN_WEAPONS.includes(this.sel)) return;
     this.kind = kind;
+    // (the new ones: NEW on their tiles while this picker is open, and seen now: their counts go)
+    this.newSet = new Set(Progress.newItems(this.sel, kind).map(x => x.id));
+    Progress.seenNew(this.sel, kind);
     for (const k in ARM_KINDS) this.el.classList.toggle('k-' + k, k === kind);
     this.search = ''; this.el.querySelector('.aw-search').value = '';
     if (this.mode === 'wraps') { this.pv = undefined; this.dress(); this.renderWraps(true); Sfx.play('click', 0.6); }
@@ -569,7 +580,8 @@ const Armory = {
   tiles() {
     const kind = this.kind, q = this.search, wrap = kind === 'wrap';
     const list = wrap ? Wraps.forWeapon(this.sel) : (kind === 'charm' ? CHARMS : FINS).filter(x => x.w === this.sel), has = x => Progress.hasItem(kind, x.id);
-    const mine = list.filter(has).sort((a, b) => (wrap ? Progress.isFav(b.id) - Progress.isFav(a.id) : 0) || b.r - a.r || a.name.localeCompare(b.name));
+    const nw = this.newSet || new Set();
+    const mine = list.filter(has).sort((a, b) => (nw.has(b.id) - nw.has(a.id)) || (wrap ? Progress.isFav(b.id) - Progress.isFav(a.id) : 0) || b.r - a.r || a.name.localeCompare(b.name));
     const rest = list.filter(x => !has(x)).sort((a, b) => a.r - b.r || a.name.localeCompare(b.name));
     const hit = w => !q || w.name.toLowerCase().includes(q) || RARITIES[w.r].name.toLowerCase().includes(q);
     return (wrap ? [{ id: '' }, { id: '*' }] : [{ id: '' }]).filter(t => !q || (t.id ? 'random' : 'none').includes(q)).concat(mine.filter(hit), rest.filter(hit));
@@ -594,7 +606,7 @@ const Armory = {
       const have = Progress.hasItem(kind, t.id);
       const src = kind === 'wrap' ? this.rollSrc(t, inv) : kind === 'charm' ? Charms.icon(t.look) : Charms.finSrc(t.look);
       return `<button class="awt${sel}${have ? '' : ' locked'}${kind === 'fin' ? ' fin' : ''}" data-act="tile" data-id="${t.id}" style="--i:${i};--rc:${RARITIES[t.r].color}" title="${escapeHtml(t.name)} · ${RARITIES[t.r].name}">`
-        + `<img src="${src}" alt=""><span class="awn">${escapeHtml(t.name)}</span>${wearing}`
+        + `<img src="${src}" alt=""><span class="awn">${escapeHtml(t.name)}</span>${wearing}${this.newSet && this.newSet.has(t.id) ? '<span class="awnew">NEW</span>' : ''}`
         + (have ? (kind === 'wrap' && Progress.isFav(t.id) ? `<span class="awf">${armI('star')}</span>` : '') : `<span class="awl">${svgI('lock', 'lk')}</span>`) + '</button>';
     }).join('') || `<div class="aw-none">No ${ARM_KINDS[kind].many} match that.</div>`;
     // the switches: Inverted (this weapon's wrap; not None, not Random: that picks its own way
@@ -666,8 +678,13 @@ const Armory = {
   act(a, d, el) {
     switch (a) {
       case 'close': this.close(); return;
+      case 'dismiss': Progress.seenNew(null, null); Sfx.play('click', 0.6); this.render(); return;
       case 'filter': { const k = d.k === 'all' ? 'all' : +d.k; if (k !== this.filter) { this.filter = k; Sfx.play('click', 0.5); this.render(); } return; }
-      case 'pick': if (d.id !== this.sel) { this.sel = d.id; this.pv = undefined; Sfx.play('click', 0.6); this.show(d.id); this.render(); } return;
+      case 'pick': if (d.id !== this.sel) {
+        this.sel = d.id; this.pv = undefined; Sfx.play('click', 0.6);
+        if (this.mode === 'wraps') { this.newSet = new Set(Progress.newItems(d.id, this.kind).map(x => x.id)); Progress.seenNew(d.id, this.kind); }
+        this.show(d.id); this.render();
+      } return;
       case 'wraps': this.openPicker('wrap'); return;
       case 'charms': this.openPicker('charm'); return;
       case 'fins': this.openPicker('fin'); return;

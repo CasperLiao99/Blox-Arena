@@ -361,7 +361,7 @@ const FX = {
   /** break an R15 rig into flying parts (blocky knockout). As in their video (2026-12-08) the
       parts then glow red, lose their weight and float up, fading away (one shared red material
       per body, so they fade together) */
-  gib(agent, impulse, impulseK, fin) {
+  gib(agent, impulse, impulseK, fin, killer) {
     const rig = agent.rig;
     rig.root.updateMatrixWorld(true);
     const def = Assets.rigDefs.r15;
@@ -381,7 +381,12 @@ const FX = {
       this.addGib(g, v, look.life || 1.7, red.mat || red.mode !== 'fall' ? red : null);
       if (red.mode === 'rise' || red.mode === 'hold') this.gibs[this.gibs.length - 1].w.multiplyScalar(red.mode === 'hold' ? 0 : 0.08);
     }
-    if (look.extra) look.extra.call(this, agent, c, red);
+    // (its sounds are a finisher's, yours or someone else's: Settings, Audio. Sfx.play reads Sfx.kind;
+    // what it starts for later (later, prop) keeps it)
+    if (look.extra) {
+      Sfx.kind = F ? (killer && !killer.isPlayer ? 'finOther' : 'fin') : null;
+      try { look.extra.call(this, agent, c, red); } finally { Sfx.kind = null; }
+    }
   },
   addGib(mesh, v, life, red) {
     if (this.gibs.length > 90) this.dropGib(this.gibs.shift());
@@ -393,10 +398,39 @@ const FX = {
   /** a finisher's own thing for a while (a balloon, a bolt, a black hole): upd(p, k: 0-1 through it, dt) */
   prop(mesh, life, upd) {
     this.group.add(mesh);
-    (this.props || (this.props = [])).push({ mesh, life, max: life, upd });
+    (this.props || (this.props = [])).push({ mesh, life, max: life, upd, kind: Sfx.kind });
+  },
+  /** Damage Flashing (Settings, Video, Accessibility): whoever you hit flashes, the Flash Color for a
+      moment, then the Base Color, fading out. Their body gets its own copies of its materials the
+      first time (they're shared otherwise: every body with that colour) */
+  hitFlash(a) {
+    if (!Settings.data.dmgFlash || !a || !a.rig || !a.rig.meshes) return;
+    (this.hf || (this.hf = new Set())).add(a);
+    a.hfT = 0;
+  },
+  updateHitFlash(dt) {
+    if (!this.hf || !this.hf.size) return;
+    const S = Settings.data, c = this._hc || (this._hc = new THREE.Color());
+    const fc = (this._hfc || (this._hfc = new THREE.Color())).set(S.dmgFlashColor || '#ffffff').multiplyScalar(0.85);
+    const bc = (this._hbc || (this._hbc = new THREE.Color())).set(S.dmgFlashBase || '#ff2a44').multiplyScalar(0.7);
+    for (const a of this.hf) {
+      const t = (a.hfT += dt), done = t >= 0.3 || !a.alive || !a.rig || !S.dmgFlash;
+      // the flash for 40 ms, into the base colour by 90 ms, gone by 300 ms
+      if (done) c.setRGB(0, 0, 0);
+      else if (t < 0.04) c.copy(fc);
+      else if (t < 0.09) c.copy(fc).lerp(bc, (t - 0.04) / 0.05);
+      else c.copy(bc).multiplyScalar(1 - (t - 0.09) / 0.21);
+      if (a.rig) for (const m of a.rig.meshes) {
+        let mat = m.material;
+        if (!mat || Array.isArray(mat) || !mat.emissive) continue;
+        if (!mat.userData.hfOwn) { if (done) continue; mat = m.material = mat.clone(); mat.userData.hfOwn = true; }
+        mat.emissive.copy(c);
+      }
+      if (done) this.hf.delete(a);
+    }
   },
   /** later, once (a frozen body shattering) */
-  later(t, fn) { (this.laters || (this.laters = [])).push({ t, fn }); },
+  later(t, fn) { (this.laters || (this.laters = [])).push({ t, fn, kind: Sfx.kind }); },
   dropGib(g) {
     this.group.remove(g.mesh);
     if (g.red && --g.red.n <= 0 && g.red.mat) g.red.mat.dispose();
@@ -489,6 +523,8 @@ const FX = {
   },
 
   update(dt) {
+    Proj.update(dt);                 // (the RPG's rockets, arrows, daggers: projectiles.js)
+    this.updateHitFlash(dt);
     this.updateGlints();
     for (const t of this.tracers) if (t.life > 0) this.updateTracer(t, dt);
     for (const r of this.rings) {
@@ -575,9 +611,10 @@ const FX = {
       const p = this.props[i];
       p.life -= dt;
       if (p.life <= 0) { this.group.remove(p.mesh); this.props.splice(i, 1); continue; }
-      p.upd(p, 1 - p.life / p.max, dt);
+      Sfx.kind = p.kind || null;
+      try { p.upd(p, 1 - p.life / p.max, dt); } finally { Sfx.kind = null; }
     }
-    if (this.laters) for (let i = this.laters.length - 1; i >= 0; i--) { const l = this.laters[i]; l.t -= dt; if (l.t <= 0) { this.laters.splice(i, 1); l.fn(); } }
+    if (this.laters) for (let i = this.laters.length - 1; i >= 0; i--) { const l = this.laters[i]; l.t -= dt; if (l.t <= 0) { this.laters.splice(i, 1); Sfx.kind = l.kind || null; try { l.fn(); } finally { Sfx.kind = null; } } }
     for (let i = this.nades.length - 1; i >= 0; i--) {
       const g = this.nades[i];
       g.acc += dt;
@@ -610,6 +647,7 @@ const FX = {
     if (this.laters) this.laters.length = 0;
     for (const t of this.tracers) { t.life = 0; t.mesh.visible = false; }
     this.hidePredict();
+    Proj.clear();
   }
 };
 

@@ -58,6 +58,21 @@ const Bots = {
     return best;
   },
 
+  /** from behind a spawn screen (maps.js Spawn cover: between its ends, farther out than its line) to
+      somewhere past it: round its nearer end first. Otherwise straight there (null) */
+  viaFor(b, wp) {
+    const ex = Match.map && Match.map.exits;
+    let best = null, bd = Infinity;
+    if (ex) for (const [x, z] of ex) {
+      const behind = Math.sign(b.pos.z) === Math.sign(z) && Math.abs(b.pos.z) > Math.abs(z) && Math.abs(b.pos.x) < Math.abs(x);
+      const past = Math.sign(wp.z) !== Math.sign(z) || Math.abs(wp.z) < Math.abs(z);
+      if (!behind || !past) continue;
+      const d = Math.hypot(x - b.pos.x, z - b.pos.z) + Math.hypot(wp.x - x, wp.z - z);
+      if (d < bd) { bd = d; best = { x, z }; }
+    }
+    return best;
+  },
+
   // ------------------------------------------------------------ match AI
   updateMatchBot(b, dt, frozen) {
     const ai = b.ai;
@@ -141,7 +156,8 @@ const Bots = {
       const dxz = Math.max(0.01, fwd.length());
       fwd.divideScalar(dxz);
       const right = _b1.set(-fwd.z, 0, fwd.x);
-      const pref = def.melee ? 0 : (def.id === 'sniper' ? 24 : def.id === 'shotgun' ? 6 : 14);
+      // (a rocket's blast throws the bot too, so not too near; the Daggers drop, so nearer)
+      const pref = def.melee ? 0 : (def.id === 'sniper' ? 24 : def.id === 'shotgun' ? 6 : def.blast ? 16 : def.burst ? 10 : 14);
       if (def.melee || dxz > pref + 6) move.addScaledVector(fwd, 1).addScaledVector(right, ai.strafe * 0.35);
       else if (dxz < pref - 5) move.addScaledVector(fwd, -0.6).addScaledVector(right, ai.strafe * 0.8);
       else move.addScaledVector(right, ai.strafe);
@@ -156,8 +172,11 @@ const Bots = {
         else { const w = pick(wps); ai.wp = { x: w[0], z: w[1] }; }
         ai.wpT = rand(2.5, 5);
         ai.lastSeen = null;
+        ai.via = this.viaFor(b, ai.wp);
       }
-      move.set(ai.wp.x - b.pos.x, 0, ai.wp.z - b.pos.z);
+      if (ai.via && Math.hypot(ai.via.x - b.pos.x, ai.via.z - b.pos.z) < 1.5) ai.via = null;
+      const to = ai.via || ai.wp;
+      move.set(to.x - b.pos.x, 0, to.z - b.pos.z);
       if (move.lengthSq() > 0.05) {
         const my = Math.atan2(-move.x, -move.z);
         b.yaw = lerpAngle(b.yaw, my, Math.min(1, dt * 7));

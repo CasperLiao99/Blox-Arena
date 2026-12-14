@@ -15,7 +15,7 @@
 'use strict';
 
 const ASSIST_CONE = 7.5 * Math.PI / 180;      // half of the 15° cone
-const ASSIST_DYN = { sniper: 450, revolver: 320 };   // Dynamic's slow ones (ms)
+const ASSIST_DYN = { sniper: 450, revolver: 320, rpg: 320 };   // Dynamic's slow ones (ms)
 const _asO = new THREE.Vector3(), _asD = new THREE.Vector3(), _asP = new THREE.Vector3(), _asT = new THREE.Vector3();
 
 const Assist = {
@@ -72,7 +72,8 @@ const Assist = {
     const s = 1 - Math.exp(-dt / 0.07);
     this.vy += (want(ey) - this.vy) * s; this.vp += (want(ep) - this.vp) * s;
     c.yaw += this.vy * dt;
-    c.pitch = clamp(c.pitch + this.vp * dt, -PITCH_LIMIT, PITCH_LIMIT);
+    const L = PlayerCtl.pitchLimit();
+    c.pitch = clamp(c.pitch + this.vp * dt, -L, L);
     // on them: your own turning slows (next frame's)
     if (bestOff < 0) this.fr = 1 - 0.35 * k;
   },
