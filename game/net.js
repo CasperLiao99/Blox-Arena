@@ -500,7 +500,7 @@ const Net = {
     if (!inMatch && !(G.state === 'lobby' && p.w === 0 && p.buf.length)) { if (p.agent) this.hide(p.agent); return; }
     const a = this.ensureAgent(p);
     if (!G.agents.includes(a)) G.agents.push(a);      // (entering the lobby or a match rebuilds G.agents)
-    a.muzzleT -= dt; a.recoilKick = Math.max(0, a.recoilKick - dt * 6);
+    a.muzzleT -= dt; a.stepKick(dt);
     a.slotHold -= dt;
     // their reload, run here on its own clock (Agent.remoteReload): what's in their weapon goes in with it
     if (a.rl) { a.updateReload(dt); if (!a.rl) a.ammoFxT = 0.4; }

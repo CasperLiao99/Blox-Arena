@@ -624,8 +624,10 @@ const Progress = {
       const charms = {}, fins = {};
       for (const id of CHARM_WEAPONS) if (Math.random() < 0.3) charms[id] = pick(Object.keys(CHARM_LOOKS));
       for (const id of FIN_WEAPONS) if (Math.random() < 0.25) fins[id] = pick(Object.keys(FIN_LOOKS));
+      // (and what it plays on, as a player's: mostly a computer)
+      const r = Math.random(), dev = r < 0.7 ? 'pc' : r < 0.9 ? 'phone' : 'pad';
       b = { level: Math.max(1, Math.round(Math.pow(Math.random(), 1.6) * 90)), streak: Math.random() < 0.25 ? randInt(2, 6) : 0,
-        wraps, charms, fins, paint: Math.random() < 0.2 ? pick(NAME_PAINTS).id : null, ping: randInt(18, 110) };
+        wraps, charms, fins, paint: Math.random() < 0.2 ? pick(NAME_PAINTS).id : null, ping: randInt(18, 110), dev };
       this.bots.set(name, b);
     }
     return b;

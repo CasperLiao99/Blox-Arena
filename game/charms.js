@@ -784,8 +784,9 @@ const Charms = {
         if (!c || !pt.charmTop || !parts.mag) return (this.points[id] = null);
         host = parts.mag;
         P = c.clone(); rod = pt.charmTop.y - c.y;
-        dir = new THREE.Vector3(0, 0, 1);
-        mount = 'thru'; face = new THREE.Vector3(0, 0, 1);
+        // (down the shaft, from its point back to its nock: straight ahead, along the grip's left side)
+        dir = pt.nock && pt.muzzle ? new THREE.Vector3().subVectors(pt.nock, pt.muzzle).normalize() : new THREE.Vector3(0, 0, 1);
+        mount = 'thru'; face = dir.clone();
       } else {
         // (a gun: toward the middle, so first person sees it: from the back, 45% of the way for the long
         // ones; a pistol's halfway along, in front of the hand that holds it. The RPG's tube rides on the
@@ -837,6 +838,12 @@ const Charms = {
     // the hand on its grip; first person keeps the left side, the side it sees)
     if (def.cls === 'launcher') {
       const d2 = new THREE.Vector3(-1, 0, 0), f2 = new THREE.Vector3(bb.max.x + L, lerp(bb.min.y, bb.max.y, 0.66), lerp(bb.max.z, bb.min.z, 0.8));
+      // (its height from the tube, as the other's above: the sights make the box much taller than the tube)
+      const mz = Assets.points(def.model).muzzle;
+      if (mz) {
+        const H0 = hitAt(new THREE.Vector3(f2.x, mz.y, f2.z), d2), r = H0 ? Math.max(0.01, H0.x - mz.x) : 0;
+        if (r) f2.y = mz.y + 0.6 * r;
+      }
       at.r15 = rec(hitAt(f2, d2) || f2.clone().addScaledVector(d2, L), d2, null, 'hook');
     }
     // (the Bow on a body: facing out of its side, where everyone sees it, the ring turned to stay round the arrow;

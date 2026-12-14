@@ -95,6 +95,7 @@ const Menus = {
     if (show !== this.barOn) {
       this.barOn = show;
       $('mbar').classList.toggle('hidden', !show);
+      document.body.classList.toggle('mbar-on', show);      // (a key prompt goes up over it: index.html #prompt)
     }
     if (!show || (this.dotT = (this.dotT || 0) - dt) > 0) return;
     this.dotT = 0.5;

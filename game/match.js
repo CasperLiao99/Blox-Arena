@@ -45,7 +45,7 @@ const Match = {
   endsAt: 0,                     // online: when this phase ends (Date.now() time, from the server's word): its clock runs to it
 
   // ------------------------------------------------------------ queue + vote
-  /** a new vote. people: [{key, name, side (0 / 1; FFA: 0), colors}], you first */
+  /** a new vote. people: [{key, name, side (0 / 1; FFA: 0), colors, lv, dev}], you first */
   newVote(people, net) {
     return { opts: [{ id: 'random', name: 'Random' }].concat(MAPS.arenas), who: new Map(), people, me: people[0].key,
       t: VOTE_SECONDS, net: !!net, bots: [] };
@@ -58,9 +58,12 @@ const Match = {
     this.code = matchCode();             // (the Tab board shows it; online it's the server's)
     this.myTeam = myTeam || 0;
     this.roster = roster;
-    const S = Settings.data, people = [{ key: 'me', name: G.player.name, side: 0, colors: { skin: S.skin, shirt: S.shirt, pants: S.pants } }];
-    roster.forEach((list, ti) => list.forEach(r => people.push({ key: r.name, name: r.name, side: station.ffa || ti === this.myTeam ? 0 : 1,
-      colors: { skin: r.skin, shirt: r.shirt, pants: r.pants } })));
+    const S = Settings.data, people = [{ key: 'me', name: G.player.name, side: 0, colors: { skin: S.skin, shirt: S.shirt, pants: S.pants },
+      lv: Progress.level().lv, dev: NET_DEV }];
+    // (the others' level and device: their profile, the one their body gets in the match: Bots.make)
+    roster.forEach((list, ti) => list.forEach(r => { const pr = Progress.botProfile(r.name);
+      people.push({ key: r.name, name: r.name, side: station.ffa || ti === this.myTeam ? 0 : 1,
+        colors: { skin: r.skin, shirt: r.shirt, pants: r.pants }, lv: pr.level, dev: pr.dev }); }));
     this.vote = this.newVote(people, false);
     // the others vote too, each at some moment in the 10 s
     this.vote.bots = people.slice(1).map(p => ({ key: p.key, at: rand(0.8, 8.5) }));
@@ -129,7 +132,10 @@ const Match = {
     this.mode = st; this.myTeam = 0; this.roster = null; this.ready = false;
     // you first, then your side, then theirs
     const look = c => ({ skin: (c && c.skin) || '#f5cd30', shirt: (c && c.shirt) || '#2f6fdb', pants: (c && c.pants) || '#2b3445' });
-    const people = roster.map(r => ({ key: r.id, name: r.name, side: st.ffa || r.team === me.team ? 0 : 1, colors: look(r.colors) }))
+    // (level and device: the server's roster says; else what the lobby knew of them)
+    const lvOf = r => r.id === Net.id ? Progress.level().lv : Math.max(1, r.lv | 0 || ((Net.players.get(r.id) || {}).lv | 0) || 1);
+    const devOf = r => r.id === Net.id ? NET_DEV : ['pc', 'phone', 'pad'].includes(r.dev) ? r.dev : (Net.players.get(r.id) || {}).dev || 'pc';
+    const people = roster.map(r => ({ key: r.id, name: r.name, side: st.ffa || r.team === me.team ? 0 : 1, colors: look(r.colors), lv: lvOf(r), dev: devOf(r) }))
       .sort((a, b) => (b.key === Net.id) - (a.key === Net.id) || a.side - b.side);
     this.vote = this.newVote(people, true);
     this.vote.end = netEnd(m.ms);
@@ -432,12 +438,16 @@ const Match = {
       return;
     }
     const alive = this.aliveTeams();
+    // (level: the time up with the teams even (as many up, as much health between them), or the last of every
+    // team down together: a team picked at random takes it (their call, 2026-12-14). As server.js roundOver)
+    const anyOf = l => l[Math.floor(Math.random() * l.length)] || null;
     let winner = null;
-    if (alive.length <= 1) winner = alive[0] || null;
+    if (alive.length === 1) winner = alive[0];
+    else if (!alive.length) winner = anyOf([...new Set(G.agents.filter(a => a.team && a.kind !== 'npc' && a.kind !== 'dummy').map(a => a.team))]);
     else if (timeout) {
       const score = t => G.agents.filter(a => a.team === t && a.alive).reduce((s, a) => s + 1000 + a.hp, 0);
-      alive.sort((x, y) => score(y) - score(x));
-      winner = score(alive[0]) > score(alive[1]) ? alive[0] : null;
+      const top = Math.max(...alive.map(score));
+      winner = anyOf(alive.filter(t => score(t) === top));
     } else return;
     if (winner) this.scores[winner]++;
     this.endRound(winner, winner && this.scores[winner] >= ROUNDS_TO_WIN ? winner : null);

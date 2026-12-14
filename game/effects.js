@@ -391,6 +391,15 @@ const FIN_FX = {
   } }
 };
 
+// bullet holes (their ask, 2026-12-14: "the shot walls or floor should have bullet hole for a few seconds"): a dark
+// mark where a shot ends on the world, turned any way about its face, there HOLE_LIFE s and fading over the last
+// HOLE_FADE; the newest HOLE_N at once (the oldest goes first). They darken what's under them (multiplied), so
+// they suit any colour of wall
+const HOLE_N = 128, HOLE_LIFE = 6, HOLE_FADE = 1.5, HOLE_SIZE = 0.2;
+const _bhD = new THREE.Vector3(), _bhN = new THREE.Vector3(), _bhP = new THREE.Vector3(), _bhS = new THREE.Vector3(), _bhO = new THREE.Vector3();
+const _bhZ = new THREE.Vector3(0, 0, 1), _bhQ = new THREE.Quaternion(), _bhR = new THREE.Quaternion(), _bhM = new THREE.Matrix4();
+const _bhC = new THREE.Color(), _bh0 = new THREE.Matrix4().makeScale(0, 0, 0);
+
 const FX = {
   group: null,
   tracers: [], tracerGeo: null,
@@ -813,8 +822,83 @@ const FX = {
     }
   },
 
+  /** a shot from o ended at e: if that's on a wall, the floor or a ramp (not the air, nor a body standing clear of
+      them), a hole there, on what you see: a floor's tile slab drawn over the ground under it (World.skinTop) */
+  bulletHole(o, e) {
+    const d = _bhD.subVectors(e, o), L = d.length();
+    if (!(L > 0.05)) return;
+    d.multiplyScalar(1 / L);
+    // (looked for from just short of where it ended to just past it)
+    const back = Math.min(0.3, L), s = _bhO.copy(o).addScaledVector(d, L - back);
+    const t = World.surface(s, d, back + 0.3, _bhN);
+    if (t < 0) return;
+    const P = _bhP.copy(s).addScaledVector(d, t);
+    if (_bhN.y > 0.9) {
+      // a floor: up on the slab drawn over it, where the shot comes through the slab's top (or straight over, if the
+      // slab ends before that)
+      const top = World.skinTop(P.x, P.z, P.y);
+      if (top > P.y + 1e-4) {
+        const b = d.y < -1e-3 ? (top - P.y) / -d.y : 0;
+        if (b > 0 && b < 3 && World.skinTop(P.x - d.x * b, P.z - d.z * b, P.y) >= top - 1e-4) P.addScaledVector(d, -b);
+        else P.y = top;
+      }
+    }
+    const H = this.holes || this.makeHoles(), i = H.next;
+    H.next = (i + 1) % HOLE_N;
+    _bhQ.setFromUnitVectors(_bhZ, _bhN).multiply(_bhR.setFromAxisAngle(_bhZ, Math.random() * Math.PI * 2));
+    const sc = HOLE_SIZE * (0.85 + Math.random() * 0.3);
+    _bhM.compose(P.addScaledVector(_bhN, 0.006), _bhQ, _bhS.set(sc, sc, sc));
+    H.mesh.setMatrixAt(i, _bhM); H.mesh.instanceMatrix.needsUpdate = true;
+    H.mesh.setColorAt(i, _bhC.setRGB(1, 1, 1)); H.mesh.instanceColor.needsUpdate = true;
+    H.age[i] = 0;
+  },
+  /** the holes: one mesh of HOLE_N quads, its picture a dark hole in a scorched ring on white (white: no change) */
+  makeHoles() {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 64);
+    let gr = g.createRadialGradient(32, 32, 4, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(90,86,80,1)'); gr.addColorStop(0.45, 'rgba(150,146,140,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(32, 32, 31, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(70,66,60,0.75)'; g.lineWidth = 1.6;          // (a few short cracks out of it)
+    for (let k = 0; k < 6; k++) {
+      const a = k * Math.PI / 3 + Math.random() * 0.6, r0 = 9, r1 = 15 + Math.random() * 9;
+      g.beginPath(); g.moveTo(32 + Math.cos(a) * r0, 32 + Math.sin(a) * r0); g.lineTo(32 + Math.cos(a + 0.12) * r1, 32 + Math.sin(a + 0.12) * r1); g.stroke();
+    }
+    gr = g.createRadialGradient(32, 32, 0, 32, 32, 11);
+    gr.addColorStop(0, 'rgba(14,13,12,1)'); gr.addColorStop(0.75, 'rgba(26,24,22,1)'); gr.addColorStop(1, 'rgba(60,56,52,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(32, 32, 11, 0, Math.PI * 2); g.fill();
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.MeshBasicMaterial({ map: tex, blending: THREE.MultiplyBlending, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, toneMapped: false, fog: false });
+    const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, HOLE_N);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < HOLE_N; i++) { mesh.setMatrixAt(i, _bh0); mesh.setColorAt(i, _bhC.setRGB(1, 1, 1)); }
+    mesh.frustumCulled = false;                  // (its quads are anywhere: its own bounds are the one at the middle)
+    mesh.renderOrder = 1;
+    this.group.add(mesh);
+    return (this.holes = { mesh, next: 0, age: new Float32Array(HOLE_N).fill(-1) });
+  },
+  /** the holes age: past HOLE_LIFE - HOLE_FADE they pale (their colour pushed past white, the picture with it), then go */
+  updateHoles(dt) {
+    const H = this.holes;
+    if (!H) return;
+    let m = false, c = false;
+    for (let i = 0; i < HOLE_N; i++) {
+      if (H.age[i] < 0) continue;
+      const a = (H.age[i] += dt);
+      if (a >= HOLE_LIFE) { H.age[i] = -1; H.mesh.setMatrixAt(i, _bh0); m = true; continue; }
+      if (a > HOLE_LIFE - HOLE_FADE) {
+        const k = 1 + 7 * Math.pow((a - (HOLE_LIFE - HOLE_FADE)) / HOLE_FADE, 1.5);
+        H.mesh.setColorAt(i, _bhC.setRGB(k, k, k)); c = true;
+      }
+    }
+    if (m) H.mesh.instanceMatrix.needsUpdate = true;
+    if (c) H.mesh.instanceColor.needsUpdate = true;
+  },
   update(dt) {
     Proj.update(dt);                 // (the RPG's rockets, arrows, daggers: projectiles.js)
+    this.updateHoles(dt);
     this.updateHitFlash(dt);
     this.updateGlints(dt);
     for (const t of this.tracers) if (t.life > 0) this.updateTracer(t, dt);
@@ -932,6 +1016,7 @@ const FX = {
   },
 
   clearAll() {
+    if (this.holes) { const H = this.holes; for (let i = 0; i < HOLE_N; i++) { H.age[i] = -1; H.mesh.setMatrixAt(i, _bh0); } H.mesh.instanceMatrix.needsUpdate = true; }
     for (const g of this.gibs) this.dropGib(g);
     this.gibs.length = 0;
     for (const R of this.rags) R.end();

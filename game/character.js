@@ -9,6 +9,10 @@ const _fr = new THREE.Vector3(), _fu = new THREE.Vector3();
 const _tp = new THREE.Vector3(), _tv = new THREE.Vector3(), _td = new THREE.Vector3(), _tr = new THREE.Vector3(), _te = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const AXIS_X = new THREE.Vector3(1, 0, 0);
+// a body's shot, seen in third person (their ask, 2026-12-14): how hard each gun kicks it (1, the Sniper's: at the
+// top of its kick the arms are up about 15 degrees, the shoulders back 5). Shots close together stack (the AK's, the
+// Uzi's: a judder, the arms held up a little while it fires)
+const TP_KICK = { ak: 0.42, shotgun: 0.95, sniper: 1.0, rpg: 0.8, g17: 0.5, mp: 0.3, revolver: 0.85 };
 const _octoD = new THREE.Vector3(), _octoUp = new THREE.Vector3(0, 1, 0);
 let _agentId = 0;
 
@@ -146,7 +150,7 @@ class Agent {
     this.nadeState = null; this.nadeT = 0; this.cookT = 0; this.cooking = false; this.nadeHeld = false; this.nadeQuick = false;
     this.drawing = false; this.drawT = 0; this.burstLeft = 0; this.burstT = 0;     // (the Bow drawn; the Daggers' second throw)
     this.quickReturn = 0; this.quickBackT = 0;
-    this.inspecting = 0; this.ads = 0; this.flashT = 0; this.recoilKick = 0; this.muzzleT = 0;
+    this.inspecting = 0; this.ads = 0; this.flashT = 0; this.recoilKick = 0; this.kickV = 0; this.muzzleT = 0;
     this.kills = 0; this.deaths = 0; this.damage = 0; this.roundKills = 0;
     this.assists = 0; this.taken = 0; this.hitters = new Set();     // (who hurt this life: their assist if someone else finishes)
     this.wish = new THREE.Vector3();
@@ -388,10 +392,11 @@ class Agent {
     for (const e of ends) {
       if (!Array.isArray(e)) continue;
       FX.tracer(from, _fe.set(+e[0] || 0, +e[1] || 0, +e[2] || 0), sn ? 0xcdebff : 0xfff1a8, sn ? 0.06 : 0.035, sn ? 5 : 2.6);
+      FX.bulletHole(from, _fe);                       // (a mark if it ended on the wall or the floor)
     }
     this.muzzleT = 0.05;
     FX.muzzleFx(from, this);
-    this.recoilKick = Math.min(1, this.recoilKick + 0.6);
+    this.tpKick(def);
     Sfx.playTag('wpn' + this.id, def.sound, 0.55, this.pos);
   }
   remoteMelee(id, heavy) {
@@ -581,6 +586,7 @@ class Agent {
       const endDist = hits ? hits.wall : res.dist;
       const end = _fe.copy(o).addScaledVector(d, endDist);
       if (!list.length && endDist < def.range - 0.5) FX.sparks(end, 0xf1f5f9, 3);
+      if (endDist < def.range - 0.5 && (hits || !res.agent)) FX.bulletHole(o, end);     // (a mark where it hit the wall or the floor)
       if (p === 0 && this.isPlayer && AdminTools.get('boom')) boomAt = end.clone();     // (Explosive Hands: admin.js)
       if (p < 4 * octo || pellets === 1) {
         const sn = def.id === 'sniper';
@@ -592,7 +598,7 @@ class Agent {
     if (boomAt) AdminTools.boom(boomAt, this, def.id);
     this.muzzleT = 0.05;
     FX.muzzleFx(muzzlePos, this);                // (the flash's light, a wisp of smoke)
-    this.recoilKick = Math.min(1, this.recoilKick + 0.6);
+    this.tpKick(def);
     Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);   // (cut if it's put away)
     if (VM.of(this)) VM.play('fire');
     if (this.isPlayer) { PlayerCtl.addRecoil(def); UI.onAmmo(); UI.crosshairKick(def.id === 'shotgun' || def.id === 'sniper' ? 14 : 5); }
@@ -605,6 +611,23 @@ class Agent {
       clicks only when it's pulled again */
   reloadSoon(def) {
     if (this.ammo[def.id] <= 0 && this.spareAmmo(def) > 0) setTimeout(() => { if (this.alive && this.weapon === def) this.reload(); }, 160);
+    // (Infinite Ammo, admin.js: the Daggers never run out, so they never reload, and the throw's own clip (it lets
+    // go of the right one, then the left, and sinks the empty fists) ended straight back on the pair in hand: "both,
+    // then a single dagger, then both" (their bug, 2026-12-14, the same picture twice, the second time with a spawned
+    // pair). After the pair's thrown, the next one comes up as a reload brings it, nothing reloaded: redraw)
+    else if (def.burst && !(this.burstLeft > 0) && this.isPlayer && AdminTools.get('ammo')) {
+      const n = this.redrawN = (this.redrawN || 0) + 1;
+      setTimeout(() => { if (n === this.redrawN && this.alive && this.weapon === def && !this.rl && !(this.burstLeft > 0)) this.redraw(def); }, 160);
+    }
+  }
+  /** a reload's look with nothing reloaded: the Daggers' next pair coming up (Infinite Ammo: reloadSoon); the others
+      see a reload (Net 'rl': remoteReload) */
+  redraw(def) {
+    const c = WEAPON_CLIPS[def.id], clip = c && c.tpReload && AnimLib.get(c.tpReload);
+    if (!clip) return;
+    this.anim.play('upper', c.tpReload, { fade: 0.12, restart: true, speed: clip.dur / def.reload });
+    if (VM.of(this)) VM.play('reload', def.reload);
+    if (this.isPlayer) Net.fx({ k: 'rl' });
   }
 
   // ---------------------------------------------------------------- the RPG, the Bow, the Daggers
@@ -629,11 +652,24 @@ class Agent {
     this.reloadSoon(def);
     return true;
   }
+  /** a gun's shot pushing the body's kick (stepKick, and the arms in the pose) */
+  tpKick(def) { this.kickV = (this.kickV || 0) + 38 * (TP_KICK[def.id] || 0.5); }
+  /** the kick, a spring: a snap up at the shot, its top about 67 ms on, settled by about 300 ms with hardly a swing
+      past rest; stepped in fixed small steps so it's the same at any frame rate (every frame, and for the others
+      online: net.js) */
+  stepKick(dt) {
+    let k = this.recoilKick || 0, v = this.kickV || 0;
+    if (!k && !v) return;
+    const n = Math.ceil(Math.min(dt, 0.1) * 240), h = Math.min(dt, 0.1) / Math.max(1, n);
+    for (let i = 0; i < n; i++) { v += (-256 * k - 26 * v) * h; k += v * h; }
+    if (Math.abs(k) < 1e-4 && Math.abs(v) < 1e-3) k = v = 0;
+    this.recoilKick = k; this.kickV = v;
+  }
   /** a shot of theirs, seen and heard: the RPG's flash and kick; the Bow let go; the Daggers' throw */
   shotLook(def, drawn) {
     const c = WEAPON_CLIPS[def.id];
     if (!def.noFlash) this.muzzleT = 0.05;
-    if (!c.tpFire) this.recoilKick = Math.min(1, this.recoilKick + 0.6);
+    if (!c.tpFire) this.tpKick(def);
     else this.anim.play('upper', c.tpFire, { fade: 0.04, restart: true,
       onEnd: () => { if (this.weapon === def && !this.drawing) this.anim.play('upper', c.tp, { fade: 0.15 }); } });
     Sfx.playTag('wpn' + this.id, def.sound, this.isPlayer ? 1 : 0.55, this.isPlayer ? null : this.pos);   // (cut if it's put away)
@@ -1063,7 +1099,7 @@ class Agent {
     if (this.blastT > 0) this.blastT -= dt;
     this.slideCooldown = Math.max(0, this.slideCooldown - dt);
     this.muzzleT -= dt;
-    this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
+    this.stepKick(dt);
     this.flashT = Math.max(0, this.flashT - dt);
     for (const k in this.utilCd) if (this.utilCd[k] > 0) this.utilCd[k] = Math.max(0, this.utilCd[k] - dt);
     if (this.dups) for (const k in this.dups) { const c = this.dups[k]; if (c.cd > 0) c.cd = Math.max(0, c.cd - dt); }     // (a kept copy's recharge goes on)
@@ -1210,10 +1246,16 @@ class Agent {
       this.rig.joints.UpperTorso.quaternion.premultiply(_q1);
       _q1.setFromAxisAngle(AXIS_X, p * 0.3);
       this.rig.joints.Head.quaternion.premultiply(_q1);
-      if (this.recoilKick > 0 && !def.melee) {
-        _q1.setFromAxisAngle(AXIS_X, this.recoilKick * 0.12);
+      // a shot: the arms thrown up with the gun's climb, the shoulders rocked back, the head steadied (tpKick)
+      const kk = Math.min(1.4, this.recoilKick);          // (shots stacked faster than any gun fires: no further)
+      if (kk && !def.melee) {
+        _q1.setFromAxisAngle(AXIS_X, kk * 0.3);
         this.rig.joints.RightUpperArm.quaternion.premultiply(_q1);
         this.rig.joints.LeftUpperArm.quaternion.premultiply(_q1);
+        _q1.setFromAxisAngle(AXIS_X, kk * 0.09);
+        this.rig.joints.UpperTorso.quaternion.premultiply(_q1);
+        _q1.setFromAxisAngle(AXIS_X, -kk * 0.05);
+        this.rig.joints.Head.quaternion.premultiply(_q1);
       }
     }
     if (this.flash) {

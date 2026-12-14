@@ -34,7 +34,7 @@ const ROUNDS_TO_WIN = 5;
    no rounds, one fight of FFA_TIME seconds, everyone back up FFA_RESPAWN s after going down; an
    elimination is worth FFA_KILL points, an assist FFA_ASSIST, and the most points when the time is
    up wins (Rivals': 8 minutes, 2 and 1). server.js has the same numbers */
-const FFA_TIME = 480, FFA_RESPAWN = 3, FFA_KILL = 2, FFA_ASSIST = 1;
+const FFA_TIME = 300, FFA_RESPAWN = 3, FFA_KILL = 2, FFA_ASSIST = 1;     // (5 minutes: their call, 2026-12-14; it was 8)
 const FPS_CAPS = [0, 60, 120, 144, 165, 240];   // 0 = VSync (match the monitor)
 
 const TEAMS = {
@@ -278,7 +278,7 @@ const Input = {
       other player the spectator should be able to see their mouse"), as it does watching from the lobby
       (spectate.js). A click still goes to the next one, the bar's arrows too; the right button held turns
       the camera when there's nobody left to watch. Back in, it's locked again (match.js) */
-  cursorFree() { return G.state === 'match' && !!G.player && !G.player.alive; },
+  cursorFree() { return (G.state === 'match' && !!G.player && !G.player.alive) || !!(typeof UI !== 'undefined' && UI.boardShown); },     // (and while the Tab board's up: ui.js)
   /** a key, mouse button ('Mouse0'...) or controller button ('Pad0'...) of yours down or up: what it's
       bound to (Hotkeys, binds.js) goes down or up */
   phys(code, down) { for (const g of Binds.of(code)) this.src(g, code, down); },

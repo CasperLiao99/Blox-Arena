@@ -150,10 +150,12 @@ class Animator {
     for (const L of this.layers) {
       if (!L.entries.length || L.weight <= 0) continue;
       lw.fill(0);
-      let any = false;
+      let any = false, best = null, tot = 0;
       for (const e of L.entries) {
         if (e.w <= 0.0001) continue;
         any = true;
+        tot += e.w;
+        if (!best || e.w > best.w) best = e;
         const c = e.clip;
         let f = e.t * c.fps;
         const last = c.n - 1;
@@ -185,14 +187,19 @@ class Animator {
           }
           lw[j] = w1;
         }
-        if (e.w > 0.5) {
-          for (const vj of c.visJoints) {
-            const v = c.visAt(vj, e.t);
-            if (v >= 0) vis[vj] = v;
-          }
-        }
       }
       if (!any) continue;
+      // what it shows and hides: the clip that's most of the layer, once the layer's mostly on. Mid-crossfade
+      // (one clip fading out as the next fades in) neither is over half, and the layer under it showed through
+      // for a frame or two (the Daggers' pair flashed in hand as the throw's clip gave way to the reload's: their
+      // bug, 2026-12-14). Fading out to nothing, it gives way at half, as before
+      if (best && (best.w > 0.5 || tot > 0.5)) {
+        const c = best.clip;
+        for (const vj of c.visJoints) {
+          const v = c.visAt(vj, best.t);
+          if (v >= 0) vis[vj] = v;
+        }
+      }
       for (let j = 0; j < J; j++) {
         let w = lw[j];
         if (w <= 0) continue;

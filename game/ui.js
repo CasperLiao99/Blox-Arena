@@ -745,10 +745,13 @@ const UI = {
     // (FFA: everyone still in it by their points, the leader first: the bar is its standings)
     const order = Combat.ffa ? m.teams.filter(t => G.agents.some(a => a.team === t)).sort((a, b) => (m.scores[b] | 0) - (m.scores[a] | 0))
       : [mine, mine === 'blue' ? 'red' : 'blue'];
+    // (a health bar over your own side's pictures only: the other side's health isn't yours to see (their
+    // picture, 2026-12-14). FFA: only yours. Watching: the side of the one you watch)
     const cards = order.map((t, i) => {
       const av = `<div class="sc-av">${G.agents.filter(a => a.team === t).map(a =>
-        `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}"><i class="hp"><b></b></i><img src="${this.headshot(a)}" alt="">`
-        + `<svg class="sk" viewBox="0 0 24 24"><path fill-rule="evenodd" d="${SKULL_PATH}"/></svg>${Progress.badgeHtml(Progress.badgeOf(a).lv, 0)}</div>`).join('')}</div>`;
+        `<div class="sc-m${a.alive ? '' : ' out'}" data-id="${a.id}" title="${escapeHtml(a.name)}">${t === mine ? '<i class="hp"><b></b></i>' : ''}<img src="${this.headshot(a)}" alt="">`
+        + `<svg class="sk" viewBox="0 0 24 24"><path fill-rule="evenodd" d="${SKULL_PATH}"/></svg>${Progress.badgeHtml(Progress.badgeOf(a).lv, 0)}`
+        + `<i class="dvb">${socSvg(this.devOf(a), 'dv')}</i></div>`).join('')}</div>`;
       // a score that just went up pops
       const up = this.last.scores && m.scores[t] > (this.last.scores[t] || 0);
       const num = `<div class="sc-num${up ? ' bump' : ''}">${m.scores[t]}</div>`;
@@ -761,6 +764,13 @@ const UI = {
       ({ a: G.agents.find(x => x.id === +el.dataset.id), el, bar: el.querySelector('b'), w: -1, alive: null })).filter(s => s.a);
     this.scTime = $('sc-time');
     this.last.scTime = null; this.last.scLow = null;
+  },
+  /** what someone plays on ('pc' | 'phone' | 'pad': a tablet): yours, theirs online (their game says: net.js), a bot's
+      its own (Progress.botProfile) */
+  devOf(a) {
+    if (a.isPlayer) return NET_DEV;
+    const p = a.netId && Net.players && Net.players.get(a.netId);
+    return p ? p.dev || 'pc' : a.dev || 'pc';
   },
   /** a picture of an agent's avatar, head and shoulders (its colours and face); cached per look */
   headshot(a) {
@@ -796,7 +806,7 @@ const UI = {
     if (low !== this.last.scLow) { this.last.scLow = low; this.scTime.parentElement.classList.toggle('low', low); }
     for (const s of this.scMembers || []) {
       const w = s.a.alive ? Math.round(s.a.hp / s.a.maxHp * 100) : 0;
-      if (w !== s.w) { s.w = w; s.bar.style.width = w + '%'; s.bar.classList.toggle('low', w <= 25); }
+      if (s.bar && w !== s.w) { s.w = w; s.bar.style.width = w + '%'; s.bar.classList.toggle('low', w <= 25); }
       if (s.alive !== s.a.alive) { s.alive = s.a.alive; s.el.classList.toggle('out', !s.alive); }
     }
   },
@@ -898,7 +908,9 @@ const UI = {
     clearTimeout(this.voteHideT);
     el.classList.remove('hidden', 'done', 'in');
     if (this.voteFly) { this.voteFly.remove(); this.voteFly = null; }
-    const pic = p => `<div class="sc-m"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}"></div>`;
+    // (each picture: their level bottom left, their device bottom right, as on the match bar)
+    const pic = p => `<div class="sc-m"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}">${Progress.badgeHtml(p.lv || 1, 0)}`
+      + `<i class="dvb">${socSvg(p.dev || 'pc', 'dv')}</i></div>`;
     const side = s => v.people.filter(p => p.side === s).map(pic).join('');
     const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="vote-timer"></span></div>`;
     this.el['vote-top'].innerHTML = st.ffa
@@ -1553,10 +1565,24 @@ const UI = {
     // (touch: its button opens it till the next tap anywhere, mobile.js)
     const tab = (G.state === 'match' || G.state === 'range' || G.state === 'spec') && (Input.down('Tab') || (typeof Mobile !== 'undefined' && Mobile.boardOpen)) && (!G.uiOpen || G.uiOpen === 'results') && !Chat.isTyping();
     if (tab) this.renderBoard();
+    // (it's there at once and gone at once, no pop; while it's up the mouse is let go, the cursor showing
+    // (Input.cursorFree: a click doesn't lock it or shoot), and locked again when it goes if it was)
     if (this.last.tab !== tab) {
       this.last.tab = tab;
+      this.boardShown = tab;
       this.el.boardbg.classList.toggle('on', tab);
-      if (tab) { this.boardT = 0; this.renderBoard(); this.openPanel(this.el.board); } else this.closePanel(this.el.board);
+      const b = this.el.board;
+      clearTimeout(b._closeT); b.classList.remove('closing');
+      if (tab) {
+        this.boardT = 0; this.renderBoard(); b.classList.remove('hidden');
+        if (Input.locked) { this.boardLocked = true; Input.unlock(); }
+      } else {
+        b.classList.add('hidden');
+        if (this.boardLocked) {
+          this.boardLocked = false;
+          if (G.cam.mode === 'fp' && !G.uiOpen && !Chat.isTyping() && !Input.cursorFree() && !Input.locked) Input.lock();
+        }
+      }
     }
     if (this.last.slot !== p.slot) { this.last.slot = p.slot; this.onWeaponChanged(); }
     this.updateTags(dt);
@@ -1596,7 +1622,7 @@ const UI = {
     if (el._h !== html) { el._h = html; el.innerHTML = html; }
   },
   /** Tab (their video's board, our colours): a block per side, yours green and theirs pink (FFA:
-      one block, your row green), each row a picture, the name, damage and elims / deaths / assists;
+      one block, your row green), each row a picture, what they play on, the name, damage and elims / deaths / assists;
       under it the mode, the map and the round */
   renderBoard() {
     if ((this.boardT = (this.boardT || 0) - 1) > 0) return;
@@ -1614,7 +1640,7 @@ const UI = {
     const bd = a => (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
     const you = a => (watch ? a === Spec.target : a.isPlayer);
     const row = a => `<div class="bd-r${you(a) ? ' you' : ''}${a.alive ? '' : ' dead'}${inMatch && Combat.ffa ? (you(a) ? ' ally' : ' enemy') : ''}">`
-      + `<img src="${this.headshot(a)}" alt=""><span class="n">${a.kind === 'dummy' ? escapeHtml(a.name) : bd(a)}</span><span class="v">${ffa ? pts(a) : Math.round(a.damage)}</span><span class="v">${a.kills} / ${a.deaths} / ${a.assists || 0}</span>`
+      + `<img src="${this.headshot(a)}" alt=""><span class="n">${a.kind === 'dummy' ? escapeHtml(a.name) : socSvg(this.devOf(a), 'dv') + bd(a)}</span><span class="v">${ffa ? pts(a) : Math.round(a.damage)}</span><span class="v">${a.kills} / ${a.deaths} / ${a.assists || 0}</span>`
       + `<span class="png">${a.kind === 'dummy' ? '' : Math.round(ping(a)) + ' ms'}</span></div>`;
     const where = inMatch && M ? [M.mode ? M.mode.label : '', M.map ? M.map.name : ''].filter(Boolean).join(' • ') : 'Shooting Range';
     this.el.board.innerHTML = groups.map(g => `<div class="bd-team ${g.cls}">${head}${g.list.map(row).join('')}</div>`).join('')

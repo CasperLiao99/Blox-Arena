@@ -138,6 +138,8 @@
   #spec { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 10px 16px; text-align: center; pointer-events: none; }
   #spec .who { font: 700 20px Fredoka; } #spec .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
   #prompt.over-spec { bottom: 188px; }   /* "M Change weapons" sits above the spectate panel (~80 px tall) */
+  /* over the lobby's bar: its PLAY button's top is ~142 px up ("E Edit avatar" had sat under it: their picture, 2026-12-14) */
+  body.mbar-on #prompt:not(.over-spec) { bottom: 158px; }
   #hurt { position: fixed; inset: 0; pointer-events: none; z-index: 9; opacity: 0; background: radial-gradient(circle at center, transparent 50%, rgba(220,38,38,.55) 100%); transition: opacity .15s; }
   #flash { position: fixed; inset: 0; pointer-events: none; z-index: 40; background: #fff; opacity: 0; }
   /* sniper sight: a squared-off lens frame with a red dot, not a round black tube */
@@ -475,6 +477,11 @@
   /* the level, big on the picture's left side (their ask, 2026-12-09) */
   .sc-m .lvb { position: absolute; left: -4px; bottom: 2px; margin: 0; min-width: 26px; padding: 0 4px; border-radius: 7px; font-size: 14px; line-height: 19px; transition: opacity .2s var(--sine); }
   .sc-m.out .lvb { opacity: .6; }
+  /* what they play on, the picture's bottom right (their ask and picture, 2026-12-14): a plain white icon */
+  .sc-m .dvb { position: absolute; right: 1px; bottom: 3px; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center;
+    transition: opacity .2s var(--sine); pointer-events: none; }
+  .sc-m .dvb svg { width: 17px; height: 17px; fill: #fff; filter: drop-shadow(0 0 1.5px rgba(0,0,0,.95)) drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .sc-m.out .dvb { opacity: .6; }
   .sc-num { font: 800 38px Montserrat, Inter, sans-serif; color: #fff; min-width: 28px; text-align: center; text-shadow: var(--tglow); }
   .sc-mid { display: flex; align-items: center; gap: 7px; height: 46px; padding: 0 14px; border-radius: 12px; background: rgba(0,0,0,.7); box-shadow: var(--glow); }
   .sc-mid svg { width: 20px; height: 20px; fill: #fff; transition: fill .2s var(--sine); }
@@ -727,11 +734,13 @@
   #swap kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 6px; background: rgba(0,0,0,.55);
     border: 1px solid var(--line); font: 800 12px Montserrat, Inter, sans-serif; color: #fff; text-shadow: none; }
   /* --- Tab: the world blurs behind the board; a block per side in its colour, DMG and E / D / A --- */
-  #boardbg { position: fixed; inset: 0; z-index: 55; pointer-events: none; opacity: 0; background: rgba(0,0,0,.25); backdrop-filter: blur(6px);
-    transition: opacity .15s var(--sine); }
+  /* (at once, no fade or pop: their ask, 2026-12-14) */
+  #boardbg { position: fixed; inset: 0; z-index: 55; pointer-events: none; opacity: 0; background: rgba(0,0,0,.25); backdrop-filter: blur(6px); }
   #boardbg.on { opacity: 1; }
   #board { z-index: 56; width: min(720px, calc(94vw / var(--ui, 1))); padding: 0; }
   #board.panel { background: none; border: 0; box-shadow: none; }
+  #board.panel:not(.hidden) { animation: none; }
+  .bd-r .n svg.dv { width: 16px; height: 16px; fill: rgba(255,255,255,.85); vertical-align: -2px; margin-right: 6px; filter: drop-shadow(0 0 2px #000); }
   .bd-team { margin-bottom: 10px; border-radius: 12px; overflow: hidden; box-shadow: var(--glow); }
   .bd-h, .bd-r { display: grid; grid-template-columns: 40px 1fr 90px 130px; align-items: center; gap: 10px; padding: 4px 16px 4px 8px; }
   .bd-h { background: rgba(0,0,0,.78); font: 800 12px Montserrat, Inter, sans-serif; letter-spacing: 1.5px; color: rgba(255,255,255,.75); padding-top: 8px; padding-bottom: 8px; }

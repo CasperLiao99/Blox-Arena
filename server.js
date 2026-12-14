@@ -304,7 +304,7 @@ const ROUNDS_TO_WIN = 5, MAX_HP = 150;
    is back up a few seconds later ('mspawn': their game picks where); an elimination is worth 2
    points, an assist (they hurt them this life) 1, and the most points when the time is up wins
    (then more eliminations, then fewer deaths). As game/core.js FFA_TIME, FFA_RESPAWN, FFA_KILL, FFA_ASSIST */
-const FFA_MS = 480000, FFA_RESPAWN_MS = 3000, FFA_KILL = 2, FFA_ASSIST = 1;
+const FFA_MS = 300000, FFA_RESPAWN_MS = 3000, FFA_KILL = 2, FFA_ASSIST = 1;     // (5 minutes: their call, 2026-12-14; it was 8)
 const LATE_HIT_MS = 3000;            // a hit from someone already dead still counts this long (their grenade, a trade)
 const OHKO_DMG = 999;                // an admin's OHKO hit (their call, 2026-12-14: 999, not a full health bar's 150)
 let nextMatch = 1;
@@ -345,7 +345,7 @@ function startMatch(room, k, roster) {
   (room.matches || (room.matches = new Set())).add(mt);
   for (const r of roster) { tellFriends(r.p.acct); tellInMatch(r.p); }
   toMatch(mt, { t: 'mstart', id: mt.id, code, st: k, ms: PHASE_MS.vote,
-    roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors })) });
+    roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors, lv: r.p.lv, dev: r.p.dev })) });
   log(`match ${mt.id} [${code}] (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
 }
 
@@ -439,12 +439,16 @@ function ffaOver(mt, ff) {
 function roundOver(mt, timeout) {
   if (mt.phase !== 'fight') return;
   const alive = [...new Set(members(mt).filter(m => m.alive).map(m => m.team))];
+  // (level: the time up with the teams even (as many up, as much health between them), or the last of every
+  // team down together: a team picked at random takes it (their call, 2026-12-14). No round is a draw)
+  const anyOf = l => l[Math.floor(Math.random() * l.length)] || null;
   let win = null;
-  if (alive.length <= 1) win = alive[0] || null;
+  if (alive.length === 1) win = alive[0];
+  else if (!alive.length) win = anyOf([...new Set(members(mt).map(m => m.team))]);
   else if (timeout) {
     const score = t => members(mt).filter(m => m.team === t && m.alive).reduce((s, m) => s + 1000 + m.hp, 0);
-    alive.sort((x, y) => score(y) - score(x));
-    win = score(alive[0]) > score(alive[1]) ? alive[0] : null;
+    const top = Math.max(...alive.map(score));
+    win = anyOf(alive.filter(t => score(t) === top));
   } else return;
   if (win) mt.scores[win]++;
   const over = !!win && mt.scores[win] >= ROUNDS_TO_WIN;

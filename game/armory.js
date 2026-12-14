@@ -244,12 +244,15 @@ const Armory = {
   show(id, quick) {
     const def = WEAPON_DEFS[id];
     if (this.inner) { this.holder.remove(this.inner); this.inner = null; }
+    if (this.bowAtt) { Bow.release(this.bowAtt); this.bowAtt = null; }
     const pivot = new THREE.Group(), inner = new THREE.Group(), nade = def.cls === 'grenade';
     let fit = null;
     this.parts = null; this.fists = null;
     if (def.model) {
       const parts = this.parts = Assets.weaponParts(def.model);
       crossPair(def, parts);                         // (the Daggers: the pair, crossed)
+      // (the Bow drawn, the arrow on the string: their picture, 2026-12-14: "the bow's pose should already be draw")
+      if (def.cls === 'bow') this.bowAtt = Bow.drawn(parts);
       for (const k in parts) inner.add(parts[k]);
       // like the hotbar's picture (left side to you, muzzle up to the left), a little flatter
       const tilt = def.cls === 'knife' ? 0.62 : def.cls === 'daggers' ? Math.PI / 2 : def.slot === 0 ? 0.42 : 0.24;     // (the Daggers' pair: points up)

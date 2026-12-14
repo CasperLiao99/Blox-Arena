@@ -43,6 +43,7 @@ const World = {
   renderer: null, scene: null, camera: null, vmScene: null, vmCamera: null,
   sun: null, hemi: null, vmSun: null, mapGroup: null, sky: null, ground: null,
   colliders: [], grid: new Map(), cell: 8, stamp: 1,
+  skins: [], skinGrid: new Map(),             // drawn boxes nothing collides with (addSkin): for where a shot's mark lies
   def: null, bounds: { x: 40, z: 40 },
   sunDir: new THREE.Vector3(0.55, 0.78, 0.32).normalize(),
 
@@ -360,6 +361,8 @@ const World = {
     this.scene.add(this.mapGroup);
     this.colliders = [];
     this.grid.clear();
+    this.skins = [];
+    this.skinGrid.clear();
   },
 
   /** def: {boxes:[[x,y,z,sx,sy,sz,color,kind,collide]], sky, ground, size, ...} */
@@ -396,6 +399,7 @@ const World = {
     for (const b of def.boxes) {
       const [x, y, z, sx, sy, sz, , kind, collide, shape] = b;
       if (collide !== false && kind !== 'neon' && kind !== 'ceilLight') this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
+      else if (collide === false && !shape && sy <= 0.2) this.addSkin(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
     }
     for (const m of this.meshesFor(def.boxes, !!th.roofShadow)) this.mapGroup.add(m);
     if (def.extras) def.extras(this.mapGroup);
@@ -632,6 +636,33 @@ const World = {
     return b;
   },
 
+  /** a thin drawn box nothing collides with (a floor's tile slab over the ground, a stripe on it): kept only so a
+      shot's mark lies on it, not on the collider under it (skinTop) */
+  addSkin(minX, minY, minZ, maxX, maxY, maxZ) {
+    const b = { minX, minY, minZ, maxX, maxY, maxZ, s: 0 };
+    this.skins.push(b);
+    const c = this.cell;
+    for (let gx = Math.floor(minX / c); gx <= Math.floor(maxX / c); gx++) {
+      for (let gz = Math.floor(minZ / c); gz <= Math.floor(maxZ / c); gz++) {
+        const key = gx * 4096 + gz;
+        let list = this.skinGrid.get(key);
+        if (!list) { list = []; this.skinGrid.set(key, list); }
+        list.push(b);
+      }
+    }
+  },
+  /** the top of what's drawn over (x, z) lying on a floor at height y: a skin (addSkin) resting there, up to 0.2
+      thick (the highest, if they're stacked); y if there's none */
+  skinTop(x, z, y) {
+    let top = y;
+    const list = this.query(x, z, x, z, this._sq, this.skinGrid, this.skins);
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ || b.minY > y + 0.01 || b.maxY < y || b.maxY > y + 0.2) continue;
+      if (b.maxY > top) top = b.maxY;
+    }
+    return top;
+  },
   /** a ramp's surface height over (x, z) (clamped to its ends) */
   rampTop(b, x, z) {
     const r = b.ramp, c = r.z ? z : x;
@@ -640,16 +671,16 @@ const World = {
   /** the top of a collider over (x, z): its flat top, or a ramp's slope there */
   topAt(b, x, z) { return b.ramp ? this.rampTop(b, x, z) : b.maxY; },
 
-  /** candidate colliders overlapping an XZ rectangle (deduped) */
-  query(minX, minZ, maxX, maxZ, out) {
+  /** candidate colliders overlapping an XZ rectangle (deduped); or skins (grid, all: skinGrid, skins) */
+  query(minX, minZ, maxX, maxZ, out, grid, all) {
     out.length = 0;
-    const c = this.cell;
+    const c = this.cell, g = grid || this.grid;
     const st = ++this.stamp;
     const gx0 = Math.floor(minX / c), gx1 = Math.floor(maxX / c), gz0 = Math.floor(minZ / c), gz1 = Math.floor(maxZ / c);
-    if ((gx1 - gx0 + 1) * (gz1 - gz0 + 1) > 400) { for (const b of this.colliders) out.push(b); return out; }
+    if ((gx1 - gx0 + 1) * (gz1 - gz0 + 1) > 400) { for (const b of (all || this.colliders)) out.push(b); return out; }
     for (let gx = gx0; gx <= gx1; gx++) {
       for (let gz = gz0; gz <= gz1; gz++) {
-        const list = this.grid.get(gx * 4096 + gz);
+        const list = g.get(gx * 4096 + gz);
         if (!list) continue;
         for (const b of list) { if (b.s !== st) { b.s = st; out.push(b); } }
       }
@@ -685,7 +716,42 @@ const World = {
     }
     return best;
   },
+  /** as raycast, for a shot's mark (effects.js bulletHole): the distance along d (normalised) to the first collider
+      or the ground within maxDist, its face's outward normal into n; -1 for nothing */
+  surface(o, d, maxDist, n) {
+    let best = maxDist, hit = false;
+    if (d.y < -1e-6 && o.y > 0) { const tg = -o.y / d.y; if (tg < best) { best = tg; hit = true; n.set(0, 1, 0); } }
+    const ex = o.x + d.x * maxDist, ez = o.z + d.z * maxDist;
+    const list = this.query(Math.min(o.x, ex), Math.min(o.z, ez), Math.max(o.x, ex), Math.max(o.z, ez), this._rq);
+    const ix = Math.abs(d.x) > 1e-9 ? 1 / d.x : 1e12, iy = Math.abs(d.y) > 1e-9 ? 1 / d.y : 1e12, iz = Math.abs(d.z) > 1e-9 ? 1 / d.z : 1e12;
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      let t1 = (b.minX - o.x) * ix, t2 = (b.maxX - o.x) * ix;
+      let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2), ax = 0, e;
+      t1 = (b.minY - o.y) * iy; t2 = (b.maxY - o.y) * iy;
+      e = Math.min(t1, t2); if (e > tmin) { tmin = e; ax = 1; } tmax = Math.min(tmax, Math.max(t1, t2));
+      t1 = (b.minZ - o.z) * iz; t2 = (b.maxZ - o.z) * iz;
+      e = Math.min(t1, t2); if (e > tmin) { tmin = e; ax = 2; } tmax = Math.min(tmax, Math.max(t1, t2));
+      const r = b.ramp;
+      if (r && tmax >= tmin) {
+        const oc = r.z ? o.z : o.x, dc = r.z ? d.z : d.x;
+        const g0 = o.y - b.minY - r.k * (r.s > 0 ? oc - r.a0 : r.a1 - oc), g1 = d.y - r.k * r.s * dc;
+        if (Math.abs(g1) < 1e-9) { if (g0 > 0) continue; }
+        else if (g1 > 0) tmax = Math.min(tmax, -g0 / g1);
+        else { e = -g0 / g1; if (e > tmin) { tmin = e; ax = 3; } }
+      }
+      if (tmax >= tmin && tmin > 0 && tmin < best) {
+        best = tmin; hit = true;
+        if (ax === 0) n.set(-Math.sign(d.x), 0, 0);
+        else if (ax === 1) n.set(0, -Math.sign(d.y), 0);
+        else if (ax === 2) n.set(0, 0, -Math.sign(d.z));
+        else { const k = r.k * (r.s > 0 ? 1 : -1); if (r.z) n.set(0, 1, -k); else n.set(-k, 1, 0); n.normalize(); }
+      }
+    }
+    return hit ? best : -1;
+  },
   _rq: [],
+  _sq: [],
   _pq: [],
 
   /** is a character-sized box (radius r, height h, feet at y) free of colliders? */
