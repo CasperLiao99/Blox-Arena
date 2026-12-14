@@ -24,8 +24,10 @@ const Bow = {
   prep() {
     if (this.info) return this.info;
     const pts = Assets.points('bow');
-    const y0 = pts.bone0.y, L = pts.bone6.y - y0;
-    const info = { y0, L, nock: pts.nock, tipT: pts.tipT, tipB: pts.tipB, D: pts.draw.length(), table: [] };
+    // (the bow's middle: halfway between its tips. It's on the arrow's line since 2026-12-14 (their call: the arrow
+    // through the middle of the bow), above the hand at the origin)
+    const cy = (pts.tipT.y + pts.tipB.y) / 2, y0 = pts.bone0.y - cy, L = pts.bone6.y - pts.bone0.y;
+    const info = { cy, y0, L, nock: pts.nock, tipT: pts.tipT, tipB: pts.tipB, D: pts.draw.length(), table: [] };
     const a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
     const len0 = info.tipT.distanceTo(info.nock) + info.tipB.distanceTo(info.nock);
     for (let i = 0; i <= BOW_TABLE_N; i++) {
@@ -43,12 +45,13 @@ const Bow = {
 
   /** a point of the bow (its own frame: +y up the upper limb, +z back toward you) with the limbs bent
       so their tips have turned `th`: each limb curves evenly along its length, about a line across it at
-      the root; past the root, by how far up the limb it is. (n, nOut: a normal, turned with it) */
+      the root; past the root, by how far up the limb it is (from the bow's middle, cy). (n, nOut: a normal,
+      turned with it) */
   bend(info, v, th, out, n, nOut) {
-    const s = v.y < 0 ? -1 : 1, h = Math.abs(v.y) - info.y0;
+    const dy = v.y - info.cy, s = dy < 0 ? -1 : 1, h = Math.abs(dy) - info.y0;
     if (h <= 0 || th <= 0) { out.copy(v); if (nOut) nOut.copy(n); return out; }
     const k = th / info.L, t = k * h, st = Math.sin(t), ct = Math.cos(t);
-    out.set(v.x, s * (info.y0 + st / k - v.z * st), (1 - ct) / k + v.z * ct);
+    out.set(v.x, info.cy + s * (info.y0 + st / k - v.z * st), (1 - ct) / k + v.z * ct);
     if (nOut) nOut.set(n.x, n.y * ct - s * n.z * st, s * n.y * st + n.z * ct);
     return out;
   },
