@@ -670,6 +670,22 @@ const World = {
   },
   /** the top of a collider over (x, z): its flat top, or a ramp's slope there */
   topAt(b, x, z) { return b.ramp ? this.rampTop(b, x, z) : b.maxY; },
+  /** feet at (x, y, z) standing on a ramp's slope: how much it rises a unit along x and along z there (out.x,
+      out.z); nothing on the flat, past a ramp's ends, or on something else (a slide's pull down it: Agent.update) */
+  slopeAt(x, y, z, out) {
+    out.x = 0; out.z = 0;
+    const list = this.query(x, z, x, z, this._sl);
+    for (const b of list) {
+      const r = b.ramp;
+      if (!r || x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
+      const c = r.z ? z : x;
+      if (c <= r.a0 || c >= r.a1 || Math.abs(this.rampTop(b, x, z) - y) > 0.05) continue;
+      if (r.z) out.z = r.s * r.k; else out.x = r.s * r.k;
+      break;
+    }
+    return out;
+  },
+  _sl: [],
 
   /** candidate colliders overlapping an XZ rectangle (deduped); or skins (grid, all: skinGrid, skins) */
   query(minX, minZ, maxX, maxZ, out, grid, all) {

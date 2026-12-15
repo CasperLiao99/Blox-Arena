@@ -11,14 +11,19 @@ const JUMP_VEL = 13.4;
 const AIR_JUMP_VEL = 13.6;
 // Movement follows Rivals' proportions (a RIVALS movement guide's estimates: slide ~130-140% of
 // a run, slide jump ~150-160%; landing without a new slide drops you back to a run). The base
-// was 24 studs/s, read as "pure fast"; their video put Rivals' run at about 20-22.
+// was 24 studs/s, read as "pure fast"; their video put Rivals' run at about 20-22. The slide is
+// faster and longer than that since their ask (2026-12-16: "make the player's slide more faster
+// and longer"), and it's the body's own: once started it goes on, keys held or not, till the floor
+// has slowed it, and a ramp speeds it up going down and slows it going up (Agent.update)
 const RUN_SPEED = 11.0;          // 22 studs/s base (weapons scale it: sniper x0.8, fists x1.05, knife x1.1)
 const CROUCH_SPEED = 4.2;        // 2026-12-07: 6.0 was asked to be slower
-const SLIDE_BOOST = 1.38;        // a slide starts at this x your run speed
-const SLIDE_JUMP_MAX = 1.6;      // fastest a slide (jump) gets, x your run speed
-const SLIDE_MIN_SPEED = 5.5;
+const SLIDE_BOOST = 1.6;         // a slide starts at this x your run speed (was 1.38)
+const SLIDE_JUMP_MAX = 1.8;      // fastest a slide jump's push takes you, x your run speed (was 1.6)
+const SLIDE_TOP = 2.3;           // fastest a slide goes at all (down a ramp), x your run speed
+const SLIDE_FRICTION = 7.5;      // what the floor takes off a slide's speed a second, on the flat (was 11)
+const SLIDE_END_RUN = 0.9;       // keys held, a slide is over once it's down to this x your run speed: you run on from it
+const SLIDE_MIN_SPEED = 4.0;     // keys let go, it glides on till it's this slow
 const SLIDE_RUN_THRESHOLD = 6.0;
-const SLIDE_FRICTION = 11.0;
 const AIR_BRAKE = 70;            // in the air with no keys held you slow by this much a second (from a run: stopped in 0.16 s)
 const SLIDE_COOLDOWN = 0.45;
 const PLAYER_RADIUS = 0.45;

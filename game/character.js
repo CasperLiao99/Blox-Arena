@@ -8,6 +8,7 @@ const _fo = new THREE.Vector3(), _fa = new THREE.Vector3(), _fd = new THREE.Vect
 const _fr = new THREE.Vector3(), _fu = new THREE.Vector3();
 const _tp = new THREE.Vector3(), _tv = new THREE.Vector3(), _td = new THREE.Vector3(), _tr = new THREE.Vector3(), _te = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
+const _slope = { x: 0, z: 0 };        // (the ramp under a slide: World.slopeAt)
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 // a body's shot, seen in third person (their ask, 2026-12-14): how hard each gun kicks it (1, the Sniper's: at the
 // top of its kick the arms are up about 15 degrees, the shoulders back 5). Shots close together stack (the AK's, the
@@ -139,7 +140,7 @@ class Agent {
     this.yaw = 0; this.pitch = 0; this.bodyYaw = 0;
     this.height = STAND_HEIGHT;
     this.grounded = true; this.airTime = 0; this.landSpeed = 0; this.hitWall = false; this.snapDY = 0;
-    this.crouching = false; this.sliding = false; this.slideDir = new THREE.Vector3(); this.slideSpeed = 0; this.slideTimer = 0; this.slideCooldown = 0; this.dustT = 0;
+    this.crouching = false; this.sliding = false; this.slideDir = new THREE.Vector3(); this.slideSpeed = 0; this.slideCooldown = 0; this.dustT = 0;
     this.wantCrouch = false;
     this.airUsed = new Set();       // the weapons whose air jump is used up till you land: each has its own (Agent.jump)
     this.hp = 150; this.maxHp = 150; this.alive = true; this.deadT = 0;
@@ -1010,13 +1011,15 @@ class Agent {
   /** fresh = Space was just pressed (holding Space keeps hopping, but air jumps need a fresh press) */
   jump(fresh) {
     if (!this.alive || this.frozen) return;          // frozen: before the round starts (and in a menu), no jumping
-    if (this.sliding) {
+    // (a slide jump is off the floor: a slide carried off a ledge is in the air, where only an air jump goes)
+    if (this.sliding && (this.grounded || this.airTime < 0.12)) {
       if (!fresh) return;
       if (!World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) return;
       this.sliding = false; this.crouching = false; this.slideCooldown = SLIDE_COOLDOWN; this.height = STAND_HEIGHT;
-      const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1);   // heavy guns slide-jump slower, knife faster
-      // jump early in the slide for the most (~155% of a run); late, the speed is mostly gone
-      const boost = clamp(this.slideSpeed * 1.12, run * 1.15, run * SLIDE_JUMP_MAX);
+      const run = this.runSpeed();                    // heavy guns slide-jump slower, knife faster
+      // jump early in the slide for the most (~1.12x what it had, up to SLIDE_JUMP_MAX); late, the speed is mostly
+      // gone. Faster than that already (down a ramp), the jump keeps what the slide had
+      const boost = Math.max(this.slideSpeed, clamp(this.slideSpeed * 1.12, run * 1.15, run * SLIDE_JUMP_MAX));
       this.vel.x = this.slideDir.x * boost; this.vel.z = this.slideDir.z * boost; this.vel.y = JUMP_VEL * 1.04;
       this.grounded = false;
       Sfx.play('jump', this.isPlayer ? 0.7 : 0.3, this.isPlayer ? null : this.pos);     // a jump, not the double jump
@@ -1041,6 +1044,10 @@ class Agent {
     // point from where you face (W: straight where you look); none, straight where you look. Rising faster
     // than a jump (a blast) keeps the climb. Landing from it doesn't cut the speed (update)
     if (fresh && this.canAirJump()) {
+      if (this.sliding) {                             // (slid off a ledge: the air jump takes over from the slide)
+        if (!World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) return;
+        this.sliding = false; this.slideCooldown = SLIDE_COOLDOWN; this.height = STAND_HEIGHT;
+      }
       this.airUsed.add(this.weapon.id);
       this.djAir = true;
       this.vel.y = Math.max(this.vel.y, AIR_JUMP_VEL);
@@ -1055,6 +1062,9 @@ class Agent {
   /** in the air: the weapon in hand still has its air jump (Agent.jump) */
   canAirJump() { return !this.grounded && !this.unarmed && !!this.weapon.airJump && !this.airUsed.has(this.weapon.id); }
 
+  /** how fast this body runs: the weapon in hand's speed (heavy guns slower, the knife faster), an admin's boost */
+  runSpeed() { return RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1); }
+
   /** slide on the ground. Running, it goes the way you're going. Given faceYaw (the slide key; not
       bots, not the easy-slide crouch key) it also starts from standing still (2026-12-08, their
       ask): toward the keys you hold as you press it, otherwise where you face */
@@ -1066,13 +1076,16 @@ class Agent {
     if (!still) this.slideDir.set(this.vel.x, 0, this.vel.z).normalize();
     else if (keys) this.slideDir.set(this.wish.x, 0, this.wish.z).normalize();
     else this.slideDir.set(-Math.sin(faceYaw), 0, -Math.cos(faceYaw));
-    this.slideKeys = keys;
-    // ~1.4x a run; a slide started right as you land carries the speed you came down with
-    // (landing alone loses it), up to the slide-jump top speed
-    const run = RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1);
+    // 1.6x a run; a slide started right as you land carries the speed you came down with
+    // (landing alone loses it), up to the slide-jump top speed. Coming down faster than that
+    // already (a slide jump out of a slide down a ramp, a blast's throw), it keeps what you
+    // had, up to SLIDE_TOP
+    const run = this.runSpeed();
     const carry = this.landT > 0 ? Math.max(hs, this.landHs) : hs;
-    this.slideSpeed = clamp(carry * 1.05, run * SLIDE_BOOST, run * SLIDE_JUMP_MAX);
-    this.slideTimer = 0.72;
+    let sp = clamp(carry * 1.05, run * SLIDE_BOOST, run * SLIDE_JUMP_MAX);
+    if (carry > sp) sp = Math.min(carry, run * SLIDE_TOP);
+    this.slideSpeed = sp;
+    this.vel.x = this.slideDir.x * sp; this.vel.z = this.slideDir.z * sp;      // (from here it's the body's own: update)
     Sfx.playTag('slide' + this.id, 'slide', this.isPlayer ? 0.9 : 0.3, this.isPlayer ? null : this.pos);
     this.slideSnd = true;                 // update() cuts it off when the slide ends
     return true;
@@ -1126,18 +1139,37 @@ class Agent {
     if (this.landT > 0) this.landT -= dt;
     if (frozen) { this.vel.x = 0; this.vel.z = 0; this.wish.set(0, 0, 0); }
     if (this.sliding) {
-      this.slideTimer -= dt;
-      // let go of the movement keys and the slide dies away (Rivals: you lose the momentum). A slide
-      // from standing still with no keys held never had any to let go of: it runs its full length
-      const keys = this.wish.lengthSq() > 0.01;
-      if (keys) this.slideKeys = true;
-      this.slideSpeed = Math.max(0, this.slideSpeed - SLIDE_FRICTION * (keys || !this.slideKeys ? 1 : 5) * dt);
-      if (keys) this.slideDir.lerp(this.wish, dt * 1.4).normalize();
-      this.vel.x = this.slideDir.x * this.slideSpeed;
-      this.vel.z = this.slideDir.z * this.slideSpeed;
+      /* the slide is the body's own (their ask, 2026-12-16: "if player release slide the player should keep sliding
+         until it end and if player slide down ramp they should keep sliding and after ramp should slide even more
+         like physic"): what it's doing goes on, keys held or not (letting go used to kill it), the floor slowing it.
+         On a ramp gravity pulls it down the slope, so down one it speeds up (and goes on past the foot faster than it
+         came) and up one it slows. The keys only steer it. It's the body's speed (vel), so whatever else moves the
+         body moves the slide: a wall takes what goes into it (along one it goes on, head on it's over), a punch adds
+         its push, frozen (above) stops it */
+      const keys = this.wish.lengthSq() > 0.01, run = this.runSpeed();
+      let vx = this.vel.x, vz = this.vel.z, sp = Math.hypot(vx, vz);
+      if (keys && sp > 1e-3) {
+        const t = Math.min(1, dt * 1.4), dx = vx / sp + (this.wish.x - vx / sp) * t, dz = vz / sp + (this.wish.z - vz / sp) * t, dl = Math.hypot(dx, dz);
+        if (dl > 1e-4) { vx = dx / dl * sp; vz = dz / dl * sp; }
+      }
+      if (this.grounded) {
+        // (a slope of angle a: gravity's pull along it is g sin a, which is g sin a cos a across the ground, down it;
+        // the floor's friction goes with the weight on it, cos a, so cos² a across the ground. On the flat there's no
+        // pull and all of the friction)
+        const s = World.slopeAt(this.pos.x, this.pos.y, this.pos.z, _slope), c2 = 1 / (1 + s.x * s.x + s.z * s.z);
+        vx += s.x * GRAVITY * c2 * dt; vz += s.z * GRAVITY * c2 * dt;
+        sp = Math.hypot(vx, vz);
+        const k = sp > 1e-4 ? Math.max(0, sp - SLIDE_FRICTION * c2 * dt) / sp : 0;
+        vx *= k; vz *= k; sp *= k;
+      }
+      if (sp > run * SLIDE_TOP) { const k = run * SLIDE_TOP / sp; vx *= k; vz *= k; sp *= k; }
+      this.vel.x = vx; this.vel.z = vz; this.slideSpeed = sp;
+      if (sp > 1e-3) this.slideDir.set(vx / sp, 0, vz / sp);
       this.dustT -= dt;
       if (this.grounded && this.dustT <= 0) { FX.dust(this.pos); this.dustT = 0.05; }
-      if (this.slideTimer <= 0 || this.slideSpeed <= SLIDE_MIN_SPEED || (this.hitWall && this.slideTimer < 0.6)) {
+      // over: on the floor, down to about a run with keys held (you run on from it), or nearly stopped with none; in
+      // the air (carried off a ledge) only a wall slows it
+      if (sp <= (this.grounded && keys ? run * SLIDE_END_RUN : SLIDE_MIN_SPEED)) {
         this.sliding = false; this.slideCooldown = SLIDE_COOLDOWN;
         if (!this.wantCrouch && World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) { this.crouching = false; this.height = STAND_HEIGHT; }
         else { this.crouching = true; this.height = CROUCH_HEIGHT; }
@@ -1177,7 +1209,7 @@ class Agent {
       // landing loses most of the speed above a run, so hopping doesn't keep a slide jump's
       // speed going; sliding straight away carries it on (trySlide reads landHs). Down from a double
       // jump it isn't cut: the ground bleeds it off over a moment (update), so it carries on
-      const hs = Math.hypot(this.vel.x, this.vel.z), sp = RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1);
+      const hs = Math.hypot(this.vel.x, this.vel.z), sp = this.runSpeed();
       this.landHs = hs; this.landT = 0.15;
       if (hs > sp && !this.djAir) { const k = (sp + (hs - sp) * 0.35) / hs; this.vel.x *= k; this.vel.z *= k; }
     }
