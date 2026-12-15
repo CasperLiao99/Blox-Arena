@@ -439,7 +439,7 @@ const Armory = {
     st.add(rig.root);
     // its own effects (effects.js FX's, in this scene; the world's carry on in the world)
     const fx = this.sfx = Object.create(FX);
-    Object.assign(fx, { tracers: [], rings: [], booms: [], gibs: [], nades: [], rags: [], props: [], laters: [], glints: new Map(), cam: this.cam, solid: false, updateGlints() {} });
+    Object.assign(fx, { tracers: [], rings: [], booms: [], gibs: [], nades: [], rags: [], props: [], laters: [], glints: new Map(), blinds: new Map(), cam: this.cam, solid: false, updateGlints() {}, updateBlinds() {} });
     fx.init();
     st.add(fx.group);
     st.visible = false;

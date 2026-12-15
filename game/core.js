@@ -38,7 +38,7 @@ const ROUNDS_TO_WIN = 5;
    FFA_SHIELD s (moving ends it); whoever goes down drops a Heal pack (DROP_HEAL of your health)
    and an Ammo pack, there for DROP_LIFE s (drops.js). server.js has the same numbers */
 const FFA_TIME = 480, FFA_KILL = 2, FFA_ASSIST = 1;     // (8 minutes: their call, 2026-12-14, back from 5)
-const FFA_RESPAWN = 25, FFA_SHIELD = 3, FFA_WAIT = 10, FFA_END = 20, DROP_LIFE = 30, DROP_HEAL = 0.33;
+const FFA_RESPAWN = 25, FFA_SHIELD = 3, FFA_WAIT = 10, FFA_END = 14, DROP_LIFE = 30, DROP_HEAL = 0.33;
 const FFA_HP = 100;               // the FFA's full health (their ask, 2026-12-15: "in FFA every player's max health is set to 100"); 150 elsewhere
 /** a full health bar where you are: the FFA's (in a match of it, or watching one), else 150. Agent.spawn sets it */
 const fullHp = () => (typeof Combat !== 'undefined' && Combat.ffa && (G.state === 'match' || G.state === 'spec') ? FFA_HP : 150);

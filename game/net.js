@@ -409,8 +409,10 @@ const Net = {
     // (32: aiming down sights, so the others' games can show a scoped sniper's glint)
     // (64: empty-handed, picking weapons: ui.js pickBare)
     // (128: the RPG, the Bow or the Daggers in hand with nothing in it, so the others' games show it empty: place)
+    // (256: a flashbang has your screen all white, so the others' games show your face lit up: FX.updateBlinds)
     const w = !p.unarmed && p.weapon, none = !!(w && w.proj && !(p.ammo[w.id] > 0));
-    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0) | (p.unarmed ? 64 : 0) | (none ? 128 : 0);
+    const f = (p.grounded ? 1 : 0) | (p.crouching ? 2 : 0) | (p.sliding ? 4 : 0) | (p.emote ? 8 : 0) | (p.alive ? 16 : 0) | (p.ads > 0.5 ? 32 : 0) | (p.unarmed ? 64 : 0) | (none ? 128 : 0)
+      | (UI.flashT > FLASH_FADE ? 256 : 0);
     // (the last: where you look, which the body only turns toward; someone watching you sees through it)
     return [r(p.pos.x), r(p.pos.y), r(p.pos.z), r(p.vel.x), r(p.vel.y), r(p.vel.z), r(p.bodyYaw), Math.round(p.pitch * 1000) / 1000, f, p.slot | 0,
       Math.round(Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)) * 1000) / 1000];
@@ -548,6 +550,7 @@ const Net = {
     a.grounded = !!(f & 1); a.crouching = !!(f & 2); a.sliding = !!(f & 4);
     a.emote = f & 8 ? 'dance' : null;
     a.ads = f & 32 ? 1 : 0;
+    a.netBlind = !!(f & 256);
     if (!inMatch) {                                  // in a match the server says who is alive
       const up = !!(f & 16);
       // (the lobby: up again after a death there (Lobby.netKill hid their body for the ragdoll))

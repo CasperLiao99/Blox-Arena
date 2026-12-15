@@ -96,6 +96,18 @@ function makeGlintTextures() {
   streak(4, 1); streak(12, 0.4); streak(28, 0.12);
   return { bloom: new THREE.CanvasTexture(b), streak: new THREE.CanvasTexture(st) };
 }
+/** a flashed face (their picture, 2026-12-15: a blinded player's head lost in a white glow; the look is ours):
+    solid white over the head, a soft warm-white haze round it, fading to nothing. Laid over what's behind, not
+    added to it: added light burned a bright wall white out to the wall's own edge, a hard line through the haze */
+function makeBlindTexture() {
+  const S = 128, m = S / 2, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(m, m, 0, m, m, m);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,253,0.97)'); gr.addColorStop(0.42, 'rgba(255,254,246,0.8)');
+  gr.addColorStop(0.56, 'rgba(255,251,236,0.45)'); gr.addColorStop(0.7, 'rgba(255,248,226,0.18)'); gr.addColorStop(0.85, 'rgba(255,246,220,0.05)'); gr.addColorStop(1, 'rgba(255,245,215,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  return new THREE.CanvasTexture(c);
+}
 /** an explosion's flash: white-hot in the middle, then yellow, orange, gone */
 function makeFireTexture() {
   const S = 128, m = S / 2, c = document.createElement('canvas');
@@ -166,6 +178,11 @@ const EX_WAYS = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0,
 const _ex1 = new THREE.Vector3(), _ex2 = new THREE.Vector3(), _exO = new THREE.Vector3(), _exA = new THREE.Vector3(), _gp = new THREE.Vector3(), _tr1 = new THREE.Vector3(), _tr2 = new THREE.Vector3(), _trm = new THREE.Matrix4();
 const _hsl = { h: 0, s: 0, l: 0 }, _white = new THREE.Color(1, 1, 1), _upY = new THREE.Vector3(0, 1, 0), _axX = new THREE.Vector3(1, 0, 0);
 const _gl1 = new THREE.Vector3(), _gl2 = new THREE.Vector3(), _gl3 = new THREE.Vector3();
+const _bl1 = new THREE.Vector3(), _bl2 = new THREE.Vector3(), _bl3 = new THREE.Vector3(), _blM = new THREE.Matrix4();
+// a flashed face's glow, in the head joint's own units (the joint is at the neck; assets.js puts the face 0.31 above
+// it): its middle that high, BLIND_FWD toward the face, BLIND_OUT out toward whoever looks (clear of the head, so it's
+// over it from any side), BLIND_SIZE across
+const BLIND_Y = 0.31, BLIND_FWD = 0.06, BLIND_OUT = 0.45, BLIND_SIZE = 1.7;
 
 /* finishers (charms.js FIN_LOOKS; their ask, 2026-12-08, our own designs): how a body goes. Every one starts from
    the ragdoll (ragdoll.js; their ask, 2026-12-14: "the default finisher should be ragdoll instead of transparent red
@@ -822,6 +839,55 @@ const FX = {
     }
   },
 
+  // ---------------------------------------------------------------- flashed faces
+  /* Their ask (2026-12-15, with a picture of a blinded player, the head lost in a white glow): while a flashbang has
+     someone's screen white, everyone else sees it on their face. Strongest seen from the front, a glow over the
+     head from behind; walls hide it (it's in the world, depth tested). Whose screen is white: yours (UI.flashT,
+     with its fade); someone online, by their game's word (net.js state bit 256: all white), fading as their white
+     does once it stops; a bot or a range dummy, its own (Agent.flashT; a bot sees again halfway through the fade) */
+  blinds: new Map(), blindTex: null,
+  updateBlinds(dt) {
+    const cam = World.camera;
+    for (const a of G.agents) {
+      const head = a.rig && a.rig.joints && a.rig.joints.Head;
+      if (!head) continue;
+      const want = a.isPlayer ? clamp(UI.flashT / FLASH_FADE, 0, 1) : a.kind === 'remote' ? (a.netBlind ? 1 : 0) : clamp((a.flashT || 0) / (FLASH_FADE * 0.5), 0, 1);
+      let bl = this.blinds.get(a);
+      if (!bl) {
+        if (!(want > 0)) continue;
+        if (!this.blindTex) this.blindTex = makeBlindTexture();
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blindTex, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+        sp.renderOrder = 6;
+        bl = { sp, k: 0 };
+        this.blinds.set(a, bl);
+      }
+      if (bl.sp.parent !== head) head.add(bl.sp);           // (on the head: it moves with it, never a frame behind)
+      // (online their word comes at once, and goes over FLASH_FADE as their white does; yours and a bot's fade already)
+      bl.k = a.kind === 'remote' && want < bl.k ? Math.max(0, bl.k - dt / FLASH_FADE) : want;
+      bl.sp.visible = false;
+      if (!(bl.k > 0.01) || !a.alive || a.netHidden || !a.rig.root.visible) continue;
+      head.updateWorldMatrix(true, false);
+      const M = head.matrixWorld, c = _bl1.set(0, BLIND_Y, 0).applyMatrix4(M);
+      const to = _bl2.copy(cam.position).sub(c), dist = to.length();
+      if (dist < 0.9) continue;                              // (through their eyes: you're inside the head)
+      to.divideScalar(dist);
+      const x = clamp((_bl3.set(0, 0, -1).transformDirection(M).dot(to) + 0.5) / 1.1, 0, 1), front = x * x * (3 - 2 * x);    // (1: their face is to you)
+      const out = to.transformDirection(_blM.copy(M).invert());       // (toward you, in the head's own frame)
+      bl.sp.position.set(out.x * BLIND_OUT, BLIND_Y + out.y * BLIND_OUT, -BLIND_FWD + out.z * BLIND_OUT);
+      const tw = 1 + 0.04 * Math.sin(G.t * 11 + a.id * 1.3) + 0.025 * Math.sin(G.t * 27 + a.id);     // (it shimmers a little)
+      const size = BLIND_SIZE * (0.85 + 0.15 * front) * tw;
+      bl.sp.scale.set(size, size, 1);
+      bl.sp.material.opacity = bl.k * (0.65 + 0.35 * front);
+      bl.sp.visible = true;
+    }
+    for (const [a, bl] of this.blinds) {
+      if (bl.k > 0 && G.agents.includes(a)) continue;
+      if (bl.sp.parent) bl.sp.parent.remove(bl.sp);
+      bl.sp.material.dispose();
+      this.blinds.delete(a);
+    }
+  },
+
   /** a shot from o ended at e: if that's on a wall, the floor or a ramp (not the air, nor a body standing clear of
       them), a hole there, on what you see: a floor's tile slab drawn over the ground under it (World.skinTop) */
   bulletHole(o, e) {
@@ -901,6 +967,7 @@ const FX = {
     this.updateHoles(dt);
     this.updateHitFlash(dt);
     this.updateGlints(dt);
+    this.updateBlinds(dt);
     for (const t of this.tracers) if (t.life > 0) this.updateTracer(t, dt);
     if (this.lightT > 0) { this.lightT -= dt; this.light.intensity = this.lightT > 0 ? FX_LIGHT_I * this.lightT / FX_LIGHT_T : 0; }
     for (const r of this.rings) {

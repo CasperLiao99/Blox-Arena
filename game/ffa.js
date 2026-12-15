@@ -11,15 +11,13 @@
    (full, it takes you back by itself); back up, a shield keeps you from
    harm for FFA_SHIELD s or till you move or attack, and while it's up M
    switches weapons. M at any other time in the fight asks Stay or Leave.
-   The end: the winner up close with the top five round them (Skip), then
-   the five in a row with their eliminations, deaths, assists and points,
-   and Leave. Leaving anything is the FFA server's lobby; its panel there
-   says what the server is doing, with Watch, Join and Leave FFA.
+   The end: the top five in a row with their eliminations, deaths, assists
+   and points, and Leave. Leaving anything is the FFA server's lobby; its
+   panel there says what the server is doing, with Watch, Join and Leave FFA.
    ===================================================================== */
 'use strict';
 
 const SHIELD_CAP = 20;            // s: the most a shield lasts (picking weapons holds it; server.js FFA_SHIELD_MAX_MS)
-const FFA_CLOSE_S = 6;            // s: the winner up close before the five in a row (Skip cuts it short)
 const _fv1 = new THREE.Vector3(), _fv2 = new THREE.Vector3(), _fq = new THREE.Quaternion(), _fUp = new THREE.Vector3(0, 1, 0);
 const setTxt = (el, v) => { if (el && el._t !== v) { el.textContent = v; el._t = v; } };
 const SHIELD_VS = 'varying vec3 vN; varying vec3 vV; varying vec3 vP;\n'
@@ -44,7 +42,7 @@ const FFA = {
     if (this.el) return this.el;
     const E = this.el = {};
     for (const id of ['ffalobby', 'ffawatch', 'fw-join', 'fw-quit', 'fw-prev', 'fw-next', 'fw-n', 'fw-u', 'ffadead', 'fd-btn', 'fd-fill', 'fd-key', 'fd-sp',
-      'eyes', 'eyes-n', 'ffaask', 'fa-stay', 'fa-leave', 'ffaend', 'fe-plates', 'fe-skip', 'fe-leave', 'fe-xp', 'shieldfx']) E[id] = $(id);
+      'eyes', 'eyes-n', 'ffaask', 'fa-stay', 'fa-leave', 'ffaend', 'fe-plates', 'fe-leave', 'fe-xp', 'shieldfx']) E[id] = $(id);
     E['fw-join'].onclick = () => this.joinGame();
     E['fw-quit'].onclick = () => this.toLobby();
     E['fw-prev'].onclick = () => { UI.specTap = -1; };
@@ -53,7 +51,6 @@ const FFA = {
     E['fa-stay'].onclick = () => this.closeAsk();
     E['fa-leave'].onclick = () => { this.closeAsk(true); this.toLobby(); };
     E.ffaask.addEventListener('mousedown', e => { if (e.target === E.ffaask) this.closeAsk(); });
-    E['fe-skip'].onclick = () => this.skip();
     E['fe-leave'].onclick = () => this.toLobby();
     E.ffalobby.onclick = e => { const b = e.target.closest('[data-f]'); if (b) this.lobbyAct(b.dataset.f); };
     return E;
@@ -336,8 +333,8 @@ const FFA = {
   },
 
   // ------------------------------------------------------------ the end
-  /** the match is over (Match.finish): the winner up close with the others round them, then the five in a row. fs: the
-      server's [id, eliminations, deaths, assists, points] for everyone in it (online) */
+  /** the match is over (Match.finish): the top five in a row (their picture #64; no close-up of the winners before
+      it, their ask 2026-12-15). fs: the server's [id, eliminations, deaths, assists, points] for everyone in it (online) */
   showEnd(M, fs) {
     const E = this.dom();
     this.hideEnd();
@@ -357,20 +354,25 @@ const FFA = {
     // a clear spot on the map to stand them in, facing its most open way
     const spot = this.openSpot(M.map, top[0].a);
     const figs = top.map((r, i) => Object.assign(this.figure(r.a, i), { r }));
-    this.end = { t: 0, close: true, spot, figs, M, plates: null };
-    // (the close-up's camera: over whichever of the winner's shoulders has more room behind it, side 1 their right;
-    // back: that room, so it never goes through a wall)
-    const o = _fv2.set(spot.x, spot.y + 2.6, spot.z), fx = -Math.sin(spot.dir), fz = -Math.cos(spot.dir);
-    const room = k => World.raycast(o, _fv1.set(-fx - fz * k * 0.3, 0, -fz + fx * k * 0.3).normalize(), 4, true);
-    const rr = room(1), rl = room(-1);
-    this.end.side = rr >= rl ? 1 : -1; this.end.back = Math.max(rr, rl);
-    E.ffaend.className = 'in close';
-    E['fe-plates'].innerHTML = '';
-    E['fe-xp'].innerHTML = this.xpHtml(M.reward);
+    this.end = { spot, figs, M };
     this.placeFigs();
+    // their name plates and numbers come up under them
+    E.ffaend.className = '';
+    E['fe-xp'].innerHTML = this.xpHtml(M.reward);
+    const rk = i => ['#1', '#2', '#3', '#4', '#5'][i];
+    E['fe-plates'].innerHTML = figs.map((g, i) => {
+      const a = g.a, r = g.r, np = a.netId ? Net.players.get(a.netId) : null;
+      const u = a.isPlayer ? (Account.user ? Account.user.name : null) : np ? np.u : a.kind === 'bot' ? a.name.toLowerCase() : null;
+      const lv = Progress.badgeOf(a).lv;
+      const box = (n, l) => `<div class="fe-st"><b>${n}</b><span>${l}</span></div>`;
+      return `<div class="fe-pl r${i}${a.isPlayer ? ' me' : ''}" style="--i:${i}"><div class="fe-rk">${rk(i)}</div>`
+        + `<div class="fe-nm">${Progress.badgeHtml(lv, 0)}<div class="fe-id"><b>${escapeHtml(a.name)}</b>${u ? `<span>@${escapeHtml(u)}</span>` : ''}</div><i class="dvb">${socSvg(UI.devOf(a), 'dv')}</i></div>`
+        + `<div class="fe-sts">${box(r.k, 'Eliminations')}${box(r.d, 'Deaths')}${box(r.as, 'Assists')}</div><div class="fe-pts"><b>${r.pts}</b> Points</div></div>`;
+    }).join('');
+    Sfx.play('whoosh', 0.5);
   },
-  /** where to line them up: the FFA spot, and the way to face, with the most room: in front for the camera, to the
-      sides for the row, a little behind (dir: the way they face, the camera's side) */
+  /** where to line them up: the FFA spot, and the way to face, with the most room: in front for the camera, out to
+      the sides and a step behind them for the row (dir: the way they face, the camera's side) */
   openSpot(map, near) {
     const list = (map.spawns && map.spawns.ffa) || [];
     let best = null;
@@ -385,48 +387,48 @@ const FFA = {
       }
       for (let i = 0; i < N; i++) {
         const at = k => L[((i + k) % N + N) % N];
-        // (room where they stand: ahead, and the two diagonals the close-up's others are on; to the sides for the row;
-        // behind, a little either way, for the close-up's camera)
-        const score = Math.min(at(0), 7) * 3 + (Math.min(at(1), 7) + Math.min(at(-1), 7)) * 1.2 + (Math.min(at(2), 6.5) + Math.min(at(-2), 6.5)) * 1.5
-          + Math.min(at(N / 4), 5) + Math.min(at(-N / 4), 5) + Math.min(at(N / 2), 3.5) * 1.5 + Math.min(at(N / 2 + 1), 3.5) + Math.min(at(N / 2 - 1), 3.5);
+        // (ahead and either side of it: the camera; a quarter round either way (N / 4: the camera's right) and a
+        // step past it: where #2 to #5 stand)
+        const score = Math.min(at(0), 7) * 3 + (Math.min(at(1), 7) + Math.min(at(-1), 7)) * 1.2
+          + (Math.min(at(N / 4), 6) + Math.min(at(-N / 4), 6)) * 1.2 + (Math.min(at(N / 4 + 1), 6) + Math.min(at(-N / 4 - 1), 6)) * 1.5;
         if (!best || score > best.score) best = { x: s.x, y: s.y || 0, z: s.z, dir: i / N * Math.PI * 2, score, front: at(0) };
       }
     }
     return best;
   },
-  /** a stand-in of a (their look, their main weapon out) for the end screens: the winner's too up close (their picture
-      #63: from behind, gun in hand); in the row the winner puts it away and dances (toRow) */
+  /** a stand-in of a (their look) for the end: the winner dancing, gun put away; the others with their main weapon
+      out */
   figure(a, rank) {
     const rig = Assets.makeRig('r15', a.colors || {});
     Assets.setShadows(rig, true);
     const an = new Animator(rig);
     an.layer('base'); an.layer('upper');
     an.trackVisibility({ LeftItem: 0, GunMag: 1, GunPin: 1, RightGrip: 1 });
-    const w = (a.loadout || []).find(id => WEAPON_CLIPS[id] && WEAPON_DEFS[id] && !WEAPON_DEFS[id].throwable && !WEAPON_DEFS[id].melee) || null;
-    an.play('base', 'idle', { fade: 0 });
     let att = null;
-    if (w) {
-      an.play('upper', WEAPON_CLIPS[w].tp, { fade: 0 });
-      att = attachWeapon(rig, w);
-      Progress.applyWrap(att, Progress.wrapFor(a, w));
-      for (const o of att.objects) o.traverse(m => { if (m.isMesh) m.castShadow = true; });
+    if (rank === 0) an.play('base', 'dance', { fade: 0 });
+    else {
+      const w = (a.loadout || []).find(id => WEAPON_CLIPS[id] && WEAPON_DEFS[id] && !WEAPON_DEFS[id].throwable && !WEAPON_DEFS[id].melee) || null;
+      an.play('base', 'idle', { fade: 0 });
+      if (w) {
+        an.play('upper', WEAPON_CLIPS[w].tp, { fade: 0 });
+        att = attachWeapon(rig, w);
+        Progress.applyWrap(att, Progress.wrapFor(a, w));
+        for (const o of att.objects) o.traverse(m => { if (m.isMesh) m.castShadow = true; });
+      }
     }
-    an.update(rand(0, 1)); an.apply();
+    an.update(rank === 0 ? 0 : rand(0, 1)); an.apply();
     World.scene.add(rig.root);
     return { a, rig, an, att, rank, look: 0 };
   },
-  /** close (their picture #63): the camera over the winner's shoulder, the winner facing the others, who stand in a
-      loose arc in front, facing back. The row (#64): a shallow V facing the camera, #1 nearest, #2 and #4 to its left,
-      #3 and #5 to its right, spaced so none stands in front of another. The others stand three-quarter on, turned out
-      (their gun side-on, not pointed down the camera: it was a blob, 2026-12-15), the head turned back (look, endCamera).
-      f: the open way (the row's camera is out there) */
+  /** the row (their picture #64): a shallow V facing the camera, #1 nearest, #2 and #4 to its left, #3 and #5 to its
+      right, spaced so none stands in front of another. The others stand three-quarter on, turned out (their gun
+      side-on, not pointed down the camera: it was a blob, 2026-12-15), the head turned back (look, endCamera).
+      f: the open way (the camera's out there) */
   placeFigs() {
-    const e = this.end, s = e.spot, f = { x: -Math.sin(s.dir), z: -Math.cos(s.dir) }, r = { x: f.z, z: -f.x };     // (r: the row camera's right)
-    const at = e.close ? [[0, 0], [-1.6, 3.0], [1.7, 3.3], [-3.2, 4.4], [3.3, 4.7]] : [[0, 0], [-2.5, -0.8], [2.5, -0.8], [-4.8, -1.7], [4.8, -1.7]];
+    const e = this.end, s = e.spot, f = { x: -Math.sin(s.dir), z: -Math.cos(s.dir) }, r = { x: f.z, z: -f.x };     // (r: the camera's right)
+    const at = [[0, 0], [-2.5, -0.8], [2.5, -0.8], [-4.8, -1.7], [4.8, -1.7]];
     e.figs.forEach((g, i) => {
       let [sx, sf] = at[i];
-      // (close: the side away from the camera's shoulder spread wider, or its two stand one behind the other on screen)
-      if (e.close && i) sx *= Math.sign(sx) === e.side ? 1.3 : 0.9;
       // (never in a wall or a tree: pulled in toward the winner till there's room)
       if (i) {
         const dx = r.x * sx + f.x * sf, dz = r.z * sx + f.z * sf, L = Math.hypot(dx, dz);
@@ -434,47 +436,17 @@ const FFA = {
         if (hit < L + 0.9) { const k = Math.max(0.35, (hit - 0.9) / L); sx *= k; sf *= k; }
       }
       g.rig.root.position.set(s.x + r.x * sx + f.x * sf, s.y, s.z + r.z * sx + f.z * sf);
-      // (a rig faces -z: s.dir turns it to face f, and more of a turn swings it toward r. Close: the winner faces f, the
-      // others back at them, so out is the other way round)
-      const face = e.close ? (i === 0 ? s.dir : s.dir + Math.PI + Math.atan2(sx, sf) * 0.5) : s.dir - sx * 0.03;
-      const turn = i === 0 ? 0 : Math.sign(sx) * 0.62 * (e.close ? -1 : 1);
-      g.rig.root.rotation.y = face + turn;
+      // (a rig faces -z: s.dir turns it to face f, and more of a turn swings it toward r)
+      const turn = i === 0 ? 0 : Math.sign(sx) * 0.62;
+      g.rig.root.rotation.y = s.dir - sx * 0.03 + turn;
       g.look = -turn * 0.85;
     });
   },
-  skip() {
-    const e = this.end;
-    if (!e || !e.close) return;
-    Sfx.play('click', 0.6);
-    this.toRow();
-  },
-  /** the five in a row: their name plates and numbers come up under them */
-  toRow() {
-    const e = this.end, E = this.dom();
-    e.close = false; e.t = Math.max(e.t, FFA_CLOSE_S);
-    this.placeFigs();
-    // (the winner puts the gun away and dances)
-    const w = e.figs[0];
-    if (w) { if (w.att) { detachWeapon(w.att); w.att = null; } w.an.stop('upper', 0); w.an.play('base', 'dance', { fade: 0.15 }); }
-    E.ffaend.className = 'in row';
-    const rk = i => ['#1', '#2', '#3', '#4', '#5'][i];
-    E['fe-plates'].innerHTML = e.figs.map((g, i) => {
-      const a = g.a, r = g.r, np = a.netId ? Net.players.get(a.netId) : null;
-      const u = a.isPlayer ? (Account.user ? Account.user.name : null) : np ? np.u : a.kind === 'bot' ? a.name.toLowerCase() : null;
-      const lv = Progress.badgeOf(a).lv;
-      const box = (n, l) => `<div class="fe-st"><b>${n}</b><span>${l}</span></div>`;
-      return `<div class="fe-pl r${i}${a.isPlayer ? ' me' : ''}" style="--i:${i}"><div class="fe-rk">${rk(i)}</div>`
-        + `<div class="fe-nm">${Progress.badgeHtml(lv, 0)}<div class="fe-id"><b>${escapeHtml(a.name)}</b>${u ? `<span>@${escapeHtml(u)}</span>` : ''}</div><i class="dvb">${socSvg(UI.devOf(a), 'dv')}</i></div>`
-        + `<div class="fe-sts">${box(r.k, 'Eliminations')}${box(r.d, 'Deaths')}${box(r.as, 'Assists')}</div><div class="fe-pts"><b>${r.pts}</b> Points</div></div>`;
-    }).join('');
-    Sfx.play('whoosh', 0.5);
-  },
-  /** Match.update in the end: the figures move, the camera shows them */
+  /** Match.update in the end: the figures move; the camera in front of them, low and looking up a little, their legs
+      behind the plates */
   endCamera(dt) {
     const e = this.end, cam = World.camera;
     if (!e) return;
-    e.t += dt;
-    if (e.close && e.t >= FFA_CLOSE_S) this.toRow();
     for (const g of e.figs) {
       g.an.update(dt); g.an.apply();
       if (g.look) { _fq.setFromAxisAngle(_fUp, g.look); g.rig.joints.Head.quaternion.premultiply(_fq); }
@@ -482,22 +454,9 @@ const FFA = {
     const s = e.spot, f = _fv1.set(-Math.sin(s.dir), 0, -Math.cos(s.dir)), w = e.figs[0].rig.root.position;
     const fov = 55;
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
-    if (e.close) {
-      // over the winner's right shoulder, a step back (their picture #63: the winner's head and shoulders low in the
-      // middle, the others clear in front), pushing in slowly. It was a head's length behind, and the winner filled the
-      // screen (2026-12-15). Never through a wall behind (e.back, measured once)
-      // (over the shoulder showEnd picked: e.side, 1 their right)
-      const k = Math.min(1, e.t / FFA_CLOSE_S), ease = k * k * (3 - 2 * k), rx = -f.z * e.side, rz = f.x * e.side;      // (rx, rz: toward that shoulder)
-      const back = Math.max(1.2, Math.min(lerp(3.0, 2.4, ease), e.back - 0.35));
-      cam.position.set(w.x - f.x * back + rx * 0.85, w.y + 3.3, w.z - f.z * back + rz * 0.85);
-      cam.lookAt(w.x + f.x * 5 - rx * 0.3, w.y + 2.0, w.z + f.z * 5 - rz * 0.3);
-    } else {
-      // the five in a row (eased back from the close-up), low and looking up a little, their legs behind the plates
-      const k = Math.min(1, (e.t - FFA_CLOSE_S) / 0.8), ease = 1 - Math.pow(1 - k, 3);
-      const back = Math.min(lerp(4.4, 5.6, ease), Math.max(2.4, s.front - 0.4));
-      cam.position.set(w.x + f.x * back, w.y + lerp(2.3, 1.7, ease), w.z + f.z * back);
-      cam.lookAt(w.x - f.x * 1.5, w.y + 2.05, w.z - f.z * 1.5);
-    }
+    const back = Math.min(5.6, Math.max(2.4, s.front - 0.4));
+    cam.position.set(w.x + f.x * back, w.y + 1.7, w.z + f.z * back);
+    cam.lookAt(w.x - f.x * 1.5, w.y + 2.05, w.z - f.z * 1.5);
     cam.updateMatrixWorld();
   },
   hideEnd() {

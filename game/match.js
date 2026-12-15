@@ -931,7 +931,7 @@ const Match = {
     }
     Input.unlock();
     UI.swapBtn(false); UI.roundBox(null); UI.matchPoint(false); UI.killerCard(null);
-    // the FFA server's end (their pictures, 2026-12-14): the winner up close, then the top five in a row (ffa.js)
+    // the FFA server's end (their picture, 2026-12-14): the top five in a row (ffa.js)
     if (ffaSrv) {
       UI.closePicker(true); FFA.closeAsk(true);
       for (const a of G.agents) if (a.kind !== 'remote') { a.vel.x = 0; a.vel.z = 0; }

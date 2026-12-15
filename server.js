@@ -318,7 +318,7 @@ const fullHp = mt => (mt && mt.ffa ? FFA_HP : MAX_HP);
    FFA_RESPAWN, FFA_SHIELD, FFA_KILL, FFA_ASSIST, DROP_LIFE, DROP_HEAL (their calls, 2026-12-14) */
 const FFA_MS = 480000, FFA_KILL = 2, FFA_ASSIST = 1;     // (8 minutes: their call, 2026-12-14, back from 5)
 const FFA_RESPAWN_MS = 25000, FFA_MIN_DEAD_MS = 1000, FFA_SHIELD_MS = 3000, FFA_SHIELD_MAX_MS = 20000;
-const FFA_WAIT_MS = 10000, FFA_RESULTS_MS = 20000;      // (between two matches; the end: the winners' close-up, then the top five)
+const FFA_WAIT_MS = 10000, FFA_RESULTS_MS = 14000;      // (between two matches; the end: the top five in a row, as long as a match's end screen)
 const DROP_MS = 30000, DROP_HEAL = 0.33;
 const LATE_HIT_MS = 3000;            // a hit from someone already dead still counts this long (their grenade, a trade)
 const OHKO_DMG = 999;                // an admin's OHKO hit (their call, 2026-12-14: 999, not a full health bar's 150)

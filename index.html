@@ -1888,8 +1888,9 @@
   .fa-b { display: flex; gap: 12px; justify-content: center; }
   .fa-b .btn { min-width: 120px; font-size: 17px; }
   #fa-leave { background: rgba(255,85,127,.55); }
-  /* its lobby: what the server is doing (top middle, under the cube count: 40 px tall at 10 px from the top) */
-  #ffalobby { position: fixed; top: 62px; left: 50%; translate: -50% 0; z-index: 8; min-width: 300px; padding: 10px 14px 12px; text-align: center; border: 2px solid var(--line);
+  /* its lobby: what the server is doing (top middle, under the cube count: 40 px tall at 10 px from the top). Over the
+     touch layer that turns the camera (#t-pad, 9): under it a tap never reached Leave FFA on phones (their bug, 2026-12-15) */
+  #ffalobby { position: fixed; top: 62px; left: 50%; translate: -50% 0; z-index: 10; min-width: 300px; padding: 10px 14px 12px; text-align: center; border: 2px solid var(--line);
     border-radius: 12px; background: rgba(0,0,0,.6); box-shadow: var(--glow); color: #fff; animation: popBack .3s var(--back); }
   #ffalobby.hidden { display: none; }
   .fl-t { display: flex; align-items: center; justify-content: center; gap: 8px; font: 800 15px Montserrat, Inter, sans-serif; letter-spacing: .5px; text-shadow: var(--outline); }
@@ -1902,14 +1903,10 @@
   .fl-btn.go { background: rgba(85,255,127,.5); }
   .fl-btn.dark { background: rgba(0,0,0,.6); }
   .fl-btn:hover { filter: brightness(1.15); } .fl-btn:active { scale: .94; }
-  /* the end: the winner up close (Skip), then the five in a row with their numbers (Leave) */
+  /* the end: the five in a row with their numbers (Leave) */
   #ffaend { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
   #ffaend.hidden { display: none; }
   #ffaend button { pointer-events: auto; cursor: pointer; }
-  #fe-skip { position: absolute; right: 22px; bottom: 22px; width: 150px; height: 50px; border: 2px solid rgba(195,195,195,.45); border-radius: 12px; background: rgba(0,0,0,.28);
-    font: 800 22px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.6); transition: scale .1s var(--sine), color .2s var(--sine), background .2s var(--sine); }
-  #fe-skip:hover { color: #fff; background: rgba(0,0,0,.45); } #fe-skip:active { scale: .94; }
-  #ffaend.row #fe-skip, #ffaend.close #fe-leave, #ffaend.close .fe-rm, #ffaend.close #fe-xp { display: none; }
   #fe-leave { position: absolute; right: 22px; bottom: 22px; width: 220px; height: 70px; border: 3px solid #fff; border-radius: 14px; background: rgba(0,0,0,.7);
     font: 800 32px Montserrat, Inter, sans-serif; color: #fff; text-shadow: var(--outline); box-shadow: var(--glow); animation: popBack .3s var(--back) .5s backwards;
     transition: scale .1s var(--sine), filter .2s var(--sine); }
@@ -2108,7 +2105,7 @@
 <div id="pickfx"></div>
 <div id="ffaask" class="hidden"><div class="fa-box"><div class="fa-t">Leave the match?</div><div class="fa-s">You can switch weapons while you're down, or just back up behind your shield.</div><div class="fa-b"><button class="btn" id="fa-stay">Stay</button><button class="btn" id="fa-leave">Leave</button></div></div></div>
 <div id="ffalobby" class="hidden"></div>
-<div id="ffaend" class="hidden"><div id="fe-plates"></div><div id="fe-xp"></div><div class="fe-rm">Rematch<small>Unavailable</small></div><button id="fe-skip">Skip</button><button id="fe-leave">Leave</button></div>
+<div id="ffaend" class="hidden"><div id="fe-plates"></div><div id="fe-xp"></div><div class="fe-rm">Rematch<small>Unavailable</small></div><button id="fe-leave">Leave</button></div>
 
 <!-- match over (their video's end screen, our look): the winner dances in the middle (match.js resultsCamera) -->
 <div id="results" class="hidden">
