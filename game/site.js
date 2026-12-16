@@ -313,9 +313,9 @@
   @media (max-width: 720px) { .mlen { grid-template-columns: repeat(4, 1fr); } }
   @media (max-width: 720px) { .nav { gap: 10px; padding: 0 10px; } .logo { font-size: 16px; } .srch { flex-basis: 150px; min-width: 120px; } .nav-r .me span { display: none; } h1 { font-size: 24px; } .body { width: 150px; height: 225px; } }
   /* a friend's party invite, sent from the game while you weren't in it (their call, 2026-12-17): on Home, and a pop-up
-     in the corner of any other page as it comes. JOIN (green) opens the game in their party, the cross says no */
+     in the bottom corner of any other page as it comes. JOIN (green) opens the game in their party, the cross says no */
   .li.inv .nm .it { font-size: 14px; color: var(--fg); white-space: normal; } .li.inv .nm .it a { text-decoration: none; font-weight: 800; }
-  #ipops { position: fixed; right: 16px; top: 72px; z-index: 30; display: grid; gap: 10px; width: min(380px, calc(100vw - 32px)); }
+  #ipops { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: grid; gap: 10px; width: min(380px, calc(100vw - 32px)); }
   .ipop { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--line); background: var(--nav); box-shadow: var(--glow);
     backdrop-filter: blur(12px); animation: ipIn .35s var(--back); }
   .ipop.out { animation: ipOut .22s var(--sine) forwards; }
@@ -492,7 +492,7 @@
   // ---------------------------------------------------------------- party invites (server.js partyWebInvite)
   /* A friend invited you to their party from the game while you weren't in it (their call, 2026-12-17: Roblox's
      invite for someone who isn't in the game goes to the web). It shows on Home (Party Invites) with a count on
-     the Home link, and pops up in the corner of any other page as it comes. JOIN opens the game in their server
+     the Home link, and pops up in the bottom corner of any other page as it comes. JOIN opens the game in their server
      and party (/play?pjoin=: net.js where, server.js partyWebAccept); the cross says no (their game hears). The
      server is asked every 20 s while the page is in view */
   const inv = { list: [], seen: new Set() };
@@ -549,7 +549,7 @@
     b.disabled = true;
     await call('invno', { n });
     inv.list = inv.list.filter(c => c.n !== n);
-    $('[data-inv]').forEach(el => { if (el.dataset.inv === n) { if (el.classList.contains('ipop')) invUnpop(el); else el.remove(); } });
+    $$('[data-inv]').forEach(el => { if (el.dataset.inv === n) { if (el.classList.contains('ipop')) invUnpop(el); else el.remove(); } });
     invDraw();
     toast('Invite declined.');
   });

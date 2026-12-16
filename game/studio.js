@@ -453,7 +453,8 @@ const Studio = {
       const a = w.at, k = 1 - Math.exp(-12 * dt);
       a.x += (x - a.x) * k; a.y += (y - a.y) * k; a.z += (z - a.z) * k;
       a.yaw += Math.atan2(Math.sin(yaw - a.yaw), Math.cos(yaw - a.yaw)) * k; a.pitch += (pitch - a.pitch) * k;
-      w.mesh.visible = true;
+      // (right where yours is, as when you both open a map: not drawn, or its lens fills your screen. The name tag goes with it)
+      w.mesh.visible = Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z) > 2.5;
       w.mesh.position.set(a.x, a.y, a.z);
       w.mesh.rotation.set(a.pitch, a.yaw, 0, 'YXZ');
     }
@@ -591,13 +592,17 @@ const Studio = {
     if (!p || e.button !== 0) return;
     if (p.box) {
       StudioUI.marquee(null);
+      // (what's wholly inside the box: a box round a few parts doesn't take the floor they stand on, or the walls round them)
       const x0 = Math.min(p.x, e.clientX), x1 = Math.max(p.x, e.clientX), y0 = Math.min(p.y, e.clientY), y1 = Math.max(p.y, e.clientY), v = this._v, out = [];
       for (const [id, val] of this.view) {
         const [lo, hi] = this.bounds(val);
-        v.copy(lo).add(hi).multiplyScalar(0.5).project(World.camera);
-        if (v.z > 1) continue;
-        const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
-        if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) out.push(id);
+        let inside = true;
+        for (let i = 0; i < 8 && inside; i++) {
+          v.set(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z).project(World.camera);
+          const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+          inside = v.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1;
+        }
+        if (inside) out.push(id);
       }
       this.select(out, p.add);
       return;

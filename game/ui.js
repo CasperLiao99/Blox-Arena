@@ -82,7 +82,7 @@ const UI = {
         else if (G.uiOpen === 'picker') this.closePicker(false);
         else if (G.uiOpen === 'servers') this.closeServers();
         else if (G.uiOpen === 'menu') this.toggleMenu(false);
-        else if (!G.uiOpen) this.toggleMenu(true);
+        else if (!G.uiOpen && G.state !== 'studio') this.toggleMenu(true);      // (the Map Studio's Esc is its own: studio.js key)
       }
       // (what the key is bound to, Hotkeys: binds.js)
       if (G.uiOpen === 'picker' && this.picker && !e.repeat) for (const g of Binds.of(e.code)) {
