@@ -85,6 +85,7 @@ class Conn {
   constructor(socket) {
     this.socket = socket; this.buf = Buffer.alloc(0); this.parts = []; this.partLen = 0; this.open = true;
     this.onmessage = null; this.onclose = null; this.seen = Date.now();
+    this.max = null;            // (the most one message may hold, if not MAX_MSG: the Owner's and admins' Map Studio, sdMsg)
     socket.setNoDelay(true);
     socket.on('data', d => this.read(d));
     socket.on('close', () => this.gone());
@@ -104,7 +105,7 @@ class Conn {
       if (!(b[1] & 0x80)) { this.close(1002); return; }            // a client must mask what it sends
       if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); at = 4; }
       else if (len === 127) { if (b.length < 10) return; if (b.readUInt32BE(2)) { this.close(1009); return; } len = b.readUInt32BE(6); at = 10; }
-      if (len > MAX_MSG) { this.close(1009); return; }
+      if (len > (this.max ? this.max() : MAX_MSG)) { this.close(1009); return; }
       if (b.length < at + 4 + len) return;
       const mask = b.subarray(at, at + 4), data = Buffer.from(b.subarray(at + 4, at + 4 + len));
       for (let i = 0; i < len; i++) data[i] ^= mask[i & 3];
@@ -113,7 +114,7 @@ class Conn {
       if (op === 9) { this.frame(10, data); continue; }               // ping -> pong
       if (op !== 0 && op !== 1) continue;                             // pong, binary: not used
       this.parts.push(data); this.partLen += len;
-      if (this.partLen > MAX_MSG) { this.close(1009); return; }
+      if (this.partLen > (this.max ? this.max() : MAX_MSG)) { this.close(1009); return; }
       if (fin) {
         const text = Buffer.concat(this.parts).toString('utf8');
         this.parts = []; this.partLen = 0;
@@ -188,7 +189,8 @@ function uniqueName(room, want, self) {
 // r: 'owner' or 'admin' (roleOf), so an admin's player card knows who it can kick and ban;
 // m: in a match (from its map vote on), so the player card offers Spectate, not Challenge)
 const info = p => ({ id: p.id, name: p.name, colors: p.colors, wins: p.wins, kills: p.kills, w: p.w, ll: p.ll && p.ll.length ? p.ll : undefined, lv: p.lv, sk: p.sk, paint: p.paint, wraps: p.wraps, charms: p.charms, fins: p.fins,
-  u: p.uname || null, uid: p.uid || null, r: p.role || null, dev: p.dev, m: p.match ? 1 : 0 });
+  u: p.uname || null, uid: p.uid || null, r: p.role || null, dev: p.dev, m: p.match ? 1 : 0,
+  mt: p.mt || 0, mp: p.mp && p.mp.length ? p.mp : undefined });
 /** someone went into a match or came out of one: their server hears (the player card) */
 function tellInMatch(p) { if (p.room) toRoom(p.room, { t: 'pm', id: p.id, m: p.match ? 1 : 0 }); }
 const ID = /^\w{1,16}$/;
@@ -206,6 +208,9 @@ function cleanBadges(p, m) {
   };
   p.wraps = looks(m.wraps); p.charms = looks(m.charms); p.fins = looks(m.fins);
   p.dq = m.dq === 0 || m.dq === 1 ? m.dq : 2;          // (who may challenge them: Settings, Challenge Requests)
+  // (the small profile's: matches played, the four weapons they've held the longest: game/profile.js)
+  p.mt = Math.max(0, Math.min(1e7, Math.floor(+m.mt) || 0));
+  p.mp = Array.isArray(m.mp) ? m.mp.filter(x => typeof x === 'string' && weaponId(x)).slice(0, 4) : [];
 }
 function toRoom(room, msg, except) {
   const s = JSON.stringify(msg);
@@ -217,8 +222,9 @@ function enter(p, room) {
   p.name = uniqueName(room, p.want, p);
   room.players.set(p.id, p);
   p.conn.send({ t: 'welcome', id: p.id, name: p.name, room: room.id, max: MAX_PLAYERS, v: VERSION, players: [...room.players.values()].map(info),
-    ps: room.ps ? { owner: room.psOwner, name: room.psName, mine: room.ps === p.acct } : null, ffa: room.ffa ? 1 : 0 });
+    ps: room.ps ? { owner: room.psOwner, name: room.psName, mine: room.ps === p.acct } : null, ffa: room.ffa ? 1 : 0, mm: modeMaps, cm: cmapList });
   p.conn.send(padsMsg(room));
+  if (p.party) partyTell(p.party);              // (moved server: their party, again, for the new lobby)
   toRoom(room, { t: 'join', p: info(p) }, p);
   tellFriends(p.acct);
   log(`${p.name} joined ${room.ffa ? 'FFA ' : ''}server ${room.id} (${room.players.size}/${MAX_PLAYERS})`);
@@ -249,7 +255,9 @@ function leave(p) {
    the short side's players can all say READY ('pready'): then it starts the same way, uneven.
    Anyone stepping on or off takes the READYs back (they were for those players). */
 // (no FFA: it's a server of its own now, never a pad or the PLAY queue. See "FFA servers")
-const STATIONS = { '1v1': [1, 1], '2v2': [2, 2], '3v3': [3, 3] };   // as QUEUE_STATIONS in game/maps.js
+// as QUEUE_STATIONS in game/maps.js: 4v4, 5v5 and the three-sided 1v1v1, 2v2v2 since 2026-12-16 (their ask)
+const STATIONS = { '1v1': [1, 1], '2v2': [2, 2], '3v3': [3, 3], '4v4': [4, 4], '5v5': [5, 5], '1v1v1': [1, 1, 1], '2v2v2': [2, 2, 2] };
+const SIDES = ['blue', 'red', 'green'];          // a station's pads in order (game/core.js TEAM_SIDES)
 const START_MS = 3000;
 const isStation = k => typeof k === 'string' && Object.prototype.hasOwnProperty.call(STATIONS, k);
 function queueOf(room) {
@@ -336,7 +344,7 @@ function launch(room, k) {
   const q = room.queue[k], ffa = k === 'ffa', roster = [];
   q.pads.forEach((pad, ti) => pad.forEach(id => {
     const p = room.players.get(id);
-    if (p && !p.match) roster.push({ p, team: ffa ? 'ffa' + roster.length : ti ? 'red' : 'blue' });
+    if (p && !p.match) roster.push({ p, team: ffa ? 'ffa' + roster.length : SIDES[ti] });
   }));
   q.pads = STATIONS[k].map(() => []); q.startAt = 0; q.ready.clear(); q.sig = '';
   toRoom(room, padsMsg(room));
@@ -360,7 +368,8 @@ function startMatch(room, k, roster) {
   }
   (room.matches || (room.matches = new Set())).add(mt);
   for (const r of roster) { tellFriends(r.p.acct); tellInMatch(r.p); }
-  toMatch(mt, { t: 'mstart', id: mt.id, code, st: k, ms: PHASE_MS.vote,
+  mt.maps = modeMaps && modeMaps[k] ? modeMaps[k].slice() : null;     // (the maps its vote is on: as they are now)
+  toMatch(mt, { t: 'mstart', id: mt.id, code, st: k, ms: PHASE_MS.vote, maps: mt.maps,
     roster: roster.map(r => ({ id: r.p.id, name: r.p.name, team: r.team, colors: r.p.colors, lv: r.p.lv, dev: r.p.dev })) });
   log(`match ${mt.id} [${code}] (${k}) in server ${room.id}: ${roster.map(r => r.p.name).join(', ')}`);
   return mt;
@@ -393,25 +402,35 @@ function mmTell(key) {
 function unqueue(p, quiet) {
   const key = p.mm;
   if (!key) return false;
-  p.mm = null;
+  const grp = p.mmGroup;
+  p.mm = null; p.mmGroup = null;
   const list = mmList(key), i = list.indexOf(p);
   if (i >= 0) list.splice(i, 1);
   if (!quiet) p.conn.send({ t: 'mm', st: null });
+  if (grp) for (const o of grp) if (o !== p && o.mm === key) unqueue(o, quiet);      // (a party searching together: all of it stops)
   mmTell(key);
   return true;
 }
 function mmJoin(p, k) {
   if (p.mm) unqueue(p, true);
   if (!isStation(k) || !p.room || p.match || p.w !== 0) { p.conn.send({ t: 'mm', st: null }); return; }
-  if (unpad(p)) checkPads(p.room);
+  // (a party: its leader's search is all of it in this server, together, on one side: mmForm)
+  const grp = p.party ? [p].concat(p.party.members.filter(o => o !== p && o.room === p.room && !o.match)) : [p];
+  const most = Math.max(...STATIONS[k]);
+  if (grp.length > most) { p.conn.send({ t: 'mm', st: null }); p.conn.send({ t: 'sys', text: `Your party is too big for ${k}: ${most} at most on a side.` }); return; }
   const key = mmKey(p, k), list = mmList(key);
-  p.mm = key;
-  list.push(p);
+  for (const o of grp) {
+    if (o !== p && o.mm) unqueue(o, true);
+    if (unpad(o)) checkPads(o.room);
+    o.mm = key; o.mmGroup = grp.length > 1 ? grp : null;
+    list.push(o);
+  }
   mmTell(key);
   const need = mmNeed(k);
-  while (list.length >= need) {
-    const group = list.splice(0, need);
-    for (const o of group) o.mm = null;
+  let sides;
+  while ((sides = mmForm(k, list))) {
+    const group = sides.flat();
+    for (const o of group) { list.splice(list.indexOf(o), 1); o.mm = null; o.mmGroup = null; }
     let room = null;
     const from = new Set(group.map(o => o.room));
     if (from.size === 1 && group[0].room.ps) room = group[0].room;      // (all in one private server: played there)
@@ -427,8 +446,7 @@ function mmJoin(p, k) {
         if (was) o.conn.send({ t: 'psback' });
       }
     }
-    const order = shuffle(group.slice());
-    startMatch(room, k, order.map((o, i) => ({ p: o, team: k === 'ffa' ? 'ffa' + i : i < STATIONS[k][0] ? 'blue' : 'red' })));
+    startMatch(room, k, sides.flatMap((l, s) => l.map(o => ({ p: o, team: SIDES[s] }))));
   }
   mmTell(key);
 }
@@ -601,7 +619,7 @@ function ffaWatch(p, first, join) {
   p.ffaAuto = true;
   if (unpad(p)) checkPads(room);
   unqueue(p);
-  p.conn.send({ t: 'fwatch', id: first | 0, mid: mt.id, code: mt.code, win: mt.win, rs: mt.rs, p: mt.phase, r: mt.round, sc: mt.scores, ms: Math.max(0, mt.endsAt - now), join: join ? 1 : 0,
+  p.conn.send({ t: 'fwatch', id: first | 0, mid: mt.id, code: mt.code, win: mt.win, rs: mt.rs, maps: mt.maps, p: mt.phase, r: mt.round, sc: mt.scores, ms: Math.max(0, mt.endsAt - now), join: join ? 1 : 0,
     roster: members(mt).map(m => ({ id: m.p.id, name: m.p.name, team: m.team, colors: m.p.colors, lv: m.p.lv, dev: m.p.dev, hp: m.hp, a: m.alive ? 1 : 0, l: m.l,
       k: m.k | 0, d: m.d | 0, as: m.as | 0, sh: m.shield > now ? 1 : 0 })),
     dr: [...mt.drops.values()].map(d => [d.id, d.k, d.x, d.y, d.z, Math.max(0, d.until - now)]), e: mt.eyes || {} });
@@ -699,6 +717,20 @@ const weaponId = w => (typeof w === 'string' && /^\w{1,16}$/.test(w) ? w : '');
    the lobby. Nothing in it counts for anything */
 const inLobby = p => !!(p && p.room && !p.match && !p.spec && p.w === 0);
 const isStaff = p => p.role === 'owner' || p.role === 'admin';
+/* which maps each mode votes on (their ask, 2026-12-16; game/modemaps.js): the Owner's and admins' lists, kept in the
+   store (cfg:modemaps). null, or a mode not in it: the games' own default for it. A match keeps the list it started with */
+let modeMaps = null;
+const MODE_KEYS = Object.keys(STATIONS).concat('ffa');
+function cleanModeMaps(m) {
+  if (!m || typeof m !== 'object') return null;
+  const out = {};
+  for (const k of MODE_KEYS) {
+    if (!Array.isArray(m[k])) continue;
+    const l = [...new Set(m[k].filter(id => typeof id === 'string' && /^[a-z0-9_-]{1,24}$/.test(id)))].slice(0, 31);
+    if (l.length) out[k] = l;
+  }
+  return Object.keys(out).length ? out : null;
+}
 function toLobby(room, msg, skip) { for (const q of room.players.values()) if (q !== skip && inLobby(q)) q.conn.send(msg); }
 function lobbyHit(p, m) {
   const v = p.room && p.room.players.get(+m.v);
@@ -749,11 +781,385 @@ function spec(p, id) {
   p.spec = mt; mt.specs.add(p);
   if (unpad(p)) checkPads(p.room);           // (off the pads and the PLAY queue while you watch)
   unqueue(p);
-  p.conn.send({ t: 'spec', id: t.id, mid: mt.id, code: mt.code, st: mt.st, win: mt.win, rs: mt.rs, p: mt.phase, r: mt.round, sc: mt.scores, mw: mt.winner,
+  p.conn.send({ t: 'spec', id: t.id, mid: mt.id, code: mt.code, st: mt.st, win: mt.win, rs: mt.rs, maps: mt.maps, p: mt.phase, r: mt.round, sc: mt.scores, mw: mt.winner,
     ms: Math.max(0, mt.endsAt - Date.now()),
     roster: [...mt.players.values()].filter(m => !m.gone).map(m => ({ id: m.p.id, name: m.p.name, team: m.team, colors: m.p.colors, hp: m.hp, a: m.alive ? 1 : 0, l: m.l })) });
 }
 
+// ------------------------------------------------------------------ parties
+/* Parties (their ask and video, 2026-12-16, Rivals'): up to PARTY_MAX together. Its leader invites someone in their
+   server ({id}), or a friend in another one ({u}: their username: saying yes brings them over, if there's room). An
+   invite lasts PARTY_INV_MS. Everyone in it hears the party ('party': { lead, m }; lead 0: you're in none). Only the
+   leader searches (PLAY: 'mm'), for the whole party at once: its members in the leader's server go into the queue
+   together and play on one side (mmForm). A member leaves ('pleave'); the leader takes one out ('pkick') or hands
+   it on ('plead'). A party of one is no party. Going offline leaves it; moving server (for a match) doesn't */
+const PARTY_MAX = 5, PARTY_INV_MS = 30000;
+let nextParty = 1;
+/* A friend who isn't in the game (their ask, 2026-12-17: Roblox's invite box "was for the player that is not in the game and
+   send invite in the web"): the invite waits for them on the website (Home, and a pop-up on any page: game/site.js), for
+   WEB_INV_MS. Its JOIN opens the game in the leader's server, in the party (hello's pj: partyWebAccept). Opening the game
+   by itself, it comes as the game's own invite (Accept / Decline: webInvDeliver). Kept here only: a restart drops them */
+const WEB_INV_MS = 600000;
+const webInv = new Map();          // their account -> Map(your account -> { n, dn, id, c, lv, pic, at, until })
+setInterval(() => { const now = Date.now(); for (const [k, box] of webInv) { for (const [f, v] of box) if (now > v.until) box.delete(f); if (!box.size) webInv.delete(k); } }, 60000);
+function findPlayer(id) { for (const r of rooms.values()) { const o = r.players.get(id); if (o) return o; } return null; }
+const partyCard = o => ({ id: o.id, name: o.name, u: o.uname || null, dn: o.dn || null, dev: o.dev, lv: o.lv, colors: o.colors, r: o.room ? o.room.id : 0 });
+function partyTell(pt) {
+  const s = JSON.stringify({ t: 'party', id: pt.id, lead: pt.lead.id, m: pt.members.map(partyCard) });
+  for (const o of pt.members) o.conn.send(s);
+}
+/** a party's search stops (it changed: its leader starts it again) */
+function partyStop(pt) { for (const o of pt.members) if (o.mm) unqueue(o); }
+function partyLeave(p, why) {
+  const pt = p.party;
+  if (!pt) return;
+  p.party = null;
+  pt.members = pt.members.filter(o => o !== p);
+  p.conn.send({ t: 'party', lead: 0, why: why || 'left' });
+  partyStop(pt);
+  if (pt.members.length < 2) { for (const o of pt.members) { o.party = null; o.conn.send({ t: 'party', lead: 0, why: 'empty' }); } return; }
+  if (pt.lead === p) pt.lead = pt.members[0];
+  partyTell(pt);
+}
+async function partyInvite(p, m) {
+  const now = Date.now();
+  if (now - (p.pinvT || 0) < 500 || p.kicked || !p.room) return;
+  p.pinvT = now;
+  let t = null;
+  // (u: a friend in the game, any server; w: a friend the game thinks isn't in it: in it after all, the same)
+  const un = typeof m.u === 'string' && m.u ? m.u : typeof m.w === 'string' && m.w ? m.w : null;
+  if (un) { const set = online.get(un.toLowerCase()); if (set) for (const o of set) if (o.room) { t = o; break; } }
+  else t = findPlayer(+m.id);
+  const tell = st => p.conn.send({ t: 'pinvs', id: t ? t.id : 0, u: un ? un.slice(0, 20) : null, st });
+  if (!t && typeof m.w === 'string' && m.w) return partyWebInvite(p, m.w, tell);      // (not in the game: on the website)
+  if (!t || t === p) return tell('gone');
+  const pt = p.party;
+  if (pt && pt.lead !== p) return tell('lead');
+  if (pt && pt.members.includes(t)) return tell('in');
+  if (pt && pt.members.length >= PARTY_MAX) return tell('full');
+  const other = t.room !== p.room;
+  if (other && !(t.acct && p.acct)) return tell('gone');            // (another server: friends only)
+  if (t.acct && p.acct) {
+    const ta = await getAccount(t.acct).catch(() => null);
+    if (ta && soc(ta).b.includes(p.acct)) return tell('blocked');
+    if (other && !(ta && inList(soc(ta).f, p.acct))) return tell('gone');
+  }
+  if (p.conn.dead || t.conn.dead || !t.room) return;
+  (p.pinv || (p.pinv = new Map())).set(t.id, now + PARTY_INV_MS);
+  t.conn.send({ t: 'pin', id: p.id, name: p.name, u: p.uname || null, dn: p.dn || null, colors: p.colors, lv: p.lv, dev: p.dev,
+    n: pt ? pt.members.length : 1, other: other ? 1 : 0, ms: PARTY_INV_MS });
+  tell('sent');
+}
+/** an invite for a friend who isn't in the game (name: their username): on the website for them */
+async function partyWebInvite(p, name, tell) {
+  const pt = p.party;
+  if (pt && pt.lead !== p) return tell('lead');
+  if (pt && pt.members.length >= PARTY_MAX) return tell('full');
+  if (!p.acct) return tell('gone');
+  const [ta, me] = await Promise.all([byName(name).catch(() => null), getAccount(p.acct).catch(() => null)]);
+  if (!ta || !me || ta.key === p.acct) return tell('gone');
+  const ts = soc(ta);
+  if (ts.b.includes(p.acct)) return tell('blocked');
+  if (!inList(ts.f, p.acct)) return tell('gone');                    // (friends only)
+  if (p.conn.dead || !p.room) return;
+  const now = Date.now();
+  let box = webInv.get(ta.key);
+  if (!box) webInv.set(ta.key, box = new Map());
+  box.delete(p.acct);
+  box.set(p.acct, Object.assign(cardOf(me), { at: now, until: now + WEB_INV_MS }));
+  if (box.size > 20) box.delete(box.keys().next().value);
+  tell('web');
+  log(`${p.name} invited ${ta.name} to their party, on the website`);
+}
+/** a website invite from name to p, still good: the server it would take them to (the leader's), or null */
+function webInvRoom(p, name) {
+  const fk = typeof name === 'string' ? name.toLowerCase() : '', box = p.acct && webInv.get(p.acct), inv = box && box.get(fk);
+  if (!inv || Date.now() > inv.until) return null;
+  for (const o of online.get(fk) || []) if (o.room && !o.room.ffa && o.room.players.size < MAX_PLAYERS) return o.room;
+  return null;
+}
+/** p came by the website's JOIN on name's invite: into their party (and their server, if not there yet) */
+function partyWebAccept(p, name) {
+  if (!p.acct || typeof name !== 'string' || !/^\w{1,20}$/.test(name)) return;
+  const fk = name.toLowerCase(), box = webInv.get(p.acct), inv = box && box.get(fk);
+  if (box) { box.delete(fk); if (!box.size) webInv.delete(p.acct); }
+  if (!inv || Date.now() > inv.until) { p.conn.send({ t: 'pinx', id: 0, st: 'late' }); return; }
+  let c = null;
+  for (const o of online.get(fk) || []) if (o.room) { c = o; break; }
+  if (!c || c === p) { p.conn.send({ t: 'pinx', id: 0, st: 'gone' }); return; }
+  (c.pinv || (c.pinv = new Map())).set(p.id, Date.now() + PARTY_INV_MS);
+  partyAnswer(p, c.id, true);
+}
+/** p's in the game now: website invites still waiting, from someone playing, come as the game's own (Accept / Decline) */
+function webInvDeliver(p) {
+  const box = p.acct && webInv.get(p.acct);
+  if (!box) return;
+  const now = Date.now();
+  for (const [fk, inv] of [...box]) {
+    if (now > inv.until) { box.delete(fk); continue; }
+    let c = null;
+    for (const o of online.get(fk) || []) if (o.room) { c = o; break; }
+    if (!c || c === p || (c.party && c.party.members.includes(p))) continue;
+    box.delete(fk);
+    (c.pinv || (c.pinv = new Map())).set(p.id, now + PARTY_INV_MS);
+    p.conn.send({ t: 'pin', id: c.id, name: c.name, u: c.uname || null, dn: c.dn || null, colors: c.colors, lv: c.lv, dev: c.dev,
+      n: c.party ? c.party.members.length : 1, other: c.room !== p.room ? 1 : 0, ms: PARTY_INV_MS });
+  }
+  if (!box.size) webInv.delete(p.acct);
+}
+/** p answers c's invite (ok: yes) */
+function partyAnswer(p, id, ok) {
+  const c = findPlayer(id), now = Date.now(), until = c && c.pinv && c.pinv.get(p.id);
+  if (!until) { p.conn.send({ t: 'pinx', id, st: 'gone' }); return; }
+  c.pinv.delete(p.id);
+  const tell = st => c.conn.send({ t: 'pinvs', id: p.id, u: p.uname || null, st });
+  const no = st => { p.conn.send({ t: 'pinx', id, st }); tell(st); };
+  if (now > until) return no('late');
+  if (!ok) return tell('no');
+  let pt = c.party;
+  if (pt && pt.lead !== c) return no('gone');
+  if (pt && pt.members.length >= PARTY_MAX) return no('full');
+  if (p.match || !c.room) return no('busy');
+  // (from another server: over to theirs, if it has room)
+  if (p.room !== c.room) {
+    if (c.room.players.size >= MAX_PLAYERS || c.room.ffa) return no('room');
+    leave(p); enter(p, c.room);
+  }
+  if (p.party) partyLeave(p, 'moved');
+  if (!pt) pt = c.party = { id: nextParty++, lead: c, members: [c] };
+  pt.members.push(p); p.party = pt;
+  partyStop(pt);
+  partyTell(pt);
+  log(`${p.name} joined ${c.name}'s party (${pt.members.length})`);
+}
+/** who of a queue makes a match of mode k, each party whole on one side: the sides' players, or null */
+function mmForm(k, list) {
+  const caps = STATIONS[k], need = mmNeed(k), units = [], seen = new Set();
+  for (const o of list) {
+    if (seen.has(o)) continue;
+    const g = (o.mmGroup || [o]).filter(x => list.includes(x));
+    for (const x of g) seen.add(x);
+    units.push(g);
+  }
+  // (first fit, biggest first; sides tried in a random order when it's for real)
+  const pack = (us, mix) => {
+    const room = caps.slice(), out = caps.map(() => []), order = mix ? shuffle(caps.map((_, i) => i)) : caps.map((_, i) => i);
+    for (const u of us.slice().sort((a, b) => b.length - a.length)) {
+      const s = order.find(i => room[i] >= u.length);
+      if (s === undefined) return null;
+      room[s] -= u.length; out[s].push(...u);
+    }
+    return out;
+  };
+  const picked = [];
+  let n = 0;
+  for (const u of units) {
+    if (n + u.length > need || !pack(picked.concat([u]))) continue;
+    picked.push(u); n += u.length;
+    if (n === need) return pack(shuffle(picked), true);
+  }
+  return null;
+}
+// ------------------------------------------------------------------ Map Studio
+/* The Map Studio (their ask, 2026-12-16: "edit or make the map and the texture of the map like in Roblox Studio for me or
+   admin ... and show like teamwork in Roblox Studio when someone join to make edit of the map"): the Owner and admins
+   build arenas in the game (game/studio.js). A map being built is a draft, kept here (cmap:d:<id>) and saved a moment
+   after each change. Everyone who has it open edits it together, as in Team Create: each change comes here, goes in, in
+   the order changes come, and goes out to all of them, its maker too (that's how their game knows it went in, and in
+   what order). Each also sees where the others' cameras are and what they have selected. Publish copies the draft to
+   the map people play (cmap:l:<id>); every game is told (cmaps) and fetches it (cmap). A draft made from a built-in map
+   keeps its id (arena, docks...): published, it takes that map's place; Unpublish puts the built-in one back.
+   A part: [x, y, z, sizeX, sizeY, sizeZ, colour, material, collides, ramp (0 or the side it rises toward), name?];
+   a start: { sp: 'a' (blue) | 'b' (red) | 'c' (green) | 'f' (FFA), x, y, z, yaw } */
+const SD_KINDS = new Set(['tile', 'stud', 'smooth', 'ceil', 'neon', 'ceilLight', 'glass', 'wood', 'brick', 'metal', 'concrete', 'grass', 'sand']);
+const SD_MAX = 4000, SD_BYTES = 900000, SD_SAVE_MS = 2500, SD_MSG = 1 << 20;
+const SD_COLS = ['#ff5a52', '#3d8bff', '#41d67a', '#f2b134', '#c084fc', '#22d3ee', '#fb7185', '#a3e635'];
+const SD_ID = /^[a-z0-9_-]{1,24}$/, SD_IID = /^[a-z0-9]{1,16}$/i, SD_HEX = /^#[0-9a-f]{6}$/i;
+let cmapList = [];              // published maps: [{ id, name, rev, by, at, base }]
+let sdIdx = [];                 // every draft: [{ id, name, base, by, at, n }]
+const sdDrafts = new Map();     // drafts in use: id -> { d: { id, base, meta, items, rev, by, at }, items: Map(iid -> part), members: Map(p -> { c, cam, sel }), saveT }
+const cmapCache = new Map();    // published maps read lately: id -> def
+const sdNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+/** a part or a start as the game sent it, checked (null: no good) */
+function sdItem(v) {
+  if (Array.isArray(v)) {
+    if (v.length < 9 || v.length > 11) return null;
+    const [x, y, z, sx, sy, sz, col, kind, collide, ramp, name] = v;
+    if (![x, y, z].every(n => sdNum(n, -1000, 1000)) || ![sx, sy, sz].every(n => sdNum(n, 0.01, 1000))) return null;
+    if (typeof col !== 'string' || !SD_HEX.test(col) || !SD_KINDS.has(kind) || typeof collide !== 'boolean') return null;
+    const out = [x, y, z, sx, sy, sz, col.toLowerCase(), kind, collide, ramp === '+x' || ramp === '-x' || ramp === '+z' || ramp === '-z' ? ramp : 0];
+    if (typeof name === 'string' && name.trim()) out[10] = name.trim().replace(/\s+/g, ' ').slice(0, 32);
+    return out;
+  }
+  if (v && typeof v === 'object' && ['a', 'b', 'c', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -1000, 1000)) && sdNum(v.yaw, -10, 10))
+    return { sp: v.sp, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
+  return null;
+}
+/** a map's own settings (name, size, sky and ground), changed by m where it's good */
+function sdMeta(m, old) {
+  const o = old || { name: 'New map', size: [80, 80], theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' } };
+  const out = { name: o.name, size: o.size.slice(), theme: Object.assign({}, o.theme) };
+  if (!m || typeof m !== 'object') return out;
+  if (typeof m.name === 'string' && m.name.trim()) out.name = m.name.trim().replace(/\s+/g, ' ').slice(0, 24);
+  if (Array.isArray(m.size) && m.size.length === 2 && m.size.every(n => sdNum(n, 20, 400))) out.size = m.size.map(n => Math.round(n));
+  if (m.theme && typeof m.theme === 'object') for (const k of ['skyTop', 'skyHorizon', 'ground']) if (typeof m.theme[k] === 'string' && SD_HEX.test(m.theme[k])) out.theme[k] = m.theme[k].toLowerCase();
+  return out;
+}
+const sdOf = p => (p.sd ? sdDrafts.get(p.sd) || null : null);
+function sdSend(s, msg, except) { const t = JSON.stringify(msg); for (const o of s.members.keys()) if (o !== except) o.conn.send(t); }
+const sdWho = s => [...s.members].map(([o, w]) => ({ id: o.id, name: o.dn || o.name, c: w.c, colors: o.colors, cam: w.cam || null, sel: w.sel || [] }));
+/** a draft, from here or the database (null: there's none) */
+async function sdLoad(id) {
+  if (sdDrafts.has(id)) return sdDrafts.get(id);
+  const d = await Store.get('cmap:d:' + id).catch(() => null);
+  if (sdDrafts.has(id)) return sdDrafts.get(id);          // (someone else's open read it meanwhile)
+  if (!d) return null;
+  const s = { d, items: new Map(Array.isArray(d.items) ? d.items : []), members: new Map(), saveT: null };
+  sdDrafts.set(id, s);
+  return s;
+}
+function sdIndexSet(d, gone) {
+  sdIdx = sdIdx.filter(e => e.id !== d.id);
+  if (!gone) sdIdx.push({ id: d.id, name: d.meta.name, base: d.base || null, by: d.by, at: d.at, n: d.items.length });
+  Store.set('cmap:drafts', sdIdx).catch(e => log('map list not saved: ' + e.message));
+}
+/** the draft to the database: soon (a burst of changes is one save), or now */
+function sdSave(s, now) {
+  clearTimeout(s.saveT); s.saveT = null;
+  const go = () => {
+    s.saveT = null;
+    s.d.items = [...s.items];
+    if (JSON.stringify(s.d).length > SD_BYTES) { sdSend(s, { t: 'sd_err', text: 'The map is too big to save: take some parts out.' }); return; }
+    sdIndexSet(s.d);
+    Store.set('cmap:d:' + s.d.id, s.d).then(() => sdSend(s, { t: 'sd_saved', rev: s.d.rev }), e => log('map draft not saved: ' + e.message));
+  };
+  if (now) go(); else s.saveT = setTimeout(go, SD_SAVE_MS);
+}
+function sdList(p) {
+  p.conn.send({ t: 'sd_list', drafts: sdIdx.map(e => Object.assign({}, e, { ed: sdDrafts.has(e.id) ? [...sdDrafts.get(e.id).members.keys()].map(o => o.dn || o.name) : [] })), live: cmapList });
+}
+/** p opens a draft (m.id); one that isn't there yet starts as the map the game sent (m.init: a built-in one, or a new map's start) */
+async function sdOpen(p, m) {
+  const id = typeof m.id === 'string' && SD_ID.test(m.id) ? m.id : null;
+  if (!id) return;
+  if (p.sd) sdClose(p);
+  let s = await sdLoad(id);
+  if (!s) {
+    const init = m.init && typeof m.init === 'object' ? m.init : null;
+    if (!init) { p.conn.send({ t: 'sd_err', text: 'That map is gone.' }); return; }
+    const items = [];
+    if (Array.isArray(init.items)) for (const e of init.items.slice(0, SD_MAX)) {
+      if (!Array.isArray(e) || typeof e[0] !== 'string' || !SD_IID.test(e[0])) continue;
+      const v = sdItem(e[1]);
+      if (v) items.push([e[0], v]);
+    }
+    const d = { id, base: typeof init.base === 'string' && SD_ID.test(init.base) ? init.base : null, meta: sdMeta(init.meta), items, rev: 0, by: p.dn || p.name, at: Date.now() };
+    s = sdDrafts.get(id);
+    if (!s) { s = { d, items: new Map(items), members: new Map(), saveT: null }; sdDrafts.set(id, s); sdSave(s, true); log(`${p.name} started map ${id} in the studio`); }
+  }
+  if (p.conn.dead || !conns.has(p.conn)) return;
+  const used = new Set([...s.members.values()].map(w => w.c));
+  const c = SD_COLS.find(x => !used.has(x)) || SD_COLS[s.members.size % SD_COLS.length];
+  s.members.set(p, { c, cam: null, sel: [] });
+  p.sd = id;
+  p.conn.send({ t: 'sd_open', id, base: s.d.base, meta: s.d.meta, items: [...s.items], rev: s.d.rev, who: sdWho(s), me: c, live: cmapList.some(e => e.id === id) });
+  sdSend(s, { t: 'sd_who', add: { id: p.id, name: p.dn || p.name, c, colors: p.colors, cam: null, sel: [] } }, p);
+  log(`${p.name} is editing map ${id} (${s.members.size} editing)`);
+}
+/** p's changes ({ seq, ops }): in, in the order they came, and out to everyone editing (p too, with p's seq) */
+function sdOps(p, m) {
+  const s = sdOf(p);
+  if (!s || !Array.isArray(m.ops) || m.ops.length > 2000) return;
+  const done = [];
+  let full = false;
+  for (const op of m.ops) {
+    if (!Array.isArray(op)) continue;
+    const k = op[0], iid = op[1];
+    if (k === 'a' || k === 's') {
+      const v = sdItem(op[2]);
+      if (typeof iid !== 'string' || !SD_IID.test(iid) || !v) continue;
+      if (k === 's' && !s.items.has(iid)) continue;          // (someone took it out meanwhile: gone stays gone)
+      if (!s.items.has(iid) && s.items.size >= SD_MAX) { full = true; continue; }
+      s.items.set(iid, v); done.push([k, iid, v]);
+    } else if (k === 'd') {
+      if (typeof iid === 'string' && s.items.delete(iid)) done.push(['d', iid]);
+    } else if (k === 'm') {
+      s.d.meta = sdMeta(op[1], s.d.meta); done.push(['m', s.d.meta]);
+    }
+  }
+  if (full) p.conn.send({ t: 'sd_err', text: `A map holds ${SD_MAX} parts at most.` });
+  if (done.length) { s.d.rev++; s.d.at = Date.now(); s.d.by = p.dn || p.name; sdSave(s); }
+  sdSend(s, { t: 'sd_op', by: p.id, seq: m.seq | 0, ops: done, rev: s.d.rev });
+}
+function sdClose(p) {
+  const s = sdOf(p);
+  p.sd = null;
+  if (!s) return;
+  s.members.delete(p);
+  sdSend(s, { t: 'sd_who', del: p.id });
+  if (!s.members.size) {
+    if (s.saveT) sdSave(s, true);
+    setTimeout(() => { if (!s.members.size && !s.saveT && sdDrafts.get(s.d.id) === s) sdDrafts.delete(s.d.id); }, 60000);
+  }
+}
+function cmapsTell(extra) {
+  const t = JSON.stringify(Object.assign({ t: 'cmaps', l: cmapList }, extra || {}));
+  for (const c of conns) c.send(t);
+}
+/** Publish: the draft p has open is the map people play now. m.wp: where bots wander on it (the game works them out) */
+async function sdPublish(p, m) {
+  const s = sdOf(p);
+  if (!s) return;
+  const d = s.d, boxes = [], sp = { a: [], b: [], c: [], f: [] };
+  for (const v of s.items.values()) {
+    if (Array.isArray(v)) boxes.push(v.slice(0, 10));
+    else sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw });
+  }
+  if (!sp.a.length || !sp.b.length) { p.conn.send({ t: 'sd_err', text: 'Place a blue and a red start first.' }); return; }
+  const hx = d.meta.size[0] / 2 + 50, hz = d.meta.size[1] / 2 + 50;
+  const wp = Array.isArray(m.wp) ? m.wp.filter(w => Array.isArray(w) && sdNum(w[0], -hx, hx) && sdNum(w[1], -hz, hz)).slice(0, 80).map(w => [w[0], w[1]]) : [];
+  const old = cmapList.find(e => e.id === d.id), rev = (old ? old.rev : 0) + 1, at = Date.now();
+  const def = { id: d.id, name: d.meta.name, size: d.meta.size, theme: d.meta.theme, boxes,
+    spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.f) },
+    exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by: p.dn || p.name, at };
+  if (sp.c.length) def.spawns.c = sp.c;
+  await Store.set('cmap:l:' + d.id, def);
+  cmapCache.set(d.id, def);
+  cmapList = cmapList.filter(e => e.id !== d.id).concat({ id: d.id, name: def.name, rev, by: def.by, at, base: def.base });
+  await Store.set('cmap:list', cmapList);
+  cmapsTell({ by: p.dn || p.name, pub: d.id });
+  log(`${p.name} published map ${d.id} (${def.name}: ${boxes.length} parts)`);
+}
+async function sdUnpublish(p, m) {
+  const id = typeof m.id === 'string' ? m.id : '';
+  if (!cmapList.some(e => e.id === id)) return;
+  cmapList = cmapList.filter(e => e.id !== id);
+  cmapCache.delete(id);
+  await Store.set('cmap:list', cmapList);
+  await Store.del('cmap:l:' + id).catch(() => {});
+  cmapsTell({ by: p.dn || p.name, unpub: id });
+  log(`${p.name} unpublished map ${id}`);
+}
+/** the Owner: a draft (and its published map) gone for good */
+async function sdDelete(p, m) {
+  const id = typeof m.id === 'string' && SD_ID.test(m.id) ? m.id : '';
+  if (!id) return;
+  const s = sdDrafts.get(id);
+  if (s) { clearTimeout(s.saveT); s.saveT = null; for (const o of [...s.members.keys()]) { o.conn.send({ t: 'sd_gone', id, by: p.dn || p.name }); o.sd = null; } sdDrafts.delete(id); }
+  await Store.del('cmap:d:' + id).catch(() => {});
+  const e = sdIdx.find(x => x.id === id);
+  if (e) sdIndexSet({ id }, true);
+  if (cmapList.some(x => x.id === id)) await sdUnpublish(p, { id });
+  log(`${p.name} deleted map ${id}`);
+  sdList(p);
+}
+/** a published map, for a game that hasn't got it (or has an older one) */
+async function cmapSend(p, id) {
+  if (typeof id !== 'string' || !cmapList.some(e => e.id === id)) return;
+  let def = cmapCache.get(id);
+  if (!def) { def = await Store.get('cmap:l:' + id).catch(() => null); if (def) cmapCache.set(id, def); }
+  if (def && !p.conn.dead) p.conn.send({ t: 'cmap', id, def });
+}
 // ------------------------------------------------------------------ challenges (a 1v1)
 /* The player card's Challenge (their ask, 2026-12-09, as Rivals'): a 1v1 against someone in your
    server who isn't in a match. They have DUEL_MS to accept; then it's an ordinary 1v1 (its map vote
@@ -835,7 +1241,7 @@ function onMessage(p, text) {
       hello(p, m).catch(e => { log('hello: ' + e.message); if (!p.room && !p.conn.dead && !p.kicked) enter(p, pickRoom(0)); });
       break;
     case 'auth':     // logged in / out since: the account this game is now
-      link(p, m.tok).then(() => { if (p.room) toRoom(p.room, Object.assign({ t: 'me' }, info(p))); }).catch(() => {});
+      link(p, m.tok).then(() => { if (p.room) { toRoom(p.room, Object.assign({ t: 'me' }, info(p))); webInvDeliver(p); } }).catch(() => {});
       break;
     case 'me':       // new name, look or totals
       if (!p.room) return;
@@ -852,7 +1258,7 @@ function onMessage(p, text) {
       // (a game from before ts (a tab still on the old build): when it got here, by this server's clock)
       p.ts = typeof m.ts === 'number' && Number.isFinite(m.ts) ? Math.round(m.ts) : Math.round(performance.now());
       p.dv = (p.dv || 0) + 1;                            // (new: the next snapshot carries it)
-      { const w = m.w === 1 || m.w === 2 || m.w === 3 ? m.w : 0; if (w !== p.w) { tellFriends(p.acct); p.lhp = MAX_HP; p.ldead = 0; } p.w = w; }      // (lobby, range, match: friends see it. The lobby's health: full again)
+      { const w = m.w === 1 || m.w === 2 || m.w === 3 || m.w === 4 ? m.w : 0; if (w !== p.w) { tellFriends(p.acct); p.lhp = MAX_HP; p.ldead = 0; } p.w = w; }      // (lobby, range, match: friends see it. The lobby's health: full again)
       if (p.w !== 0 && unpad(p)) checkPads(p.room);      // left the lobby (or went to watch a match): off the pads
       if (p.w !== 0 && p.mm && !p.match) unqueue(p);      // (and off the PLAY queue)
       break;
@@ -883,7 +1289,16 @@ function onMessage(p, text) {
       }
       break;
     }
-    case 'vote': {   // map vote: 0 = Random, 1.. = the maps in game/maps.js's order (MAPS.arenas)
+    case 'modemaps': {   // the Owner or an admin: which maps each mode votes on ({ m: { mode: [map ids] } }: game/modemaps.js)
+      if (!isStaff(p)) return;
+      modeMaps = cleanModeMaps(m.m);
+      Store.set('cfg:modemaps', modeMaps).catch(e => log('mode maps not saved: ' + e.message));
+      const s = JSON.stringify({ t: 'modemaps', m: modeMaps, by: p.dn || p.name });
+      for (const c of conns) c.send(s);
+      log(`${p.name} changed the maps for each mode`);
+      break;
+    }
+    case 'vote': {   // map vote: 0 = Random, 1.. = the match's maps (mt.maps; null: the mode's default list, game/modemaps.js)
       const mt = p.match, i = m.i | 0;
       if (!mt || mt.phase !== 'vote' || i < 0 || i > 31) return;
       mt.votes.set(p.id, i);
@@ -976,10 +1391,45 @@ function onMessage(p, text) {
     }
     case 'eye': { p.eye = Math.max(0, +m.id | 0); const mt = p.match || p.spec; if (mt) mt.eyeDirty = true; break; }      // (FFA: who you look through)
     case 'duel': duelAsk(p, +m.id).catch(e => log('challenge: ' + e.message)); break;     // challenge player {id} to a 1v1
+    case 'pinv': partyInvite(p, m).catch(e => log('party invite: ' + e.message)); break;     // invite {id} (this server) or {u} (a friend) to your party
+    case 'pans': partyAnswer(p, +m.id, !!m.ok); break;     // answer {id}'s party invite (ok: yes)
+    case 'pleave': partyLeave(p, 'left'); break;
+    // (the Map Studio: the Owner and admins; a published map: anyone)
+    case 'sd_list': if (isStaff(p)) sdList(p); break;
+    case 'sd_open': if (isStaff(p)) sdOpen(p, m).catch(e => log('studio open: ' + e.message)); break;
+    case 'sd_op': if (isStaff(p)) sdOps(p, m); break;
+    case 'sd_cam': {
+      const s = sdOf(p), now = Date.now();
+      if (!s || !Array.isArray(m.c) || m.c.length !== 5 || !m.c.every(n => sdNum(n, -5000, 5000)) || now - (p.sdCamT || 0) < 40) return;
+      p.sdCamT = now; s.members.get(p).cam = m.c;
+      sdSend(s, { t: 'sd_cam', by: p.id, c: m.c }, p);
+      break;
+    }
+    case 'sd_sel': {
+      const s = sdOf(p);
+      if (!s || !Array.isArray(m.s)) return;
+      const sel = m.s.filter(x => typeof x === 'string' && SD_IID.test(x)).slice(0, 500);
+      s.members.get(p).sel = sel;
+      sdSend(s, { t: 'sd_sel', by: p.id, s: sel }, p);
+      break;
+    }
+    case 'sd_close': sdClose(p); break;
+    case 'sd_pub': if (isStaff(p)) sdPublish(p, m).catch(e => { log('publish: ' + e.message); p.conn.send({ t: 'sd_err', text: 'Couldn\'t publish: ' + e.message }); }); break;
+    case 'sd_unpub': if (isStaff(p)) sdUnpublish(p, m).catch(e => log('unpublish: ' + e.message)); break;
+    case 'sd_del': if (p.role === 'owner') sdDelete(p, m).catch(e => log('map delete: ' + e.message)); break;
+    case 'cmap': cmapSend(p, m.id).catch(e => log('map send: ' + e.message)); break;
+    case 'pkick': case 'plead': {    // the leader: {id} out of the party, or the leader now
+      const pt = p.party, t = pt && pt.lead === p ? pt.members.find(o => o.id === +m.id && o !== p) : null;
+      if (!t) return;
+      if (m.t === 'pkick') partyLeave(t, 'kicked');
+      else { pt.lead = t; partyStop(pt); partyTell(pt); }
+      break;
+    }
     case 'dueln': duelAnswer(p, +m.id, !!m.ok); break;   // answer {id}'s challenge (ok: accept)
     case 'duelc': duelOut(p); break;                   // take your challenge back
-    case 'mm':       // PLAY: search for a mode ({st}), or stop ({st: null})
+    case 'mm':       // PLAY: search for a mode ({st}), or stop ({st: null}). In a party only its leader searches
       if (!p.room) return;
+      if (m.st && p.party && p.party.lead !== p) { p.conn.send({ t: 'mm', st: null }); p.conn.send({ t: 'sys', text: 'Only your party\'s leader can search.' }); return; }
       if (m.st) mmJoin(p, m.st);
       else if (!unqueue(p)) p.conn.send({ t: 'mm', st: null });
       break;
@@ -1769,7 +2219,7 @@ function relOf(me, t) {
 function whereIs(key) {
   const set = online.get(key);
   if (!set) return null;
-  for (const o of set) if (o.room) return { r: o.room.id, ps: o.room.ps ? 1 : 0, psn: o.room.ps ? o.room.psName : '', st: o.match ? 'match' : o.spec ? 'spec' : o.w === 1 ? 'range' : 'lobby', n: o.room.players.size };
+  for (const o of set) if (o.room) return { r: o.room.id, ps: o.room.ps ? 1 : 0, psn: o.room.ps ? o.room.psName : '', st: o.match ? 'match' : o.spec ? 'spec' : o.w === 1 ? 'range' : o.w === 4 ? 'studio' : 'lobby', n: o.room.players.size };
   return { r: 0, ps: 0, psn: '', st: 'lobby', n: 0 };
 }
 /** an account's games: something of theirs changed (they ask for it again). note: a toast for
@@ -1957,9 +2407,12 @@ async function hello(p, m) {
   await link(p, m.tok);
   let room = null;
   if (!p.conn.dead && m.ps && typeof m.ps === 'object') room = await psRoom(p, m.ps);
+  else if (!p.conn.dead && typeof m.pj === 'string' && webInvRoom(p, m.pj)) room = webInvRoom(p, m.pj);     // (a website party invite's JOIN: partyWebAccept)
   else if (!p.conn.dead && typeof m.fj === 'string') room = await friendRoom(p, m.fj);
   if (p.conn.dead || p.room || p.kicked) return;              // (kicked meanwhile: another game took the account)
   enter(p, room || pickRoom(+m.room));
+  if (typeof m.pj === 'string') partyWebAccept(p, m.pj);
+  webInvDeliver(p);
 }
 /** why this player can't get into that private server (null: they can). byLink: they have its link */
 function psDenied(owner, p, byLink) {
@@ -2119,6 +2572,27 @@ const SOCIAL = {
     const c = code ? await Store.get('pscode:' + code) : null, owner = c && c.k ? await getAccount(c.k) : null;
     if (!owner || !owner.ps || owner.ps.code !== code) return no('That private server link doesn\'t work any more: ask for a new one.', 404);
     return { ok: true, name: owner.ps.name, on: !!owner.ps.on, owner: cardOf(owner) };
+  },
+  /** party invites waiting for you on the website (partyWebInvite): who, when, how long they last, whether they're playing */
+  async invites(me) {
+    const box = webInv.get(me.key), now = Date.now(), l = [];
+    if (box) for (const [fk, inv] of [...box]) {
+      if (now > inv.until) { box.delete(fk); continue; }
+      let on = false;
+      for (const o of online.get(fk) || []) if (o.room) { on = true; break; }
+      l.push({ n: inv.n, dn: inv.dn, id: inv.id, c: inv.c, lv: inv.lv, pic: inv.pic, at: inv.at, ms: inv.until - now, on });
+    }
+    if (box && !box.size) webInv.delete(me.key);
+    return { ok: true, l: l.sort((a, b) => b.at - a.at) };
+  },
+  /** no to one ({n}: who sent it): it goes, and they hear (their game: 'declined') */
+  async invno(me, m) {
+    const fk = typeof m.n === 'string' ? m.n.toLowerCase() : '', box = webInv.get(me.key);
+    if (box && box.delete(fk)) {
+      if (!box.size) webInv.delete(me.key);
+      for (const o of online.get(fk) || []) o.conn.send({ t: 'pinvs', id: 0, u: me.name, st: 'no' });
+    }
+    return { ok: true };
   },
   /** your friends (and where they are), friend requests both ways, who you blocked, your privacy */
   async friends(me) {
@@ -2605,7 +3079,8 @@ server.on('upgrade', (req, socket) => {
     spec: null, duel: null, duelT: 0 };     // (the match they're watching; their challenge out: { to: id, until })
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
-  conn.onclose = () => { conns.delete(conn); leave(p); setAcct(p, null); };
+  conn.max = () => (isStaff(p) ? SD_MSG : MAX_MSG);     // (a map in the Map Studio is bigger than anything else sent)
+  conn.onclose = () => { conns.delete(conn); partyLeave(p, 'gone'); sdClose(p); leave(p); setAcct(p, null); };
 });
 
 function log(s) { console.log(new Date().toTimeString().slice(0, 8) + '  ' + s); }
@@ -2634,6 +3109,9 @@ server.listen(PORT, () => {
   console.log(mailOn() ? 'Emails (account codes) go out through ' + (process.env.BREVO_API_KEY ? 'Brevo' : 'Resend') + '.'
     : 'Emails: no email service set (BREVO_API_KEY or RESEND_API_KEY, and MAIL_FROM)' + (process.env.RENDER ? ', so players can\'t verify an email or change their password yet.' : ': account codes are written here instead.'));
   setTimeout(indexAll, 3000);
+  Store.get('cmap:list').then(v => { if (Array.isArray(v)) cmapList = v; if (cmapList.length) log(`Published maps: ${cmapList.length}.`); }, () => {});
+  Store.get('cmap:drafts').then(v => { if (Array.isArray(v)) sdIdx = v; }, () => {});
+  Store.get('cfg:modemaps').then(v => { modeMaps = cleanModeMaps(v); if (modeMaps) log('Maps for each mode: the admins\' lists.'); }, () => {});
   if (lan.length) console.log(`Friends on the same Wi-Fi: ${lan.map(a => `http://${a}:${PORT}`).join('  or  ')}`);
   console.log('Close this window (or press Ctrl+C) to stop it.');
   if (process.argv.includes('--open')) {

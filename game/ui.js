@@ -13,6 +13,9 @@ const DMG_ARC_SVG = '<svg viewBox="0 0 128 44"><path d="M5.3 10.1A176 176 0 0 1 
   + '<path d="M54 -2 64 -14 74 -2z" fill="rgb(255,59,59)"/></svg>';
 
 const UI_REF_W = 1366, UI_REF_H = 768;          // the screen the UI is laid out for (it scales to yours)
+// name tags: full size at TAG_NEAR metres from the camera, smaller further (as far as TAG_K's first), bigger nearer (its
+// second); none past TAG_FAR (Roblox's NameDisplayDistance, 100 studs). Bubbles shrink the same way, within BUB_K
+const TAG_NEAR = 10, TAG_K = [0.45, 1.6], TAG_FAR = 50, BUB_K = [0.5, 1.25];
 /* the settings that only change how the page looks (UI.applyLook) */
 const UI_LOOK_KEYS = ['hideHud', 'hideTasks', 'padHud', 'hpSide', 'ammoSide', 'keysShow', 'darkBlinds'];
 
@@ -208,8 +211,10 @@ const UI = {
     return fit;
   },
 
-  makeMapThumbs() {
-    for (const m of MAPS.arenas) {
+  makeMapThumbs() { for (const m of MAPS.arenas) this.makeMapThumb(m); },
+  /** a map's picture (the vote's, the Maps for Each Mode panel's): made again for a map from the Map Studio (mapstore.js) */
+  makeMapThumb(m) {
+    {
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(m.theme.skyHorizon || '#cfe7ff');
       scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x7d828c, 1.0));
@@ -686,14 +691,14 @@ const UI = {
     el.classList.add('in');
     this.kcA = k; this.kcBar = el.querySelector('.hp b'); this.kcW = -1;
   },
-  /** "Switch Weapons [M]" over the health bar while you can change them */
-  /** kind 'ffa': the FFA server's, just back up behind your shield (blue, in the middle: their picture, 2026-12-14) */
+  /** "Switch Weapons [M]" while you can change them: blue, in the middle, as the FFA server's when you're just back up
+      behind your shield (their picture, 2026-12-14); a match's between rounds the same (their ask, 2026-12-16) */
   swapBtn(on, kind) {
     const k = on ? kind || 'm' : '';
     if (this.last.swap === k) return;
     this.last.swap = k;
     this.el.swap.classList.toggle('hidden', !on);
-    this.el.swap.classList.toggle('ffa', k === 'ffa');
+    this.el.swap.classList.toggle('ffa', on);
   },
   /** a Heal pack or an Ammo pack picked up (drops.js): the screen's edge flashes its colour, a word over your health */
   pickFx(kind, word, col) {
@@ -715,7 +720,7 @@ const UI = {
       // (each picture: their level and win streak, as on the match bar)
       const slot = p => p ? `<div class="vs-slot"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}">${p.bd ? Progress.badgeHtml(p.bd.lv, p.bd.sk) : ''}</div>` : '<div class="vs-slot open"><i></i><i></i><i></i></div>';
       const side = s => `<div class="vs-side">${s.map(slot).join('')}</div>`;
-      this.el['vs-row'].innerHTML = info.ffa ? side(info.sides[0]) : side(info.sides[0]) + '<div class="vs-mid">VS</div>' + side(info.sides[1]);
+      this.el['vs-row'].innerHTML = info.sides.map(side).join('<div class="vs-mid">VS</div>');      // (two sides, or three)
     }
     // unfair teams (their ask, 2026-12-09, Rivals' Image #14): "Unfair Teams" over a big READY for
     // the short side (CANCEL once you've said it); the full side sees how many have
@@ -758,7 +763,7 @@ const UI = {
     this.el.score.classList.remove('ffa-srv');
     // (FFA: everyone still in it by their points, the leader first: the bar is its standings)
     const order = Combat.ffa ? m.teams.filter(t => G.agents.some(a => a.team === t)).sort((a, b) => (m.scores[b] | 0) - (m.scores[a] | 0))
-      : [mine, mine === 'blue' ? 'red' : 'blue'];
+      : [mine].concat(m.teams.filter(t => t !== mine));       // (yours first; three sides: both the others after the clock)
     // (a health bar over your own side's pictures only: the other side's health isn't yours to see (their
     // picture, 2026-12-14). FFA: only yours. Watching: the side of the one you watch)
     const cards = order.map((t, i) => {
@@ -769,11 +774,13 @@ const UI = {
       // a score that just went up pops
       const up = this.last.scores && m.scores[t] > (this.last.scores[t] || 0);
       const num = `<div class="sc-num${up ? ' bump' : ''}">${m.scores[t]}</div>`;
-      return `<div class="sc-card ${t === mine ? 'me' : 'foe'}">${i === 0 || Combat.ffa ? av + num : num + av}</div>`;
+      // (three sides: each of the two others with a stripe of its own colour along the top, to tell them apart)
+      const three = !Combat.ffa && order.length > 2 && TEAMS[t];
+      return `<div class="sc-card ${t === mine ? 'me' : 'foe'}${three ? ' t3' : ''}"${three ? ` style="--tc:${TEAMS[t].ui}"` : ''}>${i === 0 || Combat.ffa ? av + num : num + av}</div>`;
     });
     this.last.scores = Object.assign({}, m.scores);
     const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="sc-time"></span></div>`;
-    this.el.score.innerHTML = Combat.ffa ? cards.join('') + mid : cards[0] + mid + cards[1];
+    this.el.score.innerHTML = Combat.ffa ? cards.join('') + mid : cards[0] + mid + cards.slice(1).join('');
     this.scMembers = [...this.el.score.querySelectorAll('.sc-m')].map(el =>
       ({ a: G.agents.find(x => x.id === +el.dataset.id), el, bar: el.querySelector('b'), w: -1, alive: null })).filter(s => s.a);
     this.scTime = $('sc-time');
@@ -926,7 +933,8 @@ const UI = {
     bar.animate(up ? [{ width: a + '%' }, { width: '100%', offset: 0.55 }, { width: '0%', offset: 0.551 }, { width: b + '%' }] : [{ width: a + '%' }, { width: b + '%' }],
       { duration: up ? 1300 : 900, delay: 750, easing: 'cubic-bezier(0.61, 1, 0.88, 1)', fill: 'forwards' });
   },
-  scoreLineFor(m) { const me = G.player.team, them = me === 'blue' ? 'red' : 'blue'; return `${m.scores[me]} — ${m.scores[them]}`; },
+  /** "3 — 1" (yours first; three sides: "3 — 1 — 2") */
+  scoreLineFor(m) { const me = G.player.team; return [me].concat(m.teams.filter(t => t !== me)).map(t => m.scores[t] | 0).join(' — '); },
   /** FFA's end screen: your place and your points ("2nd of 5 · 14 points") */
   ffaLine(m) {
     const order = m.ffaOrder ? m.ffaOrder() : [], i = order.indexOf(G.player.team), pts = m.scores[G.player.team] | 0;
@@ -948,7 +956,8 @@ const UI = {
     el.classList.remove('hidden', 'done', 'in');
     if (this.voteFly) { this.voteFly.remove(); this.voteFly = null; }
     // (each picture: their level bottom left, their device bottom right, as on the match bar)
-    const pic = p => `<div class="sc-m"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}">${Progress.badgeHtml(p.lv || 1, 0)}`
+    // (data-vk: whose it is, for the chat bubbles under it: bubbles.js)
+    const pic = p => `<div class="sc-m" data-vk="${escapeHtml(String(p.key))}"><img src="${this.headshot(p)}" alt="" title="${escapeHtml(p.name)}">${Progress.badgeHtml(p.lv || 1, 0)}`
       + `<i class="dvb">${socSvg(p.dev || 'pc', 'dv')}</i></div>`;
     const side = s => v.people.filter(p => p.side === s).map(pic).join('');
     const mid = `<div class="sc-mid"><svg viewBox="0 0 24 24"><path d="${HOURGLASS_PATH}"/></svg><span id="vote-timer"></span></div>`;
@@ -956,7 +965,11 @@ const UI = {
     // above and dont show the other player on top of it"); a server's worth of them crowded it)
     this.el['vote-top'].innerHTML = st.ffa
       ? mid
-      : `<div class="sc-card me"><div class="sc-av">${side(0)}</div><div class="sc-num">0</div></div>${mid}<div class="sc-card foe"><div class="sc-num">0</div><div class="sc-av">${side(1)}</div></div>`;
+      : `<div class="sc-card me"><div class="sc-av">${side(0)}</div><div class="sc-num">0</div></div>${mid}`
+        // (three sides: a card for each of the others, its colour along the top, as on the match's bar)
+        + (st.teams.length > 2 ? [1, 2] : [1]).map(s => { const t = st.teams.length > 2 && (v.people.find(p => p.side === s) || {}).team;
+          const t3 = t && TEAMS[t] ? ` t3" style="--tc:${TEAMS[t].ui}` : '';
+          return `<div class="sc-card foe${t3}"><div class="sc-num">0</div><div class="sc-av">${side(s)}</div></div>`; }).join('');
     this.voteTimer = $('vote-timer');
     this.el['vote-maps'].innerHTML = v.opts.map((m, i) => `<button class="mapcard${i ? '' : ' rnd'}" data-i="${i}" style="--i:${i}">`
       + (i ? `<img class="pic" src="${this.mapThumbs[m.id]}" alt="">` : `<span class="pic">${SHUFFLE_SVG}</span>`)
@@ -1126,7 +1139,6 @@ const UI = {
     // (and the world above it, behind the bar, blurred as well)
     this.el.pkblur.classList.remove('closing');
     this.el.pkblur.classList.toggle('hidden', !pe.classList.contains('below-bar'));
-    $('chat').classList.toggle('pk-under', pe.classList.contains('below-bar'));
     // opening: the header drops in, the slots pop in turn (CSS #picker.opening); a closing one comes back
     clearTimeout(pe._t); clearTimeout(pe._o); clearTimeout(pe._x);
     pe.classList.remove('hidden', 'closing', 'opening', 'pk-done', 'pk-down');
@@ -1244,7 +1256,7 @@ const UI = {
     pe.classList.add('closing');
     this.el.pkblur.classList.add('closing');
     clearTimeout(pe._x);
-    pe._t = setTimeout(() => { pe.classList.add('hidden'); pe.classList.remove('closing', 'opening', 'pk-done', 'pk-down'); this.el.pkblur.classList.add('hidden'); this.el.pkblur.classList.remove('closing'); $('chat').classList.remove('pk-under'); }, 300);
+    pe._t = setTimeout(() => { pe.classList.add('hidden'); pe.classList.remove('closing', 'opening', 'pk-done', 'pk-down'); this.el.pkblur.classList.add('hidden'); this.el.pkblur.classList.remove('closing'); }, 300);
     G.uiOpen = null;
     this.picker = null;
     const p = G.player;
@@ -1426,62 +1438,103 @@ const UI = {
   },
   showPauseHint(on) { this.el.lockhint.classList.toggle('hidden', !on); },
 
-  // ------------------------------------------------------------ bubbles + nametags
-  bubble(agent, text) {
-    if (!agent.bubbleEl) { agent.bubbleEl = document.createElement('div'); agent.bubbleEl.className = 'bubble'; this.el.bubbles.appendChild(agent.bubbleEl); }
-    agent.bubbleEl.textContent = text;
-    agent.bubbleEl.style.display = '';
+  // ------------------------------------------------------------ name tags (and where the chat bubbles go: bubbles.js)
+  /** a name tag (their ask, 2026-12-16, as their Rivals video). The lobby: the level's rosette, the name (white, or
+      the name colour they bought), what they play on, their @username under it. A match: a teammate's name in your
+      side's colour, their health under it (the level is on the top bar there: updateScore). The range's dummies:
+      their distance */
+  tagHtml(a) {
+    const hp = '<div class="hp"><i></i></div>';
+    if (a.kind === 'dummy') return `<div class="tg dummy"><div class="tg-n">${escapeHtml(a.name)}</div>${hp}</div>`;
+    if (G.state !== 'lobby') return `<div class="tg"><div class="tg-n" style="color:${this.teamColor(a)}">${escapeHtml(a.name)}</div>${a.kind === 'npc' ? '' : hp}</div>`;
+    const pid = a.isPlayer ? Settings.data.paint : a.paint, paint = pid && PAINT_BY_ID[pid], u = this.userOf(a);
+    const name = a.isPlayer && Account.user ? Account.shownName() : a.name;
+    return `<div class="tg lb"><div class="tg-r">${Progress.badgeHtml(Progress.badgeOf(a).lv, 0)}`
+      + `<span class="tg-n"${paint ? ` style="color:${paint.color}"` : ''}>${escapeHtml(name)}</span><i class="tg-dv">${socSvg(this.devOf(a), 'dv')}</i></div>`
+      + (u ? `<div class="tg-u">@${escapeHtml(u)}</div>` : '') + (a.isPlayer || a.kind === 'npc' || (a.kind === 'remote' && a.ctx === 'lobby') ? '' : hp) + '</div>';
+  },
+  /** someone's @username: yours (logged in), theirs online (a guest has none), a bot's own (Progress.botProfile) */
+  userOf(a) {
+    if (a.isPlayer) return Account.user ? Account.user.name : null;
+    const p = a.netId && Net.players && Net.players.get(a.netId);
+    if (p) return p.u || null;
+    return a.kind === 'npc' || a.kind === 'bot' ? Progress.botProfile(a.name).user : null;
   },
   _p: new THREE.Vector3(), _d: new THREE.Vector3(),
   updateTags(dt) {
     const cam = World.camera, W = innerWidth, H = innerHeight;
     this.losT -= dt;
     const doLos = this.losT <= 0;
-    if (doLos) this.losT = 0.2;
-    const me = G.player;
+    if (doLos) this.losT = 0.15;
+    const me = G.player, results = G.state === 'match' && Match.phase === 'results';
+    // (Hide Teammate Display, Settings: no teammates' tags in a match)
+    const hideTeam = Settings.data.hideTeam && (G.state === 'match' || G.state === 'spec');
     for (const a of G.agents) {
-      if (a.bubbleEl) { a.bubbleT -= dt; if (a.bubbleT <= 0) a.bubbleEl.style.display = 'none'; }
-      if (a.isPlayer && !(a.bubbleEl && a.bubbleT > 0 && G.cam.mode === 'tp')) continue;
-      const p = this._p.set(a.pos.x, a.pos.y + a.height + 0.5, a.pos.z);
+      const self = a.isPlayer;
+      // yours: your tag over your head in the lobby while the camera's behind you (their ask, 2026-12-16: you see your
+      // own, as the others see it); your bubbles wherever it's behind you
+      const selfTag = self && G.cam.mode === 'tp' && G.state === 'lobby';
+      if (self && !selfTag) {
+        if (a.tagEl && a.tagShown) { a.tagEl.classList.add('off'); a.tagShown = false; }
+        if (!(a.bub && G.cam.mode === 'tp')) { if (a.bub) Bubbles.place(a, 0, 0, 1, 0, false); continue; }
+      }
+      // (over the head: crouching or sliding, it comes down smoothly with it, not at once: their ask, 2026-12-16)
+      a.tagHt = a.tagHt === undefined ? a.height : damp(a.tagHt, a.height, 14, dt);
+      const p = this._p.set(a.pos.x, a.pos.y + a.tagHt + 0.35, a.pos.z);
       const dist = p.distanceTo(cam.position);
       // (watching a match: the tags the one you watch sees, their side's)
       const enemy = G.state === 'match' ? Combat.canHurt(me, a) : G.state === 'spec' ? (Combat.ffa ? a !== Spec.target : a.team !== Spec.team) : false;
-      if (doLos) {
-        a.tagVisible = true;
-        if (enemy) { const d = this._d.copy(p).sub(cam.position).normalize(); a.tagVisible = World.raycast(cam.position, d, dist) >= dist - 0.6; }
+      // behind a wall: no tag, no bubbles (anyone's now, not only an enemy's: their ask, 2026-12-16). Rails and
+      // thin things don't hide them (the camera's own test)
+      if (doLos || a.tagVisible === undefined) {
+        const d = this._d.copy(p).sub(cam.position).normalize();
+        a.tagVisible = self || World.raycast(cam.position, d, dist, true) >= dist - 0.3;
       }
       p.project(cam);
       const onScreen = p.z < 1 && Math.abs(p.x) < 1.2 && Math.abs(p.y) < 1.2;
       const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
-      if (!a.isPlayer) {
-        // in a match you see your teammates' tags only, never an enemy's (their ask, 2026-12-09)
-        const maxD = a.kind === 'dummy' ? 140 : 70;
-        // (Hide Teammate Display, Settings: none of theirs either, in a match)
-        const show = a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < maxD && a.tagVisible && !(G.state === 'match' && Match.phase === 'results')
-          && !(Settings.data.hideTeam && (G.state === 'match' || G.state === 'spec'));
+      // smaller with distance, as a sign in the world would be: full size at TAG_NEAR metres (within TAG_K). The
+      // range's dummies stay full size (their tags are signs: how far they are)
+      const k = a.kind === 'dummy' ? 1 : clamp(TAG_NEAR / Math.max(dist, 0.1), TAG_K[0], self ? 1 : TAG_K[1]);     // (yours: never bigger than full size, the camera's close)
+      let top = y;                 // (where the bubbles sit: on the tag, else on the head)
+      if (!self || selfTag) {
+        // in a match you see your teammates' tags only, never an enemy's (their ask, 2026-12-09); none past TAG_FAR
+        // (Roblox's NameDisplayDistance, 100 studs)
+        const far = a.kind === 'dummy' ? 140 : TAG_FAR;
+        const show = self ? a.alive && onScreen
+          : a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < far && a.tagVisible && !results && !hideTeam;
+        // (yours is drawn again when your name, level, name colour or account change)
+        const sig = self ? [Account.user ? Account.shownName() + '@' + Account.user.name : a.name, Progress.badgeOf(a).lv, Settings.data.paint].join() : '';
+        if (self && a.tagEl && a.tagSig !== sig) { a.tagEl.remove(); a.tagEl = null; }
         if (!a.tagEl) {
-          a.tagEl = document.createElement('div'); a.tagEl.className = 'tag' + (a.kind === 'dummy' ? ' dummy' : '');
-          const col = a.kind === 'dummy' ? '#ffffff' : (G.state === 'lobby' ? Progress.nameColorOf(a) : this.teamColor(a));
-          // (in a match the level is on the top bar instead: updateScore)
-          const nm = a.kind === 'dummy' || G.state === 'match' || G.state === 'spec' ? escapeHtml(a.name) : (b => Progress.badgeHtml(b.lv, b.sk, escapeHtml(a.name)))(Progress.badgeOf(a));
-          a.tagEl.innerHTML = `<div class="n" style="color:${col}">${nm}</div>` + (a.kind === 'npc' || (a.kind === 'remote' && a.ctx === 'lobby') ? '' : '<div class="hp"><i></i></div>');
+          a.tagSig = sig;
+          a.tagEl = document.createElement('div');
+          a.tagEl.className = 'tag off';
+          a.tagEl.innerHTML = this.tagHtml(a);
           this.el.nametags.appendChild(a.tagEl);
           a.tagHp = a.tagEl.querySelector('.hp i');
+          a.tagH = a.tagEl.firstChild.offsetHeight;
+          a.tagShown = false; a.tagKey = '';
         }
-        if (show !== a.tagShown) { a.tagEl.style.display = show ? '' : 'none'; a.tagShown = show; }
+        if (show !== a.tagShown) { a.tagEl.classList.toggle('off', !show); a.tagShown = show; }
+        // (placed while it shows, and while it fades out)
+        if (onScreen) {
+          const key = `${x.toFixed(1)},${y.toFixed(1)},${k.toFixed(3)}`;
+          if (key !== a.tagKey) { a.tagKey = key; a.tagEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${k.toFixed(3)})`; }
+          const z = 2000 - Math.round(dist * 10);           // (a nearer one's over a further one's)
+          if (z !== a.tagZ) { a.tagZ = z; a.tagEl.style.zIndex = z; }
+        }
         if (show) {
-          a.tagEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+          top = y - (a.tagH + 3) * k;
           if (a.tagHp) {
             const w = Math.round((a.hp / a.maxHp) * 100);
             if (w !== a.tagHpW) { a.tagHp.style.width = w + '%'; a.tagHp.style.background = w > 50 ? '#41d67a' : w > 25 ? '#ffd24a' : '#ff5a52'; a.tagHpW = w; }
           }
         }
       }
-      if (a.bubbleEl && a.bubbleT > 0) {
-        const vis = a.alive && onScreen && dist < 60;
-        a.bubbleEl.style.display = vis ? '' : 'none';
-        if (vis) a.bubbleEl.style.transform = `translate(${x.toFixed(1)}px, ${(y - 26).toFixed(1)}px) translate(-50%, -100%)`;
-      }
+      // (yours too, over your head, whenever the camera's behind you (their ask, 2026-12-16: you couldn't see your own); the
+      // arms on the screen, someone else's you're watching through: theirs aren't)
+      if (a.bub) Bubbles.place(a, x, top, clamp(k, BUB_K[0], BUB_K[1]), dist, a.alive && onScreen && a.tagVisible && !a.netHidden && (self || !VM.of(a)));
     }
   },
 
@@ -1627,6 +1680,7 @@ const UI = {
     }
     if (this.last.slot !== p.slot) { this.last.slot = p.slot; this.onWeaponChanged(); }
     this.updateTags(dt);
+    Bubbles.update(dt);
   },
   /** show a panel (its opening pop is CSS) / hide it after its closing animation (.closing) */
   openPanel(el) { clearTimeout(el._closeT); el.classList.remove('closing', 'hidden'); },

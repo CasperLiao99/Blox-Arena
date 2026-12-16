@@ -63,9 +63,11 @@ const Bots = {
   viaFor(b, wp) {
     const ex = Match.map && Match.map.exits;
     let best = null, bd = Infinity;
-    if (ex) for (const [x, z] of ex) {
-      const behind = Math.sign(b.pos.z) === Math.sign(z) && Math.abs(b.pos.z) > Math.abs(z) && Math.abs(b.pos.x) < Math.abs(x);
-      const past = Math.sign(wp.z) !== Math.sign(z) || Math.abs(wp.z) < Math.abs(z);
+    if (ex) for (const [x, z, ax] of ex) {
+      // (a screen across z: the usual two; ax 'x': one across x, a third side's: Foundry's west one)
+      const [bu, bv, wu, eu, ev] = ax === 'x' ? [b.pos.x, b.pos.z, wp.x, x, z] : [b.pos.z, b.pos.x, wp.z, z, x];
+      const behind = Math.sign(bu) === Math.sign(eu) && Math.abs(bu) > Math.abs(eu) && Math.abs(bv) < Math.abs(ev);
+      const past = Math.sign(wu) !== Math.sign(eu) || Math.abs(wu) < Math.abs(eu);
       if (!behind || !past) continue;
       const d = Math.hypot(x - b.pos.x, z - b.pos.z) + Math.hypot(wp.x - x, wp.z - z);
       if (d < bd) { bd = d; best = { x, z }; }

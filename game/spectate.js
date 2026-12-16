@@ -45,8 +45,8 @@ const Spec = {
     const w = Net.watch = { id: m.mid, st, roster, ids: new Set(roster.map(r => r.id)) };
     for (const r of roster) if (Array.isArray(r.l)) Net.setLoad(Net.players.get(r.id), r.l);
     const M = this.m = {
-      mode: st, map: voteMap(m.win | 0, m.rs | 0), code: String(m.code || '').replace(/[^\w]/g, '').slice(0, 8),
-      teams: st.ffa ? roster.map(r => r.team) : ['blue', 'red'], scores: {}, round: m.r | 0 || 1,
+      mode: st, map: voteMap(m.win | 0, m.rs | 0, ModeMaps.of(st, Array.isArray(m.maps) ? m.maps : null)), code: String(m.code || '').replace(/[^\w]/g, '').slice(0, 8),
+      teams: st.ffa ? roster.map(r => r.team) : sidesOf(st), scores: {}, round: m.r | 0 || 1,
       phase: typeof m.p === 'string' ? m.p : 'pick', phaseT: 0, roundTime: 0, endsAt: netEnd(m.ms), matchWinner: m.mw || null, leaveAt: 0,
       up: new Map(roster.map(r => [r.id, { a: !!r.a, hp: +r.hp || 0 }]))       // who's up, until their bodies are here (enter)
     };

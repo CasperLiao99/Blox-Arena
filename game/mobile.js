@@ -102,6 +102,9 @@ const Mobile = {
     this.stickEl = root.querySelector('#t-stick'); this.knob = this.stickEl.querySelector('i'); this.dots = [...this.stickEl.querySelectorAll('b')];
     const pad = root.querySelector('#t-pad'), btns = root.querySelector('#t-btns');
     pad.addEventListener('pointerdown', e => this.down(e, null));
+    // (iOS Safari zooms the whole page on a two-finger pinch, whatever the viewport tag says: here a pinch is the
+    // game's, the camera's or the Weapons menu's)
+    for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
     btns.addEventListener('pointerdown', e => { const b = e.target.closest('.t-b'); if (b) this.down(e, b.dataset.b); });
     for (const el of [pad, btns]) {
       el.addEventListener('pointermove', e => this.move(e));
@@ -304,6 +307,18 @@ const Mobile = {
     f.x = e.clientX; f.y = e.clientY;
     if (Math.hypot(f.x - f.x0, f.y - f.y0) > 8) f.moved = true;
     if (this.editing) { this.editMove(f); return; }
+    // two fingers on the empty screen: pinching them together or apart zooms the camera out or in, and doesn't turn
+    // it (their ask, 2026-12-16; the Weapons menu's own pinch: armory.js)
+    if (f.look && G.cam.mode !== 'fp' && !PlayerCtl.tpFight) {           // (where the wheel zooms: third person, not a fight's)
+      const two = [...this.fingers.values()].filter(g => g.look);
+      if (two.length === 2) {
+        const d = Math.hypot(two[0].x - two[1].x, two[0].y - two[1].y);
+        if (this.pinchD > 0 && d > 0) Input.zoom *= this.pinchD / d;
+        this.pinchD = d; f.lx = f.x; f.ly = f.y;
+        return;
+      }
+      this.pinchD = 0;
+    }
     // turning: a finger on the empty screen; one on a button too, if it's moved off its spot (Turn While
     // Holding Buttons)
     if (f.look || (f.b && f.moved && Settings.data.touchSink)) {
@@ -316,10 +331,11 @@ const Mobile = {
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
     this.fingers.delete(e.pointerId);
+    this.pinchD = 0;
     if (this.editing) { this.editUp(f); return; }
     this.endFinger(f);
     // a quick tap on the empty screen: the first of a double tap
-    if (f.look && !f.moved && performance.now() - f.t0 < 250) { this.tapT = performance.now(); this.tapAt = { x: f.x, y: f.y }; }
+    if (f.look && !f.moved && performance.now() - f.t0 < 250) { this.tapT = performance.now(); this.tapAt = { x: f.x, y: f.y }; Profile.tap(f.x, f.y); }      // (on someone in the lobby: their profile, profile.js)
   },
   endFinger(f) {
     if (f.act) this.hold(f.act, false);

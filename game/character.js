@@ -163,7 +163,7 @@ class Agent {
     this.weaponAtt = null; this.flash = makeMuzzleFlash(0.55); this.muzzle = null;
     this.ai = {};
     this.invulnerable = o.invulnerable || false;
-    this.tagEl = null; this.bubbleEl = null; this.bubbleT = 0;
+    this.tagEl = null; this.bub = this.cbub = null;      // (chat bubbles: bubbles.js)
     this.lastHitBy = null;
     this.refill();
     this.equip(0, true);
@@ -1296,17 +1296,13 @@ class Agent {
     }
   }
 
-  say(text) {
-    this.bubbleText = text;
-    this.bubbleT = 5;
-    UI.bubble(this, text);
-  }
+  say(text) { Bubbles.say(this, text); }
 
   destroy() {
     World.scene.remove(this.rig.root);
     detachWeapon(this.weaponAtt);
     if (this.tagEl) this.tagEl.remove();
-    if (this.bubbleEl) this.bubbleEl.remove();
+    Bubbles.clear(this);
     const i = G.agents.indexOf(this);
     if (i >= 0) G.agents.splice(i, 1);
   }

@@ -70,24 +70,32 @@ function spots(list) { return list.map(([x, z, y, yaw]) => ({ x, z, y: y || 0, y
    asked for that), the roof slabs too (2026-12-14, theirs: "lobby's any roof should also have
    shadow"; they hadn't, so the sun lit the floor under them: theme.roofShadow), but not the
    lights on them. */
-const PAD_COLORS = ['#3d8bff', '#ff5a52'];
+const PAD_COLORS = ['#3d8bff', '#ff5a52', '#41d67a'];      // (a side's pad: blue, red, and green for three sides)
 const FFA_COLOR = '#c084fc';
-const LOBBY_HALL = { half: 7, z0: -18, z1: -66, h: 10 };        // the queue hall: |x| < 7
+const LOBBY_HALL = { half: 7, z0: -18, z1: -106, h: 10 };       // the queue hall: |x| < 7 (a bay every 20 down it, each side)
 // (FFA isn't one: it's a server of its own, ffa.js. Their ask, 2026-12-14: "it can't appear in the lobby")
+// 4v4, 5v5, and three sides: 1v1v1, 2v2v2 (their ask, 2026-12-16), further down the hall
 const QUEUE_STATIONS = [
   { id: '1v1', label: '1v1', teams: [1, 1], side: -1, z: -30 },
   { id: '2v2', label: '2v2', teams: [2, 2], side: 1, z: -30 },
-  { id: '3v3', label: '3v3', teams: [3, 3], side: -1, z: -50 }
+  { id: '3v3', label: '3v3', teams: [3, 3], side: -1, z: -50 },
+  { id: '4v4', label: '4v4', teams: [4, 4], side: 1, z: -50 },
+  { id: '5v5', label: '5v5', teams: [5, 5], side: -1, z: -70 },
+  { id: '1v1v1', label: '1v1v1', teams: [1, 1, 1], side: 1, z: -70 },
+  { id: '2v2v2', label: '2v2v2', teams: [2, 2, 2], side: -1, z: -90 }
 ];
+/** every mode that has matches of its own, for the maps each may be played on (MAPS.forMode) */
+const MODE_IDS = QUEUE_STATIONS.map(s => s.id).concat('ffa');
 /** the FFA server's matches (ffa.js): as a station to Match, with as many as are in it */
 const FFA_STATION = { id: 'ffa', label: 'FFA', teams: [12], ffa: true };
 const stationOf = id => (id === 'ffa' ? FFA_STATION : QUEUE_STATIONS.find(s => s.id === id));
 for (const st of QUEUE_STATIONS) {
   st.x = st.side * 12.6;                     // the pads' line, inside the bay
+  // (two sides: a pad each side of the bay's middle; three: one more in the middle, all a little smaller)
+  const three = st.teams.length === 3;
   st.pads = st.ffa
     ? [{ x: st.x, z: st.z, half: 3.0, color: FFA_COLOR, team: 0 }]
-    : [{ x: st.x, z: st.z - 3.7, half: 2.3, color: PAD_COLORS[0], team: 0 },
-       { x: st.x, z: st.z + 3.7, half: 2.3, color: PAD_COLORS[1], team: 1 }];
+    : st.teams.map((n, i) => ({ x: st.x, z: st.z + (three ? (i - 1) * 5.4 : i ? 3.7 : -3.7), half: three ? 2.0 : 2.3, color: PAD_COLORS[i], team: i }));
   st.pads.forEach((p, i) => { p.size = st.teams[i]; });
 }
 const LOBBY_KIOSK = { x: -29, z: 2 };       // avatar booth (west)
@@ -145,7 +153,7 @@ function buildLobby() {
     }
   }
   // the space between the bays (behind the hall wall) is solid
-  for (const s of [-1, 1]) b.push(B(s * 12.75, -40, 11, 3, 7.5, wall, 0, 'tile'));
+  for (const s of [-1, 1]) for (let z = -40; z > H.z1 + 10; z -= 20) b.push(B(s * 12.75, z, 11, 3, 7.5, wall, 0, 'tile'));
   // ---- avatar booth (west): a small room with a stand in the middle
   const k = LOBBY_KIOSK;
   b.push(B(-33.5, k.z, 1, 13, 7, wall2, 0, 'tile'), B(-28.75, k.z - 6.5, 9.5, 1, 7, wall, 0, 'tile'), B(-28.75, k.z + 6.5, 9.5, 1, 7, wall, 0, 'tile'));
@@ -169,11 +177,11 @@ function buildLobby() {
   for (const x of [-8, 0, 8]) b.push(B(x, 20.2, 4, 1.2, 0.8, frame, 0, 'smooth'), B(x, 20.9, 4, 0.3, 1.8, frame, 0, 'smooth'));
   for (const [x, z] of [[-14, 18], [14, 18], [-20, -2], [20, 9]]) b.push(B(x, z, 1.8, 1.8, 0.9, wall2, 0, 'tile'), D(x, z, 1.5, 1.5, 1.2, '#3f9b4b', 0.9), D(x, z, 1.0, 1.0, 0.7, '#4fb35b', 2.1));
   return {
-    id: 'lobby', name: 'Lobby', size: [72, 142], boxes: b,
+    id: 'lobby', name: 'Lobby', size: [72, 216], boxes: b,
     theme: { skyTop: '#4a9cff', skyHorizon: '#cfe8ff', ground: '#9aa3ad', fogNear: 120, fogFar: 260, hemi: 0.8, sun: 1.7, hemiGround: '#e2e5ea', roofShadow: true },
     spawn: { x: 0, y: 0, z: 14, yaw: 0 },
     wander: [[0, 12], [-10, 8], [10, 8], [-14, -8], [14, -8], [-16, 14], [16, 14], [0, -10], [-9, 2], [9, 2],
-      [0, -26], [0, -36], [0, -46], [0, -56], [-3, -42], [3, -32]],
+      [0, -26], [0, -36], [0, -46], [0, -56], [-3, -42], [3, -32], [0, -66], [0, -76], [0, -86], [0, -96], [3, -72], [-3, -84]],
     door: { z: H.z0, half: 5 }       // the way between the main hall and the queue hall (lobby walkers go through it)
   };
 }
@@ -288,11 +296,11 @@ function container(x, z, alongZ, col, y0) {
   out.push(D(x, z, sx + 0.1, sz + 0.1, 0.18, dk, y + Hc - 0.16), D(x, z, sx + 0.1, sz + 0.1, 0.16, dk, y));
   return out;
 }
-function crates(x, z, n) {
-  const c = '#a8743f', e = '#7b5129', one = (cx, cz, y) => [B(cx, cz, 1.6, 1.6, 1.6, c, y, 'smooth'),
+function crates(x, z, n, y0) {
+  const c = '#a8743f', e = '#7b5129', y = y0 || 0, one = (cx, cz, y) => [B(cx, cz, 1.6, 1.6, 1.6, c, y, 'smooth'),
     D(cx, cz, 1.66, 0.18, 1.64, e, y), D(cx, cz, 0.18, 1.66, 1.64, e, y)];
-  if (n === 1) return one(x, z, 0);
-  return [...one(x - 0.85, z, 0), ...one(x + 0.85, z, 0), ...one(x, z, 1.6)];
+  if (n === 1) return one(x, z, y);
+  return [...one(x - 0.85, z, y), ...one(x + 0.85, z, y), ...one(x, z, y + 1.6)];
 }
 function barrels(x, z) {
   return [[0, 0, '#3f6fb5'], [1.1, 0.2, '#c0392b'], [0.5, 1.0, '#3f6fb5']].flatMap(([dx, dz, c]) =>
@@ -448,10 +456,104 @@ function mapCourtyard() {
   };
 }
 
+/* ---- Foundry: the big one, for the modes with more players (their ask, 2026-12-16: "bigger map for more players").
+   Half as wide again as the others (92 a side). A foundry hall in the middle (doors north and south, a side door
+   east and west, a flat roof you walk up onto from either side), container yards and low walls between it and the
+   spawns, a silo and a raised walkway in two corners, a loading dock on the east. A third side's start (green,
+   1v1v1 and 2v2v2) along the west wall, behind a screen of its own. */
+function mapFoundry() {
+  const F = { floor: '#c3c6c4', floor2: '#b2b7b8', wall: '#e3ddd2', wall2: '#d3ccbf', steel: '#7f8a96', dark: '#5d6670', roof: '#8d969f', hazard: '#f2b134', glow: '#ff8a3a' };
+  const b = [B(0, 0, 92, 92, 0.03, F.floor, 0, 'tile', false)];
+  for (const [x, z, sx, sz] of [[0, -47, 96, 2], [0, 47, 96, 2], [-47, 0, 2, 92], [47, 0, 2, 92]]) b.push(...W(x, z, sx, sz, 9, 0, F.wall));
+  b.push(...spawnBase(-40.5, 40, F.floor2), ...spawnBase(40.5, 40, F.floor2));
+  b.push(...spawnScreen(-33.5, 12, 3.8, F.wall2), ...spawnScreen(33.5, 12, 3.8, F.wall2));
+  // the third side's start: its band, and a screen across it as long as the others' (its lines green)
+  const g3 = PAD_COLORS[2];
+  b.push(B(-40.5, 0, 7, 40, 0.05, F.floor2, 0, 'tile', false), B(-37, 0, 0.3, 40, 0.08, g3, 0, 'neon', false));
+  b.push(...W(-33.5, 0, 0.8, 28, 3.8, 0, F.wall2), D(-33.93, 0, 0.06, 27.4, 0.16, g3, 3.25, 'neon'), D(-33.07, 0, 0.06, 27.4, 0.16, g3, 3.25, 'neon'));
+  // the loading dock across from it (east): a low deck, a ramp at each end, crates on it
+  b.push(T(40, 0, 8, 16, 1.4, F.wall2), cap(40, 0, 8, 16, 1.4), RAMP(40, -10.5, 8, 5, 1.4, '+z', F.roof), RAMP(40, 10.5, 8, 5, 1.4, '-z', F.roof));
+  b.push(...crates(41, -3, 2, 1.4), ...crates(39, 4, 1, 1.4));
+  // the hall: 24 by 16, walls 5.5 high, its roof's top at 6
+  const hw = 12, hd = 8, hh = 5.5, holesNS = [[0, 4.4, 0, 3.4], [-7.5, 2.6, 1.6, 3.2], [7.5, 2.6, 1.6, 3.2]];
+  b.push(...PW(0, -hd, hw * 2, false, hh, holesNS, F.wall2), ...PW(0, hd, hw * 2, false, hh, holesNS, F.wall2));
+  b.push(...PW(-hw, 0, hd * 2, true, hh, [[-6, 2.4, 0, 2.9]], F.wall2), ...PW(hw, 0, hd * 2, true, hh, [[6, 2.4, 0, 2.9]], F.wall2));
+  b.push(T(0, 0, hw * 2 + 0.8, hd * 2 + 0.8, 0.5, F.roof, hh), cap(0, 0, hw * 2 + 0.8, hd * 2 + 0.8, hh + 0.5, F.dark));
+  // up onto the roof: a ramp along the west wall's outside (up to the north), and the east one (up to the south)
+  b.push(RAMP(-hw - 2.4, 2.4, 4, 12, hh + 0.5, '+z', F.roof), RAMP(hw + 2.4, -2.4, 4, 12, hh + 0.5, '-z', F.roof));
+  // the furnace in the middle, glowing on top
+  b.push(T(0, 0, 4, 4, 3, F.steel), B(0, 0, 3.4, 3.4, 0.12, F.glow, 3, 'neon', false));
+  const s = [];
+  // inside the hall: a low wall each side of the furnace
+  s.push(...W(-6.5, -3.2, 0.8, 3.6, 1.3), ...W(5, -4.6, 3.2, 0.8, 1.3));
+  // the container yards
+  s.push(...container(-26, -14, true, '#c0563f'), ...container(-23.2, -14, true, '#3f7fc0'), ...container(-26, -14, true, '#d9a23a', 2.6));
+  s.push(...container(24, -24, false, '#4a9a6a'), ...container(24, -21.2, false, '#c0563f'), ...container(29.5, -10, true, '#3f7fc0'));
+  // low walls half way out, crates
+  s.push(...W(-12, -24, 7, 0.8, 1.3), ...W(12, -28.5, 0.8, 6, 1.3), ...W(0, -20.5, 6, 0.8, 1.3), ...W(-30, -26, 0.8, 5, 1.3));
+  s.push(...crates(-17, -7, 2), ...crates(17.5, -36, 1), ...crates(-8, -31, 1));
+  s.push(...container(8, -14, false, '#d9a23a'), ...container(-12, -15.5, false, '#4a9a6a'), ...container(18, -13, true, '#c0563f'));
+  // a shed: a window north, a door south and east, a roof
+  s.push(...PW(-22, -35, 8, false, 3.2, [[0, 2.2, 1.2, 2.4]], F.wall2), ...PW(-22, -29, 8, false, 3.2, [[1.8, 2.4, 0, 2.6]], F.wall2));
+  s.push(...PW(-26, -32, 6, true, 3.2, [], F.wall2), ...PW(-18, -32, 6, true, 3.2, [[0, 2.4, 0, 2.6]], F.wall2), T(-22, -32, 8.8, 6.8, 0.4, F.roof, 3.2));
+  // a silo in the corner, with a hazard band
+  s.push(T(-38, -30, 5, 5, 9, F.steel), cap(-38, -30, 5, 5, 9, F.dark), D(-38, -30, 5.12, 5.12, 0.5, F.hazard, 2.6, 'smooth'));
+  // a raised walkway in the other corner, a ramp up to it
+  s.push(T(37, -38.5, 10, 5, 2.6, F.wall2), cap(37, -38.5, 10, 5, 2.6), RAMP(29, -38.5, 6, 5, 2.6, '+x', F.roof));
+  s.push(...W(37, -36.3, 10, 0.5, 1.0, 2.6));
+  // pipes overhead (nothing to bump into)
+  s.push(D(-20, -18, 0.6, 30, 0.6, F.dark, 7.2), D(20, -30, 26, 0.6, 0.6, F.dark, 6.6));
+  b.push(...s, ...rot180(s));
+  return {
+    id: 'foundry', name: 'Foundry', size: [92, 92], boxes: b,
+    theme: { skyTop: '#4a86d8', skyHorizon: '#e8e0d2', ground: '#bfc2c0' },
+    spawns: { a: teamSpawns(-40.5, Math.PI, 5, 3.4), b: teamSpawns(40.5, 0, 5, 3.4),
+      c: [-6.8, -3.4, 0, 3.4, 6.8].map(z => ({ x: -40.5, y: 0, z, yaw: -Math.PI / 2 })),
+      // (ten spots none of the others sees: a search over its floor with the bullet ray, as the other maps' FFA spots)
+      ffa: spots([[-43.5, -24], [43.5, 43.5], [40.5, -43.5], [-16.5, 31.5], [4.5, -12], [34.5, 7.5], [-31.5, 4.5], [15, -36], [-19.5, -31.5], [27, -13.5]]) },
+    // (the third side's screen stands across x: bots.js viaFor)
+    exits: screenExits(-33.5, 12).concat([[-33.5, -15.8, 'x'], [-33.5, 15.8, 'x']]),
+    waypoints: [[0, -12], [0, 12], [-6, 0], [6, 0], [-20, -20], [20, 20], [-20, 0], [20, 0], [-30, -22], [30, 22], [-8, -27], [8, 27],
+      [30, -31], [-30, 31], [-14, 5], [14, -5], [-6, -36], [6, 36], [-28, -4], [28, 4], [36, -14], [-36, 14]]
+  };
+}
+
+/** a three-sided match's third side (green, 1v1v1 / 2v2v2: their ask, 2026-12-16): where it starts. A map made for it can
+    say (spawns.c); else it's worked out once, on the map while it's loaded: the floor spot as far from both other sides'
+    starts as they are from each other (the line between them, out at the edge), where nobody at either start can see
+    it, and the spots nearest it for the rest of the side. The same on every game (its own colliders, in a fixed order) */
+function thirdSpawns(map) {
+  const sp = map.spawns;
+  if (sp.c && sp.c.length) return sp.c;
+  if (World.def !== map) return sp.ffa;
+  const mid = l => ({ x: l.reduce((t, p) => t + p.x, 0) / l.length, z: l.reduce((t, p) => t + p.z, 0) / l.length });
+  const ca = mid(sp.a), cb = mid(sp.b), hx = map.size[0] / 2 - 2, hz = map.size[1] / 2 - 2;
+  const eye = new THREE.Vector3(), dir = new THREE.Vector3();
+  const seen = (x, z) => sp.a.concat(sp.b).some(s => {
+    eye.set(s.x, 2.2, s.z); dir.set(x - s.x, 0, z - s.z);
+    const d = dir.length(); dir.divideScalar(d || 1);
+    return World.raycast(eye, dir, d) >= d - 0.3;
+  });
+  const free = [];
+  for (let x = -Math.floor(hx); x <= hx; x++) for (let z = -Math.floor(hz); z <= hz; z++) {
+    if (!World.boxFree(x, 0.05, z, 0.75, 2.6)) continue;
+    const da = Math.hypot(x - ca.x, z - ca.z), db = Math.hypot(x - cb.x, z - cb.z);
+    free.push({ x, z, s: Math.min(da, db) - 1.5 * Math.abs(da - db) });
+  }
+  free.sort((p, q) => q.s - p.s || p.x - q.x || p.z - q.z);
+  const first = free.find(p => !seen(p.x, p.z)) || free[0];
+  if (!first) return sp.ffa;
+  const out = [first];
+  const dist = p => Math.hypot(p.x - first.x, p.z - first.z);
+  const near = free.filter(p => p !== first && dist(p) < 9).sort((p, q) => dist(p) - dist(q) || p.x - q.x || p.z - q.z);
+  for (const p of near) { if (out.length >= 5) break; if (out.every(o => Math.hypot(o.x - p.x, o.z - p.z) >= 1.9) && !seen(p.x, p.z)) out.push(p); }
+  return (sp.c = out.map(p => ({ x: p.x, y: 0, z: p.z, yaw: faceCentre(p.x, p.z) })));
+}
+
 const MAPS = {
   lobby: buildLobby(),
   range: buildRange(),
-  arenas: [mapArena(), mapDocks(), mapPlaza(), mapCourtyard()]
+  arenas: [mapArena(), mapDocks(), mapPlaza(), mapCourtyard(), mapFoundry()]
 };
 MAPS.byId = {};
 for (const m of MAPS.arenas) MAPS.byId[m.id] = m;

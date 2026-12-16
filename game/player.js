@@ -139,6 +139,8 @@ const PlayerCtl = {
         if (s !== p.slot) p.equip(s);
       }
     }
+    // (two fingers pinching on a touch screen: closer or further, where the wheel would: mobile.js)
+    if (Input.zoom !== 1 && !fpLike) c.targetDist = clamp(c.targetDist * Input.zoom, 2.5, 20);
     // ---- move intent (relative to the camera)
     const f = this._f.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
     const r = this._r.set(Math.cos(c.yaw), 0, -Math.sin(c.yaw));

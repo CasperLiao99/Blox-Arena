@@ -246,7 +246,7 @@ const Social = {
     // in a match: Spectate (through their eyes, from here: spectate.js); otherwise Challenge (a 1v1).
     // (p.m: the server's word, from the map vote on; w 2: their game says it's in one)
     const inMatch = !!p && (!!p.m || p.w === 2);
-    const where = !p ? '' : inMatch ? 'In a match' : p.w === 1 ? 'In the Shooting Range' : p.w === 3 ? 'Spectating a match' : '';
+    const where = !p ? '' : inMatch ? 'In a match' : p.w === 1 ? 'In the Shooting Range' : p.w === 3 ? 'Spectating a match' : p.w === 4 ? 'Building a map' : '';
     let duel = '';
     if (!me && inMatch) duel = b('spec', 'orange', 'Spectate', 'eye', !Net.online, Net.online ? 'Watch their match through their eyes' : 'Offline');
     else if (!me) {
@@ -590,7 +590,7 @@ const Social = {
     if (on.length) {
       h += `<div class="sv-h">Friends Online · ${on.length}</div>`;
       for (const f of on) {
-        const here = f.on.r === Net.room, st = f.on.st === 'match' ? 'in a match' : f.on.st === 'spec' ? 'watching a match' : f.on.st === 'range' ? 'in the range' : 'in the lobby';
+        const here = f.on.r === Net.room, st = f.on.st === 'match' ? 'in a match' : f.on.st === 'spec' ? 'watching a match' : f.on.st === 'range' ? 'in the range' : f.on.st === 'studio' ? 'building a map' : 'in the lobby';
         const where = (f.on.ps ? 'a private server' : 'server ' + f.on.r) + ' · ' + st;
         h += row('fr' + (here ? ' here' : ''), `<img src="${UI.headshot({ colors: f.c })}" alt="">${escapeHtml(f.dn || f.n)}`, where,
           here ? '<span class="sv-here">HERE</span>' : btn(`data-fj="${escapeHtml(f.n)}"`, 'JOIN'));

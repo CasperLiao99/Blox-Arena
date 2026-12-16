@@ -312,6 +312,17 @@
   .bl .nm .perm { color: var(--ink-red); font-weight: 800; } .bl .acts { display: grid; gap: 6px; flex: none; width: 110px; }
   @media (max-width: 720px) { .mlen { grid-template-columns: repeat(4, 1fr); } }
   @media (max-width: 720px) { .nav { gap: 10px; padding: 0 10px; } .logo { font-size: 16px; } .srch { flex-basis: 150px; min-width: 120px; } .nav-r .me span { display: none; } h1 { font-size: 24px; } .body { width: 150px; height: 225px; } }
+  /* a friend's party invite, sent from the game while you weren't in it (their call, 2026-12-17): on Home, and a pop-up
+     in the corner of any other page as it comes. JOIN (green) opens the game in their party, the cross says no */
+  .li.inv .nm .it { font-size: 14px; color: var(--fg); white-space: normal; } .li.inv .nm .it a { text-decoration: none; font-weight: 800; }
+  #ipops { position: fixed; right: 16px; top: 72px; z-index: 30; display: grid; gap: 10px; width: min(380px, calc(100vw - 32px)); }
+  .ipop { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--line); background: var(--nav); box-shadow: var(--glow);
+    backdrop-filter: blur(12px); animation: ipIn .35s var(--back); }
+  .ipop.out { animation: ipOut .22s var(--sine) forwards; }
+  @keyframes ipIn { from { opacity: 0; translate: 40px 0; } } @keyframes ipOut { to { opacity: 0; translate: 40px 0; } }
+  .ipop .nm { flex: 1; min-width: 0; display: grid; gap: 2px; } .ipop .nm .it { font-size: 13px; text-shadow: var(--ts); } .ipop .nm .it a { font-weight: 800; text-decoration: none; }
+  .ipop .nm span:last-child { font-size: 12px; color: var(--fg2); } .ipop .av { width: 44px; height: 44px; }
+  .btn.x { width: 34px; padding: 5px 0; }
   `;
 
   // ---------------------------------------------------------------- bits
@@ -474,9 +485,74 @@
   // (a click anywhere else closes the search's list: one listener, as the top bar is drawn again)
   document.addEventListener('pointerdown', e => { const f = $('#nav .srch'); if (f && f.close && !f.contains(e.target)) f.close(); });
   function frame() {
-    $('#site').innerHTML = `<header class="nav" id="nav"></header><main id="page"><div class="spin"></div></main><div id="toast"></div>`;
+    $('#site').innerHTML = `<header class="nav" id="nav"></header><main id="page"><div class="spin"></div></main><div id="ipops"></div><div id="toast"></div>`;
     nav();
   }
+
+  // ---------------------------------------------------------------- party invites (server.js partyWebInvite)
+  /* A friend invited you to their party from the game while you weren't in it (their call, 2026-12-17: Roblox's
+     invite for someone who isn't in the game goes to the web). It shows on Home (Party Invites) with a count on
+     the Home link, and pops up in the corner of any other page as it comes. JOIN opens the game in their server
+     and party (/play?pjoin=: net.js where, server.js partyWebAccept); the cross says no (their game hears). The
+     server is asked every 20 s while the page is in view */
+  const inv = { list: [], seen: new Set() };
+  function invRow(c, i, pop) {
+    const left = Math.max(1, Math.ceil(c.ms / 60000));
+    return `<div class="${pop ? 'ipop' : 'li inv'}" style="--i:${i}" data-inv="${esc(c.n)}">${avatar(c)}<div class="nm">`
+      + `<span class="it"><a href="${profUrl(c.n, c.id)}">${esc(nameOf(c))}</a> invited you to their party!</span>`
+      + `<span>@${esc(c.n)} · ${c.on ? `${esc(ago(c.at))} · ${left} min left` : 'Not in the game any more'}</span></div>`
+      + (c.on ? `<a class="btn sm" href="/play?pjoin=${encodeURIComponent(c.n)}">JOIN</a>` : '')
+      + `<button class="btn sm dark x" data-invno="${esc(c.n)}" title="Decline" aria-label="Decline">✖</button></div>`;
+  }
+  /** the count on Home, Home's panel */
+  function invDraw() {
+    const a = $('#nav nav a[href="/home"]'), n = inv.list.length;
+    if (a) {
+      let d = $('.dot', a);
+      if (!n) { if (d) d.remove(); } else { if (!d) { d = document.createElement('span'); d.className = 'dot'; a.appendChild(d); } d.textContent = n; }
+    }
+    const box = $('#invs');
+    if (!box) return;
+    box.hidden = !n;
+    box.innerHTML = n ? `<h2>Party Invites <span class="c">${n}</span></h2><div class="list">${inv.list.map((c, i) => invRow(c, i)).join('')}</div>` : '';
+    fallbacks(box, inv.list);
+  }
+  function invPop(c) {
+    const box = $('#ipops');
+    if (!box || box.children.length >= 3) return;
+    const w = document.createElement('div');
+    w.innerHTML = invRow(c, 0, true);
+    const card = w.firstChild;
+    box.appendChild(card);
+    fallbacks(card, [c]);
+    setTimeout(() => invUnpop(card), Math.min(c.ms, 60000));
+  }
+  function invUnpop(card) { if (!card.isConnected || card.classList.contains('out')) return; card.classList.add('out'); setTimeout(() => card.remove(), 230); }
+  async function invPoll() {
+    if (!tok.get() || document.hidden) return;
+    const r = await call('invites');
+    if (!r.ok) return;
+    inv.list = Array.isArray(r.l) ? r.l : [];
+    for (const c of inv.list) {
+      const k = c.n + ':' + c.at;
+      if (inv.seen.has(k)) continue;
+      inv.seen.add(k);
+      if (active !== 'home') invPop(c);          // (Home has them in its panel)
+    }
+    invDraw();
+  }
+  // (the cross: no, on Home or a pop-up)
+  document.addEventListener('click', async e => {
+    const b = e.target.closest && e.target.closest('[data-invno]');
+    if (!b) return;
+    const n = b.dataset.invno;
+    b.disabled = true;
+    await call('invno', { n });
+    inv.list = inv.list.filter(c => c.n !== n);
+    $('[data-inv]').forEach(el => { if (el.dataset.inv === n) { if (el.classList.contains('ipop')) invUnpop(el); else el.remove(); } });
+    invDraw();
+    toast('Invite declined.');
+  });
   /** who you are, for a page that needs it: a login this browser has but the game never noted
       down (bloxarena.who) is asked of the server once */
   async function ensureWho() {
@@ -521,6 +597,7 @@
     const f = r.ok ? r.f : [], on = f.filter(x => x.on), reqs = r.ok ? r.i.length : 0;
     page().innerHTML = `<div class="panel"><div class="row"><div class="grow"><h1>Hello, ${esc(me.dn || me.name)}!</h1><div class="sub">@${esc(me.name)}</div></div>`
       + `<a class="btn big" href="/play">PLAY</a></div></div>`
+      + '<div class="panel" id="invs" hidden></div>'
       + `<div class="cards">`
       + `<a class="panel card" style="--i:1" href="${profUrl(me.name, me.id)}"><b>Profile</b><span>What everyone sees of you</span></a>`
       + `<a class="panel card" style="--i:2" href="/friends"><b>Friends${reqs ? `<span class="dot">${reqs}</span>` : ''}</b><span>${f.length} friend${f.length === 1 ? '' : 's'} · ${on.length} online</span></a>`
@@ -529,6 +606,7 @@
       + `<div class="panel" style="--i:5"><h2>Friends Online <span class="c">${on.length}</span></h2>`
       + (on.length ? `<div class="list">${on.map((c, i) => friendRow(c, i, true)).join('')}</div>` : '<div class="empty">None of your friends are playing right now.</div>') + '</div>';
     fallbacks(page(), f);
+    invDraw();
   }
   /** a friend in a list: their picture, name, where they are; Join */
   function friendRow(c, i, joinOnly) {
@@ -1271,6 +1349,8 @@
       : p === '/home' || (p === '/' && !q.get('ps')) ? 'home' : p.startsWith('/friends') ? 'friends' : p === '/private-server' ? 'ps' : p === '/account' ? 'account'
       : p === '/login' ? 'login' : p === '/signup' ? 'signup' : p === '/search' ? 'search' : p === '/bans' ? 'bans' : '';
     frame();
+    // (party invites: now, every 20 s while the page is in view, and when it comes back into view)
+    if (tok.get()) { invPoll(); setInterval(invPoll, 20000); document.addEventListener('visibilitychange', () => { if (!document.hidden) invPoll(); }); }
     const go = mi ? profile({ id: mi[1] }) : mn ? profile({ name: mn[1] }) : p === '/search' ? search()
       : p === '/friends' ? friends('friends') : p === '/friends/requests' ? friends('requests') : p === '/friends/blocked' ? friends('blocked')
       : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : p === '/signup' ? signup() : p === '/bans' ? bansPage()

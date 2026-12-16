@@ -627,7 +627,7 @@ const Progress = {
       // (and what it plays on, as a player's: mostly a computer)
       const r = Math.random(), dev = r < 0.7 ? 'pc' : r < 0.9 ? 'phone' : 'pad';
       b = { level: Math.max(1, Math.round(Math.pow(Math.random(), 1.6) * 90)), streak: Math.random() < 0.25 ? randInt(2, 6) : 0,
-        wraps, charms, fins, paint: Math.random() < 0.2 ? pick(NAME_PAINTS).id : null, ping: randInt(18, 110), dev };
+        wraps, charms, fins, paint: Math.random() < 0.2 ? pick(NAME_PAINTS).id : null, ping: randInt(18, 110), dev, user: botUser(name) };
       this.bots.set(name, b);
     }
     return b;
@@ -637,11 +637,33 @@ const Progress = {
     if (a.isPlayer) return { lv: this.level().lv, sk: Settings.data.streak };
     return { lv: a.level || 1, sk: a.streak || 0 };
   },
-  /** a name with its badges, as HTML: the level in front, the win streak (2 or more in a row) behind */
+  /** a name with its badges, as HTML: the level in front (on a blue five-pointed star, the same at every level: their
+      ask, 2026-12-16), the win streak (2 or more in a row) behind */
   badgeHtml(lv, sk, nameHtml) {
-    const tier = lv >= 100 ? 4 : lv >= 50 ? 3 : lv >= 25 ? 2 : lv >= 10 ? 1 : 0;
-    return `<span class="lvb t${tier}">${lv}</span>` + (nameHtml || '')
+    const n = String(lv);
+    return `<span class="lvb d${Math.min(4, n.length)}"><svg viewBox="0 0 24 24"><path d="${LV_STAR}"/></svg><span class="lvn">${n}</span></span>` + (nameHtml || '')
       + (sk >= 2 ? `<span class="skb"><svg viewBox="0 0 24 24"><path d="${FLAME_PATH}"/></svg>${sk}</span>` : '');
   }
 };
+/** the level's star (their picture, 2026-12-16): five plump points, rounded off, and the corners between them too, in
+    a 24 x 24 box (its blue: the page's #lv-g gradient, index.html) */
+const LV_STAR = (() => {
+  const R = 12.6, r = R * 0.56, cx = 12, cy = 13.1, round = [2.9, 1.1], V = [], f = n => n.toFixed(2);
+  for (let i = 0; i < 10; i++) { const a = (i / 10 - 0.25) * Math.PI * 2, k = i % 2 ? r : R; V.push([cx + k * Math.cos(a), cy + k * Math.sin(a)]); }
+  let d = '';
+  for (let i = 0; i < 10; i++) {
+    const p = V[i], t = round[i % 2];
+    const by = q => { const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy); return [p[0] + dx / L * t, p[1] + dy / L * t]; };
+    const a = by(V[(i + 9) % 10]), b = by(V[(i + 1) % 10]);
+    d += (i ? 'L' : 'M') + f(a[0]) + ' ' + f(a[1]) + 'Q' + f(p[0]) + ' ' + f(p[1]) + ' ' + f(b[0]) + ' ' + f(b[1]);
+  }
+  return d + 'Z';
+})();
+/** a bot's @username, made from its name (the same every time): as players' are, some with numbers on */
+function botUser(name) {
+  let h = 7;
+  for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const base = String(name).replace(/\W/g, '') || 'Player', k = h % 5;
+  return (k < 2 ? base : k < 4 ? base + (h % 997 + 3) : base + '_' + (h % 89 + 10)).slice(0, 20);
+}
 const FLAME_PATH = 'M12.5 2c.6 3-1.2 4.6-2.6 6.2C8.4 9.9 7 11.6 7 14.2A5 5 0 0 0 12 19.5a5 5 0 0 0 5-5.1c0-1.9-.8-3.3-1.7-4.4-.2 1.3-.9 2.3-2 2.8.6-3.3-.2-7.2-.8-10.8zM12 22a7.4 7.4 0 0 1-7.5-7.5c0-3.4 1.8-5.6 3.4-7.4C9.6 5.2 11 3.6 10.8.6c3.3 1.7 5.9 5.1 6.5 8.1 1.4 1.4 2.2 3.4 2.2 5.6A7.4 7.4 0 0 1 12 22z';

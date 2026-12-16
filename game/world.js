@@ -39,6 +39,11 @@ function softSprite(mat) {
   return mat;
 }
 
+/** the Map Studio's own materials (studio.js; their pictures: World.makeMatTexture) and how many units one picture
+    covers on a face of a part made of it, as the panels' (tile) */
+const MAT_NEW = ['wood', 'brick', 'metal', 'concrete', 'grass', 'sand'];
+const MAT_UV = { tile: 0.125, wood: 0.25, brick: 0.25, metal: 0.25, concrete: 0.125, grass: 0.25, sand: 0.125 };
+
 const World = {
   renderer: null, scene: null, camera: null, vmScene: null, vmCamera: null,
   sun: null, hemi: null, vmSun: null, mapGroup: null, sky: null, ground: null,
@@ -102,6 +107,9 @@ const World = {
     const smooth = new THREE.MeshLambertMaterial({ vertexColors: true });
     const tile = new THREE.MeshLambertMaterial({ vertexColors: true, map: this.tileTex });
     const neon = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    // (the Map Studio's materials, their ask 2026-12-16: "the texture of the map": makeMatTexture)
+    this.matTex = {};
+    for (const k of MAT_NEW) this.matTex[k] = this.makeMatTexture(k);
     this.mats = {
       tile,
       stud: new THREE.MeshLambertMaterial({ vertexColors: true, map: this.grainTex }),
@@ -111,6 +119,7 @@ const World = {
       ceilLight: neon,            // lights on a ceiling: glow like neon, and cast no shadow, like the roof they hang from
       glass: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.38, depthWrite: false })
     };
+    for (const k of MAT_NEW) this.mats[k] = new THREE.MeshLambertMaterial({ vertexColors: true, map: this.matTex[k] });
     this.applyQuality();
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -297,6 +306,87 @@ const World = {
     return t;
   },
 
+  /** a Map Studio material's picture (their ask, 2026-12-16: "the texture of the map"): light grey, so the part's
+      colour tints it as it does a Roblox material, laid in world space (MAT_UV: how many units one covers) */
+  makeMatTexture(kind) {
+    const S = 256, c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    let seed = 13 + kind.charCodeAt(0) * 31 + kind.length;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const grey = (v, a) => `rgba(${v | 0},${v | 0},${v | 0},${a})`;
+    const dots = (n, lo, hi, a, s0, s1) => { for (let i = 0; i < n; i++) { g.fillStyle = grey(rnd() < 0.5 ? lo : hi, a); const s = s0 + rnd() * (s1 - s0); g.fillRect(rnd() * S, rnd() * S, s, s); } };
+    g.fillStyle = grey(240, 1); g.fillRect(0, 0, S, S);
+    if (kind === 'wood') {
+      // four planks, each its own shade, with wavy grain, a seam along them and an end across
+      for (let i = 0; i < 4; i++) {
+        const y = i * S / 4;
+        g.fillStyle = grey(226 + rnd() * 26, 1); g.fillRect(0, y, S, S / 4);
+        for (let k = 0; k < 16; k++) {
+          g.strokeStyle = grey(150, 0.08 + rnd() * 0.14); g.lineWidth = 0.8 + rnd() * 1.6;
+          const yy = y + 4 + rnd() * (S / 4 - 8), ph = rnd() * 6;
+          g.beginPath(); g.moveTo(0, yy);
+          for (let x = 8; x <= S; x += 8) g.lineTo(x, yy + Math.sin(x * 0.025 + ph) * 2.2);
+          g.stroke();
+        }
+        g.fillStyle = grey(95, 0.5); g.fillRect(0, y, S, 2);
+        g.fillRect(Math.floor(rnd() * (S - 40)) + 20, y, 2, S / 4);
+      }
+    } else if (kind === 'brick') {
+      g.fillStyle = grey(196, 1); g.fillRect(0, 0, S, S);              // (the mortar)
+      const rows = 8, bh = S / rows, bw = S / 4;
+      for (let r = 0; r < rows; r++) for (let i = -1; i < 5; i++) {
+        const x = i * bw + (r % 2 ? bw / 2 : 0), y = r * bh;
+        g.fillStyle = grey(222 + rnd() * 30, 1); g.fillRect(x + 3, y + 3, bw - 6, bh - 6);
+        g.fillStyle = grey(255, 0.35); g.fillRect(x + 3, y + 3, bw - 6, 2);
+        g.fillStyle = grey(120, 0.18); g.fillRect(x + 3, y + bh - 5, bw - 6, 2);
+      }
+      dots(2500, 150, 255, 0.18, 1, 2.5);
+    } else if (kind === 'metal') {
+      // diamond plate on brushed steel
+      g.fillStyle = grey(224, 1); g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 260; i++) { g.fillStyle = grey(rnd() < 0.5 ? 196 : 250, 0.45); g.fillRect(0, rnd() * S, S, 1); }
+      const n = 8, d = S / n;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        g.save(); g.translate((i + 0.5) * d, (j + 0.5) * d); g.rotate((i + j) % 2 ? 0.75 : -0.75);
+        g.fillStyle = grey(140, 0.4); g.fillRect(-d * 0.3, 1.5, d * 0.6, 3);
+        g.fillStyle = grey(255, 0.9); g.fillRect(-d * 0.3, -2.5, d * 0.6, 4);
+        g.restore();
+      }
+    } else if (kind === 'concrete') {
+      dots(9000, 175, 255, 0.22, 1, 3);
+      for (let i = 0; i < 6; i++) { g.fillStyle = grey(200, 0.25); g.beginPath(); g.arc(rnd() * S, rnd() * S, 2 + rnd() * 4, 0, Math.PI * 2); g.fill(); }
+      g.strokeStyle = grey(150, 0.3); g.lineWidth = 1;
+      for (let i = 0; i < 3; i++) {
+        let x = rnd() * S, y = rnd() * S;
+        g.beginPath(); g.moveTo(x, y);
+        for (let k = 0; k < 7; k++) { x += (rnd() - 0.5) * 30; y += (rnd() - 0.5) * 30; g.lineTo(x, y); }
+        g.stroke();
+      }
+    } else if (kind === 'grass') {
+      g.fillStyle = grey(222, 1); g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 5200; i++) {
+        const x = rnd() * S, y = rnd() * S, h = 3 + rnd() * 6, lean = (rnd() - 0.5) * 4;
+        g.strokeStyle = grey(rnd() < 0.55 ? 255 : 165, 0.35 + rnd() * 0.3); g.lineWidth = 1;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + lean, y - h); g.stroke();
+      }
+    } else if (kind === 'sand') {
+      dots(12000, 200, 255, 0.3, 1, 2);
+      g.strokeStyle = grey(190, 0.18); g.lineWidth = 2;
+      for (let i = 0; i < 10; i++) {
+        const y0 = (i + rnd() * 0.5) * S / 10;
+        g.beginPath(); g.moveTo(0, y0);
+        for (let x = 8; x <= S; x += 8) g.lineTo(x, y0 + Math.sin(x / S * Math.PI * 2 * 2 + i) * 4);
+        g.stroke();
+      }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.encoding = THREE.sRGBEncoding;
+    t.anisotropy = 8;
+    return t;
+  },
+
   /** Sky dome drawn by a shader: zenith-to-horizon gradient, a sun with a soft glow and
       drifting cumulus clouds from layered noise (no texture, so nothing stretches). */
   makeSky(top, horizon, clouds) {
@@ -363,6 +453,7 @@ const World = {
     this.grid.clear();
     this.skins = [];
     this.skinGrid.clear();
+    this.boxMeshes = [];
   },
 
   /** def: {boxes:[[x,y,z,sx,sy,sz,color,kind,collide]], sky, ground, size, ...} */
@@ -395,15 +486,23 @@ const World = {
     ground.receiveShadow = true;
     this.mapGroup.add(ground);
     this.ground = ground;
-    // merged boxes (and ramps: a 10th entry, the side they rise toward)
-    for (const b of def.boxes) {
+    this.setBoxes(def.boxes, !!th.roofShadow);
+    if (def.extras) def.extras(this.mapGroup);
+    this.softTag(this.mapGroup);
+  },
+
+  /** the map's boxes (and ramps: a 10th entry, the side they rise toward): their colliders and merged meshes, built
+      again. load's, and the Map Studio's after every change (studio.js): the sky, the ground and the rest stay */
+  setBoxes(boxes, roofShadow) {
+    for (const m of this.boxMeshes || []) { this.mapGroup.remove(m); m.geometry.dispose(); }
+    this.colliders = []; this.grid.clear(); this.skins = []; this.skinGrid.clear();
+    for (const b of boxes) {
       const [x, y, z, sx, sy, sz, , kind, collide, shape] = b;
       if (collide !== false && kind !== 'neon' && kind !== 'ceilLight') this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
       else if (collide === false && !shape && sy <= 0.2) this.addSkin(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
     }
-    for (const m of this.meshesFor(def.boxes, !!th.roofShadow)) this.mapGroup.add(m);
-    if (def.extras) def.extras(this.mapGroup);
-    this.softTag(this.mapGroup);
+    this.boxMeshes = this.meshesFor(boxes, roofShadow);
+    for (const m of this.boxMeshes) this.mapGroup.add(m);
   },
 
   // ------------------------------------------------------------------ soft effects
@@ -465,6 +564,7 @@ const World = {
       slabs cast a shadow too (a map's theme.roofShadow: the lobby's) */
   meshesFor(boxes, roofShadow) {
     const buckets = { tile: [], stud: [], smooth: [], ceil: [], neon: [], ceilLight: [], glass: [] }, out = [];
+    for (const k of MAT_NEW) buckets[k] = [];
     const cuts = this.zCuts(boxes);
     boxes.forEach((b, i) => this.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud', b[9], cuts[i]));
     for (const k in buckets) {
@@ -490,9 +590,9 @@ const World = {
     const faces = [[[0, -1, 0], [A, C, D, B], 0.72, false], [[1, 0, 0], [D, C, E, F], 0.9, false],
       [[-2 * hy / len, 2 * hl / len, 0], [B, F, E, A], 1.0, true], [[0, 0, 1], [B, D, F, B], 0.95, false], [[0, 0, -1], [C, A, A, E], 0.95, false]];
     for (const [n, vs, shade, top] of faces) {
-      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind];
+      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind] || buckets.smooth;
       target.push({ n: turn(n), v: vs.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; }),
-        c: [col.r * shade, col.g * shade, col.b * shade], top, tile: kind === 'tile' });
+        c: [col.r * shade, col.g * shade, col.b * shade], top, tile: MAT_UV[kind] || 0 });
     }
   },
 
@@ -564,11 +664,11 @@ const World = {
     for (let f = 0; f < 6; f++) {
       const top = f === 0, pieces = cuts && cuts[f];
       if (pieces && !pieces.length) continue;          // all of it under other boxes (zCuts)
-      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind];
+      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind] || buckets.smooth;
       // subtle side shading baked into colour (cheap fake AO at the bottom; a ceiling's underside
       // is what you see of it, so it stays light)
       const shade = f === 1 ? (kind === 'ceil' ? 1.0 : 0.72) : (top ? 1.0 : (f < 4 ? 0.9 : 0.95));
-      const c = [col.r * shade, col.g * shade, col.b * shade], tile = kind === 'tile';
+      const c = [col.r * shade, col.g * shade, col.b * shade], tile = MAT_UV[kind] || 0;
       if (!pieces) { target.push({ n: F[f][0], v: F[f][1].map(p => [p[0] + x, p[1] + y, p[2] + z]), c, top, tile }); continue; }
       // what's left of a cut face: each piece takes the face's corners (same winding), moved to
       // its own edges; the textures are laid in world space, so the pieces join seamlessly
@@ -596,7 +696,7 @@ const World = {
           const flat = ay >= ax && ay >= az;
           const u = flat ? p[0] : (ax >= az ? p[2] : p[0]);
           const v = flat ? p[2] : p[1];
-          uv[i * 8 + k * 2] = u * 0.125; uv[i * 8 + k * 2 + 1] = v * 0.125;
+          uv[i * 8 + k * 2] = u * q.tile; uv[i * 8 + k * 2 + 1] = v * q.tile;
         } else if (q.top) { uv[i * 8 + k * 2] = p[0]; uv[i * 8 + k * 2 + 1] = p[2]; }
         else { uv[i * 8 + k * 2] = 0.03; uv[i * 8 + k * 2 + 1] = 0.03; }
       }

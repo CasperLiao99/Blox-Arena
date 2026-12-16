@@ -136,7 +136,7 @@ const Lobby = {
     for (const st of QUEUE_STATIONS) {
       // the station's sign over the bay, on the hall wall; a screen over each pad on the bay's back wall
       const s = st.side, face = -s * Math.PI / 2, col = st.ffa ? FFA_COLOR : '#ffd24a';
-      add(this.sign(st.label, 5.6, 1.9, col, st.ffa ? 'FREE FOR ALL' : st.teams[0] * 2 + ' PLAYERS'), s * 6.95, 8.75, st.z, face);
+      add(this.sign(st.label, 5.6, 1.9, col, st.ffa ? 'FREE FOR ALL' : st.teams.reduce((a, b) => a + b, 0) + ' PLAYERS' + (st.teams.length > 2 ? ' · 3 TEAMS' : '')), s * 6.95, 8.75, st.z, face);
       st.startT = 0;
       for (const pd of st.pads) {
         const w = st.ffa ? 5.4 : 4.4, h = 4.4;
@@ -178,7 +178,7 @@ const Lobby = {
     g.fillStyle = '#ffffff'; g.font = 'bold 64px Fredoka, Inter, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
     g.fillText(`${n}/${pd.size}`, 26, 22);
     g.font = '700 26px Inter, sans-serif'; g.fillStyle = pd.color; g.textAlign = 'right';
-    g.fillText(st.ffa ? 'FREE FOR ALL' : (pd.team === 0 ? 'TEAM A' : 'TEAM B'), W - 26, 30);
+    g.fillText(st.ffa ? 'FREE FOR ALL' : 'TEAM ' + 'ABC'[pd.team], W - 26, 30);
     // everyone on it: their picture with their name under it (as the pad screens in their video)
     const ppl = this.people(pad), mine = this.onIt(pad);
     const cols = Math.min(3, pd.size), rows = Math.ceil(pd.size / cols), cw = (W - 40) / cols;
@@ -417,7 +417,8 @@ const Lobby = {
 
   /** PLAY offline (menus.js): nobody else to find, so every other place is a bot */
   launchBots(st) {
-    const roster = st.teams.map((size, ti) => { const list = []; while (list.length + (ti === 0 ? 1 : 0) < size) list.push(botEntry()); return list; });
+    // (your side: your party's people first, party.js)
+    const roster = st.teams.map((size, ti) => { const list = ti === 0 ? Party.offlineSide(size - 1) : []; while (list.length + (ti === 0 ? 1 : 0) < size) list.push(botEntry()); return list; });
     if (this.myPad) { this.myPad.st.startT = 0; this.myPad = null; }
     Sfx.play('go', 0.7);
     Match.queue(st, 0, roster);

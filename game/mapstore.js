@@ -1,0 +1,96 @@
+/* =====================================================================
+   mapstore.js — the maps made in the Map Studio and published (studio.js;
+   server.js, Map Studio). The server says which there are (welcome's cm,
+   and cmaps whenever one is published or taken back); this game fetches
+   each one it hasn't got at that version (cmap) and keeps a copy in this
+   browser, so next time it's there at once, offline too. A published map
+   with a built-in one's id (arena, docks...) takes its place in the game;
+   taken back, the built-in one comes back. Which modes vote on a new map:
+   the admins' call (Maps for Each Mode, modemaps.js).
+   ===================================================================== */
+'use strict';
+
+const CMAP_LS = 'bloxarena.cmap.', CMAP_LIST_LS = 'bloxarena.cmaps';
+
+const MapStore = {
+  list: [],               // the server's: [{ id, name, rev, by, at, base }]
+  built: {},              // the built-in maps as this game made them (maps.js): id -> def, to put back
+
+  init() {
+    for (const m of MAPS.arenas) this.built[m.id] = m;
+    // (this browser's copies, there at once: the server's list, when it comes, says what's still published)
+    let ids = [];
+    try { ids = JSON.parse(localStorage.getItem(CMAP_LIST_LS) || '[]'); } catch (e) { ids = []; }
+    if (!Array.isArray(ids)) ids = [];
+    for (const e of ids) { const d = e && this.cached(e.id); if (d && d.rev === e.rev) this.install(d); }
+    this.list = ids.filter(e => e && MAPS.byId[e.id] && MAPS.byId[e.id].custom);
+  },
+  cached(id) { try { return JSON.parse(localStorage.getItem(CMAP_LS + id) || 'null'); } catch (e) { return null; } },
+  saveIds() { try { localStorage.setItem(CMAP_LIST_LS, JSON.stringify(this.list.map(e => ({ id: e.id, rev: e.rev })))); } catch (e) { /* full: fetched again next time */ } },
+
+  /** the server's list (welcome: m.cm; cmaps: m.l, with who published or took back which) */
+  onList(list, m) {
+    if (!Array.isArray(list)) return;
+    this.list = list.filter(e => e && typeof e.id === 'string' && /^[a-z0-9_-]{1,24}$/.test(e.id));
+    for (const e of this.list) {
+      const have = MAPS.byId[e.id];
+      if (have && have.custom && have.rev === e.rev) continue;
+      const d = this.cached(e.id);
+      if (d && d.rev === e.rev) this.install(d);
+      else Net.send({ t: 'cmap', id: e.id });
+    }
+    for (const g of MAPS.arenas.slice()) if (g.custom && !this.list.some(e => e.id === g.id)) this.uninstall(g.id);
+    this.saveIds();
+    if (m && m.by && Account.isAdmin()) {
+      const e = m.pub && this.list.find(x => x.id === m.pub);
+      if (e) UI.toast(`${m.by} published ${e.name}.`);
+      else if (m.unpub) UI.toast(`${m.by} took a map back out of the game.`);
+    }
+    if (G.uiOpen === 'modemaps') ModeMaps.render();
+  },
+  /** a published map arrived (cmap) */
+  onMap(m) {
+    const d = m && m.def;
+    if (!d || d.id !== m.id || !this.list.some(e => e.id === d.id && e.rev === d.rev)) return;
+    try { localStorage.setItem(CMAP_LS + d.id, JSON.stringify(d)); } catch (e) { /* full: fetched again next time */ }
+    this.install(d);
+    this.saveIds();
+    if (G.uiOpen === 'modemaps') ModeMaps.render();
+  },
+  /** a published map in the game's maps (MAPS.arenas, MAPS.byId), in the built-in one's place if it has its id */
+  install(d) {
+    const def = this.norm(d);
+    if (!def) return;
+    const i = MAPS.arenas.findIndex(m => m.id === def.id);
+    if (i >= 0) MAPS.arenas[i] = def; else MAPS.arenas.push(def);
+    MAPS.byId[def.id] = def;
+    UI.makeMapThumb(def);
+  },
+  uninstall(id) {
+    const b = this.built[id], i = MAPS.arenas.findIndex(m => m.id === id);
+    if (b) { if (i >= 0) MAPS.arenas[i] = b; MAPS.byId[id] = b; UI.makeMapThumb(b); }
+    else { if (i >= 0) MAPS.arenas.splice(i, 1); delete MAPS.byId[id]; }
+    try { localStorage.removeItem(CMAP_LS + id); } catch (e) { /* ignore */ }
+  },
+  /** a published map not here yet (its def on its way): its place in a vote; a match on it waits for it (Match.start) */
+  stub(id) {
+    const e = this.list.find(x => x.id === id) || { name: 'New map' };
+    return { id, name: e.name, missing: true, size: [80, 80], boxes: [], theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' },
+      spawns: { a: [{ x: 0, y: 0, z: -10, yaw: Math.PI }], b: [{ x: 0, y: 0, z: 10, yaw: 0 }], ffa: [{ x: 0, y: 0, z: 0, yaw: 0 }] }, exits: [], waypoints: [[0, 0]] };
+  },
+  /** what the game needs of a map, filled in where a published one hasn't it */
+  norm(d) {
+    if (!d || typeof d.id !== 'string' || !Array.isArray(d.boxes) || !Array.isArray(d.size)) return null;
+    const sp = d.spawns || {};
+    const list = l => (Array.isArray(l) ? l.filter(s => s && Number.isFinite(s.x) && Number.isFinite(s.z)).map(s => ({ x: s.x, y: +s.y || 0, z: s.z, yaw: +s.yaw || 0 })) : []);
+    const a = list(sp.a), b = list(sp.b), c = list(sp.c);
+    if (!a.length || !b.length) return null;
+    const ffa = list(sp.ffa);
+    const out = { id: d.id, name: String(d.name || d.id).slice(0, 24), size: [+d.size[0] || 80, +d.size[1] || 80], boxes: d.boxes,
+      theme: Object.assign({ skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' }, d.theme || {}),
+      spawns: { a, b, ffa: ffa.length ? ffa : a.concat(b) }, exits: Array.isArray(d.exits) ? d.exits : [],
+      waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, by: d.by || '', base: d.base || null };
+    if (c.length) out.spawns.c = c;
+    return out;
+  }
+};

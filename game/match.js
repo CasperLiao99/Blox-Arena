@@ -35,8 +35,8 @@ function botEntry() { return { name: Bots.name(), skin: pick(SKINS), shirt: pick
 const matchLoadout = () => Net.ps ? Settings.data.psLoadout : Settings.data.loadout;
 const _ss1 = new THREE.Vector3(), _ss2 = new THREE.Vector3();
 /** the map a vote picked: choice `win` (0 = Random: the map `rs` picks). The same on every game */
-function voteMap(win, rs) {
-  const maps = MAPS.arenas;
+function voteMap(win, rs, maps) {
+  maps = maps && maps.length ? maps : MAPS.arenas;        // (the mode's maps: modemaps.js)
   return win >= 1 && maps[win - 1] ? maps[win - 1] : maps[(rs >>> 0) % maps.length];
 }
 
@@ -48,8 +48,8 @@ const Match = {
 
   // ------------------------------------------------------------ queue + vote
   /** a new vote. people: [{key, name, side (0 / 1; FFA: 0), colors, lv, dev}], you first */
-  newVote(people, net) {
-    return { opts: [{ id: 'random', name: 'Random' }].concat(MAPS.arenas), who: new Map(), people, me: people[0].key,
+  newVote(people, net, maps) {
+    return { opts: [{ id: 'random', name: 'Random' }].concat(maps), maps, who: new Map(), people, me: people[0].key,
       t: VOTE_SECONDS, net: !!net, bots: [] };
   },
   /** station: QUEUE_STATIONS entry; myTeam: index of the pad the player stood on;
@@ -61,13 +61,15 @@ const Match = {
     this.code = matchCode();             // (the Tab board shows it; online it's the server's)
     this.myTeam = myTeam || 0;
     this.roster = roster;
-    const S = Settings.data, people = [{ key: 'me', name: G.player.name, side: 0, colors: { skin: S.skin, shirt: S.shirt, pants: S.pants },
+    // (side: 0 yours, 1 and 2 the others in pad order (2: a three-sided match's); team: theirs, for its colour)
+    const others = station.teams.map((_, i) => i).filter(i => i !== this.myTeam), sides = sidesOf(station);
+    const S = Settings.data, people = [{ key: 'me', name: G.player.name, side: 0, team: sides[this.myTeam], colors: { skin: S.skin, shirt: S.shirt, pants: S.pants },
       lv: Progress.level().lv, dev: NET_DEV }];
     // (the others' level and device: their profile, the one their body gets in the match: Bots.make)
     roster.forEach((list, ti) => list.forEach(r => { const pr = Progress.botProfile(r.name);
-      people.push({ key: r.name, name: r.name, side: station.ffa || ti === this.myTeam ? 0 : 1,
+      people.push({ key: r.name, name: r.name, side: station.ffa || ti === this.myTeam ? 0 : 1 + others.indexOf(ti), team: sides[ti],
         colors: { skin: r.skin, shirt: r.shirt, pants: r.pants }, lv: pr.level, dev: pr.dev }); }));
-    this.vote = this.newVote(people, false);
+    this.vote = this.newVote(people, false, ModeMaps.of(station));
     // the others vote too, each at some moment in the 10 s
     this.vote.bots = people.slice(1).map(p => ({ key: p.key, at: rand(0.8, 8.5) }));
     G.uiOpen = 'vote';
@@ -100,8 +102,8 @@ const Match = {
   },
   /** the vote is over: choice `win` (0 = Random: the map `rs` picks) is shown, then played */
   endVote(win, rs, net) {
-    const v = this.vote, maps = MAPS.arenas;
-    const map = voteMap(win, rs);
+    const v = this.vote, maps = v.maps;
+    const map = voteMap(win, rs, maps);
     this.vote = null;
     UI.closeVote(v, win >= 1 && maps[win - 1] ? win : 0, map);
     // the reveal ends under the curtain, which also hides the map loading
@@ -138,9 +140,11 @@ const Match = {
     // (level and device: the server's roster says; else what the lobby knew of them)
     const lvOf = r => r.id === Net.id ? Progress.level().lv : Math.max(1, r.lv | 0 || ((Net.players.get(r.id) || {}).lv | 0) || 1);
     const devOf = r => r.id === Net.id ? NET_DEV : ['pc', 'phone', 'pad'].includes(r.dev) ? r.dev : (Net.players.get(r.id) || {}).dev || 'pc';
-    const people = roster.map(r => ({ key: r.id, name: r.name, side: st.ffa || r.team === me.team ? 0 : 1, colors: look(r.colors), lv: lvOf(r), dev: devOf(r) }))
+    const others = sidesOf(st).filter(t => t !== me.team);
+    const people = roster.map(r => ({ key: r.id, name: r.name, side: st.ffa || r.team === me.team ? 0 : 1 + Math.max(0, others.indexOf(r.team)), team: r.team,
+      colors: look(r.colors), lv: lvOf(r), dev: devOf(r) }))
       .sort((a, b) => (b.key === Net.id) - (a.key === Net.id) || a.side - b.side);
-    this.vote = this.newVote(people, true);
+    this.vote = this.newVote(people, true, ModeMaps.of(st, Array.isArray(m.maps) ? m.maps : null));     // (the server's list as the match started)
     this.vote.end = netEnd(m.ms);
     G.uiOpen = 'vote';
     Input.unlock();
@@ -294,6 +298,7 @@ const Match = {
   start(map, net) {
     this.net = net || null;
     this.watching = false; this.joinPick = false; this.ffaFinal = null; this.reward = null; this.wantUp = false;
+    if (map && map.missing) map = MAPS.byId[map.id] && !MAPS.byId[map.id].missing ? MAPS.byId[map.id] : MAPS.arenas[0];     // (a Map Studio map that never came: mapstore.js)
     Drops.clear();
     Lobby.exit();
     G.uiOpen = null;
@@ -307,7 +312,7 @@ const Match = {
     const p = G.player;
     const total = st.teams.reduce((a, b) => a + b, 0);
     // (FFA with bots: the FFA server's (ffa.js sim), you 'ffaP', theirs as they are there)
-    this.teams = !ffa ? ['blue', 'red'] : net ? net.roster.map(r => r.team) : ['ffaP'].concat(this.roster.flat().map((r, i) => r.team || 'ffa' + (i + 1)));
+    this.teams = !ffa ? sidesOf(st) : net ? net.roster.map(r => r.team) : ['ffaP'].concat(this.roster.flat().map((r, i) => r.team || 'ffa' + (i + 1)));
     this.scores = {};
     for (const t of this.teams) this.scores[t] = 0;
     p.team = net ? net.team : ffa ? this.teams[0] : this.teams[this.myTeam];
@@ -362,6 +367,7 @@ const Match = {
       net: online (Net.match, from the server's 'fwatch': everyone in it as they are now); else sim, the made-up
       server's bots with their points and the clock where it is. join: Join at once (its lobby's Join) */
   live(map, net, sim, join) {
+    if (map && map.missing) map = MAPS.byId[map.id] && !MAPS.byId[map.id].missing ? MAPS.byId[map.id] : MAPS.arenas[0];
     this.net = net || null;
     Lobby.exit();
     Menus.clearUi();
@@ -479,7 +485,7 @@ const Match = {
   spawnsFor(team) {
     const sp = this.map.spawns;
     if (Combat.ffa) return sp.ffa;
-    return team === 'blue' ? sp.a : sp.b;
+    return team === 'blue' ? sp.a : team === 'red' ? sp.b : thirdSpawns(this.map);      // (green: a three-sided match's third: maps.js)
   },
 
   placeAll() {
@@ -548,8 +554,7 @@ const Match = {
 
   scoreLine() {
     if (Combat.ffa) return `Most points in ${FFA_TIME / 60} minutes wins`;
-    const me = G.player.team, them = me === 'blue' ? 'red' : 'blue';
-    return `${this.scores[me]} — ${this.scores[them]}`;
+    return UI.scoreLineFor(this);
   },
 
   aliveTeams() {
@@ -571,7 +576,9 @@ const Match = {
     else if (this.canRepick()) UI.openPicker({ mode: 'repick', key: 'Act:swap' });
     else if (!btn && ffaSrv && this.phase === 'fight' && p.alive) FFA.askLeave();
   },
-  canRepick() { return !this.watching && !!G.player.team && (this.phase === 'countdown' || this.phase === 'roundEnd' || (!G.player.alive && this.phase === 'fight')); },
+  // (a match: only before a round starts, in its countdown; not at a round's end, nor down in the fight: their call,
+  // 2026-12-16. The FFA: while you're down, as before)
+  canRepick() { return !this.watching && !!G.player.team && (this.phase === 'countdown' || (Combat.ffa && !G.player.alive && this.phase === 'fight')); },
 
   onKill(victim, killer, weaponId, head, tag, helped) {
     if (G.state !== 'match') return;
@@ -642,8 +649,8 @@ const Match = {
     UI.updateScore(this);
   },
   beginFight() {
-    // (a picker still open stays open: startRound)
-    if (G.uiOpen === 'picker') UI.pickerLive();
+    // (the first pick still open stays open, live: startRound. Switch Weapons shuts: it's only before the round)
+    if (G.uiOpen === 'picker') { if (UI.picker && UI.picker.mode === 'repick' && !Combat.ffa) UI.closePicker(true); else UI.pickerLive(); }
     // no "FIGHT!" (their video): the round box goes, the clock pulses and runs; MATCH POINT stays a
     // moment longer
     this.phase = 'fight'; Sfx.play('go', 0.8); UI.phasePill(null);
@@ -692,7 +699,7 @@ const Match = {
       if (this.results.t <= (this.net ? -3 : 0)) this.backToLobby();   // online the server ends it (this is in case it can't)
     }
     if (G.state !== 'match') return;
-    // M: change weapons between rounds (applies at the next spawn; right away during the countdown). FFA (their ask,
+    // M: change weapons before a round starts, in its countdown (right away). FFA (their ask,
     // 2026-12-14): while you're down, and just back up behind your shield (at once then: its own button, their
     // picture); at any other time in the fight it asks Stay or Leave
     const ffaSrv = Combat.ffa && FFA.on && !this.watching;

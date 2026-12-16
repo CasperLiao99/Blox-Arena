@@ -14,28 +14,41 @@ const BOT_LINES = {
   end: ['gg', 'gg wp', 'good game!', 'rematch?', 'ggs', 'that was fun']
 };
 
+// the chat window, as Roblox's (their ask, 2026-12-16): its box, the bar and the scrollbar show while the pointer is
+// over it (or you're typing), and go CHAT_BG_FADE s after; the lines go after CHAT_TEXT_FADE s with nothing new or
+// the pointer away (Roblox's ChatWindowBackgroundFadeOutTime 3.5 and ChatWindowTextFadeOutTime 30; the fades are
+// 0.8 s, its ChatDefaultFadeDuration: index.html)
+const CHAT_BG_FADE = 3.5, CHAT_TEXT_FADE = 30;
+
 const Chat = {
-  log: null, input: null, wrap: null, typing: false, lastActivity: 0,
+  log: null, input: null, wrap: null, typing: false, lastActivity: 0, hover: false, hoverT: 0, bgOn: null, quiet: null,
   init() {
     this.wrap = $('chat'); this.log = $('chat-log'); this.input = $('chat-in');
+    // the pointer over it: a mouse's; a finger's touch counts until one lands somewhere else
+    this.wrap.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') this.setHover(true); });
+    this.wrap.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') this.setHover(false); });
+    addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') this.setHover(this.wrap.contains(e.target)); }, true);
     this.input.addEventListener('keydown', e => {
       e.stopPropagation();
       if (e.key === 'Enter') { const t = this.input.value.trim(); this.input.value = ''; if (t) this.send(t); this.blur(); e.preventDefault(); }
       else if (e.key === 'Escape') { this.input.value = ''; this.blur(); e.preventDefault(); }
     });
     this.input.addEventListener('focus', () => { this.typing = true; this.wake(); });
-    this.input.addEventListener('blur', () => { this.typing = false; });
+    this.input.addEventListener('blur', () => { this.typing = false; this.hoverT = performance.now(); });     // (its box goes CHAT_BG_FADE after)
     addEventListener('keydown', e => {
       if (this.typing) return;
-      if ((e.key === '/' || e.code === 'Slash') && !G.uiOpen) { e.preventDefault(); this.focus(); }
+      if ((e.key === '/' || e.code === 'Slash') && (!G.uiOpen || G.uiOpen === 'vote' || G.uiOpen === 'picker')) { e.preventDefault(); this.focus(); }
     });
     this.wake();
   },
   isTyping() { return this.typing; },
   focus() { this.input.focus(); this.wake(); },
   blur() { this.input.blur(); this.typing = false; },
-  toggle() { if (this.wrap.classList.contains('hidden')) { this.wrap.classList.remove('hidden'); } else if (!this.typing) this.wrap.classList.add('hidden'); },
-  wake() { this.lastActivity = performance.now(); this.wrap.classList.remove('faded'); },
+  // (the touch button: open, the box shows as if a finger were on it)
+  toggle() { if (this.wrap.classList.contains('hidden')) { this.wrap.classList.remove('hidden'); this.setHover(true); this.setHover(false); } else if (!this.typing) this.wrap.classList.add('hidden'); },
+  /** something new in it: the lines show (not the box: Roblox's) */
+  wake() { this.lastActivity = performance.now(); },
+  setHover(on) { if (this.hover && !on) this.hoverT = performance.now(); this.hover = on; },
   line(html) {
     const d = document.createElement('div');
     d.className = 'm';
@@ -98,11 +111,16 @@ const Chat = {
     }
   },
   update() {
-    // fade like Roblox when nobody is chatting
-    if (!this.typing && performance.now() - this.lastActivity > 12000 && !this.wrap.classList.contains('faded')) {
-      this.wrap.classList.add('faded');
-      const now = performance.now();
-      for (const m of this.log.children) if (now - (+m.dataset.t) > 30000) m.classList.add('old');
-    }
+    const now = performance.now();
+    // (the pointer taken by the game, turning the camera: not over it any more)
+    if (this.hover && document.pointerLockElement) this.setHover(false);
+    const active = this.typing || this.hover;
+    const bg = active || now - this.hoverT < CHAT_BG_FADE * 1000;
+    if (bg !== this.bgOn) { this.bgOn = bg; this.wrap.classList.toggle('bg', bg); }
+    const quiet = !bg && now - Math.max(this.lastActivity, this.hoverT) > CHAT_TEXT_FADE * 1000;
+    if (quiet !== this.quiet) { this.quiet = quiet; this.wrap.classList.toggle('quiet', quiet); }
+    // over the map vote and the weapon pick (you can chat in them: their ask, 2026-12-16)
+    const ov = G.uiOpen === 'vote' ? 'vote' : G.uiOpen === 'picker' ? 'pick' : '';
+    if (ov !== this.ov) { this.ov = ov; this.wrap.classList.toggle('ov-on', !!ov); this.wrap.classList.toggle('ov-vote', ov === 'vote'); }
   }
 };

@@ -119,7 +119,7 @@ const FFA = {
       b.kills = randInt(0, Math.round(gone / 35)); b.deaths = randInt(0, Math.round(gone / 40)); b.assists = randInt(0, Math.round(gone / 80));
       scores[b.team] = b.kills * FFA_KILL + b.assists * FFA_ASSIST;
     }
-    this.sim = { bots, match: { map: pick(MAPS.arenas), end: Date.now() + (FFA_TIME - gone) * 1000, scores, you: null }, at: 0 };
+    this.sim = { bots, match: { map: pick(ModeMaps.of('ffa')), end: Date.now() + (FFA_TIME - gone) * 1000, scores, you: null }, at: 0 };
     this.on = true;
     Sfx.play('go', 0.6);
     Chat.system(`Free For All server: a match every few minutes with everyone here (${FFA_TIME / 60} minutes, ${FFA_KILL} points an elimination). One's on: watch it and Join, or Quit to wait for the next.`);
@@ -148,7 +148,7 @@ const FFA = {
     const s = this.sim, M = Match;
     if (!s || !s.match || M.mode !== FFA_STATION) return;
     if (M.phase === 'results' || M.phase === 'roundEnd') { s.match = null; s.at = Date.now() + FFA_WAIT * 1000; return; }
-    s.match.map = M.map || s.match.map || pick(MAPS.arenas);
+    s.match.map = M.map || s.match.map || pick(ModeMaps.of('ffa'));
     s.match.scores = Object.assign({}, M.scores);
     if (!s.match.end) s.match.end = Date.now() + (M.phase === 'fight' ? M.roundTime : FFA_TIME) * 1000;
     if (G.player.team) s.match.you = G.player.team;
@@ -178,7 +178,7 @@ const FFA = {
       ph: { p: String(m.p || 'fight'), r: m.r | 0 || 1, end: netEnd(m.ms), sc: m.sc && typeof m.sc === 'object' ? m.sc : null }, dr: m.dr };
     this.eyes = m.e && typeof m.e === 'object' ? m.e : {}; this.eyeId = -1;
     Match.code = String(m.code || '').replace(/[^\w]/g, '').slice(0, 8);
-    const map = voteMap(m.win | 0, m.rs | 0), first = m.id | 0, join = !!m.join;
+    const map = voteMap(m.win | 0, m.rs | 0, ModeMaps.of('ffa', Array.isArray(m.maps) ? m.maps : null)), first = m.id | 0, join = !!m.join;
     Menus.clearUi(); Menus.stopSearch(true);
     UI.curtain(() => { if (Net.match === n && G.state !== 'match') { Match.live(map, n, null, join); if (first) Match.spectate = Net.agentOf(first) || Match.spectate; } });
   },

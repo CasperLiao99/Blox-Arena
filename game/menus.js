@@ -58,7 +58,8 @@ const Menus = {
     const bar = $('mbar');
     const btns = [['backpack', 'Backpack'], ['weapons', 'Weapons'], ['tasks', 'Tasks'], ['shop', 'Shop'], ['pass', 'Pass'], ['settings', 'Settings']];
     // PLAY opens the modes screen (playmenu.js: their ask, 2026-12-10, Rivals' layout)
-    bar.innerHTML = `<button class="mb-play" id="mb-play">${svgI('play')}PLAY</button>`
+    // (beside PLAY: your party's pictures and its +, party.js)
+    bar.innerHTML = `<div class="mb-top"><button class="mb-play" id="mb-play">${svgI('play')}PLAY</button>${Party.barHtml()}</div>`
       + `<div class="mb-row">${btns.map(([k, n], i) => `<button class="mb" data-m="${k}" style="--i:${i}">${svgI(k)}<span>${n}</span><i class="dot hidden"></i></button>`).join('')}</div>`;
     $('mb-play').onclick = () => { if (this.search) this.stopSearch(); else PlayMenu.open(); };
     $('mb-search').onclick = e => { if (e.target.closest('.x')) this.stopSearch(); };
@@ -119,6 +120,9 @@ const Menus = {
     if (id === 'ffa') { this.stopSearch(true); FFA.join(); return; }        // (a server of its own: ffa.js)
     const st = QUEUE_STATIONS.find(s => s.id === id);
     if (!st || Lobby.myPad) return;
+    // (a party: only its leader searches, for all of it; not more of you than a side holds: party.js)
+    if (Party.st && !Party.isLead()) { UI.toast('Only your party\'s leader can search.'); return; }
+    if (Party.st && Party.st.m.length > Math.max(...st.teams)) { UI.toast(`Your party is too big for ${st.label}.`); return; }
     this.search = { st, t: 0, n: 1, need: st.teams.reduce((a, b) => a + b, 0), net: Net.online, wait: rand(3, 6) };
     if (Net.online) Net.send({ t: 'mm', st: st.id });
     this.renderSearch();
@@ -133,6 +137,13 @@ const Menus = {
   /** the server about your search: how many are searching for it, or it's over (st null: stopped,
       or a match was found, and its 'mstart' follows) */
   onSearch(m) {
+    // (your party's leader started a search: yours too)
+    if (!this.search && m.st && Party.st && !Party.isLead() && stationOf(m.st)) {
+      const st = stationOf(m.st);
+      this.search = { st, t: 0, n: Math.max(1, m.n | 0), need: m.need | 0 || st.teams.reduce((a, b) => a + b, 0), net: true, wait: 0, party: true };
+      this.renderSearch();
+      return;
+    }
     const s = this.search;
     if (!s) return;
     if (!m.st) { if (s.net) { this.search = null; this.renderSearch(); } return; }
@@ -174,6 +185,8 @@ const Menus = {
     else if (G.uiOpen === 'servers') UI.closeServers();
     else if (G.uiOpen === 'armory') Armory.close(true);
     else if (G.uiOpen === 'play') PlayMenu.close(true);
+    else if (G.uiOpen === 'party') Party.close(true);
+    else if (G.uiOpen === 'profile') Profile.close(true);
     else if (G.uiOpen === 'menu' && !onPad) UI.toggleMenu(false);
     Social.closePop();                                 // (View Avatar, Send Gift)
     if (!onPad) Social.closeCard();                    // (a player's card doesn't come into the match either)

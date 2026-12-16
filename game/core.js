@@ -58,6 +58,10 @@ const TEAMS = {
   ffa:    { id: 'ffa',    name: 'FFA',    shirt: '#8b5cf6', ui: '#a78bfa', dark: '#6d28d9' }
 };
 
+/** a match's sides, in pad order: two, or three in 1v1v1 / 2v2v2 (server.js SIDES) */
+const TEAM_SIDES = ['blue', 'red', 'green'];
+const sidesOf = st => TEAM_SIDES.slice(0, st && st.teams ? st.teams.length : 2);
+
 const G = {
   t: 0, dt: 0, frame: 0,
   state: 'boot',          // boot | lobby | range | match
@@ -192,6 +196,7 @@ const Settings = {
 const Input = {
   keys: {}, pressedKeys: {}, releasedKeys: {},
   mouse: { x: 0, y: 0, dx: 0, dy: 0, lmb: false, rmb: false, lmbPressed: false, rmbPressed: false, lmbReleased: false, rmbReleased: false, wheel: 0 },
+  zoom: 1,          // this frame's pinch on a touch screen: the camera's distance times this (mobile.js)
   look: { x: 0, y: 0 },
   // (a stick's or the touch joystick's push, held: x right, y forward, -1..1. pad.js, mobile.js)
   stick: { x: 0, y: 0 },          // (not "move": that name is the mouse handler below)
@@ -336,7 +341,7 @@ const Input = {
   released(code) { return !!this.releasedKeys[code]; },
   endFrame() {
     this.pressedKeys = {}; this.releasedKeys = {};
-    this.mouse.dx = 0; this.mouse.dy = 0; this.mouse.wheel = 0; this.look.x = this.look.y = 0;
+    this.mouse.dx = 0; this.mouse.dy = 0; this.mouse.wheel = 0; this.look.x = this.look.y = 0; this.zoom = 1;
     this.mouse.lmbPressed = false; this.mouse.rmbPressed = false; this.mouse.lmbReleased = false; this.mouse.rmbReleased = false;
   }
 };

@@ -271,7 +271,9 @@ const ADM_TOOLS = [
   { k: 'assist', n: 'Handicaps', s: 'Aim assist and auto shoot, as on a phone or a controller', t: 'tog' },
   { k: 'equip', n: 'Equip Weapon', s: 'Any weapon into a new slot after your utility', t: 'pick' },
   { k: 'clear', n: 'Delete Current Weapon', s: 'Off your hotbar; the next one comes out', t: 'act' },
-  { k: 'leave', n: 'Leave Current Match', s: 'So you don\'t have to rejoin the server', t: 'act' }
+  { k: 'leave', n: 'Leave Current Match', s: 'So you don\'t have to rejoin the server', t: 'act' },
+  { k: 'modemaps', n: 'Maps for Each Mode', s: 'Which maps each game mode votes on (modemaps.js)', t: 'act' },
+  { k: 'studio', n: 'Map Studio', s: 'Build and edit maps together, as in Roblox Studio (studio.js)', t: 'act' }
 ];
 const ADM_BUG = 'M9 4.2 7.6 2.8l1.2-1 1.5 1.7A4 4 0 0 1 12 3a4 4 0 0 1 1.7.5l1.5-1.7 1.2 1L15 4.2A4 4 0 0 1 16 7H8a4 4 0 0 1 1-2.8zM6 9h12v6a6 6 0 0 1-12 0zm5.2 1.6v9.3h1.6v-9.3zM2 10h3v1.7H2zm17 0h3v1.7h-3zM2 15h3.4v1.7H2zm16.6 0H22v1.7h-3.4zM2.6 20.4l3.2-2.2 1 1.3-3.2 2.3zm18.8 0-3.2-2.2-1 1.3 3.2 2.3z';
 const ADM_EXTRA_MAX = 5;            // weapons an admin can spawn on top of their four (keys 5 to 9)
@@ -386,6 +388,8 @@ const AdminTools = {
     if (k === 'equip') return this.equip(this.pend.equip);
     if (k === 'clear') return this.deleteWeapon();
     if (k === 'leave') return this.leave();
+    if (k === 'modemaps') { this.close(); G.uiOpen = null; ModeMaps.open(); return; }
+    if (k === 'studio') { this.close(); G.uiOpen = null; StudioUI.openHub(); return; }
     this.on[k] = this.pend[k];
     if (t.net) Net.send({ t: 'adm', k, on: !!this.on[k] });
     if ((k === 'ammo' || k === 'reserve') && G.player && !G.player.unarmed) { UI.onAmmo(); UI.updateHotbarCounts(); }     // (∞ or the counts again)

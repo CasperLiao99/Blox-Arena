@@ -64,18 +64,20 @@ const Net = {
   send(m) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); },
   /** where this game asks to go first: a private server (its link, ?ps=, or the one you were in
       before the link dropped or the page reloaded into an update), or a friend (?join=name: their
-      profile's Join on the website). The link is used once (a reload goes to a public server) */
+      profile's Join on the website), or a party (?pjoin=name: JOIN on their invite, on the website: server.js
+      partyWebAccept). The link is used once (a reload goes to a public server) */
   where() {
     const out = {};
     let ps = this.psWant;
     if (!this.urlUsed) {
       this.urlUsed = true;
       try { const k = JSON.parse(sessionStorage.getItem('wr-ps') || 'null'); sessionStorage.removeItem('wr-ps'); if (!ps && k && typeof k === 'object') ps = k; } catch (e) { /* ignore */ }
-      const q = new URLSearchParams(location.search), code = q.get('ps'), fj = q.get('join');
+      const q = new URLSearchParams(location.search), code = q.get('ps'), fj = q.get('join'), pj = q.get('pjoin');
       if (code && /^[0-9a-f]{32}$/i.test(code)) ps = { code: code.toLowerCase() };
+      else if (pj && /^\w{1,20}$/.test(pj)) { out.pj = pj; ps = null; }
       else if (fj && /^\w{1,20}$/.test(fj)) { out.fj = fj; ps = null; }
-      if (code || fj) {
-        q.delete('ps'); q.delete('join');
+      if (code || fj || pj) {
+        q.delete('ps'); q.delete('join'); q.delete('pjoin');
         try { history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); } catch (e) { /* ignore */ }
       }
     }
@@ -87,7 +89,9 @@ const Net = {
     // (and what the others show of you: level, win streak, name colour, your wraps)
     return { name: Account.user ? Account.shownName() : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
       wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll(),
-      charms: Progress.charmAll(), fins: Progress.finAll(), dq: { nobody: 0, friends: 1 }[s.duelReq] ?? 2 };     // (dq: who may challenge you, Settings)
+      charms: Progress.charmAll(), fins: Progress.finAll(), dq: { nobody: 0, friends: 1 }[s.duelReq] ?? 2,     // (dq: who may challenge you, Settings)
+      // (the small profile's: matches played, and the four weapons held the longest: profile.js)
+      mt: s.stats.matches | 0, mp: Object.entries(s.wstats || {}).filter(([id, w]) => WEAPON_DEFS[id] && w && w.t > 0).sort((p, q) => q[1].t - p[1].t).slice(0, 4).map(([id]) => id) };
   },
   /** your name, look or totals changed */
   sendMe() { if (this.online) this.send(Object.assign({ t: 'me' }, this.me())); },
@@ -119,6 +123,8 @@ const Net = {
         this.clear();
         this.online = true; this.tries = 0;
         setTimeout(() => AdminTools.resend(), 0);             // (an admin's Invincibility, OHKO: admin.js)
+        ModeMaps.onNet(m.mm);                                  // (which maps each mode votes on: modemaps.js)
+        MapStore.onList(m.cm);                                 // (the maps made in the Map Studio: mapstore.js)
         this.id = m.id; this.room = m.room; this.max = m.max || 12;
         // a private server: its owner's, its name. What brings you back if the link drops: the link
         // you came by, else its owner's name (members and friends get in by it)
@@ -161,6 +167,16 @@ const Net = {
       case 'pads': this.pads = m.q && typeof m.q === 'object' ? m.q : null; Lobby.onNetPads(); break;
       // (a match's messages are your own match's, or the one you're watching: you can't be in both)
       case 'mstart': Match.netQueue(m); break;
+      // (parties: party.js)
+      case 'party': Party.onParty(m); break;
+      // (the Map Studio, and the maps made in it: studio.js, mapstore.js)
+      case 'cmaps': MapStore.onList(m.l, m); break;
+      case 'cmap': MapStore.onMap(m); break;
+      case 'sd_list': case 'sd_open': case 'sd_op': case 'sd_cam': case 'sd_sel': case 'sd_who': case 'sd_saved': case 'sd_err': case 'sd_gone': Studio.onNet(m); break;
+      case 'pinvs': Party.onSays(m); break;
+      case 'pin': Party.onInvite(m); break;
+      case 'pinx': Party.onGone(m); break;
+      case 'modemaps': ModeMaps.onNet(m.m, typeof m.by === 'string' ? m.by.slice(0, 40) : ''); break;
       case 'mvote': if (!Spec.on) Match.netVote(m); break;
       case 'mphase': if (Spec.on) Spec.netPhase(m); else Match.netPhase(m); break;
       case 'mload': { const p = this.players.get(m.id); if (p) this.setLoad(p, m.l); break; }
@@ -206,6 +222,8 @@ const Net = {
     this.ps = null;                                // (psWant stays: reconnecting goes back in)
     Menus.onSearch({ st: null });                 // (a search can't go on without the server)
     Social.duelClear();                           // (nor a challenge)
+    Party.clear();                                // (nor a party: the server's gone with it)
+    if (Studio.on) Studio.leave(true);            // (nor the Map Studio: its map is the server's)
     if (Spec.on) Spec.stop(true);                 // nor watching a match
     if (this.match) Match.netLost(!!this.kicked); // a match can't go on without the server
     this.clear();
@@ -393,7 +411,8 @@ const Net = {
       // (kept on its beat: a frame that comes late doesn't push the next update later too)
       this.sendT = Math.max(this.sendT + NET_SEND, NET_SEND * 0.5);
       // (watching the FFA server's match, ffa.js: a spectator, not in its arena: hidden there till you Join)
-      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : G.state === 'spec' || (G.state === 'match' && Match.watching) ? 3 : 2, d: this.state(), ts: Math.round(performance.now()) });
+      // (4: in the Map Studio, studio.js)
+      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : G.state === 'studio' ? 4 : G.state === 'spec' || (G.state === 'match' && Match.watching) ? 3 : 2, d: this.state(), ts: Math.round(performance.now()) });
     }
     // each one drawn behind their newest update, on their own clock (snap), as far as their updates
     // have needed lately (p.want), eased there: a jump would hurry them along or hold them still
@@ -580,13 +599,12 @@ const Net = {
       else if (!none && !(a.ammo[id] > 0)) a.ammo[id] = a.weapon.mag;
     }
   },
-  /** out of the lobby (theirs or yours): not drawn, no name tag */
+  /** out of the lobby (theirs or yours): not drawn, no name tag (nor bubbles: Bubbles.update hides what isn't placed) */
   hide(a) {
     const i = G.agents.indexOf(a);
     if (i >= 0) G.agents.splice(i, 1);
     if (a.rig.root.visible) a.rig.root.visible = false;
-    if (a.tagEl && a.tagShown !== false) { a.tagEl.style.display = 'none'; a.tagShown = false; }
-    if (a.bubbleEl && a.bubbleEl.style.display !== 'none') a.bubbleEl.style.display = 'none';
+    if (a.tagEl && a.tagShown !== false) { a.tagEl.classList.add('off'); a.tagShown = false; }
   },
 
   onChat(m) {

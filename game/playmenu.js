@@ -3,7 +3,8 @@
    2026-12-10: "make the play UI the same typesetting as in these screenshot",
    Rivals' play screen). Rivals is the layout only: our own modes and names, in
    their UI style. A scrolling column: a grid of picture cards (1v1, 2v2, 3v3 on
-   top, the Shooting Range under them, Free For All tall on the right, where Rivals
+   top, 4v4, 5v5, 1v1v1 under them, then 2v2v2 and the Shooting Range: since
+   2026-12-16), Free For All tall on the right, where Rivals
    has Ranked), then a section bar and a wide banner for the server list. The
    pictures are our own characters and guns, posed and drawn once
    (UI.renderToImage), the first time it opens.
@@ -31,6 +32,21 @@ const PS_ART = {
   '3v3': { w: 460, h: 390, fov: 42, cam: [0.3, 6.2, 19], look: [0, 2.6, -3], sky: ['#2f8fa8', '#7a5ad0'], rim: ['#3d8bff', '#ff5a52'],
     figs: [{ t: 'blue', w: 'shotgun', x: -2.8, z: 1, f: [1, 0.5] }, { t: 'blue', w: 'ak', x: -5.6, z: -3, f: [1, 0.3] }, { t: 'blue', w: 'revolver', x: -3.6, z: -8, f: [1, 0.2] },
       { t: 'red', w: 'ak', x: 3, z: 0.6, f: [-1, 0.45] }, { t: 'red', w: 'g17', x: 6, z: -3.6, f: [-1, 0.3] }, { t: 'red', w: 'sniper', x: 3.8, z: -8.6, f: [-1, 0.2] }] },
+  // (4v4, 5v5 and the three-sided ones: their ask, 2026-12-16)
+  '4v4': { w: 460, h: 390, fov: 44, cam: [0.3, 6.6, 20], look: [0, 2.5, -4], sky: ['#3f78c8', '#b45a8c'], rim: ['#3d8bff', '#ff5a52'],
+    figs: [{ t: 'blue', w: 'ak', x: -2.6, z: 1.2, f: [1, 0.5] }, { t: 'blue', w: 'shotgun', x: -5.4, z: -2.2, f: [1, 0.35] }, { t: 'blue', w: 'sniper', x: -3.2, z: -6.6, f: [1, 0.25] }, { t: 'blue', w: 'g17', x: -7, z: -9.4, f: [1, 0.2] },
+      { t: 'red', w: 'mp', x: 2.8, z: 0.8, f: [-1, 0.45] }, { t: 'red', w: 'ak', x: 5.8, z: -2.8, f: [-1, 0.35] }, { t: 'red', w: 'revolver', x: 3.4, z: -7.2, f: [-1, 0.25] }, { t: 'red', w: 'shotgun', x: 7.4, z: -10, f: [-1, 0.2] }] },
+  '5v5': { w: 460, h: 390, fov: 46, cam: [0.2, 7.2, 21], look: [0, 2.4, -5], sky: ['#2c6aa8', '#8a4fc0'], rim: ['#3d8bff', '#ff5a52'],
+    figs: [{ t: 'blue', w: 'shotgun', x: -2.4, z: 1.6, f: [1, 0.5] }, { t: 'blue', w: 'ak', x: -5.2, z: -1.6, f: [1, 0.35] }, { t: 'blue', w: 'g17', x: -2.8, z: -5.4, f: [1, 0.3] },
+      { t: 'blue', w: 'sniper', x: -6.6, z: -8.2, f: [1, 0.2] }, { t: 'blue', w: 'mp', x: -3.4, z: -11.4, f: [1, 0.2] },
+      { t: 'red', w: 'ak', x: 2.6, z: 1.2, f: [-1, 0.45] }, { t: 'red', w: 'mp', x: 5.6, z: -2, f: [-1, 0.35] }, { t: 'red', w: 'shotgun', x: 3, z: -5.8, f: [-1, 0.3] },
+      { t: 'red', w: 'revolver', x: 7, z: -8.8, f: [-1, 0.2] }, { t: 'red', w: 'sniper', x: 3.6, z: -12, f: [-1, 0.2] }] },
+  '1v1v1': { w: 460, h: 390, fov: 36, cam: [0.4, 5, 16], look: [0, 2.6, -1.5], sky: ['#3a8a6a', '#c06aa8'], rim: ['#41d67a', '#ff5a52'],
+    figs: [{ t: 'blue', w: 'ak', x: -3.4, z: 0.6, f: [1, 0.3] }, { t: 'red', w: 'shotgun', x: 3.4, z: 0.2, f: [-1, 0.3] }, { t: 'green', w: 'sniper', x: 0, z: -5.4, f: [0, 1] }] },
+  '2v2v2': { w: 460, h: 390, fov: 42, cam: [0.3, 6.2, 19], look: [0, 2.5, -3.5], sky: ['#2f8f7a', '#7a5ad0'], rim: ['#41d67a', '#3d8bff'],
+    figs: [{ t: 'blue', w: 'ak', x: -3.4, z: 1, f: [1, 0.3] }, { t: 'blue', w: 'g17', x: -6, z: -2.4, f: [1, 0.25] },
+      { t: 'red', w: 'mp', x: 3.4, z: 0.6, f: [-1, 0.3] }, { t: 'red', w: 'revolver', x: 6.2, z: -2.8, f: [-1, 0.25] },
+      { t: 'green', w: 'shotgun', x: -1.2, z: -6.6, f: [0.2, 1] }, { t: 'green', w: 'sniper', x: 1.6, z: -8.8, f: [-0.1, 1] }] },
   ffa: { w: 592, h: 790, fov: 36, cam: [0.2, 5.2, 17], look: [0, 3.2, -3], sky: ['#6d3fd0', '#e07a9a'], rim: ['#a78bfa', '#ffd24a'],
     figs: [{ t: 'yellow', w: 'shotgun', x: -1.9, z: 3.6, f: [0.6, -1] }, { t: 'blue', w: 'ak', x: 2.6, z: 1.6, f: [-1, 0.3] },
       { t: 'green', w: 'sniper', x: -3.8, z: -3.2, f: [1, 0.4] }, { t: 'red', w: 'mp', x: 3.8, z: -5.4, f: [-0.6, 1] }, { t: 'ffa', w: 'revolver', x: 0, z: -10, f: [0.2, 1] }] },
@@ -97,6 +113,10 @@ const PlayMenu = {
       + card('1v1', '', `<b class="ps-t">1v1</b>${n(2)}`)
       + card('2v2', '', `<b class="ps-t">2v2</b>${n(4)}`)
       + card('3v3', '', `<b class="ps-t">3v3</b>${n(6)}`)
+      + card('4v4', '', `<b class="ps-t">4v4</b>${n(8)}`)
+      + card('5v5', '', `<b class="ps-t">5v5</b>${n(10)}`)
+      + card('1v1v1', '', `<b class="ps-t">1v1v1</b><span class="ps-s">Three sides</span>${n(3)}`)
+      + card('2v2v2', '', `<b class="ps-t">2v2v2</b><span class="ps-s">Three sides</span>${n(6)}`)
       + card('range', 'ps-wide', `<b class="ps-t">Shooting Range</b><span class="ps-s">Warm up on the targets, on your own</span>${n(1)}`)
       + card('ffa', 'ps-tall', `<div class="ps-top"><b class="ps-t">Free For All</b><span class="ps-s">Everyone for themselves</span></div>`
         + `<div class="ps-foot"><b>Join any time</b><span>A server of its own · ${ffaMin} minutes · most points wins</span></div>${n(12)}`)

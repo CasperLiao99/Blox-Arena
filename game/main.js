@@ -136,6 +136,7 @@ const Boot = {
         colors: { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants } });
       $('load-s').textContent = 'Building icons and maps…';
       UI.init();
+      Bubbles.init();                       // (chat bubbles: bubbles.js)
       Tasks.init();
       Progress.init();
       Menus.init(); PlayMenu.init();
@@ -143,6 +144,9 @@ const Boot = {
       UI.keyHints(); Input.onScheme.push(() => UI.keyHints());
       Social.init();
       Admin.init();
+      ModeMaps.init();                      // (which maps each mode votes on: modemaps.js)
+      Party.init(); Profile.init();         // (parties, a player's small profile: party.js, profile.js)
+      MapStore.init(); Studio.init();       // (maps made in the Map Studio, and the Studio: mapstore.js, studio.js)
       Lobby.enter();
       World.prewarm();
       addEventListener('pointerdown', () => Sfx.init());
@@ -262,6 +266,7 @@ const Boot = {
     } else if (G.state === 'range') Range.update(dt);
     else if (G.state === 'match') Match.update(dt);
     else if (G.state === 'spec') Spec.update(dt);          // watching someone's match from the lobby
+    else if (G.state === 'studio') Studio.update(dt);      // the Map Studio (studio.js)
     FFA.frame(dt);                      // (the FFA server: its lobby's panel, the made-up one's clock offline: ffa.js)
     FX.update(dt);
     Net.flush();                        // online: this frame's hits (shots above, grenades in FX) go out
@@ -278,6 +283,7 @@ const Boot = {
     Charms.update(dt);                 // (charms swing; a box being opened: unbox.js)
     Unbox.update(dt);
     Menus.update(dt);
+    Profile.update(); Party.update();
     Armory.update(dt);
     Chat.update();
     World.updateSun(p.alive ? p.pos : World.camera.position, dt);
