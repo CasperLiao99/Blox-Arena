@@ -24,7 +24,7 @@ const Range = {
     FX.clearAll();
     const p = G.player;
     p.team = 'range';
-    p.colors = { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
+    p.colors = Avatar.of(Settings.data);
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
     p.unarmed = false;

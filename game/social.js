@@ -15,7 +15,7 @@ const SOC_ICONS = {
   friend: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9c0-3.3 3.1-6 7-6s7 2.7 7 6zm15-9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm1.2 2.1c2.3.5 3.8 2.5 3.8 4.9v2h-4c0-2.6-1-4.9-2.8-6.6.9-.3 2-.4 3-.3z',
   lock: 'M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z',
   shield: 'M12 2 4 5.2V11c0 5 3.4 9.5 8 11 4.6-1.5 8-6 8-11V5.2z',
-  gear: 'M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z'
+  gear: 'M10.07 4.55L10.28 1.74L13.72 1.74L13.93 4.55A7.7 7.7 0 0 1 15.91 5.37L15.91 5.37L18.04 3.53L20.47 5.96L18.63 8.09A7.7 7.7 0 0 1 19.45 10.07L19.45 10.07L22.26 10.28L22.26 13.72L19.45 13.93A7.7 7.7 0 0 1 18.63 15.91L18.63 15.91L20.47 18.04L18.04 20.47L15.91 18.63A7.7 7.7 0 0 1 13.93 19.45L13.93 19.45L13.72 22.26L10.28 22.26L10.07 19.45A7.7 7.7 0 0 1 8.09 18.63L8.09 18.63L5.96 20.47L3.53 18.04L5.37 15.91A7.7 7.7 0 0 1 4.55 13.93L4.55 13.93L1.74 13.72L1.74 10.28L4.55 10.07A7.7 7.7 0 0 1 5.37 8.09L5.37 8.09L3.53 5.96L5.96 3.53L8.09 5.37A7.7 7.7 0 0 1 10.07 4.55ZM12 8.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0 -7z'
 };
 const socSvg = (k, cls) => `<svg class="${cls || 'si'}" viewBox="0 0 24 24"><path d="${SOC_ICONS[k] || MB_ICONS[k]}"/></svg>`;
 const socIcon = k => `<div class="soc-ic">${socSvg(k)}</div>`;
@@ -165,8 +165,8 @@ const Social = {
       whenever your look changed */
   sendPic() {
     if (!this.on) return;
-    const s = Settings.data, colors = { skin: s.skin, shirt: s.shirt, pants: s.pants };
-    const key = 'bloxarena.pic.' + Account.user.name.toLowerCase(), look = [colors.skin, colors.shirt, colors.pants].join();
+    const s = Settings.data, colors = Avatar.of(s);
+    const key = 'bloxarena.pic.' + Account.user.name.toLowerCase(), look = Avatar.key(colors);
     if (lsGet(key) === look) return;
     const head = UI.headshot({ colors }), body = this.bodyShot(colors);
     if (!head || !body) return;
@@ -175,7 +175,7 @@ const Social = {
   /** a picture of a whole avatar, standing (its colours), 200 x 300 */
   bodyShot(colors) {
     this.bodies = this.bodies || {};
-    const key = [colors.skin, colors.shirt, colors.pants].join();
+    const key = Avatar.key(colors);
     if (this.bodies[key]) return this.bodies[key];
     if (!UI.headScene) UI.headshot({ colors });            // (its lit scene)
     const rig = Assets.makeRig('r15', colors), an = new Animator(rig);
@@ -435,11 +435,12 @@ const Social = {
   },
   closePop() {
     this.popEl.classList.add('hidden');
-    if (G.uiOpen === 'soc') G.uiOpen = null;
+    if (G.uiOpen === 'soc') G.uiOpen = GameMenu.on ? 'gmenu' : null;      // (opened from the Esc menu: back to it)
   },
-  /** View Avatar: them standing, their colours, and the wraps on their weapons */
+  /** View Avatar: them standing, their colours, what they wear (avatar.js), and the wraps on their weapons */
   openAvatar(c, p) {
-    const colors = p ? p.colors : { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
+    const colors = p ? p.colors : Avatar.of(Settings.data), nm = Avatar.names(colors);
+    const wear = [['Face', nm.face], ['Hat', nm.hat], ['Glasses', nm.glasses]].filter(x => x[1]);
     const wraps = p ? p.wraps || {} : Progress.wearAll();
     const sw = (l, col) => `<div class="sp-sw"><i style="background:${escapeHtml(String(col || '#888'))}"></i><span>${l}</span></div>`;
     const wl = Object.keys(wraps).filter(k => WEAPON_DEFS[k]).map(k => {
@@ -449,6 +450,7 @@ const Social = {
     this.openPop(`<div class="row-between"><h2>${escapeHtml(c.name)}'s Avatar</h2><button class="btn dark" data-close>CLOSE</button></div>`
       + `<div class="sp-av"><img class="sp-body" src="${this.bodyShot(colors)}" alt=""><div class="sp-side">`
       + `<div class="sub">Colours</div>${sw('Skin', colors.skin)}${sw('Shirt', colors.shirt)}${sw('Pants', colors.pants)}`
+      + `<div class="sub" style="margin-top:12px">Wearing</div>${wear.map(([k, v]) => `<div class="sp-sw"><span>${k}: <b>${escapeHtml(v)}</b></span></div>`).join('')}`
       + `<div class="sub" style="margin-top:12px">Wraps on</div>${wl || '<div class="sp-none">None</div>'}</div></div>`, 'sp-avatar');
   },
   /** Send Gift: cubes only (their ask, 2026-12-13: a wrap given as a gift skipped the Daily Shop and the

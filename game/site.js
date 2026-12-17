@@ -126,6 +126,8 @@
   .nav nav a:hover { background: var(--hover); }
   .nav nav a.on { background: var(--sel); }
   .nav-r { display: flex; align-items: center; gap: 10px; white-space: nowrap; margin-left: auto; }
+  /* the Owner's and admins' three more links (Create, Bans, Reports): a little closer, and the search a little narrower, so they all fit */
+  .nav.many { gap: 14px; } .nav.many nav { gap: 2px; } .nav.many nav a { padding: 8px 9px; } .nav.many .srch { flex-basis: 170px; min-width: 120px; }
   .nav-r .me { display: flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 700; text-shadow: var(--ts); }
   .nav-r .me .av { width: 32px; height: 32px; }
   /* the search bar, in the middle of the top bar (Roblox's): players by name, as you type */
@@ -432,14 +434,15 @@
     const pic = me ? `<img class="av" alt="" src="/pic/${encodeURIComponent(me.name.toLowerCase())}/head.png" data-fb="0">` : '';
     const q = active === 'search' ? (new URLSearchParams(location.search).get('q') || '') : '';
     $('#nav').innerHTML = `<a class="logo" href="/home">BLOX <b>ARENA</b></a><nav>`
-      + link('/home', 'Home', 'home') + (me ? link(profUrl(me.name, me.id), 'Profile', 'me') : '') + link('/friends', 'Friends', 'friends')
-      + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + (me && me.role ? link('/bans', 'Bans', 'bans') : '') + `</nav>`
+      + link('/home', 'Home', 'home') + (me ? link(profUrl(me.name, me.id), 'Profile', 'me') : '') + (me ? link('/my/avatar', 'Avatar', 'avatar') : '') + link('/friends', 'Friends', 'friends')
+      + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + (me && me.role ? link('/create', 'Create', 'create') + link('/bans', 'Bans', 'bans') + link('/reports', 'Reports', 'reports') : '') + `</nav>`
       + `<form class="srch" role="search" action="/search" autocomplete="off"><svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>`
       + `<input type="search" name="q" maxlength="20" placeholder="Search players" aria-label="Search players" spellcheck="false" value="${esc(q)}"><div class="sdrop hidden" role="listbox"></div></form>`
       + `<div class="nav-r"><a class="btn" href="/play">PLAY</a>`
       + (me ? `<a class="me" href="${profUrl(me.name, me.id)}">${pic}<span>${esc(me.dn || me.name)}</span></a>`
         : (active === 'login' ? '' : `<a class="btn dark" href="/login?next=${encodeURIComponent(here())}">LOG IN</a>`)
           + (active === 'signup' ? '' : `<a class="btn dark" href="/signup?next=${encodeURIComponent(here())}">SIGN UP</a>`)) + `</div>`;
+    $('#nav').classList.toggle('many', !!(me && me.role));      // (the Owner's and admins' three more links: CSS .nav.many)
     fallbacks($('#nav'));
     searchBar($('.srch', $('#nav')));
   }
@@ -602,8 +605,9 @@
       + `<a class="panel card" style="--i:1" href="${profUrl(me.name, me.id)}"><b>Profile</b><span>What everyone sees of you</span></a>`
       + `<a class="panel card" style="--i:2" href="/friends"><b>Friends${reqs ? `<span class="dot">${reqs}</span>` : ''}</b><span>${f.length} friend${f.length === 1 ? '' : 's'} · ${on.length} online</span></a>`
       + `<a class="panel card" style="--i:3" href="/private-server"><b>Private Server</b><span>${r.ok && r.ps ? esc(r.ps.name) + (r.ps.on ? '' : ' (closed)') : 'Free: only who you choose'}</span></a>`
-      + `<a class="panel card" style="--i:4" href="/account"><b>Account</b><span>Display name, password, privacy</span></a></div>`
-      + `<div class="panel" style="--i:5"><h2>Friends Online <span class="c">${on.length}</span></h2>`
+      + `<a class="panel card" style="--i:4" href="/my/avatar"><b>Avatar</b><span>Your character's look</span></a>`
+      + `<a class="panel card" style="--i:5" href="/account"><b>Account</b><span>Display name, password, privacy</span></a></div>`
+      + `<div class="panel" style="--i:6"><h2>Friends Online <span class="c">${on.length}</span></h2>`
       + (on.length ? `<div class="list">${on.map((c, i) => friendRow(c, i, true)).join('')}</div>` : '<div class="empty">None of your friends are playing right now.</div>') + '</div>';
     fallbacks(page(), f);
     invDraw();
@@ -1336,6 +1340,16 @@
     });
   }
 
+  // ---------------------------------------------------------------- pages in files of their own
+  /* Create (sitecreate.js) and the Avatar Editor (siteavatar.js) are big and only theirs: the server loads them on their
+     pages only (server.js sitePage), before this; they put themselves in window.SitePages and get these to work with */
+  const KIT = { call, esc, toast, said, busy, twice, page, title, ensureWho, needLogin, nav, here, who, setWho, avatar, fallbacks, profUrl, nameOf, tok, goLogin, modBox, when, $, $$ };
+  function own(name, ...args) {
+    const fn = window.SitePages && window.SitePages[name];
+    if (!fn) { page().innerHTML = '<div class="panel empty">This page didn\'t load: reload it.</div>'; return null; }
+    return fn(KIT, ...args);
+  }
+
   // ---------------------------------------------------------------- which page
   function route() {
     const style = document.createElement('style');
@@ -1347,13 +1361,15 @@
     const me = who();
     active = mi ? (me && +me.id === +mi[1] ? 'me' : '') : mn ? (me && me.name.toLowerCase() === mn[1].toLowerCase() ? 'me' : '')
       : p === '/home' || (p === '/' && !q.get('ps')) ? 'home' : p.startsWith('/friends') ? 'friends' : p === '/private-server' ? 'ps' : p === '/account' ? 'account'
-      : p === '/login' ? 'login' : p === '/signup' ? 'signup' : p === '/search' ? 'search' : p === '/bans' ? 'bans' : '';
+      : p === '/login' ? 'login' : p === '/signup' ? 'signup' : p === '/search' ? 'search' : p === '/bans' ? 'bans' : p === '/reports' ? 'reports'
+        : p.startsWith('/create') ? 'create' : p === '/my/avatar' ? 'avatar' : '';
     frame();
     // (party invites: now, every 20 s while the page is in view, and when it comes back into view)
     if (tok.get()) { invPoll(); setInterval(invPoll, 20000); document.addEventListener('visibilitychange', () => { if (!document.hidden) invPoll(); }); }
     const go = mi ? profile({ id: mi[1] }) : mn ? profile({ name: mn[1] }) : p === '/search' ? search()
       : p === '/friends' ? friends('friends') : p === '/friends/requests' ? friends('requests') : p === '/friends/blocked' ? friends('blocked')
-      : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : p === '/signup' ? signup() : p === '/bans' ? bansPage()
+      : p === '/private-server' ? privateServer() : p === '/account' ? account() : p === '/login' ? login() : p === '/signup' ? signup() : p === '/bans' ? bansPage() : p === '/reports' ? own('reports')
+      : p === '/create' ? own('create', 'maps') : p === '/create/modes' ? own('create', 'modes') : p === '/my/avatar' ? own('avatar')
       : p === '/share' || (p === '/' && q.get('ps')) ? share(q.get('ps')) : p === '/' && q.get('join') ? joinLink(q.get('join')) : home();
     // (the page pops in once; drawn again after a change, it just changes)
     Promise.resolve(go).catch(e => { page().innerHTML = `<div class="panel empty">Something went wrong: ${esc(e && e.message)}</div>`; })

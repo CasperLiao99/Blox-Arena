@@ -93,6 +93,15 @@ class Ragdoll {
       fx.group.add(mesh);
       this.parts.push({ mesh, f: 1, op: new THREE.Vector3(), oq: new THREE.Quaternion(), face: true });
     }
+    // what they wear on their head (avatar.js: a hat, glasses), with the head; it goes as the face does
+    for (const acc of rig.acc || []) {
+      const am = this.mats['acc' + this.parts.length] = acc.material.clone(), mesh = new THREE.Mesh(acc.geometry, am);
+      am.transparent = true;
+      acc.matrixWorld.decompose(mesh.position, mesh.quaternion, _rgV);
+      mesh.castShadow = true;
+      fx.group.add(mesh);
+      this.parts.push({ mesh, f: 1, op: new THREE.Vector3(), oq: new THREE.Quaternion(), face: true });
+    }
     // where each part sits in its frame
     this.fq = RAG_FRAMES.map(() => new THREE.Quaternion());
     this.fxs = RAG_FRAMES.map(() => new THREE.Vector3());          // each bone frame's x, carried over from the last

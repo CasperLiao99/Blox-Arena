@@ -112,10 +112,11 @@ const Boot = {
   /** the bar under the title (0-1) */
   progress(k, ms) { const b = $('load-bar'); if (b) { b.style.transitionDuration = (ms || 300) + 'ms'; b.style.setProperty('--p', k); } },
   async start() {
+    StudioPage.init();                    // (the Map Studio's own page, the website's: studiopage.js)
     const t0 = performance.now(), auto = new URLSearchParams(location.search).has('autostart');
     try {
       // the title's letters pop up one after another (CSS: #loading .t span)
-      $('load-title').innerHTML = [...GAME_TITLE].map((ch, i) => `<span style="--i:${i}">${ch === ' ' ? '&nbsp;' : escapeHtml(ch)}</span>`).join('');
+      $('load-title').innerHTML = [...(StudioPage.on ? 'MAP STUDIO' : GAME_TITLE)].map((ch, i) => `<span style="--i:${i}">${ch === ' ' ? '&nbsp;' : escapeHtml(ch)}</span>`).join('');
       if (!window.THREE) throw new Error('Three.js did not load (check your internet connection).');
       if (!THREE.GLTFLoader) throw new Error('GLTFLoader did not load (check your internet connection).');
       this.progress(0.15);
@@ -133,7 +134,7 @@ const Boot = {
       VM.init({ skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants });
       Chat.init();
       G.player = new Agent({ name: Settings.data.name, team: 'lobby', kind: 'player', loadout: Settings.data.loadout, unarmed: true,
-        colors: { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants } });
+        colors: Avatar.of(Settings.data) });
       $('load-s').textContent = 'Building icons and maps…';
       UI.init();
       Bubbles.init();                       // (chat bubbles: bubbles.js)
@@ -144,8 +145,8 @@ const Boot = {
       UI.keyHints(); Input.onScheme.push(() => UI.keyHints());
       Social.init();
       Admin.init();
-      ModeMaps.init();                      // (which maps each mode votes on: modemaps.js)
       Party.init(); Profile.init();         // (parties, a player's small profile: party.js, profile.js)
+      GameMenu.init();                      // (the Esc menu: gamemenu.js)
       MapStore.init(); Studio.init();       // (maps made in the Map Studio, and the Studio: mapstore.js, studio.js)
       Lobby.enter();
       World.prewarm();
@@ -159,13 +160,14 @@ const Boot = {
       Loop.start(t => this.frame(t));
       G.last = performance.now();
       $('load-s').textContent = '';
-      const wait = auto ? 0 : Math.max(0, LOGO_MS - (performance.now() - t0));
+      const wait = auto || StudioPage.on ? 0 : Math.max(0, LOGO_MS - (performance.now() - t0));
       this.progress(1, Math.max(300, wait));
       if (wait) await new Promise(r => setTimeout(r, wait));
       $('loading').classList.add('out');          // fades away (0.45 s), the title grows a little as it goes
       setTimeout(() => $('loading').classList.add('hidden'), 470);
       G.uiOpen = null;
-      if (Account.user || auto) this.welcome();
+      if (StudioPage.on) StudioPage.start();          // (no game on the Studio's page: straight to the map)
+      else if (Account.user || auto) this.welcome();
       else this.showAuth();
       window.__ready = true;
     } catch (e) {
@@ -225,7 +227,7 @@ const Boot = {
     Settings.load();
     const p = G.player, d = Settings.data;
     p.name = d.name;
-    p.colors = { skin: d.skin, shirt: d.shirt, pants: d.pants };
+    p.colors = Avatar.of(d);
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
     p.loadout = d.loadout.slice();

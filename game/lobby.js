@@ -89,7 +89,7 @@ const Lobby = {
     FX.clearAll();
     const p = G.player;
     p.team = 'lobby';
-    p.colors = { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
+    p.colors = Avatar.of(Settings.data);
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
     p.loadout = Settings.data.loadout.slice(); p.baseN = 4;
@@ -205,6 +205,14 @@ const Lobby = {
   // online the pads are the server's (Net.pads: player ids per pad); offline you plus made-up players
   netIds(pad) { const q = Net.pads && Net.pads[pad.st.id]; return (q && Array.isArray(q.p) && q.p[pad.def.team]) || []; },
   count(pad) { return Net.online ? this.netIds(pad).length : pad.members.length + (this.myPad === pad ? 1 : 0); },
+  /** the avatar booth: the website's Avatar Editor, in a tab of its own (a look saved there is on here at once: net.js 'look') */
+  avatarSite() {
+    if (Menus.onPad()) return;
+    if (!Account.user || !Account.server) { Chat.system('Log in to change your avatar: the Avatar Editor is on the website.'); return; }
+    Input.unlock();
+    const w = window.open('/my/avatar', '_blank');
+    Chat.system(w ? 'The Avatar Editor opened in a new tab: what you change there is on you here at once.' : 'Your browser stopped the new tab: the Avatar Editor is at ' + location.origin + '/my/avatar');
+  },
   /** who is on a pad: [{name, colors, bd: their level and win streak (null: a made-up name)}] */
   people(pad) {
     const me = { name: G.player.name, colors: G.player.colors, bd: Progress.badgeOf(G.player) };
@@ -454,10 +462,10 @@ const Lobby = {
     const near = Math.hypot(p.pos.x - (k.x + 1), p.pos.z - k.z) < 4.5;
     if (this.myPad && Net.online && this.onIt(this.myPad) < 0) UI.prompt(this.count(this.myPad) >= this.myPad.def.size ? 'This side is full' : 'Joining…');
     else if (this.myPad) UI.prompt(null);          // the VS bar at the bottom says it all
-    else if (near) UI.prompt('<b>' + escapeHtml(Binds.label('use')) + '</b> Edit avatar');
+    else if (near) UI.prompt('<b>' + escapeHtml(Binds.label('use')) + '</b> Avatar Editor (on the website)');
     else UI.prompt(null);
     UI.vsBar(G.uiOpen ? null : this.vsInfo());
-    if (!G.uiOpen && !Chat.isTyping() && near && Input.pressed('Act:use')) UI.openAvatar();
+    if (!G.uiOpen && !Chat.isTyping() && near && Input.pressed('Act:use')) this.avatarSite();
     for (const a of G.agents) a.animate(dt, a !== p || PlayerCtl.showBody());
     PlayerCtl.placeCamera(dt);
     p.rig.root.visible = p.alive && PlayerCtl.showBody();

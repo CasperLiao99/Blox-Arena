@@ -181,13 +181,13 @@ const Menus = {
     if (G.uiOpen === 'screen') this.close();
     else if (G.uiOpen === 'loginpop') this.closeLogin();
     else if (G.uiOpen === 'ubres') Unbox.closeResults();
-    else if (G.uiOpen === 'avatar') UI.closeAvatar();
     else if (G.uiOpen === 'servers') UI.closeServers();
     else if (G.uiOpen === 'armory') Armory.close(true);
     else if (G.uiOpen === 'play') PlayMenu.close(true);
     else if (G.uiOpen === 'party') Party.close(true);
     else if (G.uiOpen === 'profile') Profile.close(true);
     else if (G.uiOpen === 'menu' && !onPad) UI.toggleMenu(false);
+    else if ((G.uiOpen === 'gmenu' || GameMenu.on) && !onPad) GameMenu.close(true);
     Social.closePop();                                 // (View Avatar, Send Gift)
     if (!onPad) Social.closeCard();                    // (a player's card doesn't come into the match either)
   },

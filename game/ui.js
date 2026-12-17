@@ -26,7 +26,7 @@ const UI = {
   init() {
     const ids = ['hud', 'score', 'pill', 'killfeed', 'hpbox', 'hp-num', 'hp-bar', 'ammo', 'ammo-cur', 'ammo-max', 'ammo-name',
       'hotbar', 'crosshair', 'hitmarker', 'prompt', 'banner', 'banner-t', 'banner-s', 'spec', 'spec-who', 'hurt', 'flash', 'scope',
-      'lockhint', 'hint-range', 'board', 'vote', 'vote-top', 'vote-maps', 'vsbar', 'vs-row', 'vs-count', 'avatar', 'av-body',
+      'lockhint', 'hint-range', 'board', 'vote', 'vote-top', 'vote-maps', 'vsbar', 'vs-row', 'vs-count',
       'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub',
       'menu', 'results', 'r-title', 'r-sub', 'r-score', 'r-card', 'r-t', 'nametags', 'bubbles', 'cook', 'toast',
       'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body', 'bowchg', 'bc-pct', 'bc-fill',
@@ -44,10 +44,8 @@ const UI = {
     this.makeMapThumbs();
     this.buildCrosshair();
     this.applyLook();
-    $('btn-menu').onclick = () => this.toggleMenu();
+    $('btn-menu').onclick = () => { if (G.uiOpen === 'menu') this.toggleMenu(false); else GameMenu.toggle(); };      // (Roblox's menu: gamemenu.js)
     $('btn-chat').onclick = () => Chat.toggle();
-    $('btn-avatar').onclick = () => { if (G.state === 'lobby') this.openAvatar(); else Chat.system('Edit your avatar in the lobby.'); };
-    $('av-done').onclick = () => this.closeAvatar();
     $('btn-servers').onclick = () => { if (G.uiOpen === 'servers') this.closeServers(); else this.openServers(); };
     $('sv-close').onclick = () => this.closeServers();
     $('servers').addEventListener('mousedown', e => { if (e.target.id === 'servers') this.closeServers(); });
@@ -80,11 +78,11 @@ const UI = {
     addEventListener('keydown', e => {
       if (Chat.isTyping() || G.uiOpen === 'auth') return;
       if (e.code === 'Escape') {
-        if (G.uiOpen === 'avatar') this.closeAvatar();
-        else if (G.uiOpen === 'picker') this.closePicker(false);
+        if (G.uiOpen === 'picker') this.closePicker(false);
         else if (G.uiOpen === 'servers') this.closeServers();
         else if (G.uiOpen === 'menu') this.toggleMenu(false);
-        else if (!G.uiOpen && G.state !== 'studio') this.toggleMenu(true);      // (the Map Studio's Esc is its own: studio.js key)
+        // nothing open: the Esc menu, as Roblox's (their ask, 2026-12-17: gamemenu.js; Settings is its tab). The Map Studio's Esc is its own (studio.js key)
+        else if (!G.uiOpen && G.state !== 'studio') GameMenu.open();
       }
       // (what the key is bound to, Hotkeys: binds.js)
       if (G.uiOpen === 'picker' && this.picker && !e.repeat) for (const g of Binds.of(e.code)) {
@@ -97,7 +95,7 @@ const UI = {
   },
 
   // ------------------------------------------------------------ offscreen renders
-  renderToImage(scene, cam, w, h, transparent, fade) {
+  renderToImage(scene, cam, w, h, transparent, fade, type) {
     const r = World.renderer;
     const rt = new THREE.WebGLRenderTarget(w, h);
     rt.texture.encoding = THREE.sRGBEncoding;
@@ -122,7 +120,7 @@ const UI = {
       for (let x = 0, i = y * w * 4 + 3; x < w; x++, i += 4) img.data[i] *= a;
     }
     g.putImageData(img, 0, 0);
-    return c.toDataURL('image/png');
+    return type ? c.toDataURL(type, 0.86) : c.toDataURL('image/png');      // (type: another kind, a JPEG for a map's picture)
   },
 
   /** two pictures per weapon: `icons` side on (weapon picker, range panel) and `hotIcons` for
@@ -214,23 +212,26 @@ const UI = {
   },
 
   makeMapThumbs() { for (const m of MAPS.arenas) this.makeMapThumb(m); },
-  /** a map's picture (the vote's, the Maps for Each Mode panel's): made again for a map from the Map Studio (mapstore.js) */
-  makeMapThumb(m) {
+  /** a map's picture (the vote's): made again for a map from the Map Studio (mapstore.js). w, h, type: one that size and
+      kind, given back and not kept (the Map Studio's page's, for Create's cards: studiopage.js) */
+  makeMapThumb(m, w, h, type) {
     {
-      const scene = new THREE.Scene();
+      const scene = new THREE.Scene(), R = Math.max(m.size[0], m.size[1]);
       scene.background = new THREE.Color(m.theme.skyHorizon || '#cfe7ff');
       scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x7d828c, 1.0));
       const dl = new THREE.DirectionalLight(0xfff2e0, 1.2); dl.position.set(30, 50, 20); scene.add(dl);
-      const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({ color: m.theme.ground || '#7cb368' }));
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(400, R * 3), Math.max(400, R * 3)), new THREE.MeshLambertMaterial({ color: m.theme.ground || '#7cb368' }));
       ground.rotation.x = -Math.PI / 2; scene.add(ground);
       const geos = [];
       for (const mesh of World.meshesFor(m.boxes)) { geos.push(mesh.geometry); scene.add(mesh); }
-      const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, 400);
-      const R = Math.max(m.size[0], m.size[1]);
+      const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, Math.max(400, R * 4));      // (a big map from the Studio: all of it)
       cam.position.set(R * 0.55, R * 0.62, R * 0.78);
       cam.lookAt(0, 0, 0);
-      this.mapThumbs[m.id] = this.renderToImage(scene, cam, 384, 216, false);
+      const url = this.renderToImage(scene, cam, w || 384, h || 216, false, false, type);
+      if (!w) this.mapThumbs[m.id] = url;
       geos.forEach(g => g.dispose());
+      ground.geometry.dispose(); ground.material.dispose();
+      return url;
     }
   },
 
@@ -820,7 +821,7 @@ const UI = {
   },
   /** a picture of an agent's avatar, head and shoulders (its colours and face); cached per look */
   headshot(a) {
-    const c = a.colors || {}, key = [c.skin, c.shirt, c.pants].join();
+    const c = a.colors || {}, key = Avatar.key(c);
     this.heads = this.heads || {};
     if (this.heads[key]) return this.heads[key];
     if (!this.headScene) {
@@ -1269,15 +1270,6 @@ const UI = {
     if (!silent && G.state !== 'lobby') Input.lock();   // a click on READY counts as the gesture for the lock
   },
 
-  // ------------------------------------------------------------ avatar
-  openAvatar() {
-    if (Menus.onPad()) return;          // (the lobby's: shut on a queue pad)
-    G.uiOpen = 'avatar';
-    Input.unlock();
-    this.el.avatar.classList.remove('hidden');
-    this.renderAvatar();
-    Sfx.play('click', 0.7);
-  },
   // ------------------------------------------------------------ server list (online, in the lobby)
   openServers() {
     if (!Net.online || G.uiOpen || Menus.onPad()) return;
@@ -1307,29 +1299,6 @@ const UI = {
     $('sv-list').querySelectorAll('button[data-r]').forEach(b => b.onclick = () => { Net.joinRoom(+b.dataset.r); this.closeServers(); });
   },
 
-  closeAvatar() {
-    this.el.avatar.classList.add('hidden');
-    if (G.uiOpen === 'avatar') G.uiOpen = null;
-    this.makeIcons('fists');            // the Fists' picture shows your arms: new colours
-    Net.sendMe();                       // and everyone online sees the new look
-    Sfx.play('click', 0.7);
-  },
-  renderAvatar() {
-    const sw = (key, cols) => `<div class="swatches">${cols.map(c => `<button class="sw ${Settings.data[key] === c ? 'on' : ''}" data-k="${key}" data-c="${c}" style="background:${c}"></button>`).join('')}<input type="color" data-k="${key}" value="${Settings.data[key]}" style="width:44px;height:34px;border:0;background:none"></div>`;
-    this.el['av-body'].innerHTML =
-      `<div class="sub">Skin</div>${sw('skin', ['#f5cd30', '#f2c5a0', '#ead2b2', '#cc8e69', '#8c583a', '#5c3a24', '#f2f3f3', '#80bbdb'])}` +
-      `<div class="sub">Shirt (your team colour replaces it in team matches)</div>${sw('shirt', ['#f4f5f7', '#1f2937', '#e84d4d', '#4d7be8', '#44c26b', '#f2b134', '#9b59b6', '#ec6fb4'])}` +
-      `<div class="sub">Pants</div>${sw('pants', ['#2b3445', '#1f2937', '#3b2f2a', '#334155', '#f4f5f7', '#1e3a8a', '#7c2d12', '#365314'])}`;
-    const apply = (k, c) => {
-      Settings.data[k] = c; Settings.save();
-      const p = G.player;
-      p.colors = { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
-      Assets.colorRig(p.rig, p.colors); VM.setColors(p.colors);
-      this.renderAvatar();
-    };
-    this.el['av-body'].querySelectorAll('.sw').forEach(b => b.onclick = () => apply(b.dataset.k, b.dataset.c));
-    this.el['av-body'].querySelectorAll('input[type=color]').forEach(i => i.onchange = () => apply(i.dataset.k, i.value));
-  },
 
   // ------------------------------------------------------------ menu + settings
   toggleMenu(on) {
@@ -1394,7 +1363,7 @@ const UI = {
       return;
     }
     const d = Settings.data, wait = u.dnNext > Date.now() ? new Date(u.dnNext).toLocaleDateString() : '';
-    m.innerHTML = `<div class="ac-top"><img class="ac-pic" src="${this.headshot({ colors: { skin: d.skin, shirt: d.shirt, pants: d.pants } })}" alt="">`
+    m.innerHTML = `<div class="ac-top"><img class="ac-pic" src="${this.headshot({ colors: Avatar.of(d) })}" alt="">`
       + `<div class="ac-who"><div class="ac-dn">${escapeHtml(Account.shownName())}</div><div class="ac-un">@${escapeHtml(u.name)}</div></div>`
       + '<button class="btn dark" id="m-logout">LOG OUT</button></div>'
       + `<div class="ac-row"><span class="ac-k">Display Name</span><span class="ac-v" id="ac-dn">${escapeHtml(Account.shownName())}</span>`

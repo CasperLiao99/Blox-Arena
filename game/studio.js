@@ -52,7 +52,7 @@ const SD_SNAPS = [0, 0.1, 0.25, 0.5, 1, 2, 4];
 const SD_TURNS = [0, 1, 5, 15, 30, 45, 90];
 const SD_NEW_SIZE = 90;           // a new map's first floor (its walls round it: parts like any other)
 const SD_EDGE_H = 120;           // a built-in map's old edge as walls you can't see: how tall (it had none: nothing went over it)
-const SD_SIDES = { a: { n: 'Blue start', c: '#3d8bff' }, b: { n: 'Red start', c: '#ff5a52' }, c: { n: 'Green start', c: '#41d67a' }, f: { n: 'FFA spot', c: '#c084fc' } };
+const SD_SIDES = { a: { n: 'Blue start', c: '#3d8bff' }, b: { n: 'Red start', c: '#ff5a52' }, c: { n: 'Green start', c: '#41d67a' }, d: { n: 'Yellow start', c: '#f2c230' }, f: { n: 'FFA spot', c: '#c084fc' } };
 /** Insert's parts: their size, colour, material, whether they collide, ramp; p: their other properties (sdWithProps).
     The shapes first, as Roblox Studio's Part menu (their ask, 2026-12-17), each as big as Roblox's new one (a Block 4 x 1 x
     2 studs, grey Plastic: 1 unit is 2 studs); then the game's own ready-made ones */
@@ -223,7 +223,6 @@ const Studio = {
   // ---------------------------------------------------------------- the server
   onNet(m) {
     switch (m.t) {
-      case 'sd_list': StudioUI.onList(m); break;
       case 'sd_open': this.onOpen(m); break;
       case 'sd_op': this.onOp(m); break;
       case 'sd_cam': { const w = this.who.get(m.by); if (w) w.cam = m.c; break; }
@@ -231,8 +230,9 @@ const Studio = {
       case 'sd_who': this.onWho(m); break;
       case 'sd_saved': this.saved = true; StudioUI.status(); StudioUI.histSaved(); break;
       case 'sd_hist': StudioUI.onHist(m); break;
-      case 'sd_err': UI.toast(String(m.text || 'Something went wrong.')); Sfx.play('empty', 0.6); break;
-      case 'sd_gone': if (this.on && m.id === this.id) { this.leave(true); UI.toast(`${m.by} deleted this map.`); } else StudioUI.refreshHub(); break;
+      case 'sd_chat': StudioUI.onChat(m); break;
+      case 'sd_err': Sfx.play('empty', 0.6); StudioUI.flash(String(m.text || 'Something went wrong.'), 'err'); StudioPage.fail(String(m.text || '')); break;
+      case 'sd_gone': if (this.on && m.id === this.id) this.leave(true, `${m.by} deleted this map.`); break;
     }
   },
   /** open a map: a draft there already, or one to start (init: { meta, items, base }) */
@@ -251,7 +251,7 @@ const Studio = {
       items.push([sdNewId(), Array.isArray(b[11]) ? sdWithOri(v, b[11]) : v]);
     }
     const sp = map.spawns || {};
-    for (const [k, list] of [['a', sp.a], ['b', sp.b], ['c', sp.c], ['f', sp.ffa]]) for (const s of list || []) items.push([sdNewId(), { sp: k, x: s.x, y: s.y || 0, z: s.z, yaw: s.yaw || 0 }]);
+    for (const [k, list] of [['a', sp.a], ['b', sp.b], ['c', sp.c], ['d', sp.d], ['f', sp.ffa]]) for (const s of list || []) items.push([sdNewId(), { sp: k, x: s.x, y: s.y || 0, z: s.z, yaw: s.yaw || 0 }]);
     // a built-in map kept you in by its size (World's edge); a map from the Studio has no edge of its own (their ask,
     // 2026-12-17: "admin can just make invisible wall"), so that edge comes in as four walls you can't see, Locked, that
     // you can move or take away (the Explorer)
@@ -289,7 +289,6 @@ const Studio = {
     this.who.clear();
     if (!this.on) this.enter(); else { this.loadWorld(); StudioUI.renderRibbon(); }
     for (const w of m.who || []) if (w.id !== Net.id) this.addWho(w);
-    StudioUI.closeHub(true);
     StudioUI.render(); StudioUI.renderWho();
     if (this.who.size) Chat.system(`Editing with ${[...this.who.values()].map(w => w.name).join(', ')}.`);
   },
@@ -400,9 +399,10 @@ const Studio = {
     World.scene.add(this.giz);
     this.tLetGo();
     StudioUI.enter();
+    StudioPage.opened();
   },
-  /** out: back to the lobby (quiet: the server's already let you go) */
-  leave(quiet) {
+  /** out: back to Create on the website (studiopage.js; quiet: the server's already let you go; why: what to say) */
+  leave(quiet, why) {
     if (!this.on) return;
     if (this.testing) this.stopTest(true);
     if (!quiet) Net.send({ t: 'sd_close' });
@@ -414,6 +414,7 @@ const Studio = {
     this.clearOverlays();
     document.body.classList.remove('in-studio');
     StudioUI.leave();
+    if (StudioPage.on) { StudioPage.left(why); return; }
     UI.cover();
     Lobby.enter();
     Lobby.refreshStats();
@@ -434,13 +435,13 @@ const Studio = {
   },
   /** the map as the game plays it (World.load, a test, Publish): the parts in order, the starts by side */
   def() {
-    const boxes = [], sp = { a: [], b: [], c: [], ffa: [] };
+    const boxes = [], sp = { a: [], b: [], c: [], d: [], ffa: [] };
     for (const v of this.view.values()) {
       if (sdIsPart(v)) boxes.push(v);
       else sp[v.sp === 'f' ? 'ffa' : v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw });
     }
     const m = this.meta;
-    return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, boxes, spawns: { a: sp.a, b: sp.b, c: sp.c, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]] };
+    return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, boxes, spawns: { a: sp.a, b: sp.b, c: sp.c, d: sp.d, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]] };
   },
   loadWorld() {
     const d = this.def();
@@ -1061,7 +1062,7 @@ const Studio = {
     this.keys.add(e.code);
     const ctl = e.ctrlKey || e.metaKey;
     const done = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-    if (e.code === 'Escape') { done(); if (StudioUI.closeMenus()) return; if (StudioUI.closeHist()) return; if (this.sel.length) this.select([]); return; }
+    if (e.code === 'Escape') { done(); if (StudioUI.closeMenus()) return; if (this.sel.length) this.select([]); return; }
     if (ctl && e.code === 'KeyZ') { done(); if (e.shiftKey) this.redo(); else this.undo(); return; }
     if (ctl && e.code === 'KeyY') { done(); this.redo(); return; }
     if (ctl && e.code === 'KeyC') { done(); this.copy(); return; }
@@ -1238,5 +1239,6 @@ const Studio = {
     Net.send({ t: 'sd_pub', wp: this.waypoints() });
     this.dirty = true;
     StudioUI.flash('Publishing…');
+    StudioPage.picOf(this.id);           // (its picture, for Create, as it's published)
   }
 };

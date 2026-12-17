@@ -191,6 +191,7 @@ const Account = {
     if (r.token) { this.token = r.token; writeToken(r.token, remember !== false); }
     lsSet('bloxarena.last', r.name);
     this.paid = r.paid || null;
+    this.look = r.look && typeof r.look === 'object' ? r.look : null;     // (your look, from the website's Avatar Editor: Settings.load wears it)
     const key = this.storageKey();
     let local = null;
     try { local = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { local = null; }
@@ -248,7 +249,7 @@ const Account = {
       api('POST', 'logout', { token: this.token });
       dropToken();
     }
-    this.user = null;
+    this.user = null; this.look = null;
     try { localStorage.removeItem('bloxarena.session'); } catch (e) { /* ignore */ }
     setTimeout(() => location.reload(), this.server ? 300 : 0);
   },

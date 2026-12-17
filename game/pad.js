@@ -41,7 +41,9 @@ const Pad = {
     if (any) Input.used('pad');
     if (Input.scheme !== 'pad') { if (this.held) this.release(); this.keep(gp, btn); return; }
     // Menu: the settings, open or shut
-    if (tap(9) && (!G.uiOpen || G.uiOpen === 'menu')) UI.toggleMenu();
+    // Menu: the Esc menu (gamemenu.js), open or shut (Settings, open: shut); in it A, B, X and Y
+    if (tap(9)) { if (G.uiOpen === 'menu') UI.toggleMenu(false); else if (G.uiOpen === 'gmenu') GameMenu.close(); else if (!G.uiOpen) GameMenu.open(); }
+    else if (G.uiOpen === 'gmenu') for (let i = 0; i < 4; i++) if (tap(i)) { GameMenu.padTap(i); break; }
     // the weapons, open: B or its own button (as bound: View) closes it
     if (G.uiOpen === 'picker' && UI.picker && UI.picker.closable) {
       for (let i = 0; i < n; i++) if (tap(i) && (i === 1 || Binds.of('Pad' + i).includes(UI.picker.key))) { UI.closePicker(false); break; }

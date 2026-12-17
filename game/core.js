@@ -143,7 +143,7 @@ const Settings = {
       scBars: true, scDot: false, scColor: '#000000',
       duelReq: 'everyone', recvGifts: true,
       setProfile: 0, setProfiles: [null, null, null],     // (three sets of settings: settings_ui.js)
-      skin: '#f5cd30', shirt: '#f4f5f7', pants: '#2b3445',
+      skin: '#f5cd30', shirt: '#f4f5f7', pants: '#2b3445', face: 'smile', hat: '', glasses: '',      // (your look: the website's Avatar Editor, avatar.js)
       loadout: DEFAULT_LOADOUT.slice(),
       stats: { matches: 0, wins: 0, kills: 0, deaths: 0 },
       wstats: {}          // per weapon: { k: eliminations (Flashbang: enemies blinded), t: seconds held, lt: seconds in your loadout } (matches only)
@@ -164,6 +164,7 @@ const Settings = {
       }
     } catch (e) { /* private mode: keep defaults */ }
     if (Account.user) this.data.name = Account.shownName();      // (your Display Name)
+    if (Account.user && Account.look) Object.assign(this.data, Avatar.clean(Account.look));     // (your look: the website's Avatar Editor keeps it on the account)
     if (!FPS_CAPS.includes(this.data.fpsCap)) this.data.fpsCap = 60;
     // the default went from 240 to 60 (2026-12-09): every save starts on 60 once (a 240 kept from
     // before can't be told apart from one picked), then whatever you pick stays

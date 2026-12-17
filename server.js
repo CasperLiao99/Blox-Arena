@@ -61,7 +61,8 @@ function serveFile(req, res) {
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (e) { res.writeHead(400); res.end(); return; }
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); res.end('ok ' + VERSION); return; }   // for the host's health check
   // (the game is at /play: / is the website's, Roblox's way. /index.html still opens it)
-  if (p === '/play') p = '/index.html';
+  // (/studio too: the game's page, opened as the Map Studio, the website's: game/studiopage.js)
+  if (p === '/play' || p === '/studio') p = '/index.html';
   if (!/^\/(index\.html|game\/[\w-]+\.js)$/.test(p)) { res.writeHead(404); res.end('Not found'); return; }
   const file = path.join(ROOT, p);
   fs.stat(file, (err, st) => {
@@ -173,9 +174,26 @@ function newRoom(ps, psName, psOwner, ffa) {
 }
 const cleanName = n => String(n || '').replace(/[^\w ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20) || 'Guest';
 const HEX = /^#[0-9a-fA-F]{6}$/;
+/* the faces, hats and glasses there are (game/avatar.js, read once: a look's are checked against them) */
+let avIds = null;
+function avIdsOf() {
+  if (avIds) return avIds;
+  avIds = { face: new Set(), hat: new Set(), glasses: new Set() };
+  try {
+    const src = fs.readFileSync(path.join(ROOT, 'game', 'avatar.js'), 'utf8');
+    for (const [k, name] of [['face', 'AV_FACES'], ['hat', 'AV_HATS'], ['glasses', 'AV_GLASSES']]) {
+      const i = src.indexOf('const ' + name + ' = ['), j = src.indexOf('\nconst ', i + 10);
+      if (i >= 0) for (const x of src.slice(i, j).matchAll(/\n {2}\['([a-z0-9]{1,16})', '/g)) avIds[k].add(x[1]);
+    }
+  } catch (e) { log('avatar.js not read: ' + e.message); }
+  return avIds;
+}
+/** a look (a player's colours, and what they wear: avatar.js): only what there is */
 function cleanColors(c) {
   c = c && typeof c === 'object' ? c : {};
-  return { skin: HEX.test(c.skin) ? c.skin : '#f5cd30', shirt: HEX.test(c.shirt) ? c.shirt : '#2f6fdb', pants: HEX.test(c.pants) ? c.pants : '#2b3445' };
+  const ids = avIdsOf();
+  return { skin: HEX.test(c.skin) ? c.skin : '#f5cd30', shirt: HEX.test(c.shirt) ? c.shirt : '#2f6fdb', pants: HEX.test(c.pants) ? c.pants : '#2b3445',
+    face: ids.face.has(c.face) ? c.face : 'smile', hat: ids.hat.has(c.hat) ? c.hat : '', glasses: ids.glasses.has(c.glasses) ? c.glasses : '' };
 }
 const count = v => Math.max(0, Math.min(1e7, Math.floor(+v) || 0));
 /** a name nobody else in the room has (two tabs with the same saved guest name: "Guest12 2") */
@@ -971,7 +989,7 @@ function mmForm(k, list) {
    keeps its id (arena, docks...): published, it takes that map's place; Unpublish puts the built-in one back.
    A part: [x, y, z, sizeX, sizeY, sizeZ, colour, material, collides, ramp (0 or the side it rises toward), name?,
    orientation?] (orientation: Roblox's, [x, y, z] degrees, at any angle: their answer, 2026-12-17; left out while it's
-   0, 0, 0, the name '' before it when there's none); a start: { sp: 'a' (blue) | 'b' (red) | 'c' (green) | 'f' (FFA), x,
+   0, 0, 0, the name '' before it when there's none); a start: { sp: 'a' (blue) | 'b' (red) | 'c' (green) | 'd' (yellow) | 'f' (FFA), x,
    y, z, yaw }. Each draft keeps its history (their ask, 2026-12-17: "leave a map update who did and who published the
    map history"): who made it, who changed it and how much, who published and unpublished it (sdLog) */
 // (the materials: game/matlib.js's MAT_LIST, read from it so the two never differ; the old list if it can't be read)
@@ -1018,7 +1036,7 @@ function sdItem(v) {
     }
     return out;
   }
-  if (v && typeof v === 'object' && ['a', 'b', 'c', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10))
+  if (v && typeof v === 'object' && ['a', 'b', 'c', 'd', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10))
     return { sp: v.sp, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
   return null;
 }
@@ -1180,7 +1198,7 @@ function cmapsTell(extra) {
 async function sdPublish(p, m) {
   const s = sdOf(p);
   if (!s) return;
-  const d = s.d, boxes = [], sp = { a: [], b: [], c: [], f: [] };
+  const d = s.d, boxes = [], sp = { a: [], b: [], c: [], d: [], f: [] };
   let mx = 10, mz = 10;            // (how far out it reaches: its size, for its picture, its ground and its bots. No edge: open)
   for (const v of s.items.values()) {
     if (Array.isArray(v)) {
@@ -1201,9 +1219,10 @@ async function sdPublish(p, m) {
   const old = cmapList.find(e => e.id === d.id), rev = Math.max(old ? old.rev : 0, d.pubs | 0) + 1, at = Date.now();
   d.pubs = rev;
   const def = { id: d.id, name: d.meta.name, size, open: 1, theme: d.meta.theme, boxes,
-    spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.f) },
+    spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.d, sp.f) },
     exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by: p.dn || p.name, at };
   if (sp.c.length) def.spawns.c = sp.c;
+  if (sp.d.length) def.spawns.d = sp.d;          // (yellow: a fourth side's, their ask 2026-12-17)
   await Store.set('cmap:l:' + d.id, def);
   cmapCache.set(d.id, def);
   cmapList = cmapList.filter(e => e.id !== d.id).concat({ id: d.id, name: def.name, rev, by: def.by, at, base: def.base });
@@ -1236,8 +1255,79 @@ async function sdDelete(p, m) {
   const e = sdIdx.find(x => x.id === id);
   if (e) sdIndexSet({ id }, true);
   if (cmapList.some(x => x.id === id)) await sdUnpublish(p, { id });
+  if (mpicIdx[id]) { delete mpicIdx[id]; mpicCache.delete(id); Store.del('mpic:' + id).catch(() => {}); mpicSaveIdx(); }
   log(`${p.name} deleted map ${id}`);
   sdList(p);
+}
+// ------------------------------------------------------------------ the Map Studio's page, and Create (the website's)
+/* The Map Studio is the website's (their ask, 2026-12-17: "I want the edit maps is in website's create section and not in
+   game"; Maps for Each Mode too, out of the game's Admin Tools): Create (/create, game/site.js) lists the maps, and its Edit
+   opens the Studio's own page (/studio?map=<id>, game/studiopage.js). That page runs the game's engine but no game: it says
+   hello as a studio (studioHello), so it joins no server, nobody sees it in one, and the account's game somewhere else
+   isn't taken over by it (one game per account is for playing). Each map's picture (Create's cards, Maps for Each Mode) is
+   drawn by the Studio's page and kept here (mpic:<id>; mpic:idx: when each was drawn) */
+const BUILT_MAPS = (() => {          // (the game's own maps, game/maps.js: their ids and names)
+  try { return [...fs.readFileSync(path.join(ROOT, 'game', 'maps.js'), 'utf8').matchAll(/id: '([a-z0-9_-]+)', name: '([^']+)'/g)].map(m => ({ id: m[1], name: m[2] })); } catch (e) { return []; }
+})();
+const MODE_DEFAULTS = (() => {       // (game/modemaps.js MODE_MAP_DEFAULTS: a mode's maps till an admin says otherwise)
+  const out = {};
+  try {
+    const t = fs.readFileSync(path.join(ROOT, 'game', 'modemaps.js'), 'utf8'), a = t.indexOf('const MODE_MAP_DEFAULTS'), b = t.indexOf('};', a);
+    if (a >= 0) for (const m of t.slice(a, b).matchAll(/^\s*'?([a-z0-9]+)'?: \[([^\]]*)\]/gm)) out[m[1]] = [...m[2].matchAll(/'([a-z0-9_-]+)'/g)].map(x => x[1]);
+  } catch (e) { /* none: every map in every mode */ }
+  return out;
+})();
+/** a Studio page's hello: its login (the Owner's or an admin's), checked; no server to join */
+async function studioHello(p, m) {
+  p.studio = true;
+  p.did = typeof m.did === 'string' && DID.test(m.did) ? m.did : null;
+  p.colors = cleanColors(m.colors);
+  const a = Store.on && isToken(m.tok) ? await sessionAccount(m.tok).catch(() => null) : null;
+  await bansLoad().catch(() => null);
+  if (p.conn.dead) return;
+  const b = banOn(a && a.key, p.did);
+  if (b) { sendOut(p, banMsg(b)); return; }
+  p.acct = a ? a.key : null; p.uname = a ? a.name : null; p.uid = a ? a.id || null : null; p.dn = a ? shownName(a) : null; p.role = roleOf(a);
+  p.name = p.want = p.dn || 'Guest';
+  if (!isStaff(p)) { p.conn.send({ t: 'studio_no', why: a ? 'staff' : 'login' }); return; }
+  p.conn.send({ t: 'studio_ok', id: p.id, name: p.name, role: p.role, v: VERSION, cm: cmapList, mm: modeMaps, pics: mpicIdx, built: BUILT_MAPS.map(e => e.id) });
+  log(`${p.name} opened the Map Studio`);
+}
+/** someone on the website, as the Studio's functions want a player (their name; nothing to send them) */
+const asPlayer = me => ({ id: 0, name: me.name, dn: shownName(me), role: roleOf(me), sd: null, conn: { send() {}, close() {}, dead: true } });
+/** which maps each mode votes on, changed (m: { mode: [map ids] }; null: the games' own): kept, and every game told */
+function modeMapsSet(m, by) {
+  modeMaps = cleanModeMaps(m);
+  Store.set('cfg:modemaps', modeMaps).catch(e => log('mode maps not saved: ' + e.message));
+  const t = JSON.stringify({ t: 'modemaps', m: modeMaps, by });
+  for (const c of conns) c.send(t);
+  log(`${by} changed the maps for each mode`);
+}
+let mpicIdx = {};                    // map id -> when its picture was drawn
+const mpicCache = new Map();
+let mpicSaveT = null;
+function mpicSaveIdx() { clearTimeout(mpicSaveT); mpicSaveT = setTimeout(() => Store.set('mpic:idx', mpicIdx).catch(e => log('map pictures\' list not saved: ' + e.message)), 1500); }
+/** a map's picture from the Studio's page ({ id, d: a JPEG data URL }): one of the game's maps, a draft or a published one */
+function mpicPut(p, m) {
+  const id = typeof m.id === 'string' && SD_ID.test(m.id) ? m.id : null;
+  if (!id || typeof m.d !== 'string' || m.d.length > 260000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.d)) return;
+  if (!BUILT_MAPS.some(e => e.id === id) && !sdIdx.some(e => e.id === id) && !cmapList.some(e => e.id === id)) return;
+  if (limited('p:' + p.id, 'mpic', 40, 600000)) return;
+  const at = Date.now();
+  mpicIdx[id] = at;
+  mpicCache.set(id, { d: m.d, at });
+  if (mpicCache.size > 60) mpicCache.delete(mpicCache.keys().next().value);
+  Store.set('mpic:' + id, { d: m.d, at }).catch(e => log('map picture not saved: ' + e.message));
+  mpicSaveIdx();
+}
+async function mpicFile(req, res, id) {
+  let e = mpicCache.get(id);
+  if (!e && mpicIdx[id]) { e = await Store.get('mpic:' + id).catch(() => null); if (e) mpicCache.set(id, e); }
+  if (!e) { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end(); return; }
+  const buf = Buffer.from(String(e.d).split(',')[1] || '', 'base64');
+  const v = new URL(req.url, 'http://x').searchParams.get('v');
+  res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': v ? 'public, max-age=604800, immutable' : 'no-cache' });
+  res.end(req.method === 'HEAD' ? undefined : buf);
 }
 /** a published map, for a game that hasn't got it (or has an older one) */
 async function cmapSend(p, id) {
@@ -1320,10 +1410,13 @@ function onMessage(p, text) {
   let m;
   try { m = JSON.parse(text); } catch (e) { return; }
   if (!m || typeof m !== 'object') return;
+  // (a Studio page: the Map Studio's messages, and the published maps', nothing a game sends)
+  if (p.studio && !(typeof m.t === 'string' && (m.t.startsWith('sd_') || m.t === 'cmap'))) return;
   switch (m.t) {
     case 'hello':
       if (p.room || p.hello) return;
       p.hello = true;
+      if (m.studio) { studioHello(p, m).catch(e => { log('studio hello: ' + e.message); p.conn.close(1011); }); break; }
       hello(p, m).catch(e => { log('hello: ' + e.message); if (!p.room && !p.conn.dead && !p.kicked) enter(p, pickRoom(0)); });
       break;
     case 'auth':     // logged in / out since: the account this game is now
@@ -1332,7 +1425,7 @@ function onMessage(p, text) {
     case 'me':       // new name, look or totals
       if (!p.room) return;
       p.want = p.acct && p.dn ? p.dn : cleanName(m.name); p.name = uniqueName(p.room, p.want, p);     // (logged in: their Display Name)
-      p.colors = cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
+      p.colors = p.look || cleanColors(m.colors); p.wins = count(m.wins); p.kills = count(m.kills);
       if (DEVICES.includes(m.dev)) p.dev = m.dev;
       cleanBadges(p, m);
       toRoom(p.room, Object.assign({ t: 'me' }, info(p)));
@@ -1376,12 +1469,7 @@ function onMessage(p, text) {
       break;
     }
     case 'modemaps': {   // the Owner or an admin: which maps each mode votes on ({ m: { mode: [map ids] } }: game/modemaps.js)
-      if (!isStaff(p)) return;
-      modeMaps = cleanModeMaps(m.m);
-      Store.set('cfg:modemaps', modeMaps).catch(e => log('mode maps not saved: ' + e.message));
-      const s = JSON.stringify({ t: 'modemaps', m: modeMaps, by: p.dn || p.name });
-      for (const c of conns) c.send(s);
-      log(`${p.name} changed the maps for each mode`);
+      if (isStaff(p)) modeMapsSet(m.m, p.dn || p.name);
       break;
     }
     case 'vote': {   // map vote: 0 = Random, 1.. = the match's maps (mt.maps; null: the mode's default list, game/modemaps.js)
@@ -1441,6 +1529,15 @@ function onMessage(p, text) {
       break;
     }
     case 'lup': if (p.ldead) { p.ldead = 0; p.lhp = MAX_HP; } break;      // up again after a death in the lobby
+    // Respawn (the Esc menu's: game/gamemenu.js), in the lobby: you go down for everyone there, as a death in it (nobody's
+    // kill: a = you), and get up again as after one ('lup')
+    case 'lreset':
+      if (!inLobby(p) || p.ldead) return;
+      p.lhp = 0; p.ldead = now;
+      toLobby(p.room, { t: 'lkill', v: p.id, a: p.id, w: '', h: 0, g: null });
+      break;
+    // Report (the Esc menu's): a player in your server, or something wrong with the game
+    case 'report': reportIn(p, m).catch(e => { log('report: ' + e.message); p.conn.send({ t: 'rep', ok: false, error: 'That didn\'t send: try again in a moment.' }); }); break;
     case 'mleave': leaveMatch(p); if (p.room && p.room.ffa) p.ffaAuto = false; break;      // (an FFA server: to its lobby)
     case 'adm': {    // the Owner's or an admin's own switches kept here (admin.js AdminTools): k 'god' (Invincibility:
                      // no hurt to them), 'ohko' (their hits take everything); on: true or false
@@ -1504,6 +1601,17 @@ function onMessage(p, text) {
     case 'sd_unpub': if (isStaff(p)) sdUnpublish(p, m).catch(e => log('unpublish: ' + e.message)); break;
     case 'sd_hist': if (isStaff(p)) sdHist(p, m).catch(e => log('map history: ' + e.message)); break;
     case 'sd_del': if (p.role === 'owner') sdDelete(p, m).catch(e => log('map delete: ' + e.message)); break;
+    case 'sd_chat': {   // Team Create's chat (their ask, 2026-12-17: Roblox Studio's): to everyone with that map open
+      const s = sdOf(p);
+      if (!s || now - (p.chatT || 0) < 400) return;
+      const t = String(m.text || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200);
+      if (!t) return;
+      p.chatT = now;
+      const w = s.members.get(p);
+      sdSend(s, { t: 'sd_chat', id: p.id, name: p.dn || p.name, c: w ? w.c : '#ffffff', text: t, at: now });
+      break;
+    }
+    case 'sd_pic': if (isStaff(p)) mpicPut(p, m); break;
     case 'cmap': cmapSend(p, m.id).catch(e => log('map send: ' + e.message)); break;
     case 'pkick': case 'plead': {    // the leader: {id} out of the party, or the leader now
       const pt = p.party, t = pt && pt.lead === p ? pt.members.find(o => o.id === +m.id && o !== p) : null;
@@ -1530,6 +1638,8 @@ function onMessage(p, text) {
       const t = String(m.text || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 150);
       if (!t) return;
       p.chatT = now;
+      (p.said || (p.said = [])).push([now, t]);              // (their last lines: a report about them carries them)
+      if (p.said.length > REPORT_SAID) p.said.shift();
       toRoom(p.room, { t: 'chat', id: p.id, name: p.name, text: t });
       break;
     }
@@ -1836,7 +1946,7 @@ async function byId(id) {
 }
 /** who you are, for the game: Username, User ID and Display Name; dnNext: when the display name can
     be changed again (0: now); role: 'owner', 'admin' or null (roleOf) */
-const whoOf = a => ({ name: a.name, id: a.id || null, dn: shownName(a), dnNext: a.dnAt ? a.dnAt + DN_DAYS * 86400000 : 0, role: roleOf(a) });
+const whoOf = a => ({ name: a.name, id: a.id || null, dn: shownName(a), dnNext: a.dnAt ? a.dnAt + DN_DAYS * 86400000 : 0, role: roleOf(a), look: a.look || null });
 async function putAccount(a) {
   remember(accCache, a.key, a);
   // not written (the database didn't answer): this server's copy goes too, so the next read is the
@@ -2122,6 +2232,7 @@ async function api(req, res, name) {
       if (!a) return sendJson(res, 401, { ok: false, error: 'Logged out.' });
       if (!d || typeof d !== 'object' || Array.isArray(d)) return sendJson(res, 400, { ok: false, error: 'Bad save.' });
       a.data = d; a.data.name = shownName(a); a.savedAt = +d.savedAt || Date.now();
+      if (a.look) Object.assign(a.data, a.look);      // (the look's the website's: a game's older copy doesn't change it)
       await putAccount(a);
       return sendJson(res, 200, { ok: true, paid: paidOf(a) });
     }
@@ -2208,7 +2319,10 @@ async function handle(req, res) {
     // home page (their ask, 2026-12-09; it was a black page that said you'd left)
     if (p === '/left') { res.writeHead(302, { Location: '/home', 'Cache-Control': 'no-store' }); res.end(); return; }
     // (the game is /play; /play/ would load its scripts from the wrong folder)
-    if (p === '/play/') { res.writeHead(301, { Location: '/play' + new URL(req.url, 'http://x').search }); res.end(); return; }
+    if (p === '/play/' || p === '/studio/') { res.writeHead(301, { Location: p.slice(0, -1) + new URL(req.url, 'http://x').search }); res.end(); return; }
+    // a map's picture (/mappic/<id>.jpg; ?v=: when it was drawn, kept a week): the Studio's page draws them (mpicPut)
+    const mq = /^\/mappic\/([a-z0-9_-]{1,24})\.jpg$/.exec(p);
+    if (mq && (req.method === 'GET' || req.method === 'HEAD')) { await mpicFile(req, res, mq[1]); return; }
     if ((req.method === 'GET' || req.method === 'HEAD') && SITE.test(p)) { sitePage(req, res); return; }
     // a profile's address is Roblox's, by User ID: /users/<id>/profile (their ask, 2026-12-09). The
     // one by username (older links) goes there
@@ -2272,7 +2386,7 @@ function levelOf(xp) {
 /** what anyone may see of an account: small (lists) or full (its profile page) */
 function cardOf(a, full) {
   const d = a.data && typeof a.data === 'object' ? a.data : {}, st = d.stats && typeof d.stats === 'object' ? d.stats : {};
-  const c = { n: a.name, dn: shownName(a), id: a.id || 0, c: cleanColors({ skin: d.skin, shirt: d.shirt, pants: d.pants }), lv: levelOf(d.xp), pic: a.pic ? a.pic.at : 0 };
+  const c = { n: a.name, dn: shownName(a), id: a.id || 0, c: cleanColors(a.look || d), lv: levelOf(d.xp), pic: a.pic ? a.pic.at : 0 };
   if (!full) return c;
   const wo = {}, on = d.wrapOn && typeof d.wrapOn === 'object' ? d.wrapOn : {};
   for (const k of Object.keys(on).slice(0, 16)) if (ID.test(k) && typeof on[k] === 'string' && WID.test(on[k] === '*' ? 'x' : on[k])) wo[k] = on[k];
@@ -2380,6 +2494,8 @@ function setAcct(p, a) {
     tellFriends(p.acct);
   }
   p.acct = key; p.uname = a ? a.name : null; p.uid = a ? a.id || null : null; p.dn = a ? shownName(a) : null; p.role = roleOf(a);
+  p.look = a && a.look ? cleanColors(a.look) : null;           // (the website's Avatar Editor's: lookSet)
+  if (p.look) p.colors = p.look;
   if (key && p.gid) { const was = owner.get(key); if (was && was !== p.gid) kicked.set(was, Date.now()); owner.set(key, p.gid); }
   if (key) for (const o of [...(online.get(key) || [])]) if (o !== p) takeOver(o, p);    // (one game per account: first, so its name is free)
   if (a) { p.want = p.dn; if (p.room) p.name = uniqueName(p.room, p.want, p); }      // (shown as their Display Name)
@@ -2430,6 +2546,52 @@ function bansSave() {
   return Store.set('bans', bans);
 }
 const banLive = (b, now) => !b.off && (!b.until || b.until > (now || Date.now()));
+/* reports (their ask, 2026-12-17: Roblox's Esc menu, and its Report tab; game/gamemenu.js). A player's: who, why,
+   what more, the last things the one reported said in the server (from here, not from the game that sent it), and
+   where. Or something wrong with the game. The Owner and admins read them on the website (/reports:
+   game/sitereports.js) and mark them done. The latest REPORT_MAX are kept, the done ones going first */
+const REPORT_MAX = 500, REPORT_SAID = 8, REPORT_TEXT = 300;
+const REPORT_WHY = { cheat: 'Cheating or exploiting', bully: 'Bullying or harassment', chat: 'Swearing or rude chat', name: 'A bad name or avatar',
+  scam: 'Scamming', team: 'Teaming in Free For All', other: 'Something else' };
+let reports = null, reportsAt = 0, reportsP = null;
+function reportsLoad(fresh) {
+  if (!Store.on) return Promise.resolve(reports || (reports = { n: 1, list: [] }));
+  if (reports && !fresh && Date.now() - reportsAt < 30000) return Promise.resolve(reports);
+  if (!reportsP) reportsP = Store.get('reports').then(v => { reports = v && Array.isArray(v.list) ? v : reports || { n: 1, list: [] }; reportsAt = Date.now(); return reports; })
+    .finally(() => { reportsP = null; });
+  return reportsP;
+}
+function reportsSave() {
+  let over = reports.list.length - REPORT_MAX;
+  if (over > 0) {
+    const drop = new Set(reports.list.filter(r => r.done).slice(0, over));
+    over -= drop.size;
+    for (const r of reports.list) { if (over <= 0) break; if (!r.done && !drop.has(r)) { drop.add(r); over--; } }
+    reports.list = reports.list.filter(r => !drop.has(r));
+  }
+  return Store.set('reports', reports);
+}
+/** a player's report ({kind: 'p', id: who in your server, why, text} or {kind: 'g', text}): kept, and the game told ('rep') */
+async function reportIn(p, m) {
+  const say = (ok, error) => p.conn.send(ok ? { t: 'rep', ok: true } : { t: 'rep', ok: false, error });
+  if (!p.room) return;
+  if (limited(p.acct ? 'acct:' + p.acct : 'dev:' + (p.did || 'p' + p.id), 'report', 10, 3600000)) return say(false, 'That\'s a lot of reports: wait a while before the next.');
+  const kind = m.kind === 'g' ? 'g' : 'p';
+  const text = String(m.text == null ? '' : m.text).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, REPORT_TEXT);
+  const why = kind === 'p' ? (Object.prototype.hasOwnProperty.call(REPORT_WHY, m.why) ? m.why : '') : '';
+  const them = kind === 'p' ? p.room.players.get(+m.id) : null;
+  if (kind === 'p' && (!them || them === p)) return say(false, 'They\'re not in this server any more.');
+  if (kind === 'p' && !why) return say(false, 'Pick what they did.');
+  if (kind === 'g' && text.length < 4) return say(false, 'Tell us what\'s wrong.');
+  const d = await reportsLoad(true), r = p.room;
+  const who = o => ({ n: o.uname || null, dn: o.dn || o.name, uid: o.uid || 0 });
+  d.list.push({ id: d.n++, at: Date.now(), kind, why, text, by: who(p), who: them ? who(them) : null,
+    said: them ? (them.said || []).slice(-REPORT_SAID) : [],
+    where: { room: r.id, ps: !!r.ps, ffa: !!r.ffa, match: !!(p.match || (them && them.match)) }, done: null });
+  await reportsSave();
+  log(`report: ${p.uname || 'a guest'} reported ${them ? (them.uname || them.name) + ' (' + why + ')' : 'the game'}`);
+  say(true);
+}
 /** the ban keeping this account or this device out now (null: none) */
 function banOn(key, did) {
   if (!bans || (!key && !did)) return null;
@@ -2650,7 +2812,93 @@ function mailOf(a) {
 
 /** /api/<name> for friends, profiles, private servers and gifts: (me: the logged-in account, m: the
     request) -> the answer. Only 'profile' and 'search' work logged out */
+/* The Avatar Editor (their ask, 2026-12-17: the website's, as Roblox's; not in the game any more): your look is kept on
+   your account (a.look: colours, a face, a hat, glasses) and goes into your save too, so every copy of it agrees. Your game,
+   if it's open, wears it at once (net.js 'look'), and everyone in its server sees it. Characters: looks you saved, by name,
+   to wear again (a.outfits, 30 at most) */
+const OUTFIT_MAX = 30;
+const lookOf = a => cleanColors(a.look || (a.data && typeof a.data === 'object' ? a.data : {}));
+const outfitsOf = a => (Array.isArray(a.outfits) ? a.outfits : []).map(o => ({ id: o.id, name: o.name, look: cleanColors(o.look), at: o.at || 0 }));
+function lookSet(a, look) {
+  a.look = look;
+  if (a.data && typeof a.data === 'object') Object.assign(a.data, look);
+  for (const o of online.get(a.key) || []) {
+    o.look = look; o.colors = look;
+    o.conn.send({ t: 'look', look });
+    if (o.room) toRoom(o.room, Object.assign({ t: 'me' }, info(o)));
+  }
+}
 const SOCIAL = {
+  // ---- the Avatar Editor (/my/avatar: game/siteavatar.js)
+  /** your look and your Characters */
+  async look(me) { return { ok: true, look: lookOf(me), outfits: outfitsOf(me) }; },
+  /** a new look ({look}) */
+  async lookset(me, m) {
+    if (limited('acct:' + me.key, 'look', 240, 600000)) return no('Too many changes at once: wait a moment.', 429);
+    const look = cleanColors(m.look);
+    lookSet(me, look);
+    await putAccount(me);
+    return { ok: true, look };
+  },
+  /** a Character: this look by a name ({name, look}; with {id}: that one changed) */
+  async outfitsave(me, m) {
+    const name = String(m.name == null ? '' : m.name).replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (!name) return no('Name it first.');
+    if (limited('acct:' + me.key, 'outfit', 60, 600000)) return no('Too many changes at once: wait a moment.', 429);
+    const list = outfitsOf(me), look = cleanColors(m.look), id = typeof m.id === 'string' ? m.id : null;
+    const old = id ? list.find(o => o.id === id) : null;
+    if (old) { old.name = name; old.look = look; old.at = Date.now(); }
+    else {
+      if (list.length >= OUTFIT_MAX) return no(`You have ${OUTFIT_MAX} Characters: delete one first.`);
+      list.unshift({ id: crypto.randomBytes(5).toString('hex'), name, look, at: Date.now() });
+    }
+    me.outfits = list;
+    await putAccount(me);
+    return { ok: true, outfits: list };
+  },
+  async outfitdel(me, m) {
+    me.outfits = outfitsOf(me).filter(o => o.id !== m.id);
+    await putAccount(me);
+    return { ok: true, outfits: me.outfits };
+  },
+  // ---- Create (their ask, 2026-12-17: the Map Studio and Maps for Each Mode are the website's): the Owner and admins
+  /** the maps: the game's own, every draft (who's editing it now), what's published, when each picture was drawn */
+  async maps(me) {
+    if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
+    return { ok: true, built: BUILT_MAPS, drafts: sdIdx.map(e => Object.assign({}, e, { ed: sdDrafts.has(e.id) ? [...sdDrafts.get(e.id).members.keys()].map(o => o.dn || o.name) : [] })),
+      live: cmapList, pics: mpicIdx, owner: roleOf(me) === 'owner' };
+  },
+  /** a map's history ({id}) */
+  async maphist(me, m) {
+    if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
+    const id = typeof m.id === 'string' && SD_ID.test(m.id) ? m.id : null;
+    if (!id) return no('No such map.');
+    const sd = await sdLoad(id);
+    if (sd && !sd.members.size) sdLater(sd);
+    return { ok: true, id, log: sd ? sd.d.log || [] : [], made: sd ? sd.d.made || null : null };
+  },
+  /** a published map out of the game ({id}; a game's own map: the original back) */
+  async mapunpub(me, m) {
+    if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
+    await sdUnpublish(asPlayer(me), m);
+    return { ok: true };
+  },
+  /** the Owner: a map gone for good, draft and all ({id}) */
+  async mapdel(me, m) {
+    if (roleOf(me) !== 'owner') return no('Only the Owner can delete maps.', 403);
+    await sdDelete(asPlayer(me), m);
+    return { ok: true };
+  },
+  /** Maps for Each Mode: the lists (m; null or a mode not in it: def's), the modes, every map */
+  async modemaps(me) {
+    if (!roleOf(me)) return no('Maps for Each Mode is for the Owner and admins.', 403);
+    return { ok: true, m: modeMaps, def: MODE_DEFAULTS, modes: MODE_KEYS, built: BUILT_MAPS, live: cmapList, pics: mpicIdx };
+  },
+  async modemapsset(me, m) {
+    if (!roleOf(me)) return no('Maps for Each Mode is for the Owner and admins.', 403);
+    modeMapsSet(m.m, shownName(me));
+    return { ok: true, m: modeMaps };
+  },
   /** a private server's link ({code}), for the website's /share page (a link opens the website
       first, their ask 2026-12-10): its name, its owner, and whether it's open. No login needed */
   async psinfo(me, m, req, ip) {
@@ -3079,6 +3327,22 @@ const SOCIAL = {
     for (const b of d.list) (banLive(b, now) ? on : past).push(banView(b));
     return { ok: true, on: on.reverse(), past: past.reverse().slice(0, 100), now, me: roleOf(me) };
   },
+  /** the reports (the website's /reports): the open ones, newest first, then the latest done */
+  async reports(me) {
+    if (!roleOf(me)) return no('Only the Owner and admins can read reports.', 403);
+    const d = await reportsLoad(true), open = [], done = [];
+    for (const r of d.list) (r.done ? done : open).push(r);
+    return { ok: true, open: open.reverse(), done: done.reverse().slice(0, 150), why: REPORT_WHY };
+  },
+  /** a report dealt with ({id}), or open again ({id, back: 1}) */
+  async reportdone(me, m) {
+    if (!roleOf(me)) return no('Only the Owner and admins can do that.', 403);
+    const d = await reportsLoad(true), r = d.list.find(x => x.id === Math.floor(+m.id));
+    if (!r) return no('That report is gone.', 404);
+    r.done = m.back ? null : { by: me.name, byDn: shownName(me), at: Date.now() };
+    await reportsSave();
+    return { ok: true, done: r.done };
+  },
   /** the Owner makes an account an admin, or takes it back ({name, on}). Their games hear at once */
   async setadmin(me, m) {
     if (roleOf(me) !== 'owner') return no('Only the Owner can do that.', 403);
@@ -3124,14 +3388,25 @@ const SOCIAL = {
    its front page (sign up, or your home), a shared link is /share, and PLAY opens the game at /play.
    These paths get one small page that runs game/site.js (Publish.bat only uploads index.html and
    game/*.js, so the site lives in game/). */
-const SITE = /^\/(|home|signup|share|friends(\/(requests|blocked))?|private-server|account|login|search|bans|users\/\d{1,12}\/profile)\/?$/;
+const SITE = /^\/(|home|signup|share|friends(\/(requests|blocked))?|private-server|account|login|search|bans|reports|users\/\d{1,12}\/profile|create(\/modes)?|my\/avatar)\/?$/;
+/* a page's own files (before site.js): Create's (sitecreate.js); the Avatar Editor's, its 3D view the game's own body
+   (three.js, the game's models and their animations: siteavatar.js, avatar.js) */
+const SITE_OWN = {
+  create: ['/game/sitecreate.js'],
+  reports: ['/game/sitereports.js'],
+  avatar: ['https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js',
+    '/game/assets_data.js', '/game/anim.js', '/game/assets.js', '/game/avatar.js', '/game/siteavatar.js']
+};
 function sitePage(req, res) {
+  const pth = new URL(req.url, 'http://x').pathname.replace(/\/+$/, '');
+  const own = /^\/create(\/modes)?$/.test(pth) ? SITE_OWN.create : pth === '/my/avatar' ? SITE_OWN.avatar : pth === '/reports' ? SITE_OWN.reports : [];
+  const tags = own.map(u => `<script src="${u}${u.startsWith('/') ? '?v=' + VERSION : ''}"></script>`).join('');
   const body = Buffer.from(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Blox Arena</title><meta name="color-scheme" content="dark light">
 <style>html{background:#10131a}html[data-theme=light]{background:#e9edf3}</style>
 <script>try{var t=localStorage.getItem('bloxarena.theme');document.documentElement.dataset.theme=t==='light'||t==='dark'?t:matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}catch(e){}</script>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet"></head>
-<body><div id="site"></div><script src="/game/site.js?v=${VERSION}"></script></body></html>`);
+<body><div id="site"></div>${tags}<script src="/game/site.js?v=${VERSION}"></script></body></html>`);
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Length': body.length });
   res.end(req.method === 'HEAD' ? undefined : body);
 }
@@ -3167,7 +3442,7 @@ server.on('upgrade', (req, socket) => {
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
   conn.max = () => (isStaff(p) ? SD_MSG : MAX_MSG);     // (a map in the Map Studio is bigger than anything else sent)
-  conn.onclose = () => { conns.delete(conn); partyLeave(p, 'gone'); sdClose(p); leave(p); setAcct(p, null); };
+  conn.onclose = () => { conns.delete(conn); if (p.studio) { sdClose(p); return; } partyLeave(p, 'gone'); sdClose(p); leave(p); setAcct(p, null); };
 });
 
 function log(s) { console.log(new Date().toTimeString().slice(0, 8) + '  ' + s); }
@@ -3199,6 +3474,7 @@ server.listen(PORT, () => {
   Store.get('cmap:list').then(v => { if (Array.isArray(v)) cmapList = v; if (cmapList.length) log(`Published maps: ${cmapList.length}.`); }, () => {});
   Store.get('cmap:drafts').then(v => { if (Array.isArray(v)) sdIdx = v; }, () => {});
   Store.get('cfg:modemaps').then(v => { modeMaps = cleanModeMaps(v); if (modeMaps) log('Maps for each mode: the admins\' lists.'); }, () => {});
+  Store.get('mpic:idx').then(v => { if (v && typeof v === 'object' && !Array.isArray(v)) mpicIdx = Object.assign(v, mpicIdx); }, () => {});
   if (lan.length) console.log(`Friends on the same Wi-Fi: ${lan.map(a => `http://${a}:${PORT}`).join('  or  ')}`);
   console.log('Close this window (or press Ctrl+C) to stop it.');
   if (process.argv.includes('--open')) {

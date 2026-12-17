@@ -6,7 +6,8 @@
    browser, so next time it's there at once, offline too. A published map
    with a built-in one's id (arena, docks...) takes its place in the game;
    taken back, the built-in one comes back. Which modes vote on a new map:
-   the admins' call (Maps for Each Mode, modemaps.js).
+   the admins' call (Maps for Each Mode, on the website's Create: site.js;
+   modemaps.js keeps the lists).
    ===================================================================== */
 'use strict';
 
@@ -49,7 +50,6 @@ const MapStore = {
       if (e) UI.toast(`${m.by} published ${e.name}.`);
       else if (m.unpub) UI.toast(`${m.by} took a map back out of the game.`);
     }
-    if (G.uiOpen === 'modemaps') ModeMaps.render();
   },
   /** a published map arrived (cmap) */
   onMap(m) {
@@ -58,7 +58,6 @@ const MapStore = {
     try { localStorage.setItem(CMAP_LS + d.id, JSON.stringify(d)); } catch (e) { /* full: fetched again next time */ }
     this.install(d);
     this.saveIds();
-    if (G.uiOpen === 'modemaps') ModeMaps.render();
   },
   /** a published map in the game's maps (MAPS.arenas, MAPS.byId), in the built-in one's place if it has its id */
   install(d) {
@@ -79,21 +78,23 @@ const MapStore = {
   stub(id) {
     const e = this.list.find(x => x.id === id) || { name: 'New map' };
     return { id, name: e.name, missing: true, size: [80, 80], boxes: [], theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' },
-      spawns: { a: [{ x: 0, y: 0, z: -10, yaw: Math.PI }], b: [{ x: 0, y: 0, z: 10, yaw: 0 }], ffa: [{ x: 0, y: 0, z: 0, yaw: 0 }] }, exits: [], waypoints: [[0, 0]] };
+      spawns: { a: [{ x: 0, y: 0, z: -10, yaw: Math.PI }], b: [{ x: 0, y: 0, z: 10, yaw: 0 }], ffa: [{ x: 0, y: 0, z: 0, yaw: 0 }] }, exits: [], waypoints: [[0, 0]], open: true };
   },
   /** what the game needs of a map, filled in where a published one hasn't it */
   norm(d) {
     if (!d || typeof d.id !== 'string' || !Array.isArray(d.boxes) || !Array.isArray(d.size)) return null;
     const sp = d.spawns || {};
     const list = l => (Array.isArray(l) ? l.filter(s => s && Number.isFinite(s.x) && Number.isFinite(s.z)).map(s => ({ x: s.x, y: +s.y || 0, z: s.z, yaw: +s.yaw || 0 })) : []);
-    const a = list(sp.a), b = list(sp.b), c = list(sp.c);
+    const a = list(sp.a), b = list(sp.b), c = list(sp.c), y = list(sp.d);
     if (!a.length || !b.length) return null;
     const ffa = list(sp.ffa);
     const out = { id: d.id, name: String(d.name || d.id).slice(0, 24), size: [+d.size[0] || 80, +d.size[1] || 80], boxes: d.boxes,
       theme: Object.assign({ skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' }, d.theme || {}),
       spawns: { a, b, ffa: ffa.length ? ffa : a.concat(b) }, exits: Array.isArray(d.exits) ? d.exits : [],
-      waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.base || null };
+      waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.base || null,
+      open: !!d.open };      // (a Studio map has no edge of its own: its builders' Invisible Walls are it. world.js load)
     if (c.length) out.spawns.c = c;
+    if (y.length) out.spawns.d = y;          // (yellow: a fourth side's start, from the Map Studio)
     return out;
   }
 };

@@ -11,7 +11,8 @@ const Assets = {
   matCache: {},
   ready: false,
 
-  async init() {
+  /** bodyOnly: the characters and their animations, no weapons (the website's Avatar Editor: siteavatar.js) */
+  async init(bodyOnly) {
     const pack = window.BLOX_ASSETS;
     if (!pack) throw new Error('assets_data.js missing (run blender/build_assets.py)');
     this.data = pack.data;
@@ -38,11 +39,11 @@ const Assets = {
       for (const j of d.joints) worldPivot[j.name] = new THREE.Vector3().fromArray(j.world);
       this.rigDefs[type] = { joints: d.joints, parts: d.parts, index, worldPivot };
     }
-    this.mergeWeapons();
+    if (!bodyOnly) this.mergeWeapons();
     this.buildR15Skin();
     AnimLib.load(this.data);
     // a weapon clip the build doesn't have yet (blender/build_assets.py not re-run): the plain one
-    if (!AnimLib.get(WEAPON_CLIPS.g17.reload)) WEAPON_CLIPS.g17.reload = PISTOL_CLIPS.reload;
+    if (!bodyOnly && !AnimLib.get(WEAPON_CLIPS.g17.reload)) WEAPON_CLIPS.g17.reload = PISTOL_CLIPS.reload;
     this.faceTex = this.makeFaceTexture();
     this.ready = true;
   },
@@ -156,7 +157,7 @@ const Assets = {
     return t;
   },
 
-  /** Build a rig instance. colors: {skin, shirt, pants} hex strings. */
+  /** Build a rig instance. colors: a look ({skin, shirt, pants} hex strings; face, hat, glasses: avatar.js) */
   makeRig(type, colors) {
     const def = this.rigDefs[type];
     const root = new THREE.Group();
@@ -258,6 +259,7 @@ const Assets = {
       const mat = this.material(role, pick[role] || pick.Shirt);
       for (const m of rig.roles[role]) m.material = mat;
     }
+    if (typeof Avatar !== 'undefined') Avatar.dress(rig, colors);     // (its face, hat and glasses: avatar.js)
   },
 
   setShadows(rig, cast) {

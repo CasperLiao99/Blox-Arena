@@ -141,7 +141,9 @@ const SdDock = {
     for (const p of Object.values(this.panels)) p.el.remove();
     r.innerHTML = '';
     const lw = L.L.s.length ? L.L.w : 0, rw = L.R.s.length ? L.R.w : 0, bh = L.B.s.length ? L.B.h : 0;
-    r.style.setProperty('--lw', lw + 'px'); r.style.setProperty('--rw', rw + 'px'); r.style.setProperty('--bh', bh + 'px');
+    // (on the page: the chat and the touch buttons keep beside them too)
+    const bs = document.body.style;
+    bs.setProperty('--sd-lw', lw + 'px'); bs.setProperty('--sd-rw', rw + 'px'); bs.setProperty('--sd-bh', bh + 'px');
     for (const c of ['L', 'R', 'B']) {
       const col = L[c];
       if (!col.s.length) continue;
@@ -245,7 +247,7 @@ const SdDock = {
       const max = d.c === 'B' ? p.H * 0.7 : p.W * 0.45;
       const v = Math.round(Math.max(d.c === 'B' ? SDK_MIN.bottom : SDK_MIN.side, Math.min(max, d.w0 + (d.c === 'L' ? dx : d.c === 'R' ? -dx : -dy))));
       if (d.c === 'B') L.B.h = v; else L[d.c].w = v;
-      this.root.style.setProperty(d.c === 'L' ? '--lw' : d.c === 'R' ? '--rw' : '--bh', v + 'px');
+      document.body.style.setProperty(d.c === 'L' ? '--sd-lw' : d.c === 'R' ? '--sd-rw' : '--sd-bh', v + 'px');
       return;
     }
     if (d.k === 'split') {

@@ -40,7 +40,7 @@ const Party = {
   /** your own card */
   meCard() {
     return { key: this.meKey(), name: Account.user ? Account.shownName() : G.player.name, u: Account.user ? Account.user.name : null, dev: NET_DEV,
-      lv: Progress.level().lv, colors: { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants } };
+      lv: Progress.level().lv, colors: Avatar.of(Settings.data) };
   },
   /** a card from an online player (Net.players) or a lobby agent */
   cardOf(p) {

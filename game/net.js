@@ -57,7 +57,10 @@ const Net = {
     this.ws = ws;
     this.info('Connecting…');
     // (who you are: your login, so your friends see you; and where to go first: see where())
-    ws.onopen = () => this.send(Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0, tok: Account.token || null, gid: GAME_ID, did: DEVICE_ID || undefined }, this.where(), this.me()));
+    // (the Map Studio's page says hello as a studio: no server to join, no game taken over. server.js studioHello)
+    ws.onopen = () => this.send(StudioPage.on
+      ? { t: 'hello', studio: 1, tok: Account.token || null, gid: GAME_ID, did: DEVICE_ID || undefined, colors: Avatar.of(Settings.data) }
+      : Object.assign({ t: 'hello', room: this.room || +new URLSearchParams(location.search).get('server') || 0, tok: Account.token || null, gid: GAME_ID, did: DEVICE_ID || undefined }, this.where(), this.me()));
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (m && typeof m.t === 'string') this.onMessage(m); };
     ws.onclose = e => this.onClose(e);
   },
@@ -87,7 +90,7 @@ const Net = {
   me() {
     const s = Settings.data;
     // (and what the others show of you: level, win streak, name colour, your wraps)
-    return { name: Account.user ? Account.shownName() : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
+    return { name: Account.user ? Account.shownName() : G.player.name, colors: Avatar.of(s), dev: NET_DEV,
       wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll(),
       charms: Progress.charmAll(), fins: Progress.finAll(), dq: { nobody: 0, friends: 1 }[s.duelReq] ?? 2,     // (dq: who may challenge you, Settings)
       // (the small profile's: matches played, and the Primary, Secondary, Melee and Utility held the longest: profile.js)
@@ -143,6 +146,14 @@ const Net = {
         this.showCount();
         break;
       }
+      // (the Map Studio's page: let in, or not: studiopage.js)
+      case 'studio_ok':
+        if (m.v && window.GAME_VERSION && m.v !== window.GAME_VERSION && this.reloadForUpdate()) break;
+        this.online = true; this.tries = 0; this.id = m.id;
+        MapStore.onList(m.cm); ModeMaps.onNet(m.mm);
+        StudioPage.onOk(m);
+        break;
+      case 'studio_no': StudioPage.onNo(m); break;
       case 'join':
         if (!m.p || m.p.id === this.id) break;
         this.add(m.p); Chat.system(m.p.name + ' joined the server'); this.showCount();
@@ -150,6 +161,22 @@ const Net = {
       case 'leave': {
         const p = this.players.get(m.id);
         if (p) { Chat.system(p.name + ' left the server'); this.remove(p); this.showCount(); }
+        break;
+      }
+      case 'look': {     // your look, changed on the website's Avatar Editor (server.js lookset): on you here at once
+        if (!m.look || typeof m.look !== 'object') break;
+        Account.look = m.look;
+        Object.assign(Settings.data, Avatar.clean(m.look));
+        Settings.save();
+        const p = G.player;
+        if (p && p.rig) {
+          const team = G.state === 'match' && !Combat.ffa && TEAMS[p.team] ? TEAMS[p.team].shirt : null;     // (a team match: the team's shirt still)
+          p.colors = Avatar.of(Settings.data);
+          if (team) p.colors.shirt = team;
+          Assets.colorRig(p.rig, p.colors); VM.setColors(p.colors);
+          UI.makeIcons('fists');
+        }
+        if (!StudioPage.on) Chat.system('Your new look from the Avatar Editor is on.');
         break;
       }
       case 'me': {
@@ -172,7 +199,7 @@ const Net = {
       // (the Map Studio, and the maps made in it: studio.js, mapstore.js)
       case 'cmaps': MapStore.onList(m.l, m); break;
       case 'cmap': MapStore.onMap(m); break;
-      case 'sd_list': case 'sd_open': case 'sd_op': case 'sd_cam': case 'sd_sel': case 'sd_who': case 'sd_saved': case 'sd_err': case 'sd_gone': case 'sd_hist': Studio.onNet(m); break;
+      case 'sd_list': case 'sd_open': case 'sd_op': case 'sd_cam': case 'sd_sel': case 'sd_who': case 'sd_saved': case 'sd_err': case 'sd_gone': case 'sd_hist': case 'sd_chat': Studio.onNet(m); break;
       case 'pinvs': Party.onSays(m); break;
       case 'pin': Party.onInvite(m); break;
       case 'pinx': Party.onGone(m); break;
@@ -184,6 +211,7 @@ const Net = {
       case 'lload': { const p = this.players.get(m.id); if (p) this.setLobbyLoad(p, m.l); break; }
       case 'ldmg': Lobby.netDamage(m); break;
       case 'lkill': Lobby.netKill(m); break;
+      case 'rep': GameMenu.onReported(m); break;          // (a report you sent: gamemenu.js)
       case 'mdmg': if (Spec.on) Spec.netDamage(m); else Match.netDamage(m); break;
       case 'mkill': if (Spec.on) Spec.netKill(m); else Match.netKill(m); break;
       case 'mspawn': if (Spec.on) Spec.netSpawn(+m.id); else Match.netSpawn(+m.id); break;     // (FFA: back up, behind a shield)
@@ -223,6 +251,7 @@ const Net = {
     Menus.onSearch({ st: null });                 // (a search can't go on without the server)
     Social.duelClear();                           // (nor a challenge)
     Party.clear();                                // (nor a party: the server's gone with it)
+    if (StudioPage.on) StudioPage.lost();         // (the Studio's page: open again when it's back)
     if (Studio.on) Studio.leave(true);            // (nor the Map Studio: its map is the server's)
     if (Spec.on) Spec.stop(true);                 // nor watching a match
     if (this.match) Match.netLost(!!this.kicked); // a match can't go on without the server
@@ -406,7 +435,7 @@ const Net = {
       if (this.tries < 30 && (this.retryT -= dt) <= 0) { this.tries++; this.retryT = 5; this.connect(); }
       return;
     }
-    if (!this.online) return;
+    if (!this.online || StudioPage.on) return;          // (the Studio's page: the Studio sends its own)
     if ((this.sendT -= dt) <= 0) {
       // (kept on its beat: a frame that comes late doesn't push the next update later too)
       this.sendT = Math.max(this.sendT + NET_SEND, NET_SEND * 0.5);
@@ -614,6 +643,7 @@ const Net = {
     // (yours in a match: your team's colour; else the name colour they chose, or the usual one)
     const p = mine ? null : this.players.get(m.id), paint = mine ? Settings.data.paint : p && p.paint;
     if (p && p.u && Social.isBlocked(p.u)) return;       // someone you blocked: not their chat, nor their bubbles
+    if (p && GameMenu.isMuted(p)) return;                // someone you muted (the Esc menu's People): the same, till you leave
     const col = mine && G.state === 'match' && TEAMS[G.player.team] ? TEAMS[G.player.team].ui
       : paint && PAINT_BY_ID[paint] ? PAINT_BY_ID[paint].color : nameColor(name);
     Chat.add(name, text, col);

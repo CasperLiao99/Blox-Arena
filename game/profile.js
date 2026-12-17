@@ -82,7 +82,7 @@ const Profile = {
     if (this.tapA === a && now - this.tapT < PF_TAP_MS) { this.tapA = null; this.open(a); return; }
     this.tapA = a; this.tapT = now; this.tapMouse = !!mouse;
   },
-  /** each frame: the pill, on whoever the pointer's over (or the first click or tap was on), under their name */
+  /** each frame: the pill, on whoever the pointer's over (or the first click or tap was on), on the middle of their torso */
   update() {
     let a = null, text = '';
     if (G.state === 'lobby' && !G.uiOpen) {
@@ -91,7 +91,11 @@ const Profile = {
     }
     let on = !!a, x = 0, y = 0;
     if (on) {
-      const v = (this._w || (this._w = new THREE.Vector3())).set(a.pos.x, a.pos.y + (a.tagHt || a.height) * 0.86, a.pos.z).project(World.camera);
+      // (the middle of the torso, their ask 2026-12-17: the rig's UpperTorso, 0.275 up it (the torso's meshes reach from
+      // 0.95 to 2.0 over the feet, the joint's at 1.2), so it follows a crouch or a lean; no rig: 0.57 of the height)
+      const v = this._w || (this._w = new THREE.Vector3()), ut = a.rig && a.rig.joints && a.rig.joints.UpperTorso;
+      if (ut) ut.localToWorld(v.set(0, 0.275, 0)); else v.set(a.pos.x, a.pos.y + a.height * 0.57, a.pos.z);
+      v.project(World.camera);
       if (v.z > 1) on = false;
       x = (v.x + 1) / 2 * innerWidth; y = (1 - v.y) / 2 * innerHeight;
     }

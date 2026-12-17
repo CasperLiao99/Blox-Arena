@@ -1,14 +1,19 @@
 /* =====================================================================
    studioui.js — the Map Studio's panels (studio.js has the map, the camera
-   and the handles). Laid out as Roblox Studio's (their ask, 2026-12-16), in
-   our look: a ribbon along the top (Clipboard, Tools, Insert, Material,
-   Colour, Snap, Undo / Redo, the map's History, Test, Publish, Exit),
-   Explorer down the left (everything in the map; a click selects, a double
-   click looks at it), Properties down the right (what's selected; nothing
-   selected: the map's own settings), the Team at the top right (who's
-   editing, in their colours: a click takes you to their camera), a status
-   line along the bottom. Before it: the start page, every map you can edit
-   and a new one, each with who made it, changed it and published it.
+   and the handles). Laid out as Roblox Studio's (their ask, 2026-12-16;
+   2026-12-17: "the same as roblox studio and editable UI like roblox
+   studio"), in our look. Along the top: File, the tabs (Home, Model, Test,
+   View), Undo / Redo, the map's name, who's editing, Publish and Exit; under
+   it the tab's ribbon. Then the panels, each a window you can move, dock,
+   float, size or close (studiodock.js): the Toolbox down the left (the
+   shapes, ready-made parts, starts and materials), Explorer over Properties
+   down the right (Properties in Roblox's groups: Data, Appearance,
+   Behavior, Part, Transform), Output along the bottom (what's happened:
+   who came, what was published, what went wrong); Team Create (who's
+   editing, and their chat) and the Map History from View. A status line
+   along the bottom. It's the website's (their ask, 2026-12-17): the maps
+   are listed on Create (site.js), whose Edit opens this on its own page
+   (studiopage.js).
    On a touch screen (their answer, 2026-12-17) the same, and a few round
    buttons on the 3D view for what the keys do there (studio.js: the
    fingers): up and down, Multi (Shift), Box (a box to select with), Look
@@ -23,9 +28,13 @@ const SDU_ICONS = {
   rotate: 'M12 4a8 8 0 0 1 7.4 5H22l-3.5 4.5L15 9h2.2A6 6 0 1 0 18 14h2.1A8 8 0 1 1 12 4z',
   part: 'M12 2 3 7v10l9 5 9-5V7zm0 2.3L18.7 8 12 11.7 5.3 8zM5 9.7l6 3.3v6.7l-6-3.3zm8 10V13l6-3.3v6.7z',
   ramp: 'M2 20h20V6z',
+  ball: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM8.2 6.6A6.2 6.2 0 0 0 6 10.4l1.9.5a4.3 4.3 0 0 1 1.5-2.6z',
+  cyl: 'M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3v12c0 1.7-3.1 3-7 3s-7-1.3-7-3zm2 0c0 .6 2.2 1.5 5 1.5S17 6.6 17 6s-2.2-1.5-5-1.5S7 5.4 7 6z',
+  cw: 'M4 18 17 4l3 12-10 5zm4.6-.4 3.8 1.4 5.3-2.8-1.6-6.6z',
   start: 'M12 2a5 5 0 0 1 5 5c0 3.6-5 9-5 9s-5-5.4-5-9a5 5 0 0 1 5-5zm0 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 19h14v3H5z',
   copy: 'M8 3h11a2 2 0 0 1 2 2v11h-2V5H8zM4 7h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v11h11V9z',
   paste: 'M9 2h6v2h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3zm0 4H6v14h12V6h-3v2H9z',
+  cut: 'M9.6 8.2A3.5 3.5 0 1 0 8 9.5l2.6 2.5L8 14.5a3.5 3.5 0 1 0 1.6 1.3L12 13.4l7 6.6h2v-1L13.4 12 21 4.9V4h-2l-7 6.6zM6.5 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm0 11a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z',
   dup: 'M4 4h10v2H6v8H4zm4 4h12v12H8zm2 2v8h8v-8z',
   del: 'M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7zm3 2v8h2v-8zm4 0v8h2v-8z',
   undo: 'M12.5 8c-2.6 0-5 1-6.9 2.6L2 7v9h9l-3.6-3.6A8 8 0 0 1 20.1 16l2.4-.8A10.5 10.5 0 0 0 12.5 8z',
@@ -47,7 +56,16 @@ const SDU_ICONS = {
   panels: 'M3 4h18v16H3zm2 2v12h4V6zm6 0v12h8V6z',
   turnY: 'M12 5c4.4 0 8 1.8 8 4.5 0 1.7-1.5 3.1-3.8 3.9l-.5-2c1.4-.5 2.3-1.2 2.3-1.9C18 8.3 15.4 7 12 7s-6 1.3-6 2.5c0 .8 1.2 1.6 3 2.1V10l3.5 3-3.5 3v-2.4C5.9 13 4 11.4 4 9.5 4 6.8 7.6 5 12 5zm-1 12h2v3h-2z',
   tipX: 'M5 19V9a6 6 0 0 1 10.2-4.3L17 3v6h-6l2.4-2.4A4 4 0 0 0 7 9v10zm6 0v-6h9v6z',
-  upright: 'M4 19h16v2H4zm6-14h4v12h-4z'
+  upright: 'M4 19h16v2H4zm6-14h4v12h-4z',
+  lock: 'M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z',
+  tbox: 'M9 4h6a1 1 0 0 1 1 1v2h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4V5a1 1 0 0 1 1-1zm1 3h4V6h-4zM5 12v6h14v-6h-5v2h-4v-2z',
+  out: 'M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v12h16V6zm2 2.5 1.4-1.4 4.4 4.4-4.4 4.4L6 14.5l3-3zM12 15h6v2h-6z',
+  team: 'M8 11a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7zm8 0a3 3 0 1 1 0-6 3 3 0 0 1 0 6zM2 19c0-3 2.7-5 6-5s6 2 6 5v1H2zm13.5-4.9c2.9.1 6.5 1.4 6.5 4.4V20h-6v-1c0-1.9-.2-3.4-.5-4.9z',
+  explorer: 'M3 3h7v5H7v3h4v-1h7v5h-7v-2H7v4h4v-1h7v5h-7v-2H5V8H3z',
+  props: 'M3 5h4v2H3zm6 0h12v2H9zM3 11h4v2H3zm6 0h12v2H9zM3 17h4v2H3zm6 0h12v2H9z',
+  reset: 'M12 4a8 8 0 1 1-7.7 10h2.1A6 6 0 1 0 8 7.8L10 10H4V4l2.5 2.5A8 8 0 0 1 12 4z',
+  map: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1 2.1A8 8 0 0 0 4.1 11H8c.1-2.6.9-5 2-6.9zm2 0c1.1 1.9 1.9 4.3 2 6.9h3.9A8 8 0 0 0 13 4.1zM10 11h4c-.2-2.5-1-4.6-2-6-1 1.4-1.8 3.5-2 6zm-5.9 2A8 8 0 0 0 11 19.9c-1.1-1.9-1.9-4.3-2-6.9zm5.9 0c.2 2.5 1 4.6 2 6 1-1.4 1.8-3.5 2-6zm6 0c-.1 2.6-.9 5-2 6.9a8 8 0 0 0 6.9-6.9z',
+  chev: 'M7 9.5 12 15l5-5.5z'
 };
 const sduSvg = (k, cls) => `<svg class="${cls || 'sdi'}" viewBox="0 0 24 24"><path d="${SDU_ICONS[k]}"/></svg>`;
 const sduNum = v => (Math.round(v * 1000) / 1000).toString();
@@ -66,162 +84,74 @@ function sduAgo(ms) {
 const sduWhen = ms => (ms ? new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');      // (in the game's English)
 /** the touch pad's buttons (studio.js's fingers do the rest): [action, label, icon, held (true) or a toggle / a press] */
 const SDU_TPAD = [['up', 'Up', 'up', true], ['down', 'Down', 'down', true], ['multi', 'Multi', 'multi'], ['box', 'Box', 'box'], ['look', 'Look at', 'eye'], ['panels', 'Panels', 'panels']];
+/** the panels, as View lists them: [id, name, icon] */
+const SDU_PANELS = [['explorer', 'Explorer', 'explorer'], ['props', 'Properties', 'props'], ['toolbox', 'Toolbox', 'tbox'], ['output', 'Output', 'out'], ['team', 'Team Create', 'team'], ['hist', 'Map History', 'hist']];
+/** where they start, as Roblox Studio's: the Toolbox down the left, Explorer over Properties down the right, Output along
+    the bottom; Team Create and the Map History shut (View) */
+const SDU_LAYOUT = {
+  L: { w: 250, s: [{ t: ['toolbox'], a: 'toolbox', f: 1 }] },
+  R: { w: 290, s: [{ t: ['explorer'], a: 'explorer', f: 0.42 }, { t: ['props'], a: 'props', f: 0.58 }] },
+  B: { h: 140, s: [{ t: ['output'], a: 'output', f: 1 }] },
+  F: [], off: ['team', 'hist'], last: {}
+};
+const SDU_TABS = [['home', 'Home'], ['model', 'Model'], ['test', 'Test'], ['view', 'View']];
+/** a shape as Properties names it (Roblox's own names) and its icon */
+const SDU_SHAPES = [['block', 'Block', 'part'], ['ball', 'Ball', 'ball'], ['cyl', 'Cylinder', 'cyl'], ['wedge', 'Wedge', 'ramp'], ['cw', 'CornerWedge', 'cw']];
+const SDU_OUT_MAX = 200;           // Output's lines kept
 
 const StudioUI = {
-  el: null, hub: null, menu: null, expT: 0,
-  log: [], made: null, histOpen: null,      // the open map's history, and which history is showing (an id, or null)
+  el: null, menu: null, expT: 0,
+  log: [], made: null,      // the open map's history
+  chat: [],                 // Team Create's chat: [{ id, name, c, text, at }]
   panelsHidden: false,
+  tab: 'home', P: null, outLines: [], cats: new Set(), matPics: {},
 
   init() {
     const el = this.el = document.createElement('div');
     el.id = 'studio'; el.className = 'hidden';
     document.body.appendChild(el);
-    const hub = this.hub = document.createElement('div');
-    hub.id = 'sdhub'; hub.className = 'ov hidden';
-    document.body.appendChild(hub);
-    el.addEventListener('click', e => { const b = e.target.closest('[data-sd]'); if (b && el.contains(b)) this.act(b.dataset.sd, b, e); });
+    el.addEventListener('click', e => { const b = e.target.closest('[data-sd]'); if (b && el.contains(b) && !b.disabled) this.act(b.dataset.sd, b, e); });
     el.addEventListener('dblclick', e => { const r = e.target.closest('.sd-row'); if (r) { Studio.select([r.dataset.id]); Studio.focus(); } });
     el.addEventListener('change', e => this.change(e.target));
-    el.addEventListener('input', e => { if (e.target.classList.contains('sd-q')) { this.q = e.target.value.trim().toLowerCase(); this.renderExplorer(); } });
-    el.addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' && e.code === 'Enter') e.target.blur(); if (e.code !== 'Escape') e.stopPropagation(); });
+    el.addEventListener('input', e => {
+      const t = e.target;
+      if (t.classList.contains('sd-q')) { this.q = t.value.trim().toLowerCase(); this.renderExplorer(); }
+      else if (t.classList.contains('sd-tq')) { this.tq = t.value.trim().toLowerCase(); this.renderToolbox(); }
+      else if (t.classList.contains('sd-mq2')) this.filterMats(t);
+    });
+    el.addEventListener('keydown', e => {
+      if (e.target.classList.contains('sd-ci2') && e.code === 'Enter') { this.sendChat(e.target); e.stopPropagation(); return; }
+      if (e.target.tagName === 'INPUT' && e.code === 'Enter') e.target.blur();
+      if (e.code !== 'Escape') e.stopPropagation();
+    });
     el.addEventListener('mouseover', e => { const b = e.target.closest('button'); if (b && b !== this.hov) { this.hov = b; Sfx.play('hover', 0.25); } });
     // (the touch pad's Up and Down: held while a finger's on them)
     el.addEventListener('pointerdown', e => { const b = e.target.closest('[data-tp]'); if (b) this.tpad(b, true, e); });
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(t, e => { const b = e.target.closest('[data-tp]'); if (b) this.tpad(b, false, e); });
-    hub.addEventListener('click', e => {
-      if (e.target === hub) { if (!this.closeHist()) this.closeHub(); return; }
-      const b = e.target.closest('[data-hub]');
-      if (b) this.hubAct(b.dataset.hub, b);
-    });
-    hub.addEventListener('keydown', e => { if (e.code !== 'Escape') e.stopPropagation(); });
-    addEventListener('keydown', e => { if (e.code === 'Escape' && G.uiOpen === 'sdhub') { e.preventDefault(); e.stopImmediatePropagation(); if (!this.closeHist()) this.closeHub(); } }, true);
+    // (a press anywhere but a menu: it shuts)
+    addEventListener('pointerdown', e => { if (this.menu && !this.menu.contains(e.target) && !e.target.closest('[data-sd^="m-"]')) this.closeMenus(); }, true);
   },
-  typing() { const a = document.activeElement; return !!a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && (this.el.contains(a) || this.hub.contains(a)); },
-
-  // ---------------------------------------------------------------- the start page
-  openHub() {
-    if (!Studio.canUse()) { UI.toast('The Map Studio is for the Owner and admins, online.'); return; }
-    if (G.state !== 'lobby' || G.uiOpen) return;
-    G.uiOpen = 'sdhub';
-    Input.unlock();
-    this.list = null;
-    this.histOpen = null;
-    this.renderHub();
-    this.hub.classList.remove('hidden', 'out');
-    Net.send({ t: 'sd_list' });
-    Sfx.play('click', 0.6);
-  },
-  closeHub(quiet) {
-    if (G.uiOpen === 'sdhub') G.uiOpen = null;
-    this.histOpen = null;
-    if (this.hub.classList.contains('hidden')) return;
-    this.hub.classList.add('out');
-    clearTimeout(this.hub._t);
-    this.hub._t = setTimeout(() => { this.hub.classList.add('hidden'); this.hub.classList.remove('out'); }, 160);
-    if (!quiet) Sfx.play('click', 0.5);
-  },
-  refreshHub() { if (G.uiOpen === 'sdhub') Net.send({ t: 'sd_list' }); },
-  onList(m) { this.list = m; if (G.uiOpen === 'sdhub') this.renderHub(); },
-  renderHub() {
-    const L = this.list, drafts = L ? L.drafts : [], live = L ? L.live : [];
-    const draftOf = id => drafts.find(d => d.id === id), liveOf = id => live.find(d => d.id === id);
-    const who = d => (d && d.ed && d.ed.length ? `<span class="sdh-ed">${escapeHtml(d.ed.slice(0, 3).join(', '))}${d.ed.length > 3 ? ' +' + (d.ed.length - 3) : ''} editing</span>` : '');
-    // (who made it, who changed it last, who published it: their ask, 2026-12-17. All of it: History)
-    const meta = (d, l) => {
-      const lines = [];
-      if (d && d.mk) lines.push(`Made by <b>${escapeHtml(d.mk)}</b>`);
-      if (d && d.by) lines.push(`Last change by <b>${escapeHtml(d.by)}</b>, <span title="${escapeHtml(sduWhen(d.at))}">${sduAgo(d.at)}</span>`);
-      if (l && l.by) lines.push(`Published by <b>${escapeHtml(l.by)}</b>, <span title="${escapeHtml(sduWhen(l.at))}">${sduAgo(l.at)}</span>`);
-      return lines.length ? `<div class="sdh-meta">${lines.join('<br>')}</div>` : '';
-    };
-    const card = (id, name, pic, chip, d, l, own) => `<div class="sdh-card"><div class="sdh-pic">${pic ? `<img src="${pic}" alt="">` : sduSvg('part', 'sdh-ph')}</div>`
-      + `<div class="sdh-in"><b>${escapeHtml(name)}</b><span class="sdh-chip ${chip[0]}">${chip[1]}</span>${who(d)}${meta(d, l)}</div>`
-      + `<div class="sdh-bs">${d ? `<button class="sdh-b" data-hub="hist" data-id="${id}" title="Who changed and published it">${sduSvg('hist')}History</button>` : ''}`
-      + `<button class="sdh-b go" data-hub="edit" data-id="${id}">Edit</button>`
-      + `${own && Account.isOwner() ? `<button class="sdh-b no" data-hub="del" data-id="${id}" title="Delete this map for good">${sduSvg('del')}</button>` : ''}</div></div>`;
-    const builtIn = Object.values(MapStore.built).map(m => {
-      const d = draftOf(m.id), l = liveOf(m.id);
-      const chip = l ? ['pub', 'Edited · in the game'] : d ? ['draft', 'Edited · not published'] : ['orig', 'Original'];
-      return card(m.id, (d && d.name) || m.name, UI.mapThumbs[m.id], chip, d, l, false);
-    }).join('');
-    const mine = drafts.filter(d => !MapStore.built[d.id]).map(d => card(d.id, d.name, liveOf(d.id) ? UI.mapThumbs[d.id] : null, liveOf(d.id) ? ['pub', 'In the game'] : ['draft', 'Not published'], d, liveOf(d.id), true)).join('');
-    this.hub.innerHTML = `<div class="sdh-box"><div class="sdh-top"><div><div class="sdh-t">Map Studio</div><div class="sdh-s">Build maps together: everyone with a map open sees the others' changes as they make them.</div></div>`
-      + `<button class="sdh-x" data-hub="close" title="Close (Esc)">${sduSvg('x')}</button></div>`
-      + `<div class="sdh-new"><span class="sdh-l">New map</span><input class="sdh-name" maxlength="24" placeholder="Name it" value="${escapeHtml(this.newName || '')}">`
-      + `<button class="sdh-b go big" data-hub="new">${sduSvg('plus')}Create</button></div>`
-      + `<div class="sdh-h">Your maps</div><div class="sdh-grid">${L ? mine || '<div class="sdh-none">None yet: make one above.</div>' : '<div class="sdh-none">Loading…</div>'}</div>`
-      + `<div class="sdh-h">The game's maps <small>(published, an edited one takes the original's place; the original stays, to go back to)</small></div><div class="sdh-grid">${builtIn}</div></div>`;
-  },
-  hubAct(k, b) {
-    if (k === 'close') { this.closeHub(); return; }
-    if (k === 'hclose') { this.closeHist(); Sfx.play('click', 0.4); return; }
-    if (k === 'new') {
-      const name = this.hub.querySelector('.sdh-name').value.trim().replace(/\s+/g, ' ');
-      if (!name) { UI.toast('Name the map first.'); Sfx.play('empty', 0.6); return; }
-      const id = 'c' + Math.random().toString(36).slice(2, 9);
-      this.newName = '';
-      Studio.open(id, Studio.initNew(name.slice(0, 24)));
-      Sfx.play('go', 0.5);
-      return;
-    }
-    const id = b.dataset.id;
-    if (k === 'edit') {
-      // (a game map nobody's edited yet starts as it is; a draft there already opens as it was left)
-      const d = this.list && this.list.drafts.find(x => x.id === id);
-      const m = MapStore.built[id];
-      Studio.open(id, !d && m ? Studio.initFrom(m) : null);
-      Sfx.play('go', 0.5);
-      return;
-    }
-    if (k === 'hist') {
-      // (the server reads it: sd_hist comes back, onHist)
-      const d = this.list && this.list.drafts.find(x => x.id === id);
-      this.histOpen = id;
-      this.showHist(this.hub, d ? d.name : id, null, null, true);
-      Net.send({ t: 'sd_hist', id });
-      Sfx.play('click', 0.4);
-      return;
-    }
-    if (k === 'del') {
-      const d = this.list && this.list.drafts.find(x => x.id === id);
-      this.ask(`Delete "${d ? d.name : id}" for good? It comes out of the game too.`, 'Delete', () => Net.send({ t: 'sd_del', id }), true);
-    }
-  },
+  typing() { const a = document.activeElement; return !!a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && this.el.contains(a); },
 
   // ---------------------------------------------------------------- the map's history (their ask, 2026-12-17)
   /** the history of the map that's open, as the server sent it with the map (sd_open) */
-  setHist(log, made) { this.log = Array.isArray(log) ? log.slice() : []; this.made = made || null; },
-  /** the server: a whole history (log: one asked for from the start page), or one entry, new or grown (e: the open map's) */
+  setHist(log, made) { this.log = Array.isArray(log) ? log.slice() : []; this.made = made || null; this.renderHist(); },
+  /** the server: an entry in the open map's history, new or grown */
   onHist(m) {
-    if (m.e) {
-      if (!Studio.on || m.id !== Studio.id) return;
-      const j = this.log.findIndex(x => x.i === m.e.i);
-      if (j >= 0) this.log.splice(j, 1);
-      this.log.push(m.e);
-      if (this.histOpen === m.id) this.renderHist();
-      return;
-    }
-    if (m.log && this.histOpen === m.id && G.uiOpen === 'sdhub') {
-      const d = this.list && this.list.drafts.find(x => x.id === m.id);
-      this.showHist(this.hub, d ? d.name : m.id, m.log, m.made, true);
-    }
-  },
-  /** a sd_saved came: the times in an open history move on */
-  histSaved() { if (Studio.on && this.histOpen === Studio.id) this.renderHist(); },
-  /** the History panel over the studio (the ribbon's History) */
-  openHist() {
-    if (this.closeHist()) { Sfx.play('click', 0.4); return; }
-    this.closeMenus();
-    this.histOpen = Studio.id;
+    if (!m.e || !Studio.on || m.id !== Studio.id) return;
+    const j = this.log.findIndex(x => x.i === m.e.i);
+    if (j >= 0) this.log.splice(j, 1);
+    else if (m.e.k === 'pub') this.out(`${m.e.by || 'Someone'} published it${m.e.rev ? ` (version ${m.e.rev})` : ''}: everyone has it now.`, 'ok');
+    else if (m.e.k === 'unpub') this.out(`${m.e.by || 'Someone'} took it out of the game.`, 'warn');
+    this.log.push(m.e);
     this.renderHist();
-    Sfx.play('click', 0.4);
   },
-  renderHist() { if (Studio.on && this.histOpen === Studio.id) this.showHist(this.el, Studio.meta.name, this.log, this.made, false); },
-  /** the history drawn into a panel in host (the studio, or the start page: hub): newest first. log null: still coming */
-  showHist(host, name, log, made, hub) {
-    let p = host.querySelector('.sd-hist');
-    const fresh = !p;
-    if (fresh) { p = document.createElement('div'); p.className = 'sd-hist' + (hub ? ' hub' : ''); host.appendChild(p); }
+  /** a sd_saved came: the times in the history move on */
+  histSaved() { this.renderHist(); },
+  /** the ribbon's History: the Map History panel (studiodock.js) */
+  openHist() { SdDock.open('hist'); Sfx.play('click', 0.4); },
+  /** the history's entries, newest first (log null: still coming) */
+  histHtml(log, made) {
     const by = n => `<b>${escapeHtml(n || 'Someone')}</b>`;
     const line = e => {
       const base = e.base && MapStore.built[e.base] ? MapStore.built[e.base].name : null;
@@ -236,46 +166,54 @@ const StudioUI = {
     const L = log ? log.slice().reverse() : null;
     // (an older draft, from before the history: who made it isn't known, only what's happened since)
     const madeLine = made && !(log || []).some(e => e.k === 'new') ? `<div class="sd-he new"><i></i><div><div class="sd-hw">${by(made.by)} started it</div><div class="sd-ht">${escapeHtml(sduWhen(made.at))}</div></div></div>` : '';
-    p.innerHTML = `<div class="sd-hh">${sduSvg('hist')}<div><b>History</b><span>${escapeHtml(name)}</span></div><button class="sd-hx" ${hub ? 'data-hub="hclose"' : 'data-sd="hist"'} title="Close (Esc)">${sduSvg('x')}</button></div>`
-      + `<div class="sd-hl">${!L ? '<div class="sd-hn">Loading…</div>' : L.length || madeLine ? L.map(line).join('') + madeLine : '<div class="sd-hn">Nothing yet: changes and publishes show here.</div>'}</div>`
+    return `<div class="sd-hl" data-keep-scroll>${!L ? '<div class="sd-hn">Loading…</div>' : L.length || madeLine ? L.map(line).join('') + madeLine : '<div class="sd-hn">Nothing yet: changes and publishes show here.</div>'}</div>`
       + '<div class="sd-hf">Who started it, who changed it and how much (as Undo counts them), who published it: the last 150.</div>';
   },
-  /** the History panel shut, if it's open: true if it was */
-  closeHist() {
-    const p = (this.el && this.el.querySelector('.sd-hist')) || (this.hub && this.hub.querySelector('.sd-hist'));
-    this.histOpen = null;
-    if (!p) return false;
-    p.remove();
-    return true;
-  },
-
-  // ---------------------------------------------------------------- the studio's panels
+  /** the open map's, in its panel */
+  renderHist() { if (Studio.on && this.P) this.P.hist.innerHTML = this.histHtml(this.log, this.made); },
+  // ---------------------------------------------------------------- the studio
   enter() {
-    this.q = '';
-    this.histOpen = null;
-    this.el.innerHTML = '<div class="sd-rib"></div><div class="sd-exp"><div class="sd-ph">Explorer</div><input class="sd-q" placeholder="Filter" maxlength="30"><div class="sd-list"></div></div>'
-      + '<div class="sd-props"><div class="sd-ph">Properties</div><div class="sd-pb"></div></div><div class="sd-team"></div><div class="sd-stat"></div>'
+    this.q = ''; this.tq = '';
+    this.outLines = []; this.chat = [];
+    this.el.innerHTML = '<div class="sd-top"></div><div class="sd-rib"></div><div class="sd-stat"></div>'
       + '<div class="sd-tags"></div><div class="sd-mq hidden"></div><div class="sd-tip hidden"></div>'
       + `<div class="sd-stick">${MOB_DOT_A.map(() => '<b></b>').join('')}<i></i></div>`
       + `<div class="sd-tpad">${SDU_TPAD.map(([k, n, ic]) => `<button class="sd-tb" data-tp="${k}" aria-label="${n}">${sduSvg(ic)}<span>${n}</span></button>`).join('')}</div>`
       + `<div class="sd-test hidden"><span>${sduSvg('play')}Testing</span><button data-sd="stop">${sduSvg('stop')}Stop <small>Esc</small></button></div>`;
+    // the panels: their bodies made once, moved about by the docks (studiodock.js)
+    this.P = {};
+    for (const [id] of SDU_PANELS) { const p = document.createElement('div'); p.className = 'sdp sdp-' + id; this.P[id] = p; }
+    this.P.explorer.innerHTML = '<input class="sd-q" placeholder="Filter workspace" maxlength="30"><div class="sd-list" data-keep-scroll></div>';
+    this.P.props.innerHTML = '<div class="sd-pb" data-keep-scroll></div>';
+    this.P.toolbox.innerHTML = '<input class="sd-tq" placeholder="Search the Toolbox" maxlength="30"><div class="sd-tbx" data-keep-scroll></div>';
+    this.P.output.innerHTML = '<div class="sd-oh"><span>What\'s happened in this map, newest last</span><button class="sd-oc" data-sd="oclear">Clear</button></div><div class="sd-ol" data-keep-scroll></div>';
+    this.P.team.innerHTML = '<div class="sd-tml" data-keep-scroll></div><div class="sd-chat"><div class="sd-chh">Chat</div><div class="sd-cl2" data-keep-scroll></div>'
+      + '<input class="sd-ci2" maxlength="200" placeholder="Say something to everyone editing"></div>';
+    SdDock.init(this.el, Object.fromEntries(SDU_PANELS.map(([id, n]) => [id, { n, el: this.P[id] }])), SDU_LAYOUT);
+    SdDock.onChange = () => { if (this.tab === 'view') this.renderRibbon(); };
     const st = this.el.querySelector('.sd-stick');
     this.stk = { el: st, knob: st.querySelector('i'), dots: [...st.querySelectorAll('b')] };
     this.el.classList.remove('hidden');
+    this.propKey = null;
+    this.renderTop();
     this.renderRibbon();
+    this.renderToolbox();
     this.render();
     this.renderWho();
+    this.renderHist();
+    this.renderOutput();
+    this.renderChat();
+    this.out(`Opened ${Studio.meta.name}${Studio.base ? ` (made from ${(MapStore.built[Studio.base] || {}).name || Studio.base})` : ''}.`);
     this.touch();
   },
   leave() {
     this.closeMenus();
-    this.closeHist();
     this.el.classList.add('hidden');
     this.el.innerHTML = '';
-    this.stk = null;
+    this.stk = null; this.P = null;
   },
   render() {
-    if (!Studio.on) return;
+    if (!Studio.on || !this.P) return;
     this.renderProps();
     // (the list: not more than a few times a second, a drag streams changes)
     const now = performance.now();
@@ -284,23 +222,60 @@ const StudioUI = {
     this.status();
     this.renderTools();
   },
+
+  // ---------------------------------------------------------------- the top: File, the tabs, the map, who's on it
+  renderTop() {
+    const t = this.el && this.el.querySelector('.sd-top');
+    if (!t || !Studio.on) return;
+    const others = [...Studio.who.values()];
+    t.innerHTML = `<button class="sd-file" data-sd="m-file">File${sduSvg('chev')}</button>`
+      + `<div class="sd-tabs">${SDU_TABS.map(([k, n]) => `<button class="sd-tab${this.tab === k ? ' on' : ''}" data-sd="tab" data-k="${k}">${n}</button>`).join('')}</div>`
+      + `<div class="sd-qa"><button class="sd-qb" data-sd="undo" title="Undo (Ctrl+Z)">${sduSvg('undo')}</button><button class="sd-qb" data-sd="redo" title="Redo (Ctrl+Y)">${sduSvg('redo')}</button></div>`
+      + `<div class="sd-name"><b>${escapeHtml(Studio.meta.name)}</b><span class="sd-tc">Team Create</span>${Studio.live ? '<span class="sd-tc live">In the game</span>' : ''}</div>`
+      + `<div class="sd-heads">${others.slice(0, 6).map(w => `<button class="sd-head" data-sd="who" data-id="${w.id}" style="--wc:${w.c}" title="${escapeHtml(w.name)}: go to their camera"><img src="${UI.headshot({ colors: w.colors })}" alt=""></button>`).join('')}`
+      + `${others.length > 6 ? `<span class="sd-more2">+${others.length - 6}</span>` : ''}<span class="sd-head me" style="--wc:${Studio.me}" title="You"><img src="${UI.headshot(G.player)}" alt=""></span></div>`
+      + `<button class="sd-pubb" data-sd="pub" title="Put this map in the game">${sduSvg('pub')}Publish</button>`
+      + `<button class="sd-exb" data-sd="exit" title="Back to Create, on the website">${sduSvg('exit')}Exit</button>`;
+  },
+  /** the tab's ribbon (Roblox Studio's groups) */
   renderRibbon() {
-    const r = this.el.querySelector('.sd-rib');
-    const B = (k, label, icon, title) => `<button class="sd-b" data-sd="${k}" title="${escapeHtml(title || label)}">${sduSvg(icon)}<span>${label}</span></button>`;
+    const r = this.el && this.el.querySelector('.sd-rib');
+    if (!r || !Studio.on) return;
+    const B = (k, label, icon, title, cls) => `<button class="sd-b${cls ? ' ' + cls : ''}" data-sd="${k}" title="${escapeHtml(title || label)}">${sduSvg(icon)}<span>${label}</span></button>`;
     // (small, three to a column, as Roblox Studio's Clipboard)
-    const S = (k, label, icon, title) => `<button class="sd-s" data-sd="${k}" title="${escapeHtml(title || label)}">${sduSvg(icon)}<span>${label}</span></button>`;
+    const S = (k, label, icon, title, cls) => `<button class="sd-s${cls ? ' ' + cls : ''}" data-sd="${k}" title="${escapeHtml(title || label)}">${sduSvg(icon)}<span>${label}</span></button>`;
     const sel = (f, list, cur, txt) => `<select class="sd-sel" data-f="${f}">${list.map(s => `<option value="${s}"${s === cur ? ' selected' : ''}>${txt(s)}</option>`).join('')}</select>`;
-    r.innerHTML = `<div class="sd-name"><b>${escapeHtml(Studio.meta.name)}</b><span class="sd-tc">Team Create</span></div>`
-      + `<div class="sd-g"><div class="sd-gb">${B('paste', 'Paste', 'paste', 'Paste (Ctrl+V)')}<div class="sd-col">${S('copy', 'Copy', 'copy', 'Copy (Ctrl+C)')}${S('dup', 'Duplicate', 'dup', 'Duplicate (Ctrl+D)')}${S('del', 'Delete', 'del', 'Delete (Del)')}</div></div><div class="sd-gl">Clipboard</div></div>`
-      + `<div class="sd-g"><div class="sd-gb">${B('t-select', 'Select', 'select', 'Select (1)')}${B('t-move', 'Move', 'move', 'Move (2)')}${B('t-scale', 'Scale', 'scale', 'Scale (3)')}${B('t-rotate', 'Rotate', 'rotate', 'Rotate (4): by the Turn snap\'s steps, any angle with it off')}</div><div class="sd-gl">Tools</div></div>`
-      + `<div class="sd-g"><div class="sd-gb">${B('m-insert', 'Part', 'part', 'Insert a part or a start')}${B('m-mat', 'Material', 'mat')}${B('m-color', 'Color', 'color')}</div><div class="sd-gl">Insert · Edit</div></div>`
-      + `<div class="sd-g"><div class="sd-gb sd-set">`
-      + `<label class="sd-snap" title="Move and Scale go this far a step">Move${sel('snap', SD_SNAPS, Studio.snap, s => (s ? s + ' m' : 'Off'))}</label>`
-      + `<label class="sd-snap" title="Rotate turns this far a step (Off: any angle)">Turn${sel('turn', SD_TURNS, Studio.turnSnap, s => (s ? s + '°' : 'Off'))}</label>`
-      + `<label class="sd-snap">Fly${sel('speed', [0.5, 1, 2, 4], Studio.speed, s => s + '×')}</label>`
-      + `<button class="sd-tg sd-loc" data-sd="local" title="The handles along the part's own sides, or the world's (Ctrl+L)">Local</button></div><div class="sd-gl">Snap · Settings</div></div>`
-      + `<div class="sd-g"><div class="sd-gb">${B('undo', 'Undo', 'undo', 'Undo (Ctrl+Z)')}${B('redo', 'Redo', 'redo', 'Redo (Ctrl+Y)')}${B('hist', 'History', 'hist', 'Who changed and published this map')}</div><div class="sd-gl">Undo · History</div></div>`
-      + `<div class="sd-g"><div class="sd-gb">${B('test', 'Test', 'play', 'Walk the map as a player, here')}${B('pub', 'Publish', 'pub', 'Put this map in the game')}${B('exit', 'Exit', 'exit', 'Back to the lobby')}</div><div class="sd-gl">Test · Publish</div></div>`;
+    const G2 = (label, body, cls) => `<div class="sd-g${cls ? ' ' + cls : ''}"><div class="sd-gb">${body}</div><div class="sd-gl">${label}</div></div>`;
+    const tools = G2('Tools', B('t-select', 'Select', 'select', 'Select (1)') + B('t-move', 'Move', 'move', 'Move (2)') + B('t-scale', 'Scale', 'scale', 'Scale (3)')
+      + B('t-rotate', 'Rotate', 'rotate', 'Rotate (4): by the Rotate snap\'s steps, any angle with it off'));
+    const lock = this.selLocked();
+    let h = '';
+    if (this.tab === 'home') {
+      h = G2('Clipboard', B('paste', 'Paste', 'paste', 'Paste (Ctrl+V)') + `<div class="sd-col">${S('copy', 'Copy', 'copy', 'Copy (Ctrl+C)')}${S('cut', 'Cut', 'cut', 'Cut (Ctrl+X)')}${S('dup', 'Duplicate', 'dup', 'Duplicate (Ctrl+D)')}</div>`)
+        + tools
+        + G2('Insert', B('m-part', 'Part', 'part', 'Insert a part: Block, Sphere, Cylinder, Wedge, Corner Wedge, or a ready-made one, or a start', 'dd') + B('v-toolbox', 'Toolbox', 'tbox', 'The Toolbox (View)'))
+        + G2('Edit', B('m-mat', 'Material', 'mat', 'Material of what\'s selected', 'dd') + B('m-color', 'Color', 'color', 'Color of what\'s selected', 'dd')
+          + `<div class="sd-col">${S('lock', lock ? 'Unlock' : 'Lock', 'lock', 'Locked: not selected by clicking it in the 3D view (the Explorer still can)', lock ? 'on' : '')}${S('del', 'Delete', 'del', 'Delete (Del)')}${S('focus', 'Look at', 'eye', 'Look at it (F)')}</div>`)
+        + G2('Test', B('test', 'Play', 'play', 'Walk the map as a player, here', 'go'))
+        + G2('Settings', B('mapset', 'Map', 'map', 'The map\'s own settings: its name, sky and ground (Properties, nothing selected)'));
+    } else if (this.tab === 'model') {
+      h = tools
+        + G2('Snap to Grid', `<div class="sd-set"><label class="sd-snap" title="Rotate turns this far a step (Off: any angle)">Rotate${sel('turn', SD_TURNS, Studio.turnSnap, s => (s ? s + '°' : 'Off'))}</label>`
+          + `<label class="sd-snap" title="Move and Scale go this far a step">Move${sel('snap', SD_SNAPS, Studio.snap, s => (s ? s + ' m' : 'Off'))}</label>`
+          + `<button class="sd-tg sd-loc" data-sd="local" title="The handles along the part's own sides, or the world's (Ctrl+L)">Local</button></div>`)
+        + G2('Parts', B('m-part', 'Part', 'part', 'Insert a part', 'dd') + B('m-mat', 'Material', 'mat', '', 'dd') + B('m-color', 'Color', 'color', '', 'dd')
+          + `<div class="sd-col">${S('lock', lock ? 'Unlock' : 'Lock', 'lock', 'Locked: not selected by clicking it in the 3D view', lock ? 'on' : '')}${S('dup', 'Duplicate', 'dup', 'Duplicate (Ctrl+D)')}${S('del', 'Delete', 'del', 'Delete (Del)')}</div>`)
+        + G2('Turn', B('turnY', 'Round', 'turnY', 'A quarter turn round (Ctrl+R)') + B('tipX', 'Tip', 'tipX', 'Tipped over a quarter (Ctrl+T)') + B('upright', 'Upright', 'upright', 'Orientation 0, 0, 0'))
+        + G2('Camera', `<div class="sd-set one"><label class="sd-snap">Fly speed${sel('speed', [0.5, 1, 2, 4], Studio.speed, s => s + '×')}</label>${S('focus', 'Look at it', 'eye', 'The camera to what\'s selected (F)')}</div>`);
+    } else if (this.tab === 'test') {
+      h = G2('Test', B('test', 'Play', 'play', 'Walk the map as a player, here', 'go') + B('stop', 'Stop', 'stop', 'Back to editing (Esc)', 'no'))
+        + G2('Publish', B('pub', 'Publish', 'pub', 'Put this map in the game', 'ok') + B('hist', 'History', 'hist', 'Who changed and published this map'))
+        + G2('Exit', B('exit', 'Exit', 'exit', 'Back to Create, on the website', 'no'));
+    } else {
+      h = G2('Show', SDU_PANELS.map(([id, n, ic]) => B('v-' + id, n, ic, (SdDock.isOpen(id) ? 'Shut ' : 'Open ') + n, SdDock.isOpen(id) ? 'on' : '')).join(''))
+        + G2('Layout', B('layout', 'Reset', 'reset', 'Every panel back where it started (Roblox Studio\'s)') + B('nopanels', this.panelsHidden ? 'Show all' : 'Hide all', 'panels', 'Every panel out of the way, for room (and back)', this.panelsHidden ? 'on' : ''));
+    }
+    r.innerHTML = h;
     this.renderTools();
   },
   renderTools() {
@@ -308,30 +283,44 @@ const StudioUI = {
     this.el.querySelectorAll('[data-sd^="t-"]').forEach(b => b.classList.toggle('on', b.dataset.sd === 't-' + Studio.tool));
     const loc = this.el.querySelector('.sd-loc');
     if (loc) { loc.classList.toggle('on', Studio.local); loc.textContent = Studio.local ? 'Local' : 'World'; }
+    this.el.querySelectorAll('[data-sd="stop"]').forEach(b => { if (b.closest('.sd-rib')) b.disabled = !Studio.testing; });
   },
-  /** a drop-down under a ribbon button: what's in it */
+  selLocked() { return Studio.sel.length > 0 && Studio.sel.every(id => { const v = Studio.view.get(id); return !sdIsPart(v) || sdProps(v).l; }) && Studio.sel.some(id => sdIsPart(Studio.view.get(id))); },
+
+  // ---------------------------------------------------------------- menus (Part, Material, Color, File)
+  /** a menu under a button: what's in it */
   openMenu(kind, btn) {
     if (this.closeMenus() === kind) return;
-    this.closeHist();
     const m = document.createElement('div');
     m.className = 'sd-menu';
     m.dataset.k = kind;
-    if (kind === 'm-insert') {
-      m.innerHTML = '<div class="sd-mh">Parts</div>' + Object.entries(SD_INSERT).map(([k, t]) => `<button class="sd-mi" data-sd="ins" data-k="${k}">${sduSvg(k === 'ramp' ? 'ramp' : 'part')}${t.n}</button>`).join('')
+    if (kind === 'm-part') {
+      const groups = {};
+      for (const [k, t] of Object.entries(SD_INSERT)) (groups[t.g] = groups[t.g] || []).push(`<button class="sd-mi" data-sd="ins" data-k="${k}">${sduSvg(t.ic)}${t.n}</button>`);
+      m.innerHTML = Object.entries(groups).map(([g, l]) => `<div class="sd-mh">${g}</div>${l.join('')}`).join('')
         + '<div class="sd-mh">Starts</div>' + Object.entries(SD_SIDES).map(([k, s]) => `<button class="sd-mi" data-sd="ins" data-k="${k}"><i class="sd-dot" style="background:${s.c}"></i>${s.n}</button>`).join('');
     } else if (kind === 'm-mat') {
-      m.classList.add('wide');
-      m.innerHTML = '<div class="sd-mh">Material</div><div class="sd-mats">' + this.matTiles(this.selColor()) + '</div>';
+      m.classList.add('wide', 'mats');
+      const cur = this.selKind();
+      m.innerHTML = `<input class="sd-mq2" placeholder="Search materials" maxlength="20"><div class="sd-mscroll">${this.matGroups(cur, 'mat')}</div>`;
     } else if (kind === 'm-color') {
       m.classList.add('wide');
       m.innerHTML = '<div class="sd-mh">Color</div><div class="sd-sw">' + SD_SWATCH.map(c => `<button class="sd-swb" data-sd="col" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + '</div>'
         + `<label class="sd-cl">Any colour<input type="color" class="sd-ci" data-f="colorPick" value="${this.selColor()}"></label>`;
+    } else if (kind === 'm-file') {
+      m.innerHTML = `<button class="sd-mi" data-sd="pub">${sduSvg('pub')}Publish to the game…</button><button class="sd-mi" data-sd="hist">${sduSvg('hist')}Map history</button>`
+        + `<button class="sd-mi" data-sd="mapset">${sduSvg('map')}Map settings</button><button class="sd-mi" data-sd="layout">${sduSvg('reset')}Reset the layout</button>`
+        + `<button class="sd-mi no" data-sd="exit">${sduSvg('exit')}Exit to Create</button>`;
     }
     this.el.appendChild(m);
     const r = btn.getBoundingClientRect(), z = UI.scale || 1;
-    m.style.left = Math.min(r.left / z, 1366 - m.offsetWidth - 8) + 'px';
+    m.style.left = Math.max(4, Math.min(r.left / z, innerWidth / z - m.offsetWidth - 8)) + 'px';
     m.style.top = (r.bottom / z + 4) + 'px';
+    m.style.maxHeight = (innerHeight / z - r.bottom / z - 16) + 'px';
     this.menu = m;
+    this.fillMatPics(m);
+    const q = m.querySelector('.sd-mq2');
+    if (q && Input.scheme !== 'touch') q.focus({ preventScroll: true });
   },
   closeMenus() {
     const m = this.menu;
@@ -342,48 +331,83 @@ const StudioUI = {
   },
   selColor() {
     for (const id of Studio.sel) { const v = Studio.view.get(id); if (sdIsPart(v)) return v[6]; }
-    return '#c4cad2';
+    return '#a3a2a5';
   },
-  /** the materials as tiles, their pictures in the colour c */
-  matTiles(c, cur) {
-    const pic = k => {
-      this.matPics = this.matPics || {};
-      if (this.matPics[k] === undefined) {
-        const t = k === 'tile' ? World.tileTex : k === 'stud' ? World.grainTex : World.matTex[k];
-        this.matPics[k] = t && t.image && t.image.toDataURL ? t.image.toDataURL() : '';
+  selKind() {
+    const ks = Studio.sel.map(id => Studio.view.get(id)).filter(sdIsPart).map(v => v[7]);
+    return ks.length && ks.every(k => k === ks[0]) ? ks[0] : null;
+  },
+  /** every material as a ball of it, in groups (the game's own, Roblox's, the old maps'): act k on a click */
+  matGroups(cur, act) {
+    const groups = [['Game', []], ['Roblox', []], ['Old maps', []]];
+    for (const m of MAT_LIST) {
+      const g = m.g === 'Game' ? 0 : m.g ? 2 : 1;
+      groups[g][1].push(`<button class="sd-mat${cur === m.k ? ' on' : ''}" data-sd="${act}" data-k="${m.k}" data-n="${escapeHtml(m.n.toLowerCase())}" title="${escapeHtml(m.n)}">`
+        + `<img alt="" data-mk="${m.k}"${this.matPics[m.k] ? ` src="${this.matPics[m.k]}"` : ''}><span>${escapeHtml(m.n)}</span></button>`);
+    }
+    return groups.filter(([, l]) => l.length).map(([g, l]) => `<div class="sd-mh">${g}</div><div class="sd-mats">${l.join('')}</div>`).join('');
+  },
+  /** the balls' pictures (World.matPic: one lit ball of each), drawn a few a frame and kept */
+  fillMatPics(host) {
+    const todo = [...host.querySelectorAll('img[data-mk]:not([src])')];
+    if (!todo.length) return;
+    const step = () => {
+      for (let n = 0; n < 4 && todo.length; n++) {
+        const img = todo.shift(), k = img.dataset.mk, d = MAT_BY[k];
+        if (!this.matPics[k] && d) this.matPics[k] = World.matPic(k, d.c);
+        if (this.matPics[k]) for (const o of this.el.querySelectorAll(`img[data-mk="${k}"]:not([src])`)) o.src = this.matPics[k];
       }
-      return this.matPics[k];
+      if (todo.length && this.el.contains(host)) requestAnimationFrame(step);
     };
-    return SD_MATS.map(([k, n]) => `<button class="sd-mat${cur === k ? ' on' : ''}${k === 'neon' || k === 'ceilLight' ? ' glow' : k === 'glass' ? ' glass' : ''}" data-sd="mat" data-k="${k}" title="${n}">`
-      + `<i style="background-color:${c};${pic(k) ? `background-image:url(${pic(k)})` : ''}"></i><span>${n}</span></button>`).join('');
+    requestAnimationFrame(step);
   },
+  filterMats(inp) {
+    const q = inp.value.trim().toLowerCase(), box = inp.parentElement;
+    box.querySelectorAll('.sd-mat').forEach(b => { b.style.display = !q || b.dataset.n.includes(q) ? '' : 'none'; });
+  },
+
+  // ---------------------------------------------------------------- what the buttons do
   act(k, b, e) {
     if (k.startsWith('t-')) { Studio.setTool(k.slice(2)); Sfx.play('click', 0.4); return; }
     if (k.startsWith('m-')) { this.openMenu(k, b); Sfx.play('click', 0.4); return; }
+    if (k.startsWith('v-')) { this.closeMenus(); SdDock.toggle(k.slice(2)); this.renderRibbon(); Sfx.play('click', 0.4); return; }
     switch (k) {
+      case 'tab': this.tab = b.dataset.k; this.renderTop(); this.renderRibbon(); break;
       case 'paste': Studio.paste(false); break;
       case 'copy': Studio.copy(); break;
+      case 'cut': if (Studio.copy()) Studio.del(); break;
       case 'dup': Studio.paste(true); break;
       case 'del': Studio.del(); break;
       case 'undo': Studio.undo(); break;
       case 'redo': Studio.redo(); break;
-      case 'hist': this.openHist(); return;
+      case 'focus': if (Studio.sel.length) Studio.focus(); else UI.toast('Select something first.'); break;
+      case 'hist': this.closeMenus(); this.openHist(); return;
+      case 'mapset': this.closeMenus(); Studio.select([]); SdDock.open('props'); this.out('Properties: the map\'s own settings (nothing selected).'); break;
+      case 'layout': this.closeMenus(); SdDock.reset(); this.renderRibbon(); this.out('The panels are back where they started.'); break;
+      case 'nopanels': this.setPanels(!this.panelsHidden); this.renderRibbon(); break;
       case 'local': Studio.setLocal(!Studio.local); break;
-      case 'test': Studio.test(); break;
+      case 'test': this.closeMenus(); Studio.test(); break;
       case 'stop': Studio.stopTest(); break;
-      case 'pub': this.ask(`Publish "${Studio.meta.name}"? Everyone gets it at once.${Studio.base ? ' It takes the original ' + (MapStore.built[Studio.base] || {}).name + '\'s place.' : ' Then pick which modes vote on it: Maps for Each Mode.'}`, 'Publish', () => Studio.publish()); break;
+      case 'pub': this.closeMenus(); this.ask(`Publish "${Studio.meta.name}"? Everyone gets it at once.${Studio.base ? ' It takes the original ' + (MapStore.built[Studio.base] || {}).name + '\'s place.' : ' Then pick which modes vote on it: Create, Maps for Each Mode, on the website.'}`, 'Publish', () => Studio.publish()); break;
       case 'unpub': this.ask('Take this map back out of the game?' + (Studio.base ? ' The original comes back.' : ''), 'Take it out', () => Net.send({ t: 'sd_unpub', id: Studio.id }), true); break;
-      case 'exit': Studio.leave(); break;
+      case 'exit': this.closeMenus(); if (StudioPage.on) StudioPage.exit(); else Studio.leave(); break;
       case 'ins': this.closeMenus(); Studio.insert(b.dataset.k); break;
       case 'mat': this.closeMenus(); this.setMat(b.dataset.k); break;
+      case 'tmat': this.setMat(b.dataset.k); break;
       case 'col': this.closeMenus(); this.setColor(b.dataset.c); break;
       case 'who': Studio.goTo(+b.dataset.id); break;
       case 'row': Studio.select([b.dataset.id], e.shiftKey || e.ctrlKey || e.metaKey || Studio.tMulti); break;
+      case 'cat': { const c = b.dataset.k; if (this.cats.has(c)) this.cats.delete(c); else this.cats.add(c); this.renderProps(true); break; }
       case 'side': Studio.edit(v => (sdIsPart(v) ? v : Object.assign(v, { sp: b.dataset.k }))); break;
-      case 'shape': Studio.edit(v => { if (!sdIsPart(v)) return v; v[9] = b.dataset.k === 'block' ? 0 : (v[9] || '+z'); return v; }); break;
-      case 'rise': Studio.edit(v => { if (sdIsPart(v) && v[9]) v[9] = b.dataset.k; return v; }); break;
-      case 'pmat': this.setMat(b.dataset.k); break;
-      case 'pcol': this.setColor(b.dataset.c); break;
+      case 'lock': {
+        if (!Studio.sel.some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
+        const on = !this.selLocked();
+        Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, { l: on ? 1 : null }) : v));
+        this.out(on ? `Locked ${Studio.sel.length}: clicking them in the 3D view won't select them now (the Explorer still can).` : `Unlocked ${Studio.sel.length}.`);
+        this.renderRibbon();
+        break;
+      }
+      case 'oclear': this.outLines = []; this.renderOutput(); break;
       // (Properties' quick turns: Ctrl+R, Ctrl+T, and upright again; for a touch screen too)
       case 'turnY': Studio.turnSel(1); return;
       case 'tipX': Studio.turnSel(0); return;
@@ -391,12 +415,21 @@ const StudioUI = {
     }
     if (k !== 'row' && k !== 'who') Sfx.play('click', 0.4);
   },
+  /** a material on what's selected. Glass, Neon and the Ceiling light kept as they look: their Transparency said
+      outright (the old maps' glass was see-through by itself, their lights walked through: world.js partTr, partSolid),
+      and whether a part collides is its own (Roblox's: a material doesn't change it) */
   setMat(k) {
-    if (!Studio.sel.length) { UI.toast('Select some parts first.'); return; }
-    Studio.edit(v => { if (sdIsPart(v)) { v[7] = k; if (k === 'neon' || k === 'ceilLight') v[8] = false; } return v; });
+    if (!Studio.sel.some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
+    Studio.edit(v => {
+      if (!sdIsPart(v)) return v;
+      const t = sdProps(v).t;
+      v[7] = k;
+      return k === 'glass' || k === 'neon' || k === 'ceilLight' ? sdWithProps(v, { t: typeof t === 'number' ? t : 0 }) : v;
+    });
+    this.out(`Material: ${MAT_BY[k] ? MAT_BY[k].n : k}.`);
   },
   setColor(c) {
-    if (!Studio.sel.length) { UI.toast('Select some parts first.'); return; }
+    if (!Studio.sel.some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
     const col = '#' + new THREE.Color(c).getHexString();
     Studio.edit(v => { if (sdIsPart(v)) v[6] = col; return v; });
   },
@@ -409,10 +442,22 @@ const StudioUI = {
     if (f === 'turn') { Studio.turnSnap = +t.value; this.status(); return; }
     if (f === 'speed') { Studio.speed = +t.value; return; }
     if (f === 'colorPick') { this.setColor(t.value); return; }
-    if (f === 'mname') { const n = t.value.trim(); if (n) Studio.putMeta({ name: n.slice(0, 24) }); return; }
+    if (f === 'mname') { const n = t.value.trim(); if (n) { Studio.putMeta({ name: n.slice(0, 24) }); this.renderTop(); } return; }
     if (f.startsWith('th-')) { Studio.putMeta({ theme: { [f.slice(3)]: t.value } }); return; }
     if (f === 'name') { const n = t.value.trim().slice(0, 32); Studio.edit(v => (sdIsPart(v) ? sdWithName(v, n) : v)); return; }
     if (f === 'collide') { Studio.edit(v => { if (sdIsPart(v)) v[8] = t.checked; return v; }); return; }
+    if (f === 'shadow') { Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, { cs: t.checked ? null : 0 }) : v)); return; }
+    if (f === 'locked') { Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, { l: t.checked ? 1 : null }) : v)); this.renderRibbon(); return; }
+    if (f === 'tr' || f === 'refl') {
+      const n = num();
+      if (n === null) { this.renderProps(true); return; }
+      const x = Math.round(clamp(n, 0, 1) * 1000) / 1000;
+      Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, f === 'tr' ? { t: x } : { r: x }) : v));
+      return;
+    }
+    if (f === 'shape') { this.setShape(t.value); return; }
+    if (f === 'rise') { Studio.edit(v => { if (sdIsPart(v) && v[9]) v[9] = t.value; return v; }); return; }
+    if (f === 'team') { Studio.edit(v => (sdIsPart(v) ? v : Object.assign(v, { sp: t.value }))); return; }
     const m = /^(p|s|o)([xyz])$/.exec(f);
     if (m) {
       const n = num();
@@ -420,7 +465,7 @@ const StudioUI = {
       const ax = 'xyz'.indexOf(m[2]);
       Studio.edit(v => {
         if (m[1] === 'p') { if (sdIsPart(v)) v[ax] = n; else v[m[2]] = n; }
-        else if (m[1] === 's') { if (sdIsPart(v)) v[3 + ax] = Math.max(0.01, n); }
+        else if (m[1] === 's') { if (sdIsPart(v)) { v[3 + ax] = Math.max(0.01, n); sdShapeSize(v, ax); } }
         else if (sdIsPart(v)) { const o = (sdOri(v) || [0, 0, 0]).slice(); o[ax] = n; return sdWithOri(v, o); }
         return v;
       });
@@ -428,94 +473,155 @@ const StudioUI = {
     }
     if (f === 'yaw') { const n = num(); if (n !== null) Studio.edit(v => (sdIsPart(v) ? v : Object.assign(v, { yaw: n * Math.PI / 180 }))); }
   },
+  /** Properties' Shape (Roblox's): a Ball's sizes made one (its smallest), a Cylinder's two across it; a Wedge is the old ramp */
+  setShape(s) {
+    Studio.edit(v => {
+      if (!sdIsPart(v)) return v;
+      let n = sdWithProps(v, { s: s === 'ball' || s === 'cyl' || s === 'cw' ? s : null });
+      n[9] = s === 'wedge' ? (v[9] || '+z') : 0;
+      if (s === 'ball') { const d = Math.min(n[3], n[4], n[5]); n[3] = n[4] = n[5] = d; }
+      if (s === 'cyl') { const d = Math.min(n[4], n[5]); n[4] = n[5] = d; }
+      return n;
+    });
+  },
 
   // ---------------------------------------------------------------- Explorer
   renderExplorer() {
-    const box = this.el && this.el.querySelector('.sd-list');
+    const box = this.P && this.P.explorer.querySelector('.sd-list');
     if (!box || !Studio.on) return;
     const sel = new Set(Studio.sel), q = this.q || '', mark = new Map();
     for (const w of Studio.who.values()) for (const id of w.sel || []) if (!mark.has(id)) mark.set(id, w.c);
     const parts = [], starts = [];
     let n = 0;
     for (const [id, v] of Studio.view) {
-      const isP = sdIsPart(v), name = isP ? (v[10] || (v[9] ? 'Ramp' : (SD_MATS.find(x => x[0] === v[7]) || [0, 'Part'])[1] + ' part')) : SD_SIDES[v.sp].n;
+      const isP = sdIsPart(v), sh = isP ? sdShape(v) : null, pr = isP ? sdProps(v) : {};
+      const name = isP ? (v[10] || (sh === 'block' ? (MAT_BY[v[7]] ? MAT_BY[v[7]].n : 'Plastic') + ' part' : SDU_SHAPES.find(x => x[0] === sh)[1])) : SD_SIDES[v.sp].n;
       if (q && !name.toLowerCase().includes(q)) continue;
       if (++n > 400 && !sel.has(id)) continue;
-      const row = `<button class="sd-row${sel.has(id) ? ' on' : ''}" data-sd="row" data-id="${id}"${mark.has(id) ? ` style="--wc:${mark.get(id)}"` : ''}>`
-        + `${isP ? sduSvg(v[9] ? 'ramp' : 'part') : sduSvg('start')}<span>${escapeHtml(name)}</span><i class="sd-chip" style="background:${isP ? v[6] : SD_SIDES[v.sp].c}"></i>${mark.has(id) ? '<i class="sd-wm"></i>' : ''}</button>`;
+      const ic = isP ? SDU_SHAPES.find(x => x[0] === sh)[2] : 'start';
+      const row = `<button class="sd-row${sel.has(id) ? ' on' : ''}${pr.t >= 1 ? ' ghost' : ''}" data-sd="row" data-id="${id}"${mark.has(id) ? ` style="--wc:${mark.get(id)}"` : ''}>`
+        + `${sduSvg(ic)}<span>${escapeHtml(name)}</span>${pr.l ? sduSvg('lock', 'sdi lk') : ''}<i class="sd-chip" style="background:${isP ? v[6] : SD_SIDES[v.sp].c}"></i>${mark.has(id) ? '<i class="sd-wm"></i>' : ''}</button>`;
       (isP ? parts : starts).push(row);
     }
-    box.innerHTML = `<div class="sd-fold">${sduSvg('part')}Workspace <small>${parts.length}</small></div>${parts.join('')}`
+    box.innerHTML = `<div class="sd-fold">${sduSvg('map')}Workspace <small>${parts.length}</small></div>${parts.join('')}`
       + `<div class="sd-fold">${sduSvg('start')}Starts <small>${starts.length}</small></div>${starts.join('')}${n > 400 ? `<div class="sd-more">${n - 400} more: filter to find them</div>` : ''}`;
     const on = box.querySelector('.sd-row.on');
     if (on && this.scrollSel !== Studio.sel[0]) { this.scrollSel = Studio.sel[0]; on.scrollIntoView({ block: 'nearest' }); }
   },
 
-  // ---------------------------------------------------------------- Properties
+  // ---------------------------------------------------------------- Properties (Roblox's groups: Data, Appearance, Behavior, Part, Transform)
   renderProps(force) {
-    const box = this.el && this.el.querySelector('.sd-pb');
+    const box = this.P && this.P.props.querySelector('.sd-pb');
     if (!box) return;
     if (!force && this.typing() && box.contains(document.activeElement)) return;      // (not while you're typing in it)
     const vals = Studio.sel.map(id => Studio.view.get(id)).filter(Boolean);
-    const key = JSON.stringify([Studio.sel, vals, Studio.meta, Studio.live, this.touchOn]);
+    const key = JSON.stringify([Studio.sel, vals, Studio.meta, Studio.live, this.touchOn, [...this.cats]]);
     if (!force && key === this.propKey) return;
     this.propKey = key;
-    const same = f => { const a = vals.map(f); return a.every(x => x === a[0]) ? a[0] : ''; };
-    const numIn = (f, v) => `<input class="sd-n" data-f="${f}" value="${v === '' ? '' : sduNum(v)}" placeholder="—">`;
-    const row = (label, html) => `<div class="sd-pr"><span>${label}</span><div>${html}</div></div>`;
+    const numIn = (f, v, w) => `<input class="sd-n${w ? ' ' + w : ''}" data-f="${f}" value="${v === '' ? '' : sduNum(v)}" placeholder="—">`;
+    const row = (label, html, tip) => `<div class="sdq-r"${tip ? ` title="${escapeHtml(tip)}"` : ''}><span>${label}</span><div>${html}</div></div>`;
+    const cat = (k, label, rows) => `<button class="sdq-c${this.cats.has(k) ? ' shut' : ''}" data-sd="cat" data-k="${k}">${sduSvg('chev')}${label}</button>${this.cats.has(k) ? '' : rows}`;
+    const ck = (f, on, label) => `<label class="sd-ck"><input type="checkbox" data-f="${f}"${on === true ? ' checked' : ''}><i></i>${on === '' ? 'mixed' : label || ''}</label>`;
+    const opt = (f, list, cur) => `<select class="sd-sel" data-f="${f}">${cur === '' ? '<option value="" selected>—</option>' : ''}${list.map(([v, n]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
     if (!vals.length) {
-      const m = Studio.meta, parts = [...Studio.view.values()].filter(sdIsPart).length, starts = Studio.view.size - parts;
-      box.innerHTML = `<div class="sd-sec">Map</div>${row('Name', `<input class="sd-t" data-f="mname" maxlength="24" value="${escapeHtml(m.name)}">`)}`
-        + `<div class="sd-sec">Sky and ground</div>` + row('Sky (top)', `<input type="color" data-f="th-skyTop" value="${m.theme.skyTop}">`)
-        + row('Sky (horizon)', `<input type="color" data-f="th-skyHorizon" value="${m.theme.skyHorizon}">`) + row('Ground', `<input type="color" data-f="th-ground" value="${m.theme.ground}">`)
-        + `<div class="sd-sec">In the game</div><div class="sd-info">${parts} parts · ${starts} starts<br>${Studio.live ? 'Published: people play it.' : 'Not published yet.'}`
-        + `${Studio.base ? `<br>Made from ${escapeHtml((MapStore.built[Studio.base] || {}).name || Studio.base)}: published, it takes its place.` : ''}</div>`
-        + (Studio.live ? '<button class="sd-wide no" data-sd="unpub">Take it out of the game</button>' : '')
-        + `<button class="sd-wide" data-sd="hist" title="Who changed and published it">${sduSvg('hist')}Map history</button>`
+      const m = Studio.meta, parts = [...Studio.view.values()].filter(sdIsPart).length, starts = Studio.view.size - parts, ext = Studio.extent();
+      box.innerHTML = `<div class="sdq-t">${sduSvg('map')}Workspace <small>the map</small></div>`
+        + cat('data', 'Data', row('Name', `<input class="sd-t" data-f="mname" maxlength="24" value="${escapeHtml(m.name)}">`))
+        + cat('sky', 'Sky and ground', row('Sky (top)', `<input type="color" data-f="th-skyTop" value="${m.theme.skyTop}">`)
+          + row('Sky (horizon)', `<input type="color" data-f="th-skyHorizon" value="${m.theme.skyHorizon}">`) + row('Ground', `<input type="color" data-f="th-ground" value="${m.theme.ground}">`))
+        + cat('game', 'In the game', `<div class="sd-info">${parts} parts · ${starts} starts · it reaches ${Math.round(ext[0])} × ${Math.round(ext[1])}<br>No edge of its own: put up Invisible Walls (Part, Ready-made) where players must stop.<br>${Studio.live ? 'Published: people play it.' : 'Not published yet.'}`
+          + `${Studio.base ? `<br>Made from ${escapeHtml((MapStore.built[Studio.base] || {}).name || Studio.base)}: published, it takes its place.` : ''}</div>`
+          + (Studio.live ? '<button class="sd-wide no" data-sd="unpub">Take it out of the game</button>' : '')
+          + `<button class="sd-wide" data-sd="hist" title="Who changed and published it">${sduSvg('hist')}Map history</button>`)
         + `<div class="sd-hint">Nothing selected: these are the map's own settings. ${this.touchOn ? 'Tap' : 'Click'} a part to see its own.</div>`;
       return;
     }
     const parts = vals.filter(sdIsPart), starts = vals.filter(v => !sdIsPart(v));
-    let html = `<div class="sd-sec">${vals.length === 1 ? (parts.length ? 'Part' : 'Start') : vals.length + ' selected'}</div>`;
-    const px = same(v => (sdIsPart(v) ? v[0] : v.x)), py = same(v => (sdIsPart(v) ? v[1] : v.y)), pz = same(v => (sdIsPart(v) ? v[2] : v.z));
-    html += row('Position', `${numIn('px', px)}${numIn('py', py)}${numIn('pz', pz)}`);
+    const same = (list, f) => { const a = list.map(f); return a.every(x => x === a[0]) ? a[0] : ''; };
+    const title = vals.length === 1 ? (parts.length ? 'Part' : 'Start') : `${vals.length} selected`;
+    let html = `<div class="sdq-t">${sduSvg(parts.length ? 'part' : 'start')}${title}${vals.length === 1 && parts.length && parts[0][10] ? ` <small>${escapeHtml(parts[0][10])}</small>` : ''}</div>`;
+    const px = same(vals, v => (sdIsPart(v) ? v[0] : v.x)), py = same(vals, v => (sdIsPart(v) ? v[1] : v.y)), pz = same(vals, v => (sdIsPart(v) ? v[2] : v.z));
     if (parts.length) {
-      const P = parts, sameP = f => { const a = P.map(f); return a.every(x => x === a[0]) ? a[0] : ''; };
-      html += row('Size', `${numIn('sx', sameP(v => v[3]))}${numIn('sy', sameP(v => v[4]))}${numIn('sz', sameP(v => v[5]))}`);
+      const P = parts, sp = f => same(P, f), pr = v => sdProps(v);
+      const col = sp(v => v[6]), kind = sp(v => v[7]), shape = sp(v => sdShape(v)), ramp = sp(v => v[9] || 0);
+      const tr = sp(v => (typeof pr(v).t === 'number' ? pr(v).t : partTr(v, null))), refl = sp(v => pr(v).r || 0);
+      const mb = MAT_BY[kind];
+      html += cat('data', 'Data', row('Name', `<input class="sd-t" data-f="name" maxlength="32" value="${escapeHtml(sp(v => v[10] || ''))}" placeholder="${P.length > 1 ? '—' : 'Part'}">`)
+        + row('ClassName', '<span class="sdq-ro">Part</span>'));
+      html += cat('look', 'Appearance',
+        row('Color', `<button class="sdq-col" data-sd="m-color" title="Pick a colour"><i style="background:${col || '#888'}"></i><span>${col || 'mixed'}</span></button>`)
+        + row('Material', `<button class="sdq-mat" data-sd="m-mat" title="Pick a material">${mb ? `<img alt="" data-mk="${kind}"${this.matPics[kind] ? ` src="${this.matPics[kind]}"` : ''}>` : ''}<span>${mb ? escapeHtml(mb.n) : 'mixed'}</span>${sduSvg('chev')}</button>`)
+        + row('Reflectance', numIn('refl', refl), 'How much of the sky it shows, 0 to 1')
+        + row('Transparency', numIn('tr', tr), 'How see-through it is, 0 to 1 (1: not drawn; it still collides if Can Collide is on)')
+        + row('Cast Shadow', ck('shadow', sp(v => pr(v).cs !== 0), 'Yes')));
+      html += cat('beh', 'Behavior', row('Can Collide', ck('collide', sp(v => v[8]), 'Yes'), 'Off: you walk through it')
+        + row('Locked', ck('locked', sp(v => !!pr(v).l), 'Yes'), 'Not selected by clicking it in the 3D view (the Explorer still can)'));
+      html += cat('part', 'Part', row('Shape', opt('shape', SDU_SHAPES.map(([k, n]) => [k, n]), shape))
+        + (shape === 'wedge' ? row('Rises Toward', opt('rise', [['+x', '+X'], ['-x', '-X'], ['+z', '+Z'], ['-z', '-Z']], ramp)) : ''));
       // (Roblox's Orientation: degrees round x, y and z, turned y first, then x, then z)
-      const ori = i => sameP(v => (sdOri(v) || [0, 0, 0])[i]);
-      html += row('Orientation', `${numIn('ox', ori(0))}${numIn('oy', ori(1))}${numIn('oz', ori(2))}`);
-      html += row('Turn', `<button class="sd-tg ic" data-sd="turnY" title="A quarter turn round (Ctrl+R)">${sduSvg('turnY')}Round</button>`
-        + `<button class="sd-tg ic" data-sd="tipX" title="Tipped over a quarter (Ctrl+T)">${sduSvg('tipX')}Tip</button>`
-        + `<button class="sd-tg ic" data-sd="upright" title="Orientation 0, 0, 0">${sduSvg('upright')}Upright</button>`);
-      html += row('Name', `<input class="sd-t" data-f="name" maxlength="32" value="${escapeHtml(sameP(v => v[10] || ''))}" placeholder="${P.length > 1 ? '—' : 'Part'}">`);
-      const col = sameP(v => v[6]) || '#c4cad2', kind = sameP(v => v[7]), ramp = sameP(v => v[9] || 0);
-      html += `<div class="sd-sec">Appearance</div>` + row('Color', `<input type="color" data-f="colorPick" value="${col}"><span class="sd-hex">${sameP(v => v[6]) || 'mixed'}</span>`)
-        + `<div class="sd-sw small">${SD_SWATCH.map(c => `<button class="sd-swb" data-sd="pcol" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>`
-        + `<div class="sd-mats small">${this.matTiles(col, kind).replace(/data-sd="mat"/g, 'data-sd="pmat"')}</div>`;
-      html += `<div class="sd-sec">Shape</div>` + row('Shape', ['block', 'ramp'].map(k => `<button class="sd-tg${(k === 'ramp') === !!ramp && ramp !== '' ? ' on' : ''}" data-sd="shape" data-k="${k}">${k === 'block' ? 'Block' : 'Ramp'}</button>`).join(''));
-      if (ramp) html += row('Rises toward', ['+x', '-x', '+z', '-z'].map(k => `<button class="sd-tg${ramp === k ? ' on' : ''}" data-sd="rise" data-k="${k}">${k.toUpperCase()}</button>`).join(''));
-      const cc = sameP(v => v[8]);
-      html += `<div class="sd-sec">Behavior</div>` + row('Can collide', `<label class="sd-ck"><input type="checkbox" data-f="collide"${cc === true ? ' checked' : ''}><i></i>${cc === '' ? 'mixed' : cc ? 'Yes' : 'No: you walk through it'}</label>`);
+      const ori = i => sp(v => (sdOri(v) || [0, 0, 0])[i]);
+      html += cat('xf', 'Transform', row('Size', `${numIn('sx', sp(v => v[3]))}${numIn('sy', sp(v => v[4]))}${numIn('sz', sp(v => v[5]))}`, shape === 'ball' ? 'A Ball is as big every way' : shape === 'cyl' ? 'A Cylinder lies along its X; Y and Z are how wide it is' : '')
+        + row('Position', `${numIn('px', px)}${numIn('py', py)}${numIn('pz', pz)}`)
+        + row('Orientation', `${numIn('ox', ori(0))}${numIn('oy', ori(1))}${numIn('oz', ori(2))}`)
+        + row('Turn', `<button class="sd-tg ic" data-sd="turnY" title="A quarter turn round (Ctrl+R)">${sduSvg('turnY')}Round</button>`
+          + `<button class="sd-tg ic" data-sd="tipX" title="Tipped over a quarter (Ctrl+T)">${sduSvg('tipX')}Tip</button>`
+          + `<button class="sd-tg ic" data-sd="upright" title="Orientation 0, 0, 0">${sduSvg('upright')}Upright</button>`));
     }
     if (starts.length) {
-      const sp = starts.every(s => s.sp === starts[0].sp) ? starts[0].sp : '';
-      html += `<div class="sd-sec">Start</div>` + row('Side', Object.entries(SD_SIDES).map(([k, s]) => `<button class="sd-tg side${sp === k ? ' on' : ''}" data-sd="side" data-k="${k}" style="--sc:${s.c}">${s.n.split(' ')[0]}</button>`).join(''));
-      const yaw = starts.every(s => s.yaw === starts[0].yaw) ? Math.round(starts[0].yaw * 180 / Math.PI) : '';
-      html += row('Facing', `<input class="sd-n" data-f="yaw" value="${yaw}" placeholder="—"><b>°</b>`);
+      const team = same(starts, s => s.sp);
+      const yaw = same(starts, s => Math.round(s.yaw * 180 / Math.PI));
+      html += cat('start', 'Start', row('Team', opt('team', Object.entries(SD_SIDES).map(([k, s]) => [k, s.n]), team)) + row('Facing', `${numIn('yaw', yaw)}<b>°</b>`));
+      if (!parts.length) html += cat('xf', 'Transform', row('Position', `${numIn('px', px)}${numIn('py', py)}${numIn('pz', pz)}`));
     }
     html += `<div class="sd-hint">${this.touchOn ? 'Drag the handles (Move, Scale, Rotate), or type here. A part slopes at any angle: Orientation, or the Rotate rings.'
       : 'Drag the handles (Move, Scale, Rotate), or type here. Ctrl+R turns it round, Ctrl+T tips it over, Ctrl+L: the handles along its own sides.'}</div>`;
     box.innerHTML = html;
+    this.fillMatPics(box);
+  },
+
+  // ---------------------------------------------------------------- Toolbox (down the left, as Roblox Studio's)
+  renderToolbox() {
+    const box = this.P && this.P.toolbox.querySelector('.sd-tbx');
+    if (!box) return;
+    const q = this.tq || '', has = n => !q || n.toLowerCase().includes(q);
+    const tile = (k, n, ic, extra) => (has(n) ? `<button class="sd-tt" data-sd="ins" data-k="${k}" title="Insert ${escapeHtml(n)}">${ic}<span>${escapeHtml(n)}</span>${extra || ''}</button>` : '');
+    const sec = (n, body) => (body ? `<div class="sd-mh">${n}</div><div class="sd-tts">${body}</div>` : '');
+    const groups = {};
+    for (const [k, t] of Object.entries(SD_INSERT)) groups[t.g] = (groups[t.g] || '') + tile(k, t.n, sduSvg(t.ic));
+    let h = Object.entries(groups).map(([g, b]) => sec(g, b)).join('');
+    h += sec('Starts', Object.entries(SD_SIDES).map(([k, s]) => tile(k, s.n, `<i class="sd-dot" style="background:${s.c}"></i>`)).join(''));
+    const mats = MAT_LIST.filter(m => has(m.n)).map(m => `<button class="sd-mat" data-sd="tmat" data-k="${m.k}" data-n="${escapeHtml(m.n.toLowerCase())}" title="${escapeHtml(m.n)}: on what's selected">`
+      + `<img alt="" data-mk="${m.k}"${this.matPics[m.k] ? ` src="${this.matPics[m.k]}"` : ''}><span>${escapeHtml(m.n)}</span></button>`).join('');
+    if (mats) h += `<div class="sd-mh">Materials <small>on what's selected</small></div><div class="sd-mats">${mats}</div>`;
+    box.innerHTML = h || '<div class="sd-hn">Nothing called that.</div>';
+    this.fillMatPics(box);
+  },
+
+  // ---------------------------------------------------------------- Output
+  /** a line in Output (kind: '' what happened, ok, warn, err) */
+  out(text, kind) {
+    const d = new Date();
+    this.outLines.push({ t: d.toLocaleTimeString('en-GB'), text: String(text), k: kind || '' });
+    if (this.outLines.length > SDU_OUT_MAX) this.outLines.splice(0, this.outLines.length - SDU_OUT_MAX);
+    this.renderOutput();
+  },
+  renderOutput() {
+    const box = this.P && this.P.output.querySelector('.sd-ol');
+    if (!box) return;
+    const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    box.innerHTML = this.outLines.map(l => `<div class="sd-oln ${l.k}"><b>${l.t}</b><span>${escapeHtml(l.text)}</span></div>`).join('') || '<div class="sd-hn">Nothing yet.</div>';
+    if (end) box.scrollTop = box.scrollHeight;
   },
 
   // ---------------------------------------------------------------- Team, tags, status
   renderWho() {
-    const box = this.el && this.el.querySelector('.sd-team');
-    if (!box) return;
-    const me = `<div class="sd-av me" style="--wc:${Studio.me}" title="You"><img src="${UI.headshot(G.player)}" alt=""><span>You</span></div>`;
-    box.innerHTML = '<div class="sd-th">Team</div>' + me + [...Studio.who.values()].map(w => `<button class="sd-av" data-sd="who" data-id="${w.id}" style="--wc:${w.c}" title="${escapeHtml(w.name)}: go to their camera">`
-      + `<img src="${UI.headshot({ colors: w.colors })}" alt=""><span>${escapeHtml(w.name)}</span></button>`).join('');
+    this.renderTop();
+    const box = this.P && this.P.team.querySelector('.sd-tml');
+    if (box) {
+      const me = `<div class="sd-tmr me" style="--wc:${Studio.me}"><img src="${UI.headshot(G.player)}" alt=""><span><b>You</b><small>Editing</small></span></div>`;
+      box.innerHTML = me + [...Studio.who.values()].map(w => `<button class="sd-tmr" data-sd="who" data-id="${w.id}" style="--wc:${w.c}" title="Go to their camera">`
+        + `<img src="${UI.headshot({ colors: w.colors })}" alt=""><span><b>${escapeHtml(w.name)}</b><small>Editing · ${(w.sel || []).length ? (w.sel || []).length + ' selected' : 'nothing selected'}</small></span>${sduSvg('eye')}</button>`).join('');
+    }
     this.status();
   },
   makeTag(w) {
@@ -563,16 +669,41 @@ const StudioUI = {
     document.body.appendChild(box);
     Sfx.play('click', 0.5);
   },
-  toastWho(w, what) { UI.toast(`${w.name} ${what} the edit.`); },
-  flash(text) { UI.toast(text); },
+  toastWho(w, what) { UI.toast(`${w.name} ${what} the edit.`); this.out(`${w.name} ${what} the edit.`, what === 'joined' ? 'ok' : ''); },
+  // ---------------------------------------------------------------- Team Create's chat (Roblox Studio's: the Team Create panel)
+  sendChat(inp) {
+    const t = inp.value.trim();
+    if (!t) return;
+    inp.value = '';
+    Net.send({ t: 'sd_chat', text: t.slice(0, 200) });
+  },
+  /** the server: someone's chat line (yours too) */
+  onChat(m) {
+    if (!Studio.on) return;
+    this.chat.push({ id: m.id, name: String(m.name || ''), c: m.c || '#fff', text: String(m.text || '') });
+    if (this.chat.length > 100) this.chat.shift();
+    this.renderChat();
+    if (m.id !== Net.id && !SdDock.isOpen('team')) { UI.toast(`${m.name}: ${m.text}`); this.out(`${m.name}: ${m.text}`); }
+    Sfx.play('click', 0.25);
+  },
+  renderChat() {
+    const box = this.P && this.P.team.querySelector('.sd-cl2');
+    if (!box) return;
+    const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    box.innerHTML = this.chat.map(l => `<div class="sd-cm" style="--wc:${l.c}"><b>${escapeHtml(l.name)}</b><span>${escapeHtml(l.text)}</span></div>`).join('')
+      || '<div class="sd-hn">Nothing said yet. Everyone with this map open sees what you say here.</div>';
+    if (end) box.scrollTop = box.scrollHeight;
+  },
+  /** something to tell: a toast, and a line in Output (kind: err for what went wrong) */
+  flash(text, kind) { UI.toast(text); if (Studio.on) this.out(text, kind); },
   status() {
     const box = this.el && this.el.querySelector('.sd-stat');
     if (!box || !Studio.on) return;
     const n = Studio.who.size + 1;
     box.innerHTML = `<span class="sd-sv${Studio.saved ? '' : ' busy'}">${Studio.saved ? 'Saved' : 'Saving…'}</span><span>${n === 1 ? 'Only you editing' : n + ' editing'}</span>`
-      + `<span>${Studio.sel.length ? Studio.sel.length + ' selected' : 'Nothing selected'}</span><span>Snap ${Studio.snap ? Studio.snap + ' m' : 'off'} · Turn ${Studio.turnSnap ? Studio.turnSnap + '°' : 'any angle'}${Studio.local ? ' · Local' : ''}</span>`
+      + `<span>${Studio.sel.length ? Studio.sel.length + ' selected' : 'Nothing selected'}</span><span>Move ${Studio.snap ? Studio.snap + ' m' : 'off'} · Rotate ${Studio.turnSnap ? Studio.turnSnap + '°' : 'any angle'}${Studio.local ? ' · Local' : ''}</span>`
       + (this.touchOn ? '<span class="sd-keys">Drag: look · Left thumb: fly · Two fingers: pinch to fly in and out, slide to move · Tap: select · Tap twice: look at it</span>'
-        : '<span class="sd-keys">Right-drag: look · WASD: fly · Q/E: down/up · Shift: slow · Wheel: in/out · F: look at it</span>');
+        : '<span class="sd-keys">Right-drag: look · WASD: fly · Q/E: down/up · Shift: slow · Wheel: in/out · F: look at it · Drag a panel\'s tab to move it</span>');
   },
   /** a box being dragged on nothing (null: gone) */
   marquee(x0, y0, x1, y1) {
@@ -598,6 +729,8 @@ const StudioUI = {
     const t = this.el.querySelector('.sd-test');
     if (t) t.classList.toggle('hidden', !on);
     if (t) t.querySelector('small').textContent = this.touchOn ? '' : 'Esc';
+    this.renderTools();
+    if (on) this.out('Testing: walk the map as a player. Esc (Stop) to go back to editing.');
   },
 
   // ---------------------------------------------------------------- touch (their answer, 2026-12-17: phones too)
@@ -634,7 +767,7 @@ const StudioUI = {
     this.renderPad();
     Sfx.play('click', 0.4);
   },
-  /** Explorer and Properties out of the way (a phone's screen is small), or back */
+  /** every panel out of the way (a phone's screen is small; View's Hide all), or back */
   setPanels(hide) {
     this.panelsHidden = !!hide;
     document.body.classList.toggle('sd-nopanels', this.panelsHidden);

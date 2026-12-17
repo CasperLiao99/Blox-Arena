@@ -316,7 +316,7 @@ const Match = {
     this.scores = {};
     for (const t of this.teams) this.scores[t] = 0;
     p.team = net ? net.team : ffa ? this.teams[0] : this.teams[this.myTeam];
-    p.colors = { skin: Settings.data.skin, shirt: ffa ? Settings.data.shirt : TEAMS[p.team].shirt, pants: Settings.data.pants };
+    p.colors = Object.assign(Avatar.of(Settings.data), ffa ? {} : { shirt: TEAMS[p.team].shirt });
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
     p.unarmed = false;
@@ -380,7 +380,7 @@ const Match = {
     Combat.ffa = true;
     const p = G.player;
     p.team = null;
-    p.colors = { skin: Settings.data.skin, shirt: Settings.data.shirt, pants: Settings.data.pants };
+    p.colors = Avatar.of(Settings.data);
     Assets.colorRig(p.rig, p.colors);
     VM.setColors(p.colors);
     p.unarmed = false;
@@ -549,7 +549,7 @@ const Match = {
     UI.updateScore(this);
     UI.renderHotbar(); UI.onWeaponChanged();
     if (!first) Sfx.play('count', 0.7);
-    if (!Input.locked && G.uiOpen !== 'picker' && !this.watching) Input.lock();
+    if (!Input.locked && G.uiOpen !== 'picker' && G.uiOpen !== 'menu' && G.uiOpen !== 'gmenu' && !this.watching) Input.lock();
   },
 
   scoreLine() {
