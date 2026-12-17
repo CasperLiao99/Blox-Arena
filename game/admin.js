@@ -217,7 +217,8 @@ const Admin = {
       .map(([k, l]) => `<button class="sp-tab${this.tab === k ? ' on' : ''}" data-tab="${k}">${l}</button>`).join('');
     tabs.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { this.tab = b.dataset.tab; this.renderBans(); Sfx.play('click', 0.4); });
     const list = this.tab === 'on' ? r.on : r.past, now = Date.now();
-    rows.innerHTML = !list.length ? `<div class="adm-none">${this.tab === 'on' ? 'Nobody is banned.' : 'No bans are over yet.'}</div>`
+    // (core.js redraw: a row that's still there stays as it is, only a new one comes in)
+    redraw(rows, !list.length ? `<div class="adm-none" data-key="none">${this.tab === 'on' ? 'Nobody is banned.' : 'No bans are over yet.'}</div>`
       : list.map((b, i) => {
         const who = `<b>${escapeHtml(b.dn || b.n || 'Guest')}</b><span>${b.n ? '@' + escapeHtml(b.n) : 'Guest (by their device)'}</span>`;
         const end = b.off ? `Lifted by <b>${escapeHtml(b.off.byDn || b.off.by)}</b> · ${escapeHtml(banWhen(b.off.at))}`
@@ -225,13 +226,13 @@ const Admin = {
           : b.until > now ? `Until <b>${escapeHtml(banWhen(b.until))}</b> · ${escapeHtml(banWords(Math.ceil((b.until - now) / 60000) * 60))} left`
           : `Ended ${escapeHtml(banWhen(b.until))}`;
         const ed = b.ed ? `<div class="adm-rm">Changed by <b>${escapeHtml(b.ed.byDn || b.ed.by)}</b> · ${escapeHtml(banWhen(b.ed.at))}</div>` : '';
-        return `<div class="adm-row" style="--i:${Math.min(i, 12)}"><div class="adm-rt"><div class="adm-rn">${who}</div>`
+        return `<div class="adm-row" data-key="${this.tab}${b.id}" style="--i:${Math.min(i, 12)}"><div class="adm-rt"><div class="adm-rn">${who}</div>`
           + `<div class="adm-rw">${b.why ? 'Reason: ' + escapeHtml(b.why) : '<span class="adm-nr">No reason given</span>'}</div>`
           + `<div class="adm-rm">Banned by <b>${escapeHtml(b.byDn || b.by)}</b> · ${escapeHtml(banWhen(b.at))}</div><div class="adm-rm">${end}</div>${ed}</div>`
           + (b.live ? `<div class="adm-rb"><button class="btn blue" data-edit="${b.id}">CHANGE</button><button class="btn" data-unban="${b.id}">UNBAN</button></div>` : '')
           + `</div>`;
-      }).join('');
-    rows.querySelectorAll('button').forEach(b => b.addEventListener('mouseenter', () => Sfx.play('hover', 0.5)));
+      }).join(''));
+    rows.querySelectorAll('button').forEach(b => { b.onmouseenter = () => Sfx.play('hover', 0.5); });    // (a row kept by redraw has its own already: set, not added)
     rows.querySelectorAll('[data-edit]').forEach(btn => btn.onclick = () => {
       const b = r.on.find(x => x.id === +btn.dataset.edit);
       if (b) this.openAsk('edit', { u: b.n, dn: b.dn || b.n || 'Guest' }, b);
@@ -248,7 +249,10 @@ const Admin = {
       if (!this.view || this.view.kind !== 'list') return;
       if (!res.ok) { UI.toast(res.error || 'That didn\'t work.'); btn.disabled = false; btn._armed = false; btn.textContent = 'UNBAN'; return; }
       UI.toast(`${b ? b.dn || b.n || 'Guest' : 'They'} can play again.`);
-      this.openBans();
+      // (the list fetched again, the panel as it is: only that row goes)
+      const v = this.view, again = await Social.call('bans');
+      if (this.view !== v) return;
+      if (again.ok) { this.list = again; this.renderBans(); } else this.openBans();
     });
   }
 };

@@ -184,6 +184,7 @@ const GameMenu = {
     if (!force && this.bodyEl._h === html) return;
     const fresh = force && this.bodyEl._tab !== this.tab + this.view;
     this.bodyEl._h = html; this.bodyEl._tab = this.tab + this.view;
+    if (!fresh) this.bodyEl.classList.remove('rise');       // (the same page drawn again, a click in it: nothing rises in again)
     this.bodyEl.innerHTML = html;
     if (fresh) { this.bodyEl.classList.remove('rise'); void this.bodyEl.offsetWidth; this.bodyEl.classList.add('rise'); }
     if (this.tab === 'caps' && !this.caps) this.capsLoad();

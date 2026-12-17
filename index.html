@@ -173,6 +173,11 @@
   #hitmarker.head i { background: var(--accent); }
   #prompt { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 8px 16px; font: 600 15px Inter; border-radius: 999px; }
   #prompt b { background: var(--accent); color: #121620; padding: 1px 7px; border-radius: 6px; margin-right: 4px; }
+  /* a map's ProximityPrompt (instances.js): what it's on, smaller; held, its bar fills; on a phone, tapped */
+  #prompt .pp-ot { font-weight: 600; font-size: 12px; opacity: .7; margin-left: 4px; }
+  #prompt .pp-bar { display: block; height: 4px; margin: 6px 2px 0; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
+  #prompt .pp-bar i { display: block; height: 100%; background: rgb(85,255,127); border-radius: 3px; }
+  #prompt.tap { pointer-events: auto; cursor: pointer; }
   #banner { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
   #banner .t { font: 700 64px Fredoka, sans-serif; letter-spacing: 1px; text-shadow: 0 5px 0 rgba(0,0,0,.4); }
   #banner .s { font: 700 20px Fredoka, sans-serif; color: var(--accent); text-shadow: 0 2px 0 rgba(0,0,0,.4); }
@@ -670,6 +675,8 @@
   @keyframes riseIn { from { opacity: 0; translate: 0 14px; } }
   @keyframes cardIn { from { opacity: 0; scale: .9; translate: 0 14px; } }
   @keyframes flashOut { from { opacity: .8; } to { opacity: 0; } }
+  /* (drawn again, not new: it doesn't come in again. core.js redraw; the Map Studio's docks, once they've come in) */
+  .was { animation: none !important; }
   /* --- map vote: bigger cards, three to a row (the last row centred); on opening the screen fades
      in, the bar drops in and the cards pop in one after another; your vote flashes white; a voter's
      picture pops onto the card (only the new one); at the end the others fade and the winner flies
@@ -2153,7 +2160,8 @@
   body.in-studio #hud, body.in-studio #topbar, body.in-studio #tasks, body.in-studio #plist, body.in-studio #cubes, body.in-studio #mbar,
   body.in-studio #keystrip, body.in-studio #nametags, body.in-studio #bubbles, body.in-studio #scbub, body.in-studio #acct, body.in-studio #tr,
   body.in-studio #t-pad, body.in-studio #t-btns, body.in-studio #mb-search, body.in-studio #wstat, body.in-studio #lockhint, body.sd-page #chat,
-  body.sd-page #prompt, body.sd-page #vsbar, body.sd-page #pf-pill { display: none !important; }
+  body.sd-page #vsbar, body.sd-page #pf-pill { display: none !important; }
+  body.sd-page:not(.sd-testing) #prompt { display: none !important; }      /* (a test's ProximityPrompts show: instances.js) */
   body.in-studio.sd-testing #hud { display: block !important; }
   /* (Test on a touch screen: the game's own touch controls, mobile.js; the 3D view's fingers are the studio's, studio.js) */
   body.in-studio.sd-testing #t-pad, body.in-studio.sd-testing #t-btns { display: block !important; }
@@ -2201,6 +2209,7 @@
   .sd-rib { position: absolute; left: 0; right: 0; top: 36px; height: 76px; display: flex; align-items: stretch; gap: 0; padding: 3px 6px; background: rgba(22,24,32,.97);
     border-bottom: 1px solid var(--sd-ln); box-shadow: 0 4px 10px rgba(0,0,0,.25); overflow: hidden; animation: sdDown .25s var(--sine); }
   .sd-g { display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid var(--sd-ln); animation: sdIn .2s var(--sine) backwards; }
+  .sd-rib.calm .sd-g { animation: none; }          /* (the same tab drawn again: studioui.js renderRibbon) */
   @keyframes sdIn { from { opacity: 0; translate: 0 4px; } }
   .sd-gb { flex: 1; display: flex; align-items: center; gap: 2px; }
   .sd-gl { text-align: center; font: 600 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); padding-bottom: 1px; }
@@ -2225,17 +2234,39 @@
   .sd-set .sd-snap { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0; }
   .sd-set .sd-sel { height: 24px; }
   .sd-loc { height: 24px; flex: none; }
+  /* Snap to Grid (studioui.js snapBox; their ask, 2026-12-17): a tick, then a box you type the step into, its unit, the ▼'s list */
+  .sd-tick { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .sd-tick input { display: none; }
+  .sd-tick i { position: relative; width: 14px; height: 14px; border-radius: 4px; border: 2px solid rgba(255,255,255,.35); transition: background .12s var(--sine), border-color .12s var(--sine); }
+  .sd-tick input:checked + i { background: rgb(65,214,122); border-color: rgb(65,214,122); }
+  .sd-tick input:checked + i::after { content: ''; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid #fff; border-width: 0 2px 2px 0; rotate: 45deg; }
+  .sd-num { display: flex; align-items: center; height: 24px; padding-left: 6px; border-radius: 6px; border: 2px solid rgba(255,255,255,.12); background: rgba(30,34,46,.95); cursor: text;
+    transition: border-color .12s var(--sine), opacity .12s var(--sine); }
+  .sd-num:hover { border-color: rgba(255,255,255,.25); }
+  .sd-num:focus-within { border-color: var(--sd-hi); }
+  .sd-numv { width: 40px; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: #fff; font: 700 12px Montserrat, Inter, sans-serif; text-align: right; }
+  .sd-unit { padding: 0 2px 0 2px; font: 700 12px Montserrat, Inter, sans-serif; font-style: normal; color: rgba(255,255,255,.7); }
+  .sd-numdd { display: grid; place-items: center; width: 20px; height: 100%; padding: 0; border: 0; border-left: 1px solid rgba(255,255,255,.1); border-radius: 0 4px 4px 0; background: transparent; color: #fff; cursor: pointer; }
+  .sd-numdd:hover { background: rgba(255,255,255,.1); }
+  .sd-numdd svg { width: 8px; height: 5px; fill: currentColor; }
+  .sd-snap.off .sd-num { opacity: .5; }
+  .sd-menu.snaps { min-width: 130px; }
+  .sd-menu.snaps .sd-mi.on { background: rgba(65,214,122,.2); color: rgb(120,240,160); }
   .sd-sel { height: 26px; padding: 0 6px; border-radius: 6px; border: 2px solid rgba(255,255,255,.12); background: rgba(30,34,46,.95); color: #fff; font: 700 12px Montserrat, Inter, sans-serif; }
   /* the panels' docks (studiodock.js): between the ribbon and the status line; the left and right sides the whole height,
      the bottom between them, as Roblox Studio's */
   .sdk { position: absolute; left: 0; right: 0; top: 112px; bottom: 24px; transition: opacity .2s var(--sine); }
   .sdk > * { pointer-events: auto; }
-  .sdk-col { position: absolute; display: flex; gap: 0; animation: cardIn .3s var(--back) backwards; }
+  .sdk-col { position: absolute; display: flex; gap: 0; }
+  /* (they come in when the Studio opens; drawn again after that they're just there, only a panel just opened comes in: studiodock.js) */
+  .sdk:not(.calm) .sdk-col { animation: cardIn .3s var(--back) backwards; }
+  .sdk-st.new { animation: sdIn .2s var(--sine); }
   .sdk-col.L { left: 0; top: 0; bottom: 0; width: var(--sd-lw); flex-direction: column; }
   .sdk-col.R { right: 0; top: 0; bottom: 0; width: var(--sd-rw); flex-direction: column; animation-delay: 40ms; }
   .sdk-col.B { left: var(--sd-lw); right: var(--sd-rw); bottom: 0; height: var(--sd-bh); flex-direction: row; animation-delay: 80ms; }
   .sdk-st { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--sd-bg); border: 1px solid var(--sd-ln); overflow: hidden; }
-  .sdk-fl { position: absolute; border-radius: 8px; border: 2px solid rgba(255,255,255,.16); box-shadow: var(--glow); animation: atPop .25s var(--back); }
+  .sdk-fl { position: absolute; border-radius: 8px; border: 2px solid rgba(255,255,255,.16); box-shadow: var(--glow); }
+  .sdk:not(.calm) .sdk-fl, .sdk-fl.new { animation: atPop .25s var(--back); }
   .sdk-tb { flex: none; display: flex; align-items: flex-end; gap: 1px; height: 28px; padding: 0 4px; background: rgba(14,16,22,.9); border-bottom: 1px solid var(--sd-ln); overflow: hidden; cursor: default; }
   .sdk-fl > .sdk-tb { cursor: move; }
   .sdk-tab { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 3px 0 10px; border-radius: 6px 6px 0 0; color: rgba(255,255,255,.6); font: 700 11.5px Montserrat, Inter, sans-serif;
@@ -2825,6 +2856,7 @@
 <script src="game/audio.js"></script>
 <script src="game/matlib.js"></script>
 <script src="game/world.js"></script>
+<script src="game/instances.js"></script>
 <script src="game/maps.js"></script>
 <script src="game/ragdoll.js"></script>
 <script src="game/effects.js"></script>

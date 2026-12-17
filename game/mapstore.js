@@ -12,6 +12,7 @@
 'use strict';
 
 const CMAP_LS = 'bloxarena.cmap.', CMAP_LIST_LS = 'bloxarena.cmaps';
+const CMAP_PLACES = ['lobby', 'range'];      // (places, not arenas: published, theirs takes the place's. place())
 
 const MapStore = {
   list: [],               // the server's: [{ id, name, rev, by, at, base }]
@@ -19,13 +20,16 @@ const MapStore = {
 
   init() {
     for (const m of MAPS.arenas) this.built[m.id] = m;
+    for (const id of CMAP_PLACES) this.built[id] = MAPS[id];
     // (this browser's copies, there at once: the server's list, when it comes, says what's still published)
     let ids = [];
     try { ids = JSON.parse(localStorage.getItem(CMAP_LIST_LS) || '[]'); } catch (e) { ids = []; }
     if (!Array.isArray(ids)) ids = [];
     for (const e of ids) { const d = e && this.cached(e.id); if (d && this.same(d, e)) this.install(d); }
-    this.list = ids.filter(e => e && MAPS.byId[e.id] && MAPS.byId[e.id].custom);
+    this.list = ids.filter(e => e && this.mapOf(e.id) && this.mapOf(e.id).custom);
   },
+  /** the map the game has under that id now: an arena, or a place (the lobby, the range) */
+  mapOf(id) { return CMAP_PLACES.includes(id) ? MAPS[id] : MAPS.byId[id]; },
   cached(id) { try { return JSON.parse(localStorage.getItem(CMAP_LS + id) || 'null'); } catch (e) { return null; } },
   saveIds() { try { localStorage.setItem(CMAP_LIST_LS, JSON.stringify(this.list.map(e => ({ id: e.id, rev: e.rev, at: e.at })))); } catch (e) { /* full: fetched again next time */ } },
   /** a copy (d) is the one the list (e) says: its version and when it was published (taken out and published again, a map
@@ -37,13 +41,14 @@ const MapStore = {
     if (!Array.isArray(list)) return;
     this.list = list.filter(e => e && typeof e.id === 'string' && /^[a-z0-9_-]{1,24}$/.test(e.id));
     for (const e of this.list) {
-      const have = MAPS.byId[e.id];
+      const have = this.mapOf(e.id);
       if (have && have.custom && this.same(have, e)) continue;
       const d = this.cached(e.id);
       if (d && this.same(d, e)) this.install(d);
       else Net.send({ t: 'cmap', id: e.id });
     }
     for (const g of MAPS.arenas.slice()) if (g.custom && !this.list.some(e => e.id === g.id)) this.uninstall(g.id);
+    for (const id of CMAP_PLACES) if (MAPS[id].custom && !this.list.some(e => e.id === id)) this.uninstall(id);
     this.saveIds();
     if (m && m.by && Account.isAdmin()) {
       const e = m.pub && this.list.find(x => x.id === m.pub);
@@ -61,6 +66,7 @@ const MapStore = {
   },
   /** a published map in the game's maps (MAPS.arenas, MAPS.byId), in the built-in one's place if it has its id */
   install(d) {
+    if (d && CMAP_PLACES.includes(d.id)) { const pl = this.place(d); if (pl) { MAPS[d.id] = pl; this.placeChanged(d.id); } return; }
     const def = this.norm(d);
     if (!def) return;
     const i = MAPS.arenas.findIndex(m => m.id === def.id);
@@ -69,6 +75,12 @@ const MapStore = {
     UI.makeMapThumb(def);
   },
   uninstall(id) {
+    if (CMAP_PLACES.includes(id)) {
+      MAPS[id] = this.built[id];
+      try { localStorage.removeItem(CMAP_LS + id); } catch (e) { /* ignore */ }
+      this.placeChanged(id);
+      return;
+    }
     const b = this.built[id], i = MAPS.arenas.findIndex(m => m.id === id);
     if (b) { if (i >= 0) MAPS.arenas[i] = b; MAPS.byId[id] = b; UI.makeMapThumb(b); }
     else { if (i >= 0) MAPS.arenas.splice(i, 1); delete MAPS.byId[id]; }
@@ -79,6 +91,26 @@ const MapStore = {
     const e = this.list.find(x => x.id === id) || { name: 'New map' };
     return { id, name: e.name, missing: true, size: [80, 80], boxes: [], theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' },
       spawns: { a: [{ x: 0, y: 0, z: -10, yaw: Math.PI }], b: [{ x: 0, y: 0, z: 10, yaw: 0 }], ffa: [{ x: 0, y: 0, z: 0, yaw: 0 }] }, exits: [], waypoints: [[0, 0]], open: true };
+  },
+  /** a place as published (the lobby, the Shooting Range, their ask 2026-12-17/18 "edit the lobby"): the parts, sky and
+      ground its editors made, with what the game keeps of the place itself: where the lobby's walkers go and its door
+      (bots.js), the range's firing line (range.js), its light. Open (no edge: Invisible Walls, parts, are it). Where people
+      appear: its first start, if it has one; if not, the place's own spot */
+  place(d) {
+    const b = this.built[d.id];
+    if (!b || !Array.isArray(d.boxes)) return null;
+    const st = (Array.isArray(d.starts) ? d.starts : []).find(s => s && Number.isFinite(s.x) && Number.isFinite(s.z));
+    return Object.assign({}, b, {
+      boxes: d.boxes, theme: Object.assign({}, b.theme, d.theme || {}), open: true,
+      size: Array.isArray(d.size) && d.size.length === 2 ? [+d.size[0] || b.size[0], +d.size[1] || b.size[1]] : b.size,
+      spawn: st ? { x: st.x, y: +st.y || 0, z: st.z, yaw: +st.yaw || 0 } : b.spawn,
+      custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.id
+    });
+  },
+  /** a place published or put back: if you're in it, its parts change round you (the lobby's queues and screens, the
+      range's targets, stay as they are) */
+  placeChanged(id) {
+    if (G.state === id && World.def && World.def.id === id) World.swapBoxes(MAPS[id]);
   },
   /** what the game needs of a map, filled in where a published one hasn't it */
   norm(d) {

@@ -126,8 +126,46 @@
   .nav nav a:hover { background: var(--hover); }
   .nav nav a.on { background: var(--sel); }
   .nav-r { display: flex; align-items: center; gap: 10px; white-space: nowrap; margin-left: auto; }
-  /* the Owner's and admins' three more links (Create, Bans, Reports): a little closer, and the search a little narrower, so they all fit */
-  .nav.many { gap: 14px; } .nav.many nav { gap: 2px; } .nav.many nav a { padding: 8px 9px; } .nav.many .srch { flex-basis: 170px; min-width: 120px; }
+  /* the left side (Roblox's; their ask, 2026-12-17: "somethings just stay at left side"): your card, then your pages, the
+     Owner's and admins' under Staff. Logged out there's none. On a narrow window it's a drawer: the top bar's ☰ */
+  .shell { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  body.has-side .shell { grid-template-columns: 236px minmax(0, 1fr); }
+  .side, .side-dim { display: none; }
+  .shell > main { width: 100%; min-width: 0; }      /* (a grid item with auto margins would shrink to what's in it: the page keeps its width, up to its max) */
+  body.has-side .side { display: grid; align-content: start; gap: 10px; position: sticky; top: 58px; height: calc(100vh - 58px); overflow-y: auto; padding: 14px 12px 24px;
+    background: var(--nav); border-right: 2px solid var(--line); backdrop-filter: blur(8px); }
+  .side .card { display: flex; align-items: center; gap: 11px; padding: 8px; border-radius: 6px; text-decoration: none; min-width: 0; transition: background .15s var(--sine), scale .1s var(--sine); }
+  .side .card:hover { background: var(--hover); } .side .card:active { scale: .97; }
+  .side .card .av { width: 58px; height: 58px; flex: none; }
+  .side .card .nm { display: grid; justify-items: start; min-width: 0; }
+  .side .card b, .side .card .nm > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side .card b { font-size: 15px; text-shadow: var(--ts); } .side .card .nm > span { font-size: 12px; color: var(--fg2); }
+  .side .chip { margin-top: 4px; padding: 2px 8px; border-radius: 999px; font: 800 11px Montserrat, sans-serif; font-style: normal; background: var(--sel); }
+  .side .chip.owner { background: rgba(255,200,60,.35); }
+  .sl { display: grid; gap: 2px; }
+  .sl a { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 12px; border-radius: 6px; text-decoration: none; font-weight: 700; font-size: 15px; text-shadow: var(--ts);
+    transition: background .15s var(--sine), scale .1s var(--sine); }
+  .sl a:hover { background: var(--hover); } .sl a:active { scale: .97; }
+  .sl a.on { background: var(--sel); }
+  .sl a .dot { margin-left: auto; }
+  .sl .sh { padding: 12px 12px 4px; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--fg3); }
+  .sl .stop { display: none; }
+  .sl hr { width: 100%; border: 0; border-top: 1px solid var(--rule); margin: 6px 0; }
+  .si { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .burger { display: none; place-items: center; width: 38px; height: 38px; margin-right: -8px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--fg);
+    cursor: pointer; transition: background .15s var(--sine), scale .1s var(--sine); }
+  .burger:hover { background: var(--hover); } .burger:active { scale: .93; }
+  .burger .si { width: 24px; height: 24px; stroke-width: 2.2; }
+  @media (max-width: 900px) {
+    body.has-side .shell { grid-template-columns: minmax(0, 1fr); }
+    body.has-side .side { position: fixed; left: 0; top: 58px; bottom: 0; width: 264px; height: auto; z-index: 20; translate: -102% 0; transition: translate .2s var(--sine); box-shadow: var(--glow); }
+    body.side-on .side { translate: 0 0; }
+    body.has-side .side-dim { display: block; position: fixed; inset: 58px 0 0; z-index: 19; background: rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .2s var(--sine); }
+    body.side-on .side-dim { opacity: 1; pointer-events: auto; }
+    body.has-side .burger { display: grid; }
+    body.has-side .nav nav { display: none; }      /* (the top bar's own links: in the drawer, at its top) */
+    .sl .stop { display: grid; gap: 2px; }
+  }
   .nav-r .me { display: flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 700; text-shadow: var(--ts); }
   .nav-r .me .av { width: 32px; height: 32px; }
   /* the search bar, in the middle of the top bar (Roblox's): players by name, as you type */
@@ -426,25 +464,59 @@
   // ---------------------------------------------------------------- the page
   const page = () => $('#page');
   let active = '';
-  /** the top bar: the pages, PLAY, and you (or LOG IN) */
+  /** the top bar (Roblox's): the site's own pages (Private Server; Create for the Owner and admins), the search, PLAY and
+      you (or LOG IN). Your own pages are down the left side (side) */
   function nav() {
     const me = who();
     const link = (href, label, k) => `<a href="${href}"${k === active ? ' class="on"' : ''}>${label}</a>`;
     // (your picture without ?v: the server doesn't keep that one long, so a new look shows)
     const pic = me ? `<img class="av" alt="" src="/pic/${encodeURIComponent(me.name.toLowerCase())}/head.png" data-fb="0">` : '';
     const q = active === 'search' ? (new URLSearchParams(location.search).get('q') || '') : '';
-    $('#nav').innerHTML = `<a class="logo" href="/home">BLOX <b>ARENA</b></a><nav>`
-      + link('/home', 'Home', 'home') + (me ? link(profUrl(me.name, me.id), 'Profile', 'me') : '') + (me ? link('/my/avatar', 'Avatar', 'avatar') : '') + link('/friends', 'Friends', 'friends')
-      + link('/private-server', 'Private Server', 'ps') + link('/account', 'Account', 'account') + (me && me.role ? link('/create', 'Create', 'create') + link('/bans', 'Bans', 'bans') + link('/reports', 'Reports', 'reports') : '') + `</nav>`
+    $('#nav').innerHTML = (me ? `<button class="burger" type="button" aria-label="Your pages" aria-expanded="false">${sideSvg('menu')}</button>` : '')
+      + `<a class="logo" href="/home">BLOX <b>ARENA</b></a><nav>` + link('/private-server', 'Private Server', 'ps') + (me && me.role ? link('/create', 'Create', 'create') : '') + `</nav>`
       + `<form class="srch" role="search" action="/search" autocomplete="off"><svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>`
       + `<input type="search" name="q" maxlength="20" placeholder="Search players" aria-label="Search players" spellcheck="false" value="${esc(q)}"><div class="sdrop hidden" role="listbox"></div></form>`
       + `<div class="nav-r"><a class="btn" href="/play">PLAY</a>`
       + (me ? `<a class="me" href="${profUrl(me.name, me.id)}">${pic}<span>${esc(me.dn || me.name)}</span></a>`
         : (active === 'login' ? '' : `<a class="btn dark" href="/login?next=${encodeURIComponent(here())}">LOG IN</a>`)
           + (active === 'signup' ? '' : `<a class="btn dark" href="/signup?next=${encodeURIComponent(here())}">SIGN UP</a>`)) + `</div>`;
-    $('#nav').classList.toggle('many', !!(me && me.role));      // (the Owner's and admins' three more links: CSS .nav.many)
+    side(me);
     fallbacks($('#nav'));
     searchBar($('.srch', $('#nav')));
+  }
+  /* the left side's pictures: drawn lines, as Roblox's (24 x 24, CSS .si) */
+  const SIDE_IC = {
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M6 9.5V20h4.5v-5.5h3V20H18V9.5"/>',
+    profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>',
+    friends: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.6-3.6 3.1-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.6 14.6c2.7.2 4.4 2 4.9 4.9"/>',
+    avatar: '<path d="M8 3.5 3.5 6.5l2 4 2-1v11h9v-11l2 1 2-4L16 3.5c-.6 1.6-2.1 2.5-4 2.5s-3.4-.9-4-2.5z"/>',
+    account: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.3"/><path d="M5.8 16.2c.5-1.6 1.7-2.4 3.2-2.4s2.7.8 3.2 2.4M14.5 10h4M14.5 13.5h3"/>',
+    play: '<path d="M7.5 4.8v14.4L19 12z"/>',
+    server: '<rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.25h.01M7 16.75h.01"/>',
+    create: '<path d="M12 3 20 7.5v9L12 21 4 16.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
+    ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+    flag: '<path d="M5.5 21V4M5.5 4.5h11.5l-2.2 4 2.2 4H5.5"/>'
+  };
+  const sideSvg = k => `<svg class="si" viewBox="0 0 24 24" aria-hidden="true">${SIDE_IC[k]}</svg>`;
+  /** the left side (Roblox's): your card, then your pages; the Owner's and admins' under Staff. Logged out: none. On a
+      narrow window it's a drawer (the top bar's ☰) with the top bar's own links at its top (CSS .stop) */
+  function side(me) {
+    const el = $('#side');
+    document.body.classList.toggle('has-side', !!me);
+    if (!el) return;
+    if (!me) { el.innerHTML = ''; document.body.classList.remove('side-on'); return; }
+    const L = (href, label, k, ic) => `<a href="${href}"${k && k === active ? ' class="on" aria-current="page"' : ''}>${sideSvg(ic)}<span>${label}</span></a>`;
+    const role = me.role === 'owner' ? 'Owner' : me.role === 'admin' ? 'Admin' : '';
+    el.innerHTML = `<a class="card" href="${profUrl(me.name, me.id)}"><img class="av" alt="" src="/pic/${encodeURIComponent(me.name.toLowerCase())}/head.png" data-fb="0">`
+      + `<div class="nm"><b>${esc(me.dn || me.name)}</b><span>@${esc(me.name)}</span>${role ? `<i class="chip ${me.role}">${role}</i>` : ''}</div></a>`
+      + `<nav class="sl" aria-label="Your pages"><div class="stop">${L('/play', 'Play', '', 'play')}${L('/private-server', 'Private Server', 'ps', 'server')}`
+      + `${me.role ? L('/create', 'Create', 'create', 'create') : ''}<hr></div>`
+      + L('/home', 'Home', 'home', 'home') + L(profUrl(me.name, me.id), 'Profile', 'me', 'profile') + L('/friends', 'Friends', 'friends', 'friends')
+      + L('/my/avatar', 'Avatar', 'avatar', 'avatar') + L('/account', 'Account', 'account', 'account')
+      + (me.role ? `<div class="sh">Staff</div>${L('/bans', 'Bans', 'bans', 'ban')}${L('/reports', 'Reports', 'reports', 'flag')}` : '') + `</nav>`;
+    fallbacks(el);
+    invDraw();
   }
   /** the top bar's search (Roblox's, for players): as you type, the first few players whose username
       or display name starts with it; Enter or "See all": the search page. Arrow keys pick one */
@@ -487,8 +559,19 @@
   }
   // (a click anywhere else closes the search's list: one listener, as the top bar is drawn again)
   document.addEventListener('pointerdown', e => { const f = $('#nav .srch'); if (f && f.close && !f.contains(e.target)) f.close(); });
+  function drawer(on) {
+    document.body.classList.toggle('side-on', on);
+    const b = $('#nav .burger');
+    if (b) b.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+  document.addEventListener('click', e => {
+    if (e.target.closest('.burger')) drawer(!document.body.classList.contains('side-on'));
+    else if (document.body.classList.contains('side-on') && e.target.closest('.side-dim, .side a')) drawer(false);
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('side-on')) drawer(false); });
   function frame() {
-    $('#site').innerHTML = `<header class="nav" id="nav"></header><main id="page"><div class="spin"></div></main><div id="ipops"></div><div id="toast"></div>`;
+    $('#site').innerHTML = `<header class="nav" id="nav"></header><div class="shell"><aside class="side" id="side"></aside><main id="page"><div class="spin"></div></main></div>`
+      + `<div class="side-dim"></div><div id="ipops"></div><div id="toast"></div>`;
     nav();
   }
 
@@ -509,7 +592,7 @@
   }
   /** the count on Home, Home's panel */
   function invDraw() {
-    const a = $('#nav nav a[href="/home"]'), n = inv.list.length;
+    const a = $('#side a[href="/home"]'), n = inv.list.length;
     if (a) {
       let d = $('.dot', a);
       if (!n) { if (d) d.remove(); } else { if (!d) { d = document.createElement('span'); d.className = 'dot'; a.appendChild(d); } d.textContent = n; }

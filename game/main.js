@@ -147,6 +147,7 @@ const Boot = {
       Admin.init();
       Party.init(); Profile.init();         // (parties, a player's small profile: party.js, profile.js)
       GameMenu.init();                      // (the Esc menu: gamemenu.js)
+      Inst.init();                          // (the maps' ProximityPrompts: a tap on the prompt, on a phone. instances.js)
       MapStore.init(); Studio.init();       // (maps made in the Map Studio, and the Studio: mapstore.js, studio.js)
       Lobby.enter();
       World.prewarm();
@@ -289,6 +290,7 @@ const Boot = {
     Armory.update(dt);
     Chat.update();
     World.updateSun(p.alive ? p.pos : World.camera.position, dt);
+    Inst.frame(World.camera);           // (a BillboardGui further off than its Max Distance: not drawn. instances.js)
     if (shown && !Armory.hidesWorld()) World.render(showVM);     // (the Weapons menu shows a still of it instead)
     Input.endFrame();
   }

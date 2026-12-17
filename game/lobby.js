@@ -55,7 +55,7 @@ function redrawBoard(m, draw) {
 }
 
 const Lobby = {
-  npcs: [], decor: [], pads: [], kioskNear: false, statsBoard: null, myPad: null, bgT: 2,
+  npcs: [], decor: [], pads: [], statsBoard: null, myPad: null, bgT: 2,
 
   /** online, the lobby's own fights (server.js lobbyHit: an admin's weapons there): the body of player id here */
   netAgent(id) {
@@ -145,12 +145,9 @@ const Lobby = {
         this.pads.push(pad);
       }
     }
-    add(makeLabel(GAME_TITLE, { size: 120, color: '#ffd24a', bg: false, stroke: '#1b2030', height: 2.6 }), 0, 7.2, 2);
-    add(this.sign('PLAY', 7, 2.2, '#ffd24a', 'queue for a match'), 0, 11.9, -17.94);
-    const k = LOBBY_KIOSK;
-    add(this.sign('AVATAR', 6, 1.9, '#ffb02e', 'press E inside'), -23.94, 9.2, k.z, Math.PI / 2);
-    const rp = RANGE_PORTAL;
-    add(this.sign('SHOOTING RANGE', 8, 1.9, '#47c6ff', 'walk in to try every weapon'), 23.94, 9.4, rp.z, -Math.PI / 2);
+    // (the title over the dais and the signs over the ways out are the map's own since 2026-12-18 (maps.js buildLobby:
+    // parts with a SurfaceGui, a BillboardGui), to edit in the Map Studio. What's drawn here changes as the game goes:
+    // the bays' signs (the modes), the queue screens, the stats; and the credits, which must stay)
     // stats (west) and credits (east): on the walls between the pillars, in front of the light strip
     const board = add(makeBoard(6.2, 4.3, (g, w, h) => this.drawStats(g, w, h), 135.5), -23.75, 4.4, 17.15, Math.PI / 2);
     this.statsBoard = board;
@@ -454,18 +451,14 @@ const Lobby = {
     if (G.state !== 'lobby') return;
     if (!G.uiOpen) this.updateQueue(dt, p);
     if (G.state !== 'lobby') return;
-    // shooting range portal
-    const rp = RANGE_PORTAL;
-    if (!G.uiOpen && p.pos.x > rp.x - 0.8 && Math.abs(p.pos.z - rp.z) < 2.9 && p.pos.y < 3) { Range.enter(); return; }
-    // avatar booth
-    const k = LOBBY_KIOSK;
-    const near = Math.hypot(p.pos.x - (k.x + 1), p.pos.z - k.z) < 4.5;
+    // the map's ProximityPrompts (instances.js): the avatar booth's (E: the website's Avatar Editor), the range door's
+    // (walked into: the Shooting Range), and any an admin has put in the lobby in the Map Studio (buildLobby's are parts
+    // like any other since 2026-12-18, to edit there)
+    const ip = this.myPad ? null : Inst.tick(dt, p);
+    if (G.state !== 'lobby') return;          // (one took you somewhere: the range)
     if (this.myPad && Net.online && this.onIt(this.myPad) < 0) UI.prompt(this.count(this.myPad) >= this.myPad.def.size ? 'This side is full' : 'Joining…');
-    else if (this.myPad) UI.prompt(null);          // the VS bar at the bottom says it all
-    else if (near) UI.prompt('<b>' + escapeHtml(Binds.label('use')) + '</b> Avatar Editor (on the website)');
-    else UI.prompt(null);
+    else UI.prompt(this.myPad ? null : ip);          // (on a pad: the VS bar at the bottom says it all)
     UI.vsBar(G.uiOpen ? null : this.vsInfo());
-    if (!G.uiOpen && !Chat.isTyping() && near && Input.pressed('Act:use')) this.avatarSite();
     for (const a of G.agents) a.animate(dt, a !== p || PlayerCtl.showBody());
     PlayerCtl.placeCamera(dt);
     p.rig.root.visible = p.alive && PlayerCtl.showBody();

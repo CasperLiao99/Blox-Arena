@@ -210,11 +210,12 @@ const Assets = {
     }
     const rig = { type, root, joints, jointList, jointIndex: def.index, rest, meshes, roles, face: null, skin };
     if (type === 'r15') {
-      const geo = new THREE.CylinderGeometry(0.303, 0.303, 0.6, 16, 1, true, Math.PI - 0.75, 1.5);
+      // (the face: a strip round the front of the head, its picture's pixels square on it: avatar.js faceGeo)
+      const geo = typeof Avatar !== 'undefined' ? Avatar.faceGeo() : new THREE.CylinderGeometry(0.303, 0.303, 0.6, 16, 1, true, Math.PI - 0.75, 1.5);
       const mat = new THREE.MeshStandardMaterial({ map: this.faceTex, transparent: true, roughness: 0.6,
         polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false });
       const face = new THREE.Mesh(geo, mat);
-      face.position.set(0, 0.31, 0);
+      face.position.set(0, typeof AV_FACE_Y !== 'undefined' ? AV_FACE_Y : 0.31, 0);
       joints.Head.add(face);
       rig.face = face;
     }

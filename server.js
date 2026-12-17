@@ -1010,6 +1010,53 @@ const cmapCache = new Map();    // published maps read lately: id -> def
 const sdNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 /** an angle in degrees as a part keeps it: -180 up to 180, to a thousandth (game/studio.js sdDeg is the same) */
 const sdDeg = n => { let a = ((n % 360) + 360) % 360; if (a > 180) a -= 360; a = Math.round(a * 1000) / 1000; return a === -180 ? 180 : a || 0; };
+/* What a part holds (their ask, 2026-12-18: "add BillboardGui and SurfaceGui or like proximityprompt and any other like
+   roblox studio"): SurfaceGuis, BillboardGuis (with their TextLabels and Frames), ProximityPrompts, PointLights, kept in
+   its properties' k. Checked by game/instances.js's own schema, read from it (between its SCHEMA marks), so the two never
+   differ: each property its type's (a number in its range, a colour, one of an enum's), its default when it's no good */
+const SD_INST = (() => {
+  try {
+    const src = fs.readFileSync(path.join(ROOT, 'game', 'instances.js'), 'utf8');
+    const m = /\/\*SCHEMA\*\/([\s\S]*?)\/\*END\*\//.exec(src), mx = /const INST_MAX = (\d+)/.exec(src);
+    return { S: JSON.parse(m[1]), max: mx ? +mx[1] : 16 };
+  } catch (e) { console.log('game/instances.js: its schema could not be read, so parts hold nothing:', e.message); return { S: {}, max: 0 }; }
+})();
+const SD_GUIS = new Set(['SurfaceGui', 'BillboardGui']);
+const sdINum = (v, o) => { const p = 10 ** o[2]; return Math.round((v < o[0] ? o[0] : v > o[1] ? o[1] : v) * p) / p; };
+function sdIVal(v, ty, op, def) {
+  switch (ty) {
+    case 'num': return typeof v === 'number' && Number.isFinite(v) ? sdINum(v, op) : def;
+    case 'bool': return typeof v === 'boolean' ? v : v === 1 ? true : v === 0 ? false : def;
+    case 'col': return typeof v === 'string' && SD_HEX.test(v) ? v.toLowerCase() : def;
+    case 'enum': return op.includes(v) ? v : def;
+    case 'text': return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, op) : def;
+    case 'v2': case 'v3': {
+      const n = ty === 'v2' ? 2 : 3;
+      return Array.isArray(v) && v.length === n && v.every(x => typeof x === 'number' && Number.isFinite(x)) ? v.map(x => sdINum(x, op)) : def.slice();
+    }
+  }
+  return def;
+}
+/** one object as it's kept (inside: what it's in, 'part' or a GUI's class; ids: those taken there), or null */
+function sdKid(o, inside, ids) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const S = SD_INST.S[o.c];
+  if (!S || !S.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,10}$/i.test(o.i) || ids.has(o.i)) return null;
+  ids.add(o.i);
+  const out = { i: o.i, c: o.c };
+  if (typeof o.n === 'string') { const n = o.n.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 32); if (n) out.n = n; }
+  for (const [k, ty, op, def] of S.p) out[k] = sdIVal(o[k], ty, op, Array.isArray(def) ? def.slice() : def);
+  if (SD_GUIS.has(o.c) && Array.isArray(o.k)) {
+    const mine = new Set(), kids = o.k.slice(0, SD_INST.max).map(x => sdKid(x, o.c, mine)).filter(Boolean);
+    if (kids.length) out.k = kids;
+  }
+  return out;
+}
+/** a part's objects, each as it's kept */
+function sdKids(list) {
+  const ids = new Set();
+  return Array.isArray(list) ? list.slice(0, SD_INST.max).map(x => sdKid(x, 'part', ids)).filter(Boolean) : [];
+}
 /** a part or a start as the game sent it, checked (null: no good) */
 function sdItem(v) {
   if (Array.isArray(v)) {
@@ -1032,6 +1079,8 @@ function sdItem(v) {
       if (sdNum(props.r, 0, 1) && props.r > 0) pr.r = Math.round(props.r * 1000) / 1000;
       if (props.cs === 0) pr.cs = 0;
       if (props.l === 1) pr.l = 1;
+      const kids = sdKids(props.k);           // (what's in it: SD_INST)
+      if (kids.length) pr.k = kids;
       if (Object.keys(pr).length) { if (out.length < 11) out[10] = ''; if (out.length < 12) out[11] = 0; out[12] = pr; }
     }
     return out;
@@ -1199,20 +1248,27 @@ async function sdPublish(p, m) {
   const s = sdOf(p);
   if (!s) return;
   const d = s.d, boxes = [], sp = { a: [], b: [], c: [], d: [], f: [] };
+  // (the lobby and the Shooting Range: places, not arenas. Theirs: no sides' starts needed, and the game keeps its own
+  // of the place (where the lobby's walkers go, the range's firing line): game/mapstore.js place)
+  const place = d.id === 'lobby' || d.id === 'range' ? d.id : null;
+  // (a part's name goes only where a ProximityPrompt's Teleport looks for it: game/instances.js)
+  const tpTo = new Set();
+  for (const v of s.items.values()) for (const k of (Array.isArray(v) && v[12] && v[12].k) || []) if (k.c === 'ProximityPrompt' && k.act === 'tp' && k.arg) tpTo.add(k.arg.trim());
   let mx = 10, mz = 10;            // (how far out it reaches: its size, for its picture, its ground and its bots. No edge: open)
   for (const v of s.items.values()) {
     if (Array.isArray(v)) {
-      // (no names; a turned part's orientation, its other properties)
-      const b = v.slice(0, 10);
-      if (Array.isArray(v[11])) { b[10] = 0; b[11] = v[11]; }
-      if (v[12]) { b[10] = 0; b[11] = Array.isArray(v[11]) ? v[11] : 0; b[12] = v[12]; }
+      // (no names but those; a turned part's orientation, its other properties)
+      const b = v.slice(0, 10), nm = typeof v[10] === 'string' && tpTo.has(v[10]) ? v[10] : 0;
+      if (nm) b[10] = nm;
+      if (Array.isArray(v[11])) { b[10] = nm; b[11] = v[11]; }
+      if (v[12]) { b[10] = nm; b[11] = Array.isArray(v[11]) ? v[11] : 0; b[12] = v[12]; }
       boxes.push(b);
       const r = Array.isArray(v[11]) ? Math.hypot(v[3], v[4], v[5]) / 2 : 0;
       mx = Math.max(mx, Math.abs(v[0]) + (r || v[3] / 2)); mz = Math.max(mz, Math.abs(v[2]) + (r || v[5] / 2));
     } else { sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw }); mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
   }
   const size = [Math.ceil(mx * 2 + 4), Math.ceil(mz * 2 + 4)];
-  if (!sp.a.length || !sp.b.length) { p.conn.send({ t: 'sd_err', text: 'Place a blue and a red start first.' }); return; }
+  if (!place && (!sp.a.length || !sp.b.length)) { p.conn.send({ t: 'sd_err', text: 'Place a blue and a red start first.' }); return; }
   const hx = size[0] / 2 + 50, hz = size[1] / 2 + 50;
   const wp = Array.isArray(m.wp) ? m.wp.filter(w => Array.isArray(w) && sdNum(w[0], -hx, hx) && sdNum(w[1], -hz, hz)).slice(0, 80).map(w => [w[0], w[1]]) : [];
   // (the version never goes back, not even after an Unpublish: a game that kept the last one fetches this one. d.pubs: the last)
@@ -1223,6 +1279,8 @@ async function sdPublish(p, m) {
     exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by: p.dn || p.name, at };
   if (sp.c.length) def.spawns.c = sp.c;
   if (sp.d.length) def.spawns.d = sp.d;          // (yellow: a fourth side's, their ask 2026-12-17)
+  // (a place: where people appear is its first start, of any colour; none, the place's own)
+  if (place) { def.place = place; def.starts = sp.f.concat(sp.a, sp.b, sp.c, sp.d).slice(0, 1); }
   await Store.set('cmap:l:' + d.id, def);
   cmapCache.set(d.id, def);
   cmapList = cmapList.filter(e => e.id !== d.id).concat({ id: d.id, name: def.name, rev, by: def.by, at, base: def.base });

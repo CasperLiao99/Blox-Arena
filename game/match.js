@@ -662,6 +662,7 @@ const Match = {
 
   update(dt) {
     const p = G.player;
+    Inst.tickUi(dt, this.phase === 'fight' ? p : null);      // (the map's ProximityPrompts, in a round: a Teleport, a Message. instances.js)
     // online every clock runs to the server's end of its phase (the same on everyone's screen, even
     // after the window was minimized a while); with bots, frame by frame
     const left = this.net && this.endsAt ? (this.endsAt - Date.now()) / 1000 : null;

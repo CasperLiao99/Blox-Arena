@@ -111,6 +111,34 @@ function nameColor(name) {
   return NAME_COLORS[h % NAME_COLORS.length];
 }
 const $ = id => document.getElementById(id);
+/** a list drawn again (their ask, 2026-12-18: a click made the whole screen "refresh"): box's children from html, but
+    each one with a data-key that's the same as before is the one already there (not drawn again: its picture, its
+    hover, no coming in again); one that changed is swapped for its new self without its entrance animation (CSS
+    .was); only one that's new comes in as new. Nothing already there is moved or taken out and put back (that would
+    start its animation again) */
+function redraw(box, html) {
+  if (!box) return;
+  const old = new Map();
+  for (const c of box.children) if (c.dataset.key) old.set(c.dataset.key, c);
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  const next = [...t.content.childNodes].map(n => {
+    if (n.nodeType !== 1 || !n.dataset.key) return n;
+    const k = n.dataset.key, h = n.outerHTML, o = old.get(k);
+    if (o && o._h === h) { old.delete(k); return o; }
+    if (o) n.classList.add('was');
+    n._h = h;
+    return n;
+  });
+  const keep = new Set(next);
+  for (const c of [...box.childNodes]) if (!keep.has(c)) c.remove();
+  let at = box.firstChild;
+  for (const n of next) {
+    if (n === at) { at = at.nextSibling; continue; }
+    if (n.parentNode === box) n.classList.add('was');        // (moved: its place changed, it doesn't come in again)
+    box.insertBefore(n, at);
+  }
+}
 
 // --- settings (saved per account, or one guest save) --------------------------
 const Settings = {

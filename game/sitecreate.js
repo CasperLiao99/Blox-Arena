@@ -67,11 +67,17 @@
   }
 
   // ---------------------------------------------------------------- Creations: the maps
-  let st = null, timer = 0;
+  let st = null, stKey = '', timer = 0;
   async function maps(first) {
     const r = await call('maps');
     if (!r.ok) { failed(r, first); return; }
-    st = r;
+    // (fetched again every 15 s: drawn again only if something's changed, and then without the cards coming in again)
+    const key = JSON.stringify(r);
+    if (!first && key === stKey && $('.cr-grid', page())) {
+      for (const s of $$('.cr-by [data-at]', page())) { const t = ago(+s.dataset.at); if (s.textContent !== t) s.textContent = t; }
+      return;
+    }
+    st = r; stKey = key;
     drawMaps();
   }
   function drawMaps() {
@@ -80,8 +86,8 @@
     const card = (id, name, kind, d, l, i) => {
       const status = l ? ['pub', kind === 'built' ? 'Edited · in the game' : 'In the game'] : d ? ['draft', kind === 'built' ? 'Edited · not published' : 'Not published'] : ['orig', 'Original'];
       const ed = d && d.ed && d.ed.length ? `<div class="cr-ed" title="${esc(d.ed.join(', '))}">${esc(d.ed.slice(0, 2).join(', '))}${d.ed.length > 2 ? ' +' + (d.ed.length - 2) : ''} editing now</div>` : '';
-      const line = l ? `Published by ${esc(l.by)} · <span title="${esc(when(l.at))}">${ago(l.at)}</span>`
-        : d ? `Changed by ${esc(d.by)} · <span title="${esc(when(d.at))}">${ago(d.at)}</span>` : kind === 'built' ? 'The game\'s own map' : '';
+      const line = l ? `Published by ${esc(l.by)} · <span data-at="${+l.at || 0}" title="${esc(when(l.at))}">${ago(l.at)}</span>`
+        : d ? `Changed by ${esc(d.by)} · <span data-at="${+d.at || 0}" title="${esc(when(d.at))}">${ago(d.at)}</span>` : kind === 'built' ? 'The game\'s own map' : '';
       return `<div class="cr-card" style="--i:${i}" data-id="${esc(id)}"><button class="cr-pic" data-act="edit" title="Edit in Studio">${pic(id, r.pics)}<span class="cr-st ${status[0]}">${status[1]}</span></button>`
         + `<div class="cr-in"><b title="${esc(name)}">${esc(name)}</b><div class="cr-by">${line}</div>${d && d.mk ? `<div class="cr-by">Made by ${esc(d.mk)}</div>` : ''}${ed}</div>`
         + `<button class="cr-dots" data-act="menu" title="More" aria-label="More">${svg('dots')}</button></div>`;
@@ -204,7 +210,7 @@
     const maps0 = allMaps();
     const rows = mm.modes.map((k, i) => {
       const on = pend[k] || [];
-      return `<div class="mm-row" style="--i:${i}"><div class="mm-mode"><b>${esc(modeName(k))}</b><span>${modePlayers(k)} · ${on.length} map${on.length === 1 ? '' : 's'}</span></div><div class="mm-maps">`
+      return `<div class="mm-row" data-mode="${esc(k)}" style="--i:${i}"><div class="mm-mode"><b>${esc(modeName(k))}</b><span>${modePlayers(k)} · ${on.length} map${on.length === 1 ? '' : 's'}</span></div><div class="mm-maps">`
         + maps0.map(m => `<button class="mm-map${on.includes(m.id) ? ' on' : ''}" data-mode="${esc(k)}" data-map="${esc(m.id)}" title="${on.includes(m.id) ? 'In' : 'Not in'} ${esc(modeName(k))}">`
           + `${pic(m.id, mm.pics)}<span class="mm-nm">${esc(m.name)}</span><i class="mm-tick">${svg('tick', '')}</i></button>`).join('') + '</div></div>';
     }).join('');
@@ -212,13 +218,30 @@
       + `<div class="panel cr-sec" style="--i:1"><div class="mm-list">${rows}</div><div class="mm-foot"><span class="err mm-err"></span>`
       + `<button class="btn dark" data-act="mdef">Defaults</button><button class="btn dark" data-act="mundo"${dirty ? '' : ' disabled'}>Undo changes</button><button class="btn" data-act="msave"${dirty ? '' : ' disabled'}>Save</button></div></div>`;
   }
+  /** the page as pend is now, without drawing it again (their ask, 2026-12-18: a map picked or let go "refreshed the
+      page"): each map lit or not, each mode's count, Undo changes and Save */
+  function showModes() {
+    for (const row of $$('.mm-row')) {
+      const k = row.dataset.mode, on = pend[k] || [];
+      for (const b of row.querySelectorAll('.mm-map')) {
+        const lit = on.includes(b.dataset.map);
+        b.classList.toggle('on', lit);
+        b.title = `${lit ? 'In' : 'Not in'} ${modeName(k)}`;
+      }
+      const n = row.querySelector('.mm-mode span');
+      if (n) n.textContent = `${modePlayers(k)} · ${on.length} map${on.length === 1 ? '' : 's'}`;
+    }
+    for (const a of $$('[data-act="mundo"], [data-act="msave"]')) a.disabled = !dirty;
+    const err = $('.mm-err');
+    if (err && !mm.modes.some(k => !(pend[k] || []).length)) err.textContent = '';
+  }
   async function saveModes(btn) {
     const empty = mm.modes.filter(k => !(pend[k] || []).length);
     if (empty.length) { $('.mm-err').textContent = `Pick a map for ${empty.map(modeName).join(', ')}.`; return; }
     btn.disabled = true;
     const r = await call('modemapsset', { m: pend });
     if (!said(r, 'Saved: the next matches vote on these maps.')) { btn.disabled = false; return; }
-    mm.m = r.m; dirty = false; drawModes();
+    mm.m = r.m; dirty = false; showModes();
   }
 
   // ---------------------------------------------------------------- the page
@@ -233,8 +256,8 @@
       if (k === 'new') newMap();
       else if (k === 'edit') mact('edit', id);
       else if (k === 'menu') { e.stopPropagation(); menu(a, id); }
-      else if (k === 'mdef') { for (const m of mm.modes) pend[m] = (mm.def[m] || allMaps().map(x => x.id)).slice(); dirty = true; drawModes(); }
-      else if (k === 'mundo') modes();
+      else if (k === 'mdef') { for (const m of mm.modes) pend[m] = (mm.def[m] || allMaps().map(x => x.id)).slice(); dirty = true; showModes(); }
+      else if (k === 'mundo') { for (const m of mm.modes) pend[m] = ((mm.m && mm.m[m]) || mm.def[m] || allMaps().map(x => x.id)).slice(); dirty = false; showModes(); }
       else if (k === 'msave') saveModes(a);
       return;
     }
@@ -244,9 +267,7 @@
       if (j >= 0) l.splice(j, 1);
       else { const order = allMaps().map(m => m.id); l.push(mb.dataset.map); l.sort((x, y) => order.indexOf(x) - order.indexOf(y)); }   // (in the maps' own order)
       dirty = true;
-      const sc = $('.mm-list') && $('.mm-list').scrollTop;
-      drawModes();
-      if ($('.mm-list')) $('.mm-list').scrollTop = sc;
+      showModes();
     }
   });
   addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
@@ -316,6 +337,7 @@ const CREATE_CSS = `
   .cr-he.edit > i { background: rgb(76,174,255); } .cr-he.pub > i { background: rgb(85,255,127); box-shadow: 0 0 6px rgb(85,255,127); }
   .cr-he.unpub > i { background: rgb(255,85,127); } .cr-he.new > i { background: rgb(255,200,60); }
   .cr-he span { font-size: 11px; color: var(--fg3); }
+  main.calm .cr-card, main.calm .mm-row { animation: none; }      /* (drawn again: they don't come in again, site.js calm) */
   .mm-list { display: grid; gap: 10px; }
   .mm-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 12px; padding: 10px; border-radius: 8px; background: var(--well); animation: pop .3s var(--back) backwards;
     animation-delay: calc(var(--i, 0) * 30ms); }

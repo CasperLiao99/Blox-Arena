@@ -15,6 +15,29 @@ function B(x, z, sx, sz, h, color, y0, kind, collide) {
 }
 /** decoration: nothing collides with it */
 function D(x, z, sx, sz, h, color, y0, kind) { return B(x, z, sx, sz, h, color, y0, kind || 'smooth', false); }
+/** one of Roblox Studio's objects (instances.js): its properties at their defaults but those given; a GUI's kids */
+function OBJ(c, o, kids) { const x = Object.assign(Inst.make(c), o || {}); if (kids) x.k = kids; return x; }
+/** part b named, with objects in it (its 13th entry's k: instances.js) and other properties (props: Transparency t...) */
+function withObjs(b, name, kids, props) {
+  b[9] = b[9] || 0; b[10] = name || ''; b[11] = 0;
+  b[12] = Object.assign({}, props || {}, { k: kids });
+  return b;
+}
+/** a sign as the lobby's were drawn in code till 2026-12-18 (a dark plate, a stripe of col along its top and bottom, the
+    words, a line under them in col), made of parts and objects so the Map Studio edits it (their ask: "so I can edit the
+    lobby"): a thin part against a wall (x, z: where its face is; face: the way it looks, a SurfaceGui's F B R L), the rest
+    its SurfaceGui (glowing: Light Influence 0, as the old ones did) */
+function signPart(name, x, y, z, w, h, face, col, text, sub) {
+  const n = INST_FACES[face].n, t = 0.06, alongZ = n[0] !== 0, px = h * 100, r3 = v => Math.round(v * 1000) / 1000;
+  const part = [x - n[0] * t / 2, y, z - n[2] * t / 2, alongZ ? t : w, h, alongZ ? w : t, '#151a24', 'smooth', false, 0];
+  return withObjs(part, name, [OBJ('SurfaceGui', { face }, [
+    OBJ('Frame', { n: 'Plate', bg: '#151a24' }),
+    OBJ('Frame', { n: 'Top', bg: col, size: [1, r3(6 / px)] }),
+    OBJ('Frame', { n: 'Bottom', bg: col, pos: [0, r3(1 - 12 / px)], size: [1, r3(12 / px)] }),
+    OBJ('TextLabel', { n: 'Title', t: text, bt: 1, pos: [0, 0.146], size: [1, 0.509] }),
+    OBJ('TextLabel', { n: 'Under', t: sub, tc: col, f: 'inter', bt: 1, pos: [0, 0.657], size: [1, 0.206] })
+  ])]);
+}
 /** a ramp from y0 up h, rising toward `rise` */
 function RAMP(x, z, sx, sz, h, rise, color, y0, kind) { const b = y0 || 0; return [x, b + h / 2, z, sx, h, sz, color, kind || 'tile', true, rise]; }
 const flipRise = r => (r[0] === '+' ? '-' : '+') + r[1];
@@ -121,8 +144,14 @@ function buildLobby() {
   for (const [x, z, sx, sz] of [[-15.5, -17.9, 17, 0.2], [15.5, -17.9, 17, 0.2], [0, 21.9, 48, 0.2], [-23.9, -11, 0.2, 14], [-23.9, 15, 0.2, 14], [23.9, -9.5, 0.2, 17], [23.9, 13.5, 0.2, 17]]) {
     b.push(D(x, z, sx, sz, 0.7, frame, 0, 'smooth'), D(x, z, sx, sz, 0.12, cyan, 3.6, 'neon'));
   }
-  // the dais in the middle: an eight-sided step with a light ring (the game's title floats over it)
-  b.push(B(0, 2, 10, 5, 0.4, wall2, 0, 'tile'), B(0, 2, 5, 10, 0.4, wall2, 0, 'tile'), B(0, 2, 8.4, 8.4, 0.4, wall2, 0, 'tile'));
+  // the dais in the middle: an eight-sided step with a light ring (the game's title floats over it: its BillboardGui)
+  b.push(B(0, 2, 10, 5, 0.4, wall2, 0, 'tile'), B(0, 2, 5, 10, 0.4, wall2, 0, 'tile'));
+  b.push(withObjs(B(0, 2, 8.4, 8.4, 0.4, wall2, 0, 'tile'), 'Dais', [OBJ('BillboardGui', { n: 'Title', sz: [12.8, 2.6], off: [0, 7, 0] },
+    [OBJ('TextLabel', { t: GAME_TITLE, tc: '#ffd24a', sc: '#1b2030', st: 0, bt: 1 })])]));
+  // the signs over the ways out of the hall: the queue hall's (north), the avatar booth's (west), the range's (east)
+  b.push(signPart('Play Sign', 0, 11.9, -17.94, 7, 2.2, 'B', '#ffd24a', 'PLAY', 'queue for a match'));
+  b.push(signPart('Avatar Sign', -23.94, 9.2, LOBBY_KIOSK.z, 6, 1.9, 'R', '#ffb02e', 'AVATAR', 'press E inside'));
+  b.push(signPart('Range Sign', 23.94, 9.4, RANGE_PORTAL.z, 8, 1.9, 'L', '#47c6ff', 'SHOOTING RANGE', 'walk in to try every weapon'));
   for (const [x, z, sx, sz] of [[0, -1.2, 6.6, 0.22], [0, 5.2, 6.6, 0.22], [-3.2, 2, 0.22, 6.6], [3.2, 2, 0.22, 6.6]]) b.push(D(x, z, sx, sz, 0.03, yellow, 0.4, 'neon'));
   b.push(D(0, 2, 2.4, 2.4, 0.03, cyan, 0.4, 'neon'));
   // ---- the queue hall: a dark walkway with light lines, bays left and right
@@ -159,7 +188,11 @@ function buildLobby() {
   b.push(B(-33.5, k.z, 1, 13, 7, wall2, 0, 'tile'), B(-28.75, k.z - 6.5, 9.5, 1, 7, wall, 0, 'tile'), B(-28.75, k.z + 6.5, 9.5, 1, 7, wall, 0, 'tile'));
   b.push(B(-28.75, k.z, 10, 14, 0.4, ceil, 7, 'ceil', false), D(-28.75, k.z, 0.3, 8, 0.1, light, 6.9, 'ceilLight'));
   b.push(B(-28.75, k.z, 9, 12, 0.05, '#3f4652', 0, 'tile', false));
-  b.push(B(k.x, k.z, 3.2, 3.2, 0.35, dark, 0, 'smooth'), D(k.x, k.z, 3.5, 3.5, 0.06, '#ffb02e', 0, 'neon'));
+  // (the stand's ProximityPrompt: E, the website's Avatar Editor. Its reach as the old booth's was: the hall side of the
+  // doorway on)
+  b.push(withObjs(B(k.x, k.z, 3.2, 3.2, 0.35, dark, 0, 'smooth'), 'Avatar Stand',
+    [OBJ('ProximityPrompt', { at: 'Avatar Editor', ot: 'on the website', act: 'avatar', dist: 5.5 })]));
+  b.push(D(k.x, k.z, 3.5, 3.5, 0.06, '#ffb02e', 0, 'neon'));
   b.push(D(-24.3, k.z, 0.2, 12.4, 0.3, '#ffb02e', 7, 'neon'));
   // ---- the range door (east): a lit doorway into a glowing portal
   const rp = RANGE_PORTAL;
@@ -168,6 +201,10 @@ function buildLobby() {
   b.push(B(rp.x + 3.2, rp.z, 0.3, 6, 7.5, cyan, 0, 'glass', false));
   b.push(D(rp.x - 0.6, rp.z - 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(rp.x - 0.6, rp.z + 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(rp.x - 0.6, rp.z, 0.15, 6.4, 0.25, cyan, 7.5, 'neon'));
   b.push(D(rp.x - 1.2, rp.z, 0.2, 6, 0.05, cyan, 0, 'neon'));
+  // (walked into: the range. An invisible part over the doorway with a ProximityPrompt whose Trigger is walking into it;
+  // where the old door's line was, a step into the doorway)
+  b.push(withObjs([rp.x + 1.6, 1.5, rp.z, 4.2, 3, 5.2, cyan, 'smooth', false, 0], 'Range Door',
+    [OBJ('ProximityPrompt', { at: 'Shooting Range', act: 'range', trig: 'touch' })], { t: 1, cs: 0 }));
   // ---- crates, benches, planters
   const crate = (x, z, s, y) => [B(x, z, s, s, s, '#a8743f', y || 0, 'smooth'), D(x, z, s + 0.06, 0.16, s + 0.04, '#7b5129', y || 0), D(x, z, 0.16, s + 0.06, s + 0.04, '#7b5129', y || 0)];
   const ammo = (x, z, alongZ) => [B(x, z, alongZ ? 1.3 : 2.4, alongZ ? 2.4 : 1.3, 1.1, '#4f7a3f', 0, 'smooth'), D(x, z, alongZ ? 1.36 : 2.0, alongZ ? 2.0 : 1.36, 0.16, '#33502a', 0.9)];

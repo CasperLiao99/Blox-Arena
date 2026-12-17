@@ -50,6 +50,12 @@ const SD_SWATCH = ['#ffffff', '#eef0f3', '#c4cad2', '#7b8592', '#2f3540', '#1114
 const SD_SNAPS = [0, 0.1, 0.25, 0.5, 1, 2, 4];
 /** the Rotate tool's steps, in degrees (0: any angle); Roblox Studio's own is 15 */
 const SD_TURNS = [0, 1, 5, 15, 30, 45, 90];
+/** the Snap to Grid boxes (studioui.js): any step can be typed, from min to max, dp places kept; list: the ▼'s (0: Off).
+    on: the step in use (0: off), v: the one in the box, kept while it's off */
+const SD_SNAPBOX = {
+  turn: { n: 'Rotate', unit: '°', min: 0.1, max: 180, dp: 2, list: SD_TURNS, on: 'turnSnap', v: 'turnV' },
+  snap: { n: 'Move', unit: ' m', min: 0.01, max: 64, dp: 3, list: SD_SNAPS, on: 'snap', v: 'snapV' }
+};
 const SD_NEW_SIZE = 90;           // a new map's first floor (its walls round it: parts like any other)
 const SD_EDGE_H = 120;           // a built-in map's old edge as walls you can't see: how tall (it had none: nothing went over it)
 const SD_SIDES = { a: { n: 'Blue start', c: '#3d8bff' }, b: { n: 'Red start', c: '#ff5a52' }, c: { n: 'Green start', c: '#41d67a' }, d: { n: 'Yellow start', c: '#f2c230' }, f: { n: 'FFA spot', c: '#c084fc' } };
@@ -193,6 +199,7 @@ const Studio = {
   seq: 0, idN: 1, rev: 0, saved: true,
   sel: [],                // your selection (ids)
   tool: 'select', snap: 0.5, turnSnap: 15, speed: 1, local: false,
+  snapV: 0.5, turnV: 15,  // (the snap boxes' numbers, kept while the tick's off: SD_SNAPBOX)
   cam: { x: 0, y: 20, z: 40, yaw: 0, pitch: -0.5 },
   keys: new Set(),
   who: new Map(),         // the others editing: their id -> { name, c, colors, cam: [x, y, z, yaw, pitch], sel, at, mesh, tag, box }
@@ -217,7 +224,29 @@ const Studio = {
     addEventListener('pointermove', e => this.moveP(e));
     addEventListener('pointerup', e => this.up(e));
     addEventListener('pointercancel', e => this.up(e));
+    this.loadSnaps();
     StudioUI.init();
+  },
+  /** a snap step set (f: 'turn' or 'snap'; SD_SNAPBOX): a number (0: off, the box's own kept), or the tick (on) */
+  setSnap(f, n, on) {
+    const b = SD_SNAPBOX[f];
+    if (!b) return;
+    if (typeof n === 'number' && Number.isFinite(n)) {
+      if (n <= 0) this[b.on] = 0;
+      else { const p = 10 ** b.dp; this[b.v] = this[b.on] = Math.round(clamp(n, b.min, b.max) * p) / p; }
+    } else if (typeof on === 'boolean') this[b.on] = on ? this[b.v] : 0;
+    try { localStorage.setItem('bloxarena.sdsnap', JSON.stringify({ snap: this.snap, turnSnap: this.turnSnap, snapV: this.snapV, turnV: this.turnV })); } catch (e) { /* ignore */ }
+  },
+  /** the snap steps as you left them (Roblox Studio keeps its own) */
+  loadSnaps() {
+    let o = null;
+    try { o = JSON.parse(localStorage.getItem('bloxarena.sdsnap') || 'null'); } catch (e) { /* ignore */ }
+    if (!o || typeof o !== 'object') return;
+    for (const b of Object.values(SD_SNAPBOX)) {
+      const v = +o[b.v], on = +o[b.on];
+      if (Number.isFinite(v) && v >= b.min && v <= b.max) this[b.v] = v;
+      if (Number.isFinite(on)) this[b.on] = on > 0 ? this[b.v] : 0;
+    }
   },
 
   // ---------------------------------------------------------------- the server
@@ -248,10 +277,21 @@ const Studio = {
     // (each colour as #rrggbb, each size at least 0.01: what the server takes)
     for (const b of map.boxes) {
       const v = [b[0], b[1], b[2], Math.max(0.01, b[3]), Math.max(0.01, b[4]), Math.max(0.01, b[5]), '#' + new THREE.Color(b[6]).getHexString(), b[7] || 'stud', b[8] !== false, b[9] || 0];
-      items.push([sdNewId(), Array.isArray(b[11]) ? sdWithOri(v, b[11]) : v]);
+      // (its name, its turn, its own properties and what's in it (a sign's SurfaceGui, the avatar booth's prompt) with it)
+      let n = Array.isArray(b[11]) ? sdWithOri(v, b[11]) : v;
+      if (typeof b[10] === 'string' && b[10]) n = sdWithName(n, b[10]);
+      if (b[12] && typeof b[12] === 'object') {
+        const pr = JSON.parse(JSON.stringify(b[12]));
+        if (pr.k) { const k = instCleanList(pr.k); pr.k = k.length ? k : null; }      // (every property there: instances.js)
+        n = sdWithProps(n, pr);
+      }
+      items.push([sdNewId(), n]);
     }
     const sp = map.spawns || {};
     for (const [k, list] of [['a', sp.a], ['b', sp.b], ['c', sp.c], ['d', sp.d], ['f', sp.ffa]]) for (const s of list || []) items.push([sdNewId(), { sp: k, x: s.x, y: s.y || 0, z: s.z, yaw: s.yaw || 0 }]);
+    // (the lobby, the range: where people appear, a start of no side's. Published, a place's first start is that: mapstore.js place)
+    const s1 = map.spawn;
+    if (s1 && !map.spawns) items.push([sdNewId(), { sp: 'f', x: s1.x, y: s1.y || 0, z: s1.z, yaw: s1.yaw || 0 }]);
     // a built-in map kept you in by its size (World's edge); a map from the Studio has no edge of its own (their ask,
     // 2026-12-17: "admin can just make invisible wall"), so that edge comes in as four walls you can't see, Locked, that
     // you can move or take away (the Explorer)
@@ -707,6 +747,7 @@ const Studio = {
     return best;
   },
   select(ids, add) {
+    this.obj = null;                  // (an object in a part: selectObj, after this)
     const list = ids.filter(id => this.view.has(id));
     if (add) { const s = new Set(this.sel); for (const id of list) { if (s.has(id)) s.delete(id); else s.add(id); } this.sel = [...s]; }
     else this.sel = list;
@@ -872,7 +913,7 @@ const Studio = {
   },
   /** where a point is round the turning ring (radians, the way the right hand turns round its axis) */
   angleOn(p, D) { const d = p.clone().sub(D.c); return Math.atan2(d.dot(D.V), d.dot(D.U)); },
-  snapTo(d) { const s = this.snap; return s > 0 ? Math.round(d / s) * s : d; },
+  snapTo(d) { const s = this.snap; return s > 0 ? sdR(Math.round(d / s) * s) : d; },      // (sdR: a typed step's steps come out exact, 0.9 not 0.8999…)
   dragTo(x, y) {
     const D = this.drag, h = D.h;
     const p = this.rayAt(x, y).intersectPlane(D.plane, new THREE.Vector3());
@@ -994,13 +1035,22 @@ const Studio = {
     Sfx.play('equip', 0.5);
   },
   copy() {
+    const ob = this.objNow();
+    if (ob) {                         // (an object: pasted into the part or the GUI that's selected then)
+      this.clipObj = JSON.parse(JSON.stringify(ob.kid));
+      UI.toast(`Copied the ${ob.kid.c}.`);
+      return true;
+    }
     if (!this.sel.length) return false;
     this.clip = this.sel.map(id => this.view.get(id)).filter(Boolean).map(v => (sdIsPart(v) ? v.slice() : Object.assign({}, v)));
+    this.clipObj = null;
     UI.toast(`Copied ${this.clip.length} ${this.clip.length === 1 ? 'thing' : 'things'}.`);
     return true;
   },
   /** paste: the copies where they were (dup) or moved over to what the screen's middle looks at */
   paste(dup) {
+    if (dup && this.objNow()) { this.dupObj(); return; }
+    if (!dup && this.clipObj) { this.pasteObj(this.clipObj); return; }
     const list = dup ? this.sel.map(id => this.view.get(id)).filter(Boolean) : this.clip;
     if (!list || !list.length) return;
     let off = new THREE.Vector3();
@@ -1019,6 +1069,18 @@ const Studio = {
     Sfx.play('equip', 0.45);
   },
   del() {
+    const ob = this.objNow();
+    if (ob) {                         // (an object: just it, out of its part or its GUI)
+      const o = this.obj, name = ob.kid.n || ob.kid.c;
+      this.put([[o.id, Inst.withKid(ob.v, o.path, () => null)]]);
+      // (nothing selected after, as Roblox's: Delete again doesn't take its part too)
+      this.obj = null; this.sel = [];
+      Net.send({ t: 'sd_sel', s: [] });
+      Sfx.play('click', 0.5);
+      StudioUI.render();
+      StudioUI.flash(`Deleted ${name}.`);
+      return;
+    }
     if (!this.sel.length) return;
     const n = this.sel.length;
     this.put(this.sel.map(id => [id, null]));
@@ -1046,6 +1108,78 @@ const Studio = {
       if (n && JSON.stringify(n) !== JSON.stringify(v)) ch.push([id, n]);
     }
     if (ch.length) this.put(ch);
+  },
+
+  // ---------------------------------------------------------------- objects in a part (instances.js; their ask, 2026-12-18:
+  // "add BillboardGui and SurfaceGui or like proximityprompt and any other like roblox studio"). One is selected in the
+  // Explorer: its part with it (so F looks at it, and the others see what you're on); Properties shows the object's
+  /** an object selected: path in part id ([i], or [its GUI's i, i]) */
+  selectObj(id, path) {
+    if (!sdIsPart(this.view.get(id))) return;
+    this.select([id]);
+    this.obj = { id, path: path.slice() };
+    StudioUI.render();
+  },
+  /** the object selected now: { kid, gui (the GUI it's in, or null), v (its part) }; null when none is (or it's gone:
+      someone else took it out, or its part) */
+  objNow() {
+    const o = this.obj;
+    if (!o) return null;
+    const v = this.view.get(o.id), f = sdIsPart(v) ? Inst.find(v, o.path) : null;
+    if (!f || this.sel.length !== 1 || this.sel[0] !== o.id) { this.obj = null; return null; }
+    return Object.assign({ v }, f);
+  },
+  /** a change to the selected object: fn(its copy) -> it changed */
+  editObj(fn) {
+    const o = this.obj, v = o && this.view.get(o.id);
+    if (!sdIsPart(v)) return;
+    const n = Inst.withKid(v, o.path, k => fn(k) || k);
+    if (JSON.stringify(n) !== JSON.stringify(v)) this.put([[o.id, n]]);
+  },
+  /** where an object of class c goes, from what's selected: { id, gi (a GUI's i: in it), name } or a reason it can't */
+  objTarget(c, at) {
+    const S = INST_SCHEMA[c];
+    if (!S) return { no: 'No such object.' };
+    const t = at || (this.obj ? { id: this.obj.id, path: this.obj.path } : this.sel.length ? { id: this.sel.find(id => sdIsPart(this.view.get(id))), path: [] } : null);
+    const v = t && t.id && this.view.get(t.id);
+    if (!sdIsPart(v)) return { no: 'Select a part first: objects go in a part (or a TextLabel in its SurfaceGui or BillboardGui).' };
+    const pn = v[10] || 'the part';
+    if (S.in.includes('part')) return { id: t.id, gi: null, name: pn };
+    // (a TextLabel, a Frame: in the GUI that's selected or that what's selected is in; else the part's first GUI)
+    const gi = t.path && t.path.length ? t.path[0] : null, g = gi ? Inst.find(v, [gi]) : null;
+    if (g && INST_GUIS.includes(g.kid.c)) return { id: t.id, gi, name: g.kid.n || g.kid.c };
+    const first = Inst.kids(v).find(k => INST_GUIS.includes(k.c));
+    if (first) return { id: t.id, gi: first.i, name: first.n || first.c };
+    return { no: `A ${c} goes in a SurfaceGui or a BillboardGui: insert one in ${pn} first.` };
+  },
+  /** a new object of class c (at: where, from the Explorer's +; else what's selected), selected */
+  insertObj(c, at) {
+    const t = this.objTarget(c, at);
+    if (t.no) { UI.toast(t.no); Sfx.play('empty', 0.5); return; }
+    this.putObj(t, Inst.make(c, this.view.get(t.id)), `Inserted a ${c} in ${t.name}.`);
+  },
+  /** o (a copy, given new ids) into t (objTarget's), selected */
+  putObj(t, o, said) {
+    const v = this.view.get(t.id), n = Inst.withAdded(v, t.gi, o);
+    if (!n) { UI.toast(`${t.gi ? 'A GUI' : 'A part'} holds ${INST_MAX} objects at most.`); Sfx.play('empty', 0.5); return; }
+    this.put([[t.id, n]]);
+    StudioUI.openTo(t.id, t.gi);
+    this.selectObj(t.id, t.gi ? [t.gi, o.i] : [o.i]);
+    StudioUI.out(said);
+    Sfx.play('equip', 0.45);
+  },
+  /** an object copied (Ctrl+C), pasted (Ctrl+V) into the part or the GUI that's selected */
+  pasteObj(src) {
+    const t = this.objTarget(src.c);
+    if (t.no) { UI.toast(t.no); Sfx.play('empty', 0.5); return; }
+    this.putObj(t, instFresh(src), `Pasted a ${src.c} in ${t.name}.`);
+  },
+  /** Ctrl+D on an object: a copy of it beside it */
+  dupObj() {
+    const ob = this.objNow();
+    if (!ob) return;
+    const o = this.obj;
+    this.putObj({ id: o.id, gi: o.path.length > 1 ? o.path[0] : null, name: ob.gui ? ob.gui.n || ob.gui.c : ob.v[10] || 'the part' }, instFresh(ob.kid), `Duplicated the ${ob.kid.c}.`);
   },
 
   // ---------------------------------------------------------------- keys
@@ -1202,12 +1336,14 @@ const Studio = {
     PlayerCtl.update(dt);
     p.update(dt, false);
     if (!p.alive && p.deadT > 1.2) { const s = this.camSaved; p.spawn({ x: s.x, y: 0, z: s.z, yaw: s.yaw }); }
+    Inst.tickUi(dt, p);                 // (the map's ProximityPrompts work in a test: instances.js)
     p.animate(dt, PlayerCtl.showBody());
     PlayerCtl.placeCamera(dt);
   },
   stopTest(quiet) {
     if (!this.testing) return;
     this.testing = false;
+    Inst.stop();
     const p = G.player;
     p.alive = false; p.rig.root.visible = false;
     p.setUnarmed(true);
@@ -1234,7 +1370,8 @@ const Studio = {
   publish() {
     const v = [...this.view.values()];
     const a = v.filter(s => !sdIsPart(s) && s.sp === 'a').length, b = v.filter(s => !sdIsPart(s) && s.sp === 'b').length;
-    if (!a || !b) { UI.toast('Place at least one blue start and one red start first (Insert, Starts).'); Sfx.play('empty', 0.6); return; }
+    // (the lobby and the Shooting Range have no sides: mapstore.js place)
+    if ((!a || !b) && !CMAP_PLACES.includes(this.id)) { UI.toast('Place at least one blue start and one red start first (Insert, Starts).'); Sfx.play('empty', 0.6); return; }
     World.setBoxes(this.def().boxes, false);
     Net.send({ t: 'sd_pub', wp: this.waypoints() });
     this.dirty = true;

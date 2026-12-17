@@ -565,6 +565,13 @@ const World = {
     this.softTag(this.mapGroup);
   },
 
+  /** the map you're in, its parts changed round you (a lobby published while you're in it: mapstore.js placeChanged):
+      only its parts; the sky, the ground and what the place put up itself (the lobby's queue screens) stay */
+  swapBoxes(def) {
+    this.def = def;
+    this.bounds = def.open ? null : { x: def.size[0] / 2, z: def.size[1] / 2 };
+    this.setBoxes(def.boxes, !!(def.theme || {}).roofShadow);
+  },
   /** the map's boxes (and ramps: a 10th entry, the side they rise toward): their colliders and merged meshes, built
       again. load's, and the Map Studio's after every change (studio.js): the sky, the ground and the rest stay */
   setBoxes(boxes, roofShadow) {
@@ -581,6 +588,8 @@ const World = {
     }
     this.boxMeshes = this.meshesFor(list, roofShadow, true);
     for (const m of this.boxMeshes) this.mapGroup.add(m);
+    // (what's in the parts: SurfaceGuis, BillboardGuis, ProximityPrompts, PointLights: instances.js)
+    if (typeof Inst !== 'undefined') Inst.build(boxes, this.mapGroup);
   },
   /** the parts as the map is built from them: one turned only in quarter turns as the plain box it is (axisPart), one at
       an angle with its rotation on it (.rm); the rest as they are. (The same list back when nothing's turned) */

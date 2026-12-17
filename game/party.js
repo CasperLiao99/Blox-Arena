@@ -77,8 +77,9 @@ const Party = {
     if (this.st && !Net.online) { this.st.m = this.st.m.filter(c => !c.a || G.agents.includes(c.a)); if (this.st.m.length < 2) this.st = null; }
     const list = this.st ? this.st.m : [this.meCard()];
     this.barKey = this.keyOf(list);
-    el.innerHTML = list.map(c => `<img class="mb-pth${this.st && c.key === this.st.lead ? ' lead' : ''}" src="${UI.headshot({ colors: c.colors })}" alt="" title="${escapeHtml(c.name)}">`).join('')
-      + `<button class="mb-ptp" title="Party">${ptSvg('plus')}</button>`;
+    // (someone coming or going: only they pop in or out, core.js redraw)
+    redraw(el, list.map(c => `<img class="mb-pth${this.st && c.key === this.st.lead ? ' lead' : ''}" data-key="${escapeHtml(String(c.key))}" src="${UI.headshot({ colors: c.colors })}" alt="" title="${escapeHtml(c.name)}">`).join('')
+      + `<button class="mb-ptp" data-key="plus" title="Party">${ptSvg('plus')}</button>`);
     el.querySelector('.mb-ptp').onclick = () => this.open();
     el.querySelectorAll('.mb-pth').forEach(i => i.onclick = () => this.open());
   },
@@ -129,15 +130,15 @@ const Party = {
     let html = '';
     for (let i = 0; i < PARTY_MAX; i++) {
       const c = list[i];
-      if (!c) { html += '<div class="pt-slot"></div>'; continue; }
+      if (!c) { html += `<div class="pt-slot" data-key="e${i}"></div>`; continue; }
       const isLead = this.st ? c.key === this.st.lead : c.key === me;
       const ctl = this.st && lead && c.key !== me
         ? `<div class="pt-sctl"><button class="pt-sb" data-pt="lead" data-k="${c.key}" title="Make leader">${ptSvg('crown')}</button><button class="pt-sb no" data-pt="kick" data-k="${c.key}" title="Remove from party">${ptSvg('x')}</button></div>` : '';
-      html += `<div class="pt-slot on" style="--i:${i}"><img src="${UI.headshot({ colors: c.colors })}" alt=""><div class="pt-in"><div class="pt-nm"><b>${escapeHtml(c.name)}</b>${socSvg(c.dev || 'pc', 'dv')}`
+      html += `<div class="pt-slot on" data-key="m${escapeHtml(String(c.key))}" style="--i:${i}"><img src="${UI.headshot({ colors: c.colors })}" alt=""><div class="pt-in"><div class="pt-nm"><b>${escapeHtml(c.name)}</b>${socSvg(c.dev || 'pc', 'dv')}`
         + `${isLead ? ptSvg('crown', 'pti crown') : ''}</div>${c.u ? `<div class="pt-u">@${escapeHtml(c.u)}</div>` : ''}</div>${ctl}</div>`;
     }
-    if (this.st) html += `<button class="pt-leave" data-pt="leave">${ptSvg('out')}Leave Party</button>`;
-    box.innerHTML = html;
+    if (this.st) html += `<button class="pt-leave" data-key="leave" data-pt="leave">${ptSvg('out')}Leave Party</button>`;
+    redraw(box, html);           // (core.js: who was there already doesn't come in again)
   },
   /** who you can invite, as the tab and the search say */
   people() {
@@ -168,10 +169,12 @@ const Party = {
     const list = this.people(), now = performance.now(), lead = this.isLead(), full = this.st && this.st.m.length >= PARTY_MAX;
     if (!list.length) {
       const why = this.q ? 'Nobody by that name.' : this.tab === 'friends' ? (Net.online ? (Social.on ? 'None of your friends are on.' : 'Log in to see your friends.') : 'Play online to see your friends.') : 'Nobody else is here.';
-      box.innerHTML = `<div class="pt-none">${why}</div>`;
+      redraw(box, `<div class="pt-none" data-key="none">${why}</div>`);
+      this.cards = [];
       return;
     }
-    box.innerHTML = list.map((c, i) => {
+    // (drawn again after a click, the search, someone coming or going: the cards already there stay as they are)
+    redraw(box, list.map((c, i) => {
       let btns = '';
       if (this.has(c.key)) btns = '<span class="pt-tag">In your party</span>';
       else if (c.m) btns = '<span class="pt-tag">In a match</span>';
@@ -184,15 +187,21 @@ const Party = {
         btns = duel + inv;
       }
       // (no device: not in the game)
-      return `<div class="pt-card" style="--i:${Math.min(i, 12)}"><img src="${UI.headshot({ colors: c.colors })}" alt=""><div class="pt-in"><div class="pt-nm"><b>${escapeHtml(c.name)}</b>${c.dev ? socSvg(c.dev, 'dv') : ''}</div>`
+      return `<div class="pt-card" data-key="${escapeHtml(String(c.key))}" style="--i:${Math.min(i, 12)}"><img src="${UI.headshot({ colors: c.colors })}" alt=""><div class="pt-in"><div class="pt-nm"><b>${escapeHtml(c.name)}</b>${c.dev ? socSvg(c.dev, 'dv') : ''}</div>`
         + `${c.u ? `<div class="pt-u">@${escapeHtml(c.u)}</div>` : ''}</div><div class="pt-bs">${btns}</div></div>`;
-    }).join('');
+    }).join(''));
     this.cards = list;
   },
   find(key) { return (this.cards || []).find(c => String(c.key) === String(key)); },
   act(k, b) {
     if (k === 'close') { this.close(); return; }
-    if (k === 'tab') { this.tab = b.dataset.k; this.render(); Sfx.play('click', 0.45); return; }
+    // (only the list changes: the screen isn't drawn again)
+    if (k === 'tab') {
+      if (this.tab === b.dataset.k) return;
+      this.tab = b.dataset.k;
+      this.el.querySelectorAll('.pt-tab').forEach(t => t.classList.toggle('on', t.dataset.k === this.tab));
+      this.renderGrid(); Sfx.play('click', 0.45); return;
+    }
     const key = b.dataset.k, c = this.find(key);
     // (in the game: sent at once. Not in it: Roblox's box first, for the website's invite)
     if (k === 'inv' && c) { if (c.where === 'web') this.openAsk(c); else this.invite(c); return; }

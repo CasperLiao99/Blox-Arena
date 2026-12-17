@@ -37,8 +37,12 @@ const SdDock = {
     gh.className = 'sdk-ghost hidden';
     host.appendChild(gh);
     r.addEventListener('pointerdown', e => this.down(e));
+    // (something in a panel that's come in (a Team Create row, a chat line) stays in: a panel moved to another window
+    // is taken out and put back, which would start its animation again)
+    r.addEventListener('animationend', e => { if (e.target !== r && e.target.classList) e.target.classList.add('was'); });
     this.onMove = e => this.move(e);
     this.onUp = e => this.up(e);
+    this.shown = null;
     this.render();
   },
   copy(o) { return JSON.parse(JSON.stringify(o)); },
@@ -135,6 +139,11 @@ const SdDock = {
   // ---------------------------------------------------------------- drawn
   render() {
     const r = this.root, L = this.L;
+    // (the windows come in when the Studio opens; drawn again after that (a drop, a tab, View, File) they're just
+    // there, only a panel that wasn't showing comes in (their ask, 2026-12-18: each "refreshed the whole page"))
+    const was = this.shown, now = new Set();
+    if (was) r.classList.add('calm');
+    else { r.classList.remove('calm'); clearTimeout(this.calmT); this.calmT = setTimeout(() => r.classList.add('calm'), 600); }
     // (the panels' own bodies move, not drawn again; where they were scrolled to comes with them)
     const scroll = new Map();
     for (const p of Object.values(this.panels)) for (const s of p.el.querySelectorAll('[data-keep-scroll]')) scroll.set(s, s.scrollTop);
@@ -153,6 +162,8 @@ const SdDock = {
         if (i) { const z = document.createElement('i'); z.className = 'sdk-sz st'; z.dataset.c = c; z.dataset.i = i; box.appendChild(z); }
         const el = this.stack(st, c, i);
         el.style.flex = `${st.f} 1 0`;
+        if (was && !was.has(st.a)) el.classList.add('new');
+        now.add(st.a);
         box.appendChild(el);
       });
       const e = document.createElement('i');
@@ -166,8 +177,11 @@ const SdDock = {
       Object.assign(el.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px', zIndex: 10 + (f.z || 0) });
       const g = document.createElement('i'); g.className = 'sdk-grip'; g.dataset.i = i;
       el.appendChild(g);
+      if (was && !was.has(f.a)) el.classList.add('new');
+      now.add(f.a);
       r.appendChild(el);
     });
+    this.shown = now;
     for (const [s, top] of scroll) s.scrollTop = top;
     this.clampFloats();
   },
@@ -323,7 +337,8 @@ const SdDock = {
     this.over.classList.add('hidden'); this.ghost.classList.add('hidden');
     if (d.k === 'tab' && d.pend) { this.front(d.id); Sfx.play('click', 0.35); return; }     // (a click: its tab the one showing)
     if (d.k === 'tab' && d.to && e.type === 'pointerup') { this.drop(d.id, d.to); Sfx.play('click', 0.45); return; }
-    this.changed();
+    // (a side or a window sized, a floating one moved: it's already where it was dragged to, only kept)
+    if (d.k !== 'tab') this.save();
   },
   /** a dragged tab let go where target() said */
   drop(id, t) {

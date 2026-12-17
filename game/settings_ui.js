@@ -290,7 +290,7 @@ const SetUI = {
     $('m-resume').innerHTML = stIcon('x');
     $('st-tabs').addEventListener('click', e => {
       const b = e.target.closest('[data-tab]');
-      if (b && b.dataset.tab !== this.tab) { this.tab = b.dataset.tab; Sfx.play('click', 0.5); this.render(); }
+      if (b && b.dataset.tab !== this.tab) { this.tab = b.dataset.tab; Sfx.play('click', 0.5); this.render(true); }
     });
     const P = $('st-prof');
     P.addEventListener('click', e => {
@@ -355,7 +355,7 @@ const SetUI = {
   opened() {
     this.clean();
     this.infoId = undefined;
-    this.render();
+    this.render(true);
     this.ver();
     clearInterval(this.tick);
     this.tick = setInterval(() => this.ver(), 1000);
@@ -398,7 +398,8 @@ const SetUI = {
   rowOf(el) { const r = el && el.closest && el.closest('.st-row'); return r ? this.byId[r.dataset.k] : null; },
 
   // ------------------------------------------------------------ the list
-  render() {
+  /** fresh: the menu just opened, or another tab (its rows rise in, from the top) */
+  render(fresh) {
     const t = SET_TABS.find(x => x.id === this.tab) || SET_TABS[0];
     $('st-tabs').querySelectorAll('.st-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === t.id));
     this.rows = []; this.byId = {};
@@ -412,16 +413,19 @@ const SetUI = {
     }
     if (t.reset !== false) h += `<div class="st-rrow"><div class="st-rt"><b>${stIcon('reset')}Reset</b><span>Click twice to put your ${t.n} settings back to how they started</span></div>`
       + `<button class="st-rbtn" data-reset>${stIcon('reset')}</button></div>`;
-    const L = $('m-body');
+    const L = $('m-body'), top = L.scrollTop, was = this.infoId;
+    // (the list's rows rise in, one after another: opening, and a new tab (fresh). Drawn again for anything else (a
+    // Reset, Settings 1 2 3, a code, a change from elsewhere) the rows are just there, where you'd scrolled to: their
+    // ask, 2026-12-18, clicks "refreshing the whole page". CSS .st-list.in)
+    if (!fresh) L.classList.remove('in');
     L.innerHTML = h;
-    L.scrollTop = 0;
-    // (the list's rows rise in, one after another: opening, and a new tab. CSS .st-list.in)
+    L.scrollTop = fresh ? 0 : top;
     [...L.children].forEach((e, i) => e.style.setProperty('--i', Math.min(i, 12)));
-    L.classList.remove('in'); void L.offsetWidth; L.classList.add('in');
+    if (fresh) { L.classList.remove('in'); void L.offsetWidth; L.classList.add('in'); }
     if (t.id === 'account') UI.renderAccount();
     this.renderProfiles();
     this.infoId = undefined;
-    this.showInfo(this.rows.length ? this.rows[0].id : null);
+    this.showInfo(!fresh && was && this.rows.some(r => r.id === was) ? was : this.rows.length ? this.rows[0].id : null);
     this.closeShare();
   },
   rowHtml(r) {
