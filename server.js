@@ -974,8 +974,14 @@ function mmForm(k, list) {
    0, 0, 0, the name '' before it when there's none); a start: { sp: 'a' (blue) | 'b' (red) | 'c' (green) | 'f' (FFA), x,
    y, z, yaw }. Each draft keeps its history (their ask, 2026-12-17: "leave a map update who did and who published the
    map history"): who made it, who changed it and how much, who published and unpublished it (sdLog) */
-const SD_KINDS = new Set(['tile', 'stud', 'smooth', 'ceil', 'neon', 'ceilLight', 'glass', 'wood', 'brick', 'metal', 'concrete', 'grass', 'sand']);
-const SD_MAX = 4000, SD_BYTES = 900000, SD_SAVE_MS = 2500, SD_MSG = 1 << 20;
+// (the materials: game/matlib.js's MAT_LIST, read from it so the two never differ; the old list if it can't be read)
+const SD_KINDS = (() => {
+  try { const k = [...fs.readFileSync(path.join(ROOT, 'game', 'matlib.js'), 'utf8').matchAll(/^  \{ k: '([A-Za-z]+)'/gm)].map(m => m[1]); if (k.length > 10) return new Set(k); } catch (e) { /* below */ }
+  return new Set(['tile', 'stud', 'smooth', 'ceil', 'neon', 'ceilLight', 'glass', 'wood', 'brick', 'metal', 'concrete', 'grass', 'sand']);
+})();
+const SD_SHAPES = new Set(['ball', 'cyl', 'cw']);
+const SD_FAR = 5000, SD_BIG = 1024;      // how far out a part can be (each way, from the middle), how big (Roblox's 2048 studs)
+const SD_MAX = 10000, SD_BYTES = 900000, SD_SAVE_MS = 2500, SD_MSG = 1 << 20;
 const SD_COLS = ['#ff5a52', '#3d8bff', '#41d67a', '#f2b134', '#c084fc', '#22d3ee', '#fb7185', '#a3e635'];
 const SD_ID = /^[a-z0-9_-]{1,24}$/, SD_IID = /^[a-z0-9]{1,16}$/i, SD_HEX = /^#[0-9a-f]{6}$/i;
 const SD_LOG = 150, SD_MERGE_MS = 30 * 60000;       // the history: entries kept; an editor's changes this close together are one entry
@@ -989,9 +995,9 @@ const sdDeg = n => { let a = ((n % 360) + 360) % 360; if (a > 180) a -= 360; a =
 /** a part or a start as the game sent it, checked (null: no good) */
 function sdItem(v) {
   if (Array.isArray(v)) {
-    if (v.length < 9 || v.length > 12) return null;
-    const [x, y, z, sx, sy, sz, col, kind, collide, ramp, name, ori] = v;
-    if (![x, y, z].every(n => sdNum(n, -1000, 1000)) || ![sx, sy, sz].every(n => sdNum(n, 0.01, 1000))) return null;
+    if (v.length < 9 || v.length > 13) return null;
+    const [x, y, z, sx, sy, sz, col, kind, collide, ramp, name, ori, props] = v;
+    if (![x, y, z].every(n => sdNum(n, -SD_FAR, SD_FAR)) || ![sx, sy, sz].every(n => sdNum(n, 0.01, SD_BIG))) return null;
     if (typeof col !== 'string' || !SD_HEX.test(col) || !SD_KINDS.has(kind) || typeof collide !== 'boolean') return null;
     const out = [x, y, z, sx, sy, sz, col.toLowerCase(), kind, collide, ramp === '+x' || ramp === '-x' || ramp === '+z' || ramp === '-z' ? ramp : 0];
     if (typeof name === 'string' && name.trim()) out[10] = name.trim().replace(/\s+/g, ' ').slice(0, 32);
@@ -999,9 +1005,20 @@ function sdItem(v) {
       const o = ori.map(sdDeg);
       if (o.some(a => a !== 0)) { if (out.length < 11) out[10] = ''; out[11] = o; }
     }
+    // its other properties (game/world.js partProps): its shape (Ball, Cylinder, CornerWedge), Transparency, Reflectance,
+    // Cast Shadow off, Locked. Only what's not the default is kept
+    if (props && typeof props === 'object' && !Array.isArray(props)) {
+      const pr = {};
+      if (SD_SHAPES.has(props.s)) pr.s = props.s;
+      if (sdNum(props.t, 0, 1)) pr.t = Math.round(props.t * 1000) / 1000;
+      if (sdNum(props.r, 0, 1) && props.r > 0) pr.r = Math.round(props.r * 1000) / 1000;
+      if (props.cs === 0) pr.cs = 0;
+      if (props.l === 1) pr.l = 1;
+      if (Object.keys(pr).length) { if (out.length < 11) out[10] = ''; if (out.length < 12) out[11] = 0; out[12] = pr; }
+    }
     return out;
   }
-  if (v && typeof v === 'object' && ['a', 'b', 'c', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -1000, 1000)) && sdNum(v.yaw, -10, 10))
+  if (v && typeof v === 'object' && ['a', 'b', 'c', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10))
     return { sp: v.sp, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
   return null;
 }
@@ -1164,17 +1181,26 @@ async function sdPublish(p, m) {
   const s = sdOf(p);
   if (!s) return;
   const d = s.d, boxes = [], sp = { a: [], b: [], c: [], f: [] };
+  let mx = 10, mz = 10;            // (how far out it reaches: its size, for its picture, its ground and its bots. No edge: open)
   for (const v of s.items.values()) {
-    if (Array.isArray(v)) { const b = v.slice(0, 10); if (Array.isArray(v[11])) { b[10] = 0; b[11] = v[11]; } boxes.push(b); }   // (no names; a turned part's orientation)
-    else sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw });
+    if (Array.isArray(v)) {
+      // (no names; a turned part's orientation, its other properties)
+      const b = v.slice(0, 10);
+      if (Array.isArray(v[11])) { b[10] = 0; b[11] = v[11]; }
+      if (v[12]) { b[10] = 0; b[11] = Array.isArray(v[11]) ? v[11] : 0; b[12] = v[12]; }
+      boxes.push(b);
+      const r = Array.isArray(v[11]) ? Math.hypot(v[3], v[4], v[5]) / 2 : 0;
+      mx = Math.max(mx, Math.abs(v[0]) + (r || v[3] / 2)); mz = Math.max(mz, Math.abs(v[2]) + (r || v[5] / 2));
+    } else { sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw }); mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
   }
+  const size = [Math.ceil(mx * 2 + 4), Math.ceil(mz * 2 + 4)];
   if (!sp.a.length || !sp.b.length) { p.conn.send({ t: 'sd_err', text: 'Place a blue and a red start first.' }); return; }
-  const hx = d.meta.size[0] / 2 + 50, hz = d.meta.size[1] / 2 + 50;
+  const hx = size[0] / 2 + 50, hz = size[1] / 2 + 50;
   const wp = Array.isArray(m.wp) ? m.wp.filter(w => Array.isArray(w) && sdNum(w[0], -hx, hx) && sdNum(w[1], -hz, hz)).slice(0, 80).map(w => [w[0], w[1]]) : [];
   // (the version never goes back, not even after an Unpublish: a game that kept the last one fetches this one. d.pubs: the last)
   const old = cmapList.find(e => e.id === d.id), rev = Math.max(old ? old.rev : 0, d.pubs | 0) + 1, at = Date.now();
   d.pubs = rev;
-  const def = { id: d.id, name: d.meta.name, size: d.meta.size, theme: d.meta.theme, boxes,
+  const def = { id: d.id, name: d.meta.name, size, open: 1, theme: d.meta.theme, boxes,
     spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.f) },
     exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by: p.dn || p.name, at };
   if (sp.c.length) def.spawns.c = sp.c;

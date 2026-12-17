@@ -26,8 +26,7 @@ function pfBotStats(name, lv) {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const r = () => ((h = (h * 1103515245 + 12345) >>> 0) / 4294967296);
   const matches = Math.round(lv * (4 + r() * 6) + r() * 20), wins = Math.round(matches * (0.3 + r() * 0.35));
-  const ids = Object.keys(WEAPON_DEFS), mp = [];
-  while (mp.length < 4 && ids.length) mp.push(ids.splice(Math.floor(r() * ids.length), 1)[0]);
+  const mp = WEAPONS_BY_SLOT.map(l => l[Math.floor(r() * l.length)].id);          // (one of each kind)
   return { matches, wins, kills: Math.round(wins * (2 + r() * 3) + matches), mp };
 }
 
@@ -108,18 +107,17 @@ const Profile = {
   data(a) {
     const S = Settings.data;
     if (a === G.player) {
-      const mp = Object.entries(S.wstats || {}).filter(([id, w]) => WEAPON_DEFS[id] && w && w.t > 0).sort((p, q) => q[1].t - p[1].t).slice(0, 4).map(([id]) => id);
       return { me: true, name: Account.user ? Account.shownName() : a.name, u: Account.user ? Account.user.name : null, dev: NET_DEV, lv: Progress.level().lv, sk: S.streak | 0,
-        wins: S.stats.wins | 0, matches: S.stats.matches | 0, kills: S.stats.kills | 0, mp: mp.length ? mp : S.loadout.slice(0, 4), colors: a.colors };
+        wins: S.stats.wins | 0, matches: S.stats.matches | 0, kills: S.stats.kills | 0, mp: mostPlayed(S.wstats, S.loadout), colors: a.colors, paint: S.paint };
     }
     if (a.kind === 'remote') {
       const p = Net.players.get(a.netId) || [...Net.players.values()].find(o => o.agent === a);
       if (!p) return null;
       return { p, name: p.name, u: p.u || null, dev: p.dev || 'pc', lv: p.lv || 1, sk: p.sk | 0, wins: p.wins | 0, matches: Math.max(p.wins | 0, p.mt | 0), kills: p.kills | 0,
-        mp: Array.isArray(p.mp) && p.mp.length ? p.mp.filter(id => WEAPON_DEFS[id]) : null, colors: p.colors, card: Party.cardOf(p) };
+        mp: Array.isArray(p.mp) && p.mp.length ? p.mp.filter(id => WEAPON_DEFS[id]) : null, colors: p.colors, paint: p.paint, card: Party.cardOf(p) };
     }
     const pr = Progress.botProfile(a.name), st = pfBotStats(a.name, pr.level);
-    return { a, name: a.name, u: pr.user, dev: pr.dev, lv: pr.level, sk: pr.streak | 0, wins: st.wins, matches: st.matches, kills: st.kills, mp: st.mp, colors: a.colors, card: Party.cardOf(a) };
+    return { a, name: a.name, u: pr.user, dev: pr.dev, lv: pr.level, sk: pr.streak | 0, wins: st.wins, matches: st.matches, kills: st.kills, mp: st.mp, colors: a.colors, paint: a.paint, card: Party.cardOf(a) };
   },
   open(a) {
     if (G.state !== 'lobby' || G.uiOpen) return;
@@ -151,7 +149,8 @@ const Profile = {
     const d = this.view;
     if (!d) return;
     const rate = d.matches ? (d.wins / d.matches * 100) : 0, fmt = n => (n | 0).toLocaleString();
-    const tiles = (d.mp || []).slice(0, 4).map((id, i) => `<div class="pf-w" style="--i:${i}"><img src="${UI.pickIcon(id)}" alt=""><span>${escapeHtml(WEAPON_DEFS[id].name)}</span></div>`).join('')
+    // (one of each kind: a weapon's slot says which, so an older game's list, the four held longest, still reads right)
+    const tiles = (d.mp || []).slice(0, 4).map((id, i) => `<div class="pf-w" style="--i:${i}"><small>${SLOT_NAMES[WEAPON_DEFS[id].slot]}</small><img src="${UI.pickIcon(id)}" alt=""><span>${escapeHtml(WEAPON_DEFS[id].name)}</span></div>`).join('')
       || '<div class="pf-none">No matches played yet</div>';
     const pageA = `<div class="pf-pg on" data-pg="0">${pfSvg('trophy', 'pfi gold')}<b class="pf-big">${fmt(d.wins)}</b><span class="pf-sm">wins</span>`
       + `<b class="pf-big">${rate.toFixed(1)}%</b><span class="pf-sm">win rate</span></div>`;
@@ -161,7 +160,7 @@ const Profile = {
     this.el.innerHTML = '<div class="pf-bg"></div><div class="pf-wrap"><div class="pf-card">'
       + `<div class="pf-l"><img class="pf-av" src="${UI.headshot({ colors: d.colors })}" alt=""><div class="pf-pgs">${pageA}${pageB}</div>`
       + '<div class="pf-dotsel"><button class="on" data-pf="pg" data-k="0"></button><button data-pf="pg" data-k="1"></button></div></div>'
-      + `<div class="pf-r"><div class="pf-nm"><b>${escapeHtml(d.name)}</b>${socSvg(d.dev, 'dv')}</div>${d.u ? `<div class="pf-u">@${escapeHtml(d.u)}</div>` : '<div class="pf-u">Guest</div>'}`
+      + `<div class="pf-r"><div class="pf-nm"><b${d.paint && PAINT_BY_ID[d.paint] ? ` style="color:${PAINT_BY_ID[d.paint].color}"` : ''}>${escapeHtml(d.name)}</b>${socSvg(d.dev, 'dv')}</div>${d.u ? `<div class="pf-u">@${escapeHtml(d.u)}</div>` : '<div class="pf-u">Guest</div>'}`
       + `<div class="pf-stats"><div class="pf-st">${Progress.badgeHtml(d.lv, 0)}<span>Level</span></div>`
       + `<div class="pf-st"><span class="pf-fl">${pfSvg('flame', 'pfi flame')}<b>${d.sk | 0}</b></span><span>Streak</span></div>`
       + `<div class="pf-st"><span class="pf-fl">${pfSvg('aim', 'pfi aim')}</span><span>${fmt(d.kills)} Elims</span></div></div>`

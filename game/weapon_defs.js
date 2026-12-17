@@ -118,6 +118,22 @@ const WEAPON_DEFS = {
 const WEAPONS_BY_SLOT = [0, 1, 2, 3].map(s => Object.values(WEAPON_DEFS).filter(w => w.slot === s));
 const FLASH_FADE = 1.2;          // after a flashbang's blind, the white clears over this long (s)
 const DEFAULT_LOADOUT = ['ak', 'g17', 'fists', 'grenade'];
+/** Most Played Weapons (their call, 2026-12-17: "most Primary, most Secondary, most Melee, most Utility, not first second third
+    fourth", and most played = the longest play time): one of each kind, in that order, the one held longest in matches
+    (wstats t: seconds held); a kind never played yet: the loadout's (the default's) */
+function mostPlayed(wstats, loadout) {
+  const out = [];
+  for (let s = 0; s < 4; s++) {
+    let best = null, bt = 0;
+    for (const id in wstats || {}) {
+      const d = WEAPON_DEFS[id], w = wstats[id];
+      if (d && d.slot === s && w && w.t > bt) { bt = w.t; best = id; }
+    }
+    if (!best) best = [loadout && loadout[s], DEFAULT_LOADOUT[s]].find(id => WEAPON_DEFS[id] && WEAPON_DEFS[id].slot === s);
+    out.push(best);
+  }
+  return out;
+}
 
 /** clip names per weapon (Blender actions) */
 const PISTOL_CLIPS = { idle: 'pistol_idle', equip: 'pistol_equip', fire: 'pistol_fire', reload: 'pistol_reload', inspect: 'pistol_inspect', tp: 'tp_pistol', tpReload: 'tp_reload_pistol' };

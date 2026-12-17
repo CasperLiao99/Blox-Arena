@@ -74,6 +74,8 @@ const UI = {
     $('r-lobby').onclick = () => Match.backToLobby();
     this.el.swap.onclick = () => Match.swapKey(true);       // (as M: the FFA server's shield too)
     SetUI.init();                                  // (Settings: settings_ui.js)
+    // a strip that scrolls sideways (the Pass's tiers): the mouse wheel scrolls it, no Shift needed (their ask, 2026-12-17)
+    addEventListener('wheel', e => this.wheelSide(e), { passive: false });
     $('tr-fps').classList.toggle('hidden', !Settings.data.showFps);
     addEventListener('keydown', e => {
       if (Chat.isTyping() || G.uiOpen === 'auth') return;
@@ -1438,6 +1440,26 @@ const UI = {
   },
   showPauseHint(on) { this.el.lockhint.classList.toggle('hidden', !on); },
 
+  /** the wheel over something that only scrolls sideways (the Pass's tiers, a row of rewards): it scrolls that, smoothly,
+      as Shift and the wheel would. Over something that scrolls up and down, or at the strip's end: as it was (the page) */
+  wheelSide(e) {
+    if (e.defaultPrevented || e.ctrlKey || e.shiftKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    for (let el = e.target; el && el.nodeType === 1 && el !== document.body; el = el.parentElement) {
+      if (el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1) continue;
+      const cs = getComputedStyle(el);
+      if (/auto|scroll/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) return;
+      if (!/auto|scroll/.test(cs.overflowX) || el.scrollWidth <= el.clientWidth + 1) continue;
+      const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientWidth : 1), max = el.scrollWidth - el.clientWidth;
+      const now = performance.now(), from = el._wx !== undefined && now - el._wxT < 350 ? el._wx : el.scrollLeft;
+      const to = Math.max(0, Math.min(max, from + d));
+      if (Math.abs(to - from) < 0.5) return;
+      el._wx = to; el._wxT = now;
+      el.scrollTo({ left: to, behavior: 'smooth' });
+      e.preventDefault();
+      return;
+    }
+  },
+
   // ------------------------------------------------------------ name tags (and where the chat bubbles go: bubbles.js)
   /** a name tag (their ask, 2026-12-16, as their Rivals video). The lobby: the level's rosette, the name (white, or
       the name colour they bought), what they play on, their @username under it. A match: a teammate's name in your
@@ -1703,16 +1725,18 @@ const UI = {
     const s = Settings.data.stats;
     // you: your saved totals; online: everyone in the server (lobby or not) with their totals;
     // offline, lobby NPCs: only what they really did this session
-    const you = { id: 0, name: Account.user ? Account.shownName() : G.player.name, wins: s.wins, kills: s.kills, me: true, bd: Progress.badgeOf(G.player), dev: Net.online ? NET_DEV : null };
+    // (paint: the name colour they chose, as their name tag shows it: tagHtml)
+    const you = { id: 0, name: Account.user ? Account.shownName() : G.player.name, wins: s.wins, kills: s.kills, me: true, bd: Progress.badgeOf(G.player), dev: Net.online ? NET_DEV : null, paint: Settings.data.paint };
     const rows = Net.online ? [you].concat([...Net.players.values()].map(p => ({ id: p.id, name: p.name, wins: p.wins, kills: p.kills, bd: { lv: p.lv || 1, sk: p.sk || 0 },
-      dev: p.dev, fr: Social.isFriend(p.u) })))
-      : G.agents.filter(a => a.isPlayer || a.kind === 'npc').map(a => a.isPlayer ? you : { name: a.name, wins: a.wins || 0, kills: a.kills || 0, bd: Progress.badgeOf(a) });
+      dev: p.dev, fr: Social.isFriend(p.u), paint: p.paint })))
+      : G.agents.filter(a => a.isPlayer || a.kind === 'npc').map(a => a.isPlayer ? you : { name: a.name, wins: a.wins || 0, kills: a.kills || 0, bd: Progress.badgeOf(a), paint: a.paint });
+    const nameHtml = r => { const pt = r.paint && PAINT_BY_ID[r.paint]; return `<span class="pn"${pt ? ` style="color:${pt.color}"` : ''}>${escapeHtml(r.name)}</span>`; };
     rows.sort((a, b) => b.wins - a.wins || b.kills - a.kills);
     // (click a row: their card. Online every row has one, offline only yours: the lobby's people aren't players)
     const sel = Social.card ? Social.card.id : -1;
     const html = `<div class="ph"><span>PLAYERS · ${rows.length}</span><span class="v" style="font:inherit">WINS</span><span class="v" style="font:inherit">ELIMS</span></div>` +
       rows.map(r => `<div class="pr${r.me ? ' me' : ''}${r.id === sel ? ' sel' : ''}"${r.id !== undefined ? ` data-id="${r.id}"` : ''}>`
-        + `<span class="n">${r.dev ? socSvg(r.dev, 'dv') : ''}${Progress.badgeHtml(r.bd.lv, r.bd.sk, escapeHtml(r.name))}${r.fr ? socSvg('friend', 'fi') : ''}</span>`
+        + `<span class="n">${r.dev ? socSvg(r.dev, 'dv') : ''}${Progress.badgeHtml(r.bd.lv, r.bd.sk, nameHtml(r))}${r.fr ? socSvg('friend', 'fi') : ''}</span>`
         + `<span class="v">${r.wins}</span><span class="v">${r.kills}</span></div>`).join('');
     if (el._h !== html) { el._h = html; el.innerHTML = html; }
   },

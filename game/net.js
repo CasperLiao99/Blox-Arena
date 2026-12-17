@@ -90,8 +90,8 @@ const Net = {
     return { name: Account.user ? Account.shownName() : G.player.name, colors: { skin: s.skin, shirt: s.shirt, pants: s.pants }, dev: NET_DEV,
       wins: s.stats.wins | 0, kills: s.stats.kills | 0, lv: Progress.level().lv, sk: s.streak | 0, paint: s.paint || null, wraps: Progress.wearAll(),
       charms: Progress.charmAll(), fins: Progress.finAll(), dq: { nobody: 0, friends: 1 }[s.duelReq] ?? 2,     // (dq: who may challenge you, Settings)
-      // (the small profile's: matches played, and the four weapons held the longest: profile.js)
-      mt: s.stats.matches | 0, mp: Object.entries(s.wstats || {}).filter(([id, w]) => WEAPON_DEFS[id] && w && w.t > 0).sort((p, q) => q[1].t - p[1].t).slice(0, 4).map(([id]) => id) };
+      // (the small profile's: matches played, and the Primary, Secondary, Melee and Utility held the longest: profile.js)
+      mt: s.stats.matches | 0, mp: mostPlayed(s.wstats, s.loadout) };
   },
   /** your name, look or totals changed */
   sendMe() { if (this.online) this.send(Object.assign({ t: 'me' }, this.me())); },

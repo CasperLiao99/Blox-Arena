@@ -43,24 +43,86 @@
    ===================================================================== */
 'use strict';
 
-/** the materials, as the picker lists them: [kind (World), name] */
-const SD_MATS = [['tile', 'Panels'], ['stud', 'Plastic'], ['smooth', 'Smooth'], ['wood', 'Wood'], ['brick', 'Brick'], ['metal', 'Metal'],
-  ['concrete', 'Concrete'], ['grass', 'Grass'], ['sand', 'Sand'], ['glass', 'Glass'], ['neon', 'Neon'], ['ceil', 'Roof'], ['ceilLight', 'Ceiling light']];
+/** the materials, as the picker lists them: [kind (World), name] (every one there is: matlib.js) */
+const SD_MATS = MAT_LIST.map(m => [m.k, m.n]);
 const SD_SWATCH = ['#ffffff', '#eef0f3', '#c4cad2', '#7b8592', '#2f3540', '#111418', '#ff5a52', '#c0563f', '#e8481a', '#f2b134', '#ffd24a', '#fff4c2',
   '#41d67a', '#3f9b4b', '#4a9a6a', '#3d8bff', '#3f7fc0', '#22d3ee', '#bfe3ff', '#c084fc', '#fb7185', '#7a5230', '#d9a23a', '#e3ddd2'];
 const SD_SNAPS = [0, 0.1, 0.25, 0.5, 1, 2, 4];
 /** the Rotate tool's steps, in degrees (0: any angle); Roblox Studio's own is 15 */
 const SD_TURNS = [0, 1, 5, 15, 30, 45, 90];
+const SD_NEW_SIZE = 90;           // a new map's first floor (its walls round it: parts like any other)
+const SD_EDGE_H = 120;           // a built-in map's old edge as walls you can't see: how tall (it had none: nothing went over it)
 const SD_SIDES = { a: { n: 'Blue start', c: '#3d8bff' }, b: { n: 'Red start', c: '#ff5a52' }, c: { n: 'Green start', c: '#41d67a' }, f: { n: 'FFA spot', c: '#c084fc' } };
-/** Insert's parts: their size, colour, material, whether they collide, ramp */
+/** Insert's parts: their size, colour, material, whether they collide, ramp; p: their other properties (sdWithProps).
+    The shapes first, as Roblox Studio's Part menu (their ask, 2026-12-17), each as big as Roblox's new one (a Block 4 x 1 x
+    2 studs, grey Plastic: 1 unit is 2 studs); then the game's own ready-made ones */
 const SD_INSERT = {
-  block: { n: 'Block', v: [4, 1, 4, '#c4cad2', 'stud', true, 0] },
-  wall: { n: 'Wall', v: [8, 3.2, 0.8, '#eef0f3', 'tile', true, 0] },
-  floor: { n: 'Floor', v: [8, 0.2, 8, '#c4cad2', 'tile', true, 0] },
-  ramp: { n: 'Ramp', v: [4, 2, 6, '#d5dae1', 'tile', true, '+z'] },
-  light: { n: 'Light strip', v: [4, 0.12, 0.4, '#fff4c2', 'neon', false, 0] },
-  glass: { n: 'Glass', v: [4, 3, 0.2, '#bfe3ff', 'glass', true, 0] }
+  block: { n: 'Block', g: 'Parts', ic: 'part', v: [2, 0.5, 1, '#a3a2a5', 'stud', true, 0] },
+  ball: { n: 'Sphere', g: 'Parts', ic: 'ball', v: [1, 1, 1, '#a3a2a5', 'stud', true, 0], p: { s: 'ball' } },
+  cyl: { n: 'Cylinder', g: 'Parts', ic: 'cyl', v: [1, 1, 1, '#a3a2a5', 'stud', true, 0], p: { s: 'cyl' } },
+  wedge: { n: 'Wedge', g: 'Parts', ic: 'ramp', v: [2, 0.5, 1, '#a3a2a5', 'stud', true, '+z'] },
+  cw: { n: 'Corner Wedge', g: 'Parts', ic: 'cw', v: [1, 1, 1, '#a3a2a5', 'stud', true, 0], p: { s: 'cw' } },
+  wall: { n: 'Wall', g: 'Ready-made', ic: 'part', v: [8, 3.2, 0.8, '#eef0f3', 'tile', true, 0] },
+  floor: { n: 'Floor', g: 'Ready-made', ic: 'part', v: [8, 0.2, 8, '#c4cad2', 'tile', true, 0] },
+  ramp: { n: 'Ramp', g: 'Ready-made', ic: 'ramp', v: [4, 2, 6, '#d5dae1', 'tile', true, '+z'] },
+  light: { n: 'Light strip', g: 'Ready-made', ic: 'part', v: [4, 0.12, 0.4, '#fff4c2', 'neon', false, 0] },
+  glass: { n: 'Window', g: 'Ready-made', ic: 'part', v: [4, 3, 0.2, '#bfe3ff', 'glass', true, 0], p: { t: 0.6 } },
+  invis: { n: 'Invisible Wall', g: 'Ready-made', ic: 'part', v: [8, 12, 1, '#ffffff', 'smooth', true, 0], p: { t: 1 } }
 };
+/** a part's shape as the Studio names it: block, ball, cyl, wedge (a ramp) or cw */
+const sdShape = v => (sdIsPart(v) ? (v[12] && v[12].s) || (v[9] ? 'wedge' : 'block') : null);
+/** a Ball's three sizes are one, a Cylinder's two across it are (as Roblox's): n's sizes after its axis i (0-2) changed */
+function sdShapeSize(n, i) {
+  const s = sdShape(n);
+  if (s === 'ball') n[3] = n[4] = n[5] = n[3 + i];
+  else if (s === 'cyl' && i > 0) n[4] = n[5] = n[3 + i];
+  return n;
+}
+/** a part's sides as planes in its own frame ([nx, ny, nz, d]: inside is n.p <= d), for one that's not a box, a ball or a
+    cylinder: a Wedge (rising toward v[9]) or a Corner Wedge (world.js solidOf's) */
+function sdPlanes(v) {
+  const hx = v[3] / 2, hy = v[4] / 2, hz = v[5] / 2;
+  if (sdShape(v) === 'cw') {
+    const L1 = Math.hypot(hx, hy), L2 = Math.hypot(hz, hy);
+    return [[0, -1, 0, hy], [1, 0, 0, hx], [0, 0, -1, hz], [-hy / L1, hx / L1, 0, 0], [0, hz / L2, hy / L2, 0]];
+  }
+  const r = v[9], zr = r[1] === 'z', sg = r[0] === '-' ? -1 : 1, hl = zr ? hz : hx, L = Math.hypot(hl, hy);
+  const P = [[0, -1, 0, hy]];
+  if (zr) P.push([0, 0, sg, hz], [1, 0, 0, hx], [-1, 0, 0, hx], [0, hl / L, -sg * hy / L, 0]);
+  else P.push([sg, 0, 0, hx], [0, 0, 1, hz], [0, 0, -1, hz], [-sg * hy / L, hl / L, 0, 0]);
+  return P;
+}
+/** a ray in a part's own frame (from o along d) against its shape: the distance in, or -1 if it misses (inside: 0) */
+function sdHitLocal(v, o, d) {
+  const sh = sdShape(v), hx = v[3] / 2, hy = v[4] / 2, hz = v[5] / 2;
+  if (sh === 'ball') {
+    const R = Math.min(hx, hy, hz), b = o.dot(d), c = o.lengthSq() - R * R, q = b * b - c;
+    if (q < 0) return -1;
+    const t0 = -b - Math.sqrt(q), t1 = -b + Math.sqrt(q);
+    return t1 < 0 ? -1 : Math.max(0, t0);
+  }
+  if (sh === 'cyl') {
+    // (along its own x: between its two ends, inside its round side)
+    const R = Math.min(hy, hz);
+    let a0 = -Infinity, a1 = Infinity;
+    if (Math.abs(d.x) < 1e-12) { if (Math.abs(o.x) > hx) return -1; }
+    else { const ta = (-hx - o.x) / d.x, tb = (hx - o.x) / d.x; a0 = Math.min(ta, tb); a1 = Math.max(ta, tb); }
+    const A = d.y * d.y + d.z * d.z, B = o.y * d.y + o.z * d.z, C = o.y * o.y + o.z * o.z - R * R;
+    if (A < 1e-12) { if (C > 0) return -1; }
+    else { const q = B * B - A * C; if (q < 0) return -1; const r = Math.sqrt(q); a0 = Math.max(a0, (-B - r) / A); a1 = Math.min(a1, (-B + r) / A); }
+    return a0 > a1 || a1 < 0 ? -1 : Math.max(0, a0);
+  }
+  const P = sh === 'block' ? [[1, 0, 0, hx], [-1, 0, 0, hx], [0, 1, 0, hy], [0, -1, 0, hy], [0, 0, 1, hz], [0, 0, -1, hz]] : sdPlanes(v);
+  let a0 = -Infinity, a1 = Infinity;
+  for (const [nx, ny, nz, dd] of P) {
+    const dn = nx * d.x + ny * d.y + nz * d.z, dist = dd - (nx * o.x + ny * o.y + nz * o.z);
+    if (Math.abs(dn) < 1e-12) { if (dist < 0) return -1; continue; }
+    const t = dist / dn;
+    if (dn < 0) a0 = Math.max(a0, t); else a1 = Math.min(a1, t);
+    if (a0 > a1) return -1;
+  }
+  return a1 < 0 ? -1 : Math.max(0, a0);
+}
 const SD_AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 const SD_AXC = ['#ff4d5e', '#46d36a', '#3d8bff'];
 /** a corner's sides (x, y, z: -1 or 1), in the order the selection box's edges join them */
@@ -79,12 +141,35 @@ function sdQuat(v, q) {
   q = q || new THREE.Quaternion();
   return o ? q.setFromEuler(_sdE.set(o[0] * PART_D2R, o[1] * PART_D2R, o[2] * PART_D2R, 'YXZ')) : q.identity();
 }
+/** a part as it's kept: what's at its default left off its end (no properties, then no turn, then no name; one that's
+    there with one after it left empty: '' a name, 0 a turn) */
+function sdPack(n) {
+  const pr = n[12] && typeof n[12] === 'object' && Object.keys(n[12]).length ? n[12] : null, o = Array.isArray(n[11]) ? n[11] : null, nm = typeof n[10] === 'string' ? n[10] : '';
+  n.length = 10;
+  if (nm || o || pr) n[10] = nm;
+  if (o || pr) n[11] = o || 0;
+  if (pr) n[12] = pr;
+  return n;
+}
+/** a part's other properties (its 13th entry: world.js partProps): shape s, Transparency t, Reflectance r, Cast shadow cs
+    (0: off), Locked l (1); {} when it has none */
+const sdProps = v => (sdIsPart(v) && v[12] && typeof v[12] === 'object' ? v[12] : {});
+/** a part (a copy) with some of those changed (null: back to the default, left out) */
+function sdWithProps(v, patch) {
+  const n = v.slice(), pr = Object.assign({}, sdProps(v));
+  for (const k in patch) { const x = patch[k]; if (x === null || x === undefined) delete pr[k]; else pr[k] = x; }
+  if (pr.s === 'block') delete pr.s;
+  if (pr.r === 0) delete pr.r;
+  if (pr.cs === 1) delete pr.cs;
+  if (!pr.l) delete pr.l;
+  n[12] = pr;
+  return sdPack(n);
+}
 /** a part (a copy) with Orientation o (degrees): none kept while it's 0, 0, 0 */
 function sdWithOri(v, o) {
-  const n = v.slice(0, 11), a = o.map(sdDeg);
-  if (a.some(x => x !== 0)) { if (n.length < 11) n[10] = ''; n[11] = a; }
-  else if (!n[10]) n.length = 10;
-  return n;
+  const n = v.slice(), a = o.map(sdDeg);
+  n[11] = a.some(x => x !== 0) ? a : 0;
+  return sdPack(n);
 }
 /** a part (a copy) turned to q */
 function sdWithQuat(v, q) {
@@ -94,8 +179,8 @@ function sdWithQuat(v, q) {
 /** a part (a copy) named (empty: no name) */
 function sdWithName(v, name) {
   const n = v.slice();
-  if (name) n[10] = name; else if (sdOri(v)) n[10] = ''; else n.length = 10;
-  return n;
+  n[10] = name || '';
+  return sdPack(n);
 }
 
 const Studio = {
@@ -167,11 +252,20 @@ const Studio = {
     }
     const sp = map.spawns || {};
     for (const [k, list] of [['a', sp.a], ['b', sp.b], ['c', sp.c], ['f', sp.ffa]]) for (const s of list || []) items.push([sdNewId(), { sp: k, x: s.x, y: s.y || 0, z: s.z, yaw: s.yaw || 0 }]);
-    return { base: MapStore.built[map.id] ? map.id : null, meta: { name: map.name, size: map.size.slice(), theme: { skyTop: map.theme.skyTop || '#4a86d8', skyHorizon: map.theme.skyHorizon || '#dbe8f5', ground: map.theme.ground || '#bfc2c0' } }, items };
+    // a built-in map kept you in by its size (World's edge); a map from the Studio has no edge of its own (their ask,
+    // 2026-12-17: "admin can just make invisible wall"), so that edge comes in as four walls you can't see, Locked, that
+    // you can move or take away (the Explorer)
+    if (!map.open && Array.isArray(map.size)) {
+      const hx = map.size[0] / 2, hz = map.size[1] / 2, T = 2, Hh = SD_EDGE_H;
+      for (const [x, z, sx, sz, n] of [[0, -hz - T / 2, 2 * hx + 2 * T, T, 'North'], [0, hz + T / 2, 2 * hx + 2 * T, T, 'South'], [-hx - T / 2, 0, T, 2 * hz, 'West'], [hx + T / 2, 0, T, 2 * hz, 'East']])
+        items.push([sdNewId(), [x, Hh / 2 - 2, z, sx, Hh, sz, '#ffffff', 'smooth', true, 0, 'Invisible Wall ' + n, 0, { t: 1, l: 1 }]]);
+    }
+    return { base: MapStore.built[map.id] ? map.id : null, meta: { name: map.name, theme: { skyTop: map.theme.skyTop || '#4a86d8', skyHorizon: map.theme.skyHorizon || '#dbe8f5', ground: map.theme.ground || '#bfc2c0' } }, items };
   },
-  /** a new map's start: a floor, walls round it, five starts a side */
-  initNew(name, size) {
-    const s = size, h = s / 2, items = [], P = '#c4cad2', Wc = '#eef0f3';
+  /** a new map's start: a floor, walls round it, five starts a side. (No size to pick: build as far out as you like, their
+      ask, 2026-12-17; these are parts like any other) */
+  initNew(name) {
+    const s = SD_NEW_SIZE, h = s / 2, items = [], P = '#c4cad2', Wc = '#eef0f3';
     const add = v => items.push([sdNewId(), v]);
     add([0, 0.015, 0, s, 0.03, s, P, 'tile', false, 0, 'Floor']);
     for (const [x, z, sx, sz] of [[0, -h - 1, s + 4, 2], [0, h + 1, s + 4, 2], [-h - 1, 0, 2, s], [h + 1, 0, 2, s]]) add([x, 4, z, sx, 8, sz, Wc, 'tile', true, 0, 'Wall']);
@@ -180,7 +274,7 @@ const Studio = {
       add({ sp: 'a', x, y: 0, z: -h + 5, yaw: Math.PI });
       add({ sp: 'b', x, y: 0, z: h - 5, yaw: 0 });
     }
-    return { base: null, meta: { name, size: [s, s], theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' } }, items };
+    return { base: null, meta: { name, theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' } }, items };
   },
   onOpen(m) {
     if (!this.canUse()) return;
@@ -220,10 +314,10 @@ const Studio = {
     const v = new Map(this.doc);
     let meta = this.metaDoc;
     for (const p of this.pend) meta = this.applyOps(v, p.ops) || meta;
-    const oldSize = this.meta && this.meta.size, oldTheme = this.meta && JSON.stringify(this.meta.theme);
+    const oldTheme = this.meta && JSON.stringify(this.meta.theme);
     this.view = v; this.meta = meta;
     this.sel = this.sel.filter(id => v.has(id));
-    if (metaChanged && (JSON.stringify(meta.theme) !== oldTheme || !oldSize || oldSize[0] !== meta.size[0] || oldSize[1] !== meta.size[1])) this.loadWorld();
+    if (metaChanged && JSON.stringify(meta.theme) !== oldTheme) this.loadWorld();
     else this.dirty = true;
     StudioUI.render();
   },
@@ -246,7 +340,7 @@ const Studio = {
     const meta = this.applyOps(this.view, ops);
     this.saved = false;
     Net.send({ t: 'sd_op', seq, ops, st: st || 0 });
-    if (meta) { const th = JSON.stringify(this.meta.theme) !== JSON.stringify(meta.theme), sz = meta.size[0] !== this.meta.size[0] || meta.size[1] !== this.meta.size[1]; this.meta = meta; if (th || sz) this.loadWorld(); }
+    if (meta) { const th = JSON.stringify(this.meta.theme) !== JSON.stringify(meta.theme); this.meta = meta; if (th) this.loadWorld(); }
     this.sel = this.sel.filter(id => this.view.has(id));
     this.dirty = true;
     StudioUI.render();
@@ -265,7 +359,7 @@ const Studio = {
     this.commit(ops, o.quiet ? 0 : 1);
   },
   putMeta(patch) {
-    const before = { name: this.meta.name, size: this.meta.size.slice(), theme: Object.assign({}, this.meta.theme) };
+    const before = { name: this.meta.name, theme: Object.assign({}, this.meta.theme) };
     this.hist.push({ mb: before, ma: patch }); this.fut = [];
     this.commit([['m', patch]], 1);
   },
@@ -300,7 +394,7 @@ const Studio = {
     UI.setHud('lobby'); UI.clearMatchHud();
     document.body.classList.add('in-studio');
     this.loadWorld();
-    const sz = this.meta.size, R = Math.max(sz[0], sz[1]);
+    const sz = this.extent(), R = Math.min(240, Math.max(sz[0], sz[1]));
     Object.assign(this.cam, { x: 0, y: R * 0.42, z: R * 0.62, yaw: 0, pitch: -0.62 });
     this.giz = this.makeGizmo();
     World.scene.add(this.giz);
@@ -324,6 +418,20 @@ const Studio = {
     Lobby.enter();
     Lobby.refreshStats();
   },
+  /** how far out what's built reaches, each way from the middle, as a size ([x, z]: twice that, and a little): for the
+      ground, the map's picture and where bots wander. Nothing stops anyone there (open: World.load) */
+  extent() {
+    let mx = 10, mz = 10;
+    for (const v of this.view.values()) {
+      if (sdIsPart(v)) {
+        const pr = v[12], hide = pr && pr.t >= 1 && !v[8];
+        if (hide) continue;
+        const r = Array.isArray(v[11]) ? Math.hypot(v[3], v[4], v[5]) / 2 : 0;
+        mx = Math.max(mx, Math.abs(v[0]) + (r || v[3] / 2)); mz = Math.max(mz, Math.abs(v[2]) + (r || v[5] / 2));
+      } else { mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
+    }
+    return [Math.ceil(mx * 2 + 4), Math.ceil(mz * 2 + 4)];
+  },
   /** the map as the game plays it (World.load, a test, Publish): the parts in order, the starts by side */
   def() {
     const boxes = [], sp = { a: [], b: [], c: [], ffa: [] };
@@ -332,7 +440,7 @@ const Studio = {
       else sp[v.sp === 'f' ? 'ffa' : v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw });
     }
     const m = this.meta;
-    return { id: this.id, name: m.name, size: m.size, theme: m.theme, boxes, spawns: { a: sp.a, b: sp.b, c: sp.c, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]] };
+    return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, boxes, spawns: { a: sp.a, b: sp.b, c: sp.c, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]] };
   },
   loadWorld() {
     const d = this.def();
@@ -569,28 +677,30 @@ const Studio = {
     this._ray.setFromCamera(ndc, World.camera);
     return this._ray.ray;
   },
-  /** the nearest part or start under the pointer: its id, or null (a part at an angle: its own turned box) */
+  /** the nearest part or start under the pointer: its id, or null. A part is hit as its shape is (a ball round, a wedge's
+      slope, at any angle: in its own frame); a Locked one isn't (Roblox's Locked: the Explorer still selects it) */
   pick(x, y) {
-    const ray = this.rayAt(x, y), box = new THREE.Box3(), hit = new THREE.Vector3(), lr = new THREE.Ray(), qi = new THREE.Quaternion(), c = new THREE.Vector3();
+    const ray = this.rayAt(x, y), box = new THREE.Box3(), hit = new THREE.Vector3(), qi = new THREE.Quaternion(), c = new THREE.Vector3(), o = new THREE.Vector3(), d = new THREE.Vector3();
     let best = null, bd = Infinity;
     for (const [id, v] of this.view) {
-      let r = ray;
-      if (sdOri(v)) {
-        // (in the part's own frame, where it's a plain box)
+      let t, inside;
+      if (sdIsPart(v)) {
+        if (sdProps(v).l) continue;
         sdQuat(v, qi).invert();
-        lr.origin.copy(ray.origin).sub(c.set(v[0], v[1], v[2])).applyQuaternion(qi);
-        lr.direction.copy(ray.direction).applyQuaternion(qi);
-        box.min.set(-v[3] / 2, -v[4] / 2, -v[5] / 2); box.max.set(v[3] / 2, v[4] / 2, v[5] / 2);
-        r = lr;
+        o.copy(ray.origin).sub(c.set(v[0], v[1], v[2])).applyQuaternion(qi);
+        d.copy(ray.direction).applyQuaternion(qi);
+        t = sdHitLocal(v, o, d);
+        if (t < 0) continue;
+        inside = t === 0;
       } else {
         const [lo, hi] = this.bounds(v);
         box.set(lo, hi);
+        if (!ray.intersectBox(box, hit)) continue;
+        t = hit.distanceTo(ray.origin);
+        inside = box.containsPoint(ray.origin);
       }
-      if (!r.intersectBox(box, hit)) continue;
-      const d = hit.distanceTo(r.origin);
       // (inside a big part, a floor you stand over: what's in it still comes first)
-      const inside = box.containsPoint(r.origin);
-      const score = inside ? d + 1e4 : d;
+      const score = inside ? 1e4 : t;
       if (score < bd) { bd = score; best = id; }
     }
     return best;
@@ -608,6 +718,7 @@ const Studio = {
   boxSelect(xa, ya, xb, yb, add) {
     const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), y0 = Math.min(ya, yb), y1 = Math.max(ya, yb), v = this._v, out = [];
     for (const [id, val] of this.view) {
+      if (sdProps(val).l) continue;           // (Locked: not from the 3D view)
       let inside = true;
       for (const c of this.cornerList(val)) {
         v.set(c[0], c[1], c[2]).project(World.camera);
@@ -782,6 +893,7 @@ const Studio = {
         const own = this.ownAxis(sdQuat(v, this._q), D.A), n = v.slice(), min = Math.max(0.05, this.snap || 0.05), was = v[3 + own.i];
         const size = Math.max(min, sdR(was + d * h.s)), mv = h.s * (size - was) / 2;
         n[3 + own.i] = size;
+        sdShapeSize(n, own.i);
         n[0] = sdR(v[0] + own.dir.x * mv); n[1] = sdR(v[1] + own.dir.y * mv); n[2] = sdR(v[2] + own.dir.z * mv);
         lift.set(id, n);
       }
@@ -873,6 +985,7 @@ const Studio = {
       v[0] = sdR(sn(p.x + n.x * v[3] / 2)); v[2] = sdR(sn(p.z + n.z * v[5] / 2));
       v[1] = sdR(Math.max(v[4] / 2, p.y + (n.y > 0.5 ? v[4] / 2 : n.y * v[4] / 2)));
       v[10] = t.n;
+      if (t.p) v = sdWithProps(v, t.p);
     }
     this.put([[id, v]]);
     this.select([id]);
@@ -1111,7 +1224,7 @@ const Studio = {
   // ---------------------------------------------------------------- Publish
   /** where bots wander on it: open floor, spread out (World's colliders: the map as it is now) */
   waypoints() {
-    const [sx, sz] = this.meta.size, out = [], step = Math.max(6, Math.round(Math.max(sx, sz) / 12));
+    const [sx, sz] = this.extent(), out = [], step = Math.max(6, Math.round(Math.max(sx, sz) / 12));
     for (let x = -sx / 2 + step / 2; x < sx / 2; x += step) for (let z = -sz / 2 + step / 2; z < sz / 2; z += step) {
       if (World.boxFree(x, 0.06, z, 0.75, 2.6)) out.push([sdR(x), sdR(z)]);
     }

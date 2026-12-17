@@ -148,7 +148,6 @@ const StudioUI = {
     this.hub.innerHTML = `<div class="sdh-box"><div class="sdh-top"><div><div class="sdh-t">Map Studio</div><div class="sdh-s">Build maps together: everyone with a map open sees the others' changes as they make them.</div></div>`
       + `<button class="sdh-x" data-hub="close" title="Close (Esc)">${sduSvg('x')}</button></div>`
       + `<div class="sdh-new"><span class="sdh-l">New map</span><input class="sdh-name" maxlength="24" placeholder="Name it" value="${escapeHtml(this.newName || '')}">`
-      + [[60, 'Small'], [90, 'Medium'], [130, 'Large'], [180, 'Huge']].map(([s, n]) => `<button class="sdh-size${(this.newSize || 90) === s ? ' on' : ''}" data-hub="size" data-s="${s}">${n}<small>${s}×${s}</small></button>`).join('')
       + `<button class="sdh-b go big" data-hub="new">${sduSvg('plus')}Create</button></div>`
       + `<div class="sdh-h">Your maps</div><div class="sdh-grid">${L ? mine || '<div class="sdh-none">None yet: make one above.</div>' : '<div class="sdh-none">Loading…</div>'}</div>`
       + `<div class="sdh-h">The game's maps <small>(published, an edited one takes the original's place; the original stays, to go back to)</small></div><div class="sdh-grid">${builtIn}</div></div>`;
@@ -156,13 +155,12 @@ const StudioUI = {
   hubAct(k, b) {
     if (k === 'close') { this.closeHub(); return; }
     if (k === 'hclose') { this.closeHist(); Sfx.play('click', 0.4); return; }
-    if (k === 'size') { this.newSize = +b.dataset.s; this.newName = this.hub.querySelector('.sdh-name').value; this.renderHub(); Sfx.play('click', 0.4); return; }
     if (k === 'new') {
       const name = this.hub.querySelector('.sdh-name').value.trim().replace(/\s+/g, ' ');
       if (!name) { UI.toast('Name the map first.'); Sfx.play('empty', 0.6); return; }
       const id = 'c' + Math.random().toString(36).slice(2, 9);
       this.newName = '';
-      Studio.open(id, Studio.initNew(name.slice(0, 24), this.newSize || 90));
+      Studio.open(id, Studio.initNew(name.slice(0, 24)));
       Sfx.play('go', 0.5);
       return;
     }
@@ -412,7 +410,6 @@ const StudioUI = {
     if (f === 'speed') { Studio.speed = +t.value; return; }
     if (f === 'colorPick') { this.setColor(t.value); return; }
     if (f === 'mname') { const n = t.value.trim(); if (n) Studio.putMeta({ name: n.slice(0, 24) }); return; }
-    if (f === 'msx' || f === 'msz') { const n = num(); if (n === null) return; const s = Studio.meta.size.slice(); s[f === 'msx' ? 0 : 1] = clamp(Math.round(n), 20, 400); Studio.putMeta({ size: s }); return; }
     if (f.startsWith('th-')) { Studio.putMeta({ theme: { [f.slice(3)]: t.value } }); return; }
     if (f === 'name') { const n = t.value.trim().slice(0, 32); Studio.edit(v => (sdIsPart(v) ? sdWithName(v, n) : v)); return; }
     if (f === 'collide') { Studio.edit(v => { if (sdIsPart(v)) v[8] = t.checked; return v; }); return; }
@@ -469,7 +466,6 @@ const StudioUI = {
     if (!vals.length) {
       const m = Studio.meta, parts = [...Studio.view.values()].filter(sdIsPart).length, starts = Studio.view.size - parts;
       box.innerHTML = `<div class="sd-sec">Map</div>${row('Name', `<input class="sd-t" data-f="mname" maxlength="24" value="${escapeHtml(m.name)}">`)}`
-        + row('Size', `${numIn('msx', m.size[0])}<b>×</b>${numIn('msz', m.size[1])}`)
         + `<div class="sd-sec">Sky and ground</div>` + row('Sky (top)', `<input type="color" data-f="th-skyTop" value="${m.theme.skyTop}">`)
         + row('Sky (horizon)', `<input type="color" data-f="th-skyHorizon" value="${m.theme.skyHorizon}">`) + row('Ground', `<input type="color" data-f="th-ground" value="${m.theme.ground}">`)
         + `<div class="sd-sec">In the game</div><div class="sd-info">${parts} parts · ${starts} starts<br>${Studio.live ? 'Published: people play it.' : 'Not published yet.'}`

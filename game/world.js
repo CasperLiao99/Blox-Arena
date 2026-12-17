@@ -39,10 +39,26 @@ function softSprite(mat) {
   return mat;
 }
 
-/** the Map Studio's own materials (studio.js; their pictures: World.makeMatTexture) and how many units one picture
-    covers on a face of a part made of it, as the panels' (tile) */
-const MAT_NEW = ['wood', 'brick', 'metal', 'concrete', 'grass', 'sand'];
-const MAT_UV = { tile: 0.125, wood: 0.25, brick: 0.25, metal: 0.25, concrete: 0.125, grass: 0.25, sand: 0.125 };
+/* A part's own properties (their ask, 2026-12-17: "add more properties like Transparency", "make parts shapes the same as
+   roblox studio's shapes"): its 13th entry, an object, left out while it has none of them:
+     s: its shape, 'ball' (Roblox's Ball), 'cyl' (Cylinder: lying along its own x, as wide as the smaller of its other two
+        sizes) or 'cw' (CornerWedge). A Block has none; a Wedge is the old ramp entry (10th: the side it rises toward).
+     t: Transparency, 0 to 1 (1: not drawn, still solid if it collides). r: Reflectance, 0 to 1 (the sky in it).
+     cs: 0, casts no shadow (Roblox's CastShadow off). l: 1, Locked (the Map Studio won't select it in the 3D view).
+   With it there, the 11th (name) and 12th (orientation) entries are '' and 0 when it has neither. */
+function partProps(b) { const p = b && b[12]; return p && typeof p === 'object' ? p : null; }
+function partShape(b) { const p = partProps(b); return p && (p.s === 'ball' || p.s === 'cyl' || p.s === 'cw') ? p.s : null; }
+/** how see-through a part is: its Transparency; the old maps' glass (made before there was one, see-through by itself) 0.62 */
+function partTr(b, pr) {
+  const p = pr !== undefined ? pr : partProps(b);
+  return p && typeof p.t === 'number' ? clamp(p.t, 0, 1) : b[7] === 'glass' ? 0.62 : 0;
+}
+/** a Neon part collides as its Can collide says; the old maps' lights (no 13th entry) never did, nor do they now */
+function partSolid(b, pr) {
+  if (b[8] === false) return false;
+  return !((b[7] === 'neon' || b[7] === 'ceilLight') && !pr);
+}
+const PART_ID = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /* A part at any angle (the Map Studio's, their answer 2026-12-17: "any angle", which meant redoing the map's drawing and
    collisions). Its Orientation is Roblox's: [x, y, z] in degrees, turned round y, then x, then z, kept as the part's 12th
@@ -125,22 +141,10 @@ const World = {
     this.grainTex = this.makeGrainTexture();
     this.tileTex = this.makePanelTexture();
     this.resScale = 1; this.ftAvg = 1 / 60; this.resT = 0;
-    const smooth = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const tile = new THREE.MeshLambertMaterial({ vertexColors: true, map: this.tileTex });
-    const neon = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-    // (the Map Studio's materials, their ask 2026-12-16: "the texture of the map": makeMatTexture)
-    this.matTex = {};
-    for (const k of MAT_NEW) this.matTex[k] = this.makeMatTexture(k);
-    this.mats = {
-      tile,
-      stud: new THREE.MeshLambertMaterial({ vertexColors: true, map: this.grainTex }),
-      smooth,
-      ceil: smooth,               // roof slabs: cast no shadow, so the sun still lights the floor (and its shadows) under them (but the lobby's: meshesFor)
-      neon,
-      ceilLight: neon,            // lights on a ceiling: glow like neon, and cast no shadow, like the roof they hang from
-      glass: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.38, depthWrite: false })
-    };
-    for (const k of MAT_NEW) this.mats[k] = new THREE.MeshLambertMaterial({ vertexColors: true, map: this.matTex[k] });
+    // the maps' materials (matlib.js), made the first time a map uses each: matFor. Low quality: flat-lit ones, no bumps
+    this.matBase = new Map(); this.matCache = new Map();
+    this.lowMats = Settings.data.quality === 'low';
+    this.envCube = this.makeEnvCube();
     this.applyQuality();
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -224,6 +228,12 @@ const World = {
     this.camera.far = q.far;
     this.camera.updateProjectionMatrix();
     this.scene.environment = this.vmScene.environment = q.env ? this.envTex : null;
+    // (the map's materials: shiny and bumpy, or flat-lit on Low; the map's meshes take the new ones)
+    const low = Settings.data.quality === 'low';
+    if (low !== this.lowMats) {
+      this.lowMats = low; this.matBase.clear(); this.matCache.clear();
+      if (this.mapGroup) this.mapGroup.traverse(o => { if (o.isMesh && o.userData.look) o.material = this.matFor(o.userData.kind, o.userData.look.t, o.userData.look.r); });
+    }
     // materials must recompile when shadows toggle
     this.scene.traverse(o => { if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); } });
     this.resize();
@@ -263,6 +273,125 @@ const World = {
       pm.dispose(); g.dispose();
       return rt.texture;
     } catch (e) { return null; }       // (an old GPU without float targets: no sheen)
+  },
+
+  /** the sky the map's shiny materials show (their Reflectance, a metal's sheen, glass): the map's own sky over its ground,
+      the sun in it, as a cube (MeshPhongMaterial's envMap takes no PMREM). Painted again for each map: paintEnv */
+  makeEnvCube() {
+    try {
+      const g = new THREE.SphereGeometry(10, 32, 16), col = new Float32Array(g.attributes.position.count * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const sc = new THREE.Scene();
+      sc.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, toneMapped: false })));
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 5.6, 5), toneMapped: false }));
+      sc.add(sun);
+      const rt = new THREE.WebGLCubeRenderTarget(128, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+      this.envRig = { g, sun, sc, rt, cam: new THREE.CubeCamera(0.1, 40, rt) };
+      this.paintEnv({});
+      return rt.texture;
+    } catch (e) { return null; }
+  },
+  paintEnv(th) {
+    const E = this.envRig;
+    if (!E) return;
+    const lin = (h, k) => new THREE.Color(h).convertSRGBToLinear().multiplyScalar(k);
+    const top = lin(th.skyTop || '#5aa7ff', 1), hor = lin(th.skyHorizon || '#d6ecff', 1.05), gnd = lin(th.ground || '#7c7a72', 0.45), c = new THREE.Color();
+    const pos = E.g.attributes.position, col = E.g.attributes.color;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i) / 10;
+      if (y >= 0) c.copy(hor).lerp(top, Math.pow(y, 0.6)); else c.copy(hor).lerp(gnd, Math.min(1, -y * 4));
+      col.setXYZ(i, c.r, c.g, c.b);
+    }
+    col.needsUpdate = true;
+    E.sun.position.copy(this.sunDir).multiplyScalar(8);
+    const r = this.renderer, tm = r.toneMapping, oe = r.outputEncoding;
+    r.toneMapping = THREE.NoToneMapping; r.outputEncoding = THREE.LinearEncoding;
+    try { E.cam.update(r, E.sc); } catch (e) { /* (not fatal: no sky in them) */ }
+    r.toneMapping = tm; r.outputEncoding = oe;
+    r.setRenderTarget(null);
+  },
+
+  /** a material for the map (matlib.js): kind's own (baseMat), see-through t (0-1), reflecting r (0-1). One each, kept */
+  matFor(kind, t, r) {
+    const key = kind + '|' + (t || 0) + '|' + (r || 0);
+    let m = this.matCache.get(key);
+    if (m) return m;
+    const base = this.baseMat(kind);
+    m = base;
+    if (t > 0 || r > 0) {
+      m = base.clone();
+      if (base.onBeforeCompile && base._vcEm) { m.onBeforeCompile = base.onBeforeCompile; m.customProgramCacheKey = base.customProgramCacheKey; m._vcEm = true; }
+      if (r > 0 && m.isMeshPhongMaterial && this.envCube) {
+        // (Roblox's Reflectance: the sky in it, as a mirror at 1)
+        m.envMap = this.envCube; m.combine = THREE.MixOperation; m.reflectivity = Math.max(m.reflectivity || 0, r);
+        m.shininess += (220 - m.shininess) * r; m.specular = m.specular.clone().lerp(new THREE.Color(1, 1, 1), r * 0.6);
+      }
+      if (t > 0) { m.transparent = true; m.opacity = Math.max(0, 1 - t) * (base.opacity || 1); m.depthWrite = false; }
+    }
+    this.matCache.set(key, m);
+    return m;
+  },
+  baseMat(kind) {
+    let m = this.matBase.get(kind);
+    if (m) return m;
+    const d = MatLib.def(kind), black = new THREE.Color(0, 0, 0);
+    if (kind === 'neon' || kind === 'ceilLight') m = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    else if (kind === 'field') {
+      // Force Field: its net glowing, added on to what's behind it, drifting (updateSun)
+      const T = MatLib.tex('field');
+      m = new THREE.MeshBasicMaterial({ vertexColors: true, map: T && T.map, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    } else {
+      const T = kind === 'stud' ? { map: this.grainTex } : kind === 'smooth' || kind === 'ceil' ? {} : MatLib.tex(kind) || {};
+      const em = T.emis ? new THREE.Color(1, 1, 1) : black;
+      if (this.lowMats) m = new THREE.MeshLambertMaterial({ vertexColors: true, map: T.map || null, emissive: em, emissiveMap: T.emis || null });
+      else {
+        m = new THREE.MeshPhongMaterial({ vertexColors: true, map: T.map || null, normalMap: T.normal || null, specularMap: T.spec || null,
+          specular: new THREE.Color().setScalar(d.sp || 0), shininess: d.sh || 20, emissive: em, emissiveMap: T.emis || null });
+        if (d.rf && this.envCube) { m.envMap = this.envCube; m.combine = THREE.MixOperation; m.reflectivity = d.rf; }
+      }
+      if (T.emis) {
+        // (cracked lava: its cracks glow in the part's own colour)
+        m._vcEm = true;
+        m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor * 1.6;'); };
+        m.customProgramCacheKey = () => 'vcEm';
+      }
+    }
+    this.matBase.set(kind, m);
+    return m;
+  },
+  /** a material's picture for the Map Studio's picker: a lit ball of it in colour col (a data URL; made once each) */
+  matPic(kind, col) {
+    const key = kind + col;
+    this.picCache = this.picCache || new Map();
+    if (this.picCache.has(key)) return this.picCache.get(key);
+    const S = 112, r = this.renderer;
+    if (!this.picRig) {
+      const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+      const sun = new THREE.DirectionalLight(0xfff2de, 2.0); sun.position.set(-1.3, 2, 2.4);
+      scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x6a6460, 0.7), sun);
+      const rt = new THREE.WebGLRenderTarget(S, S);
+      rt.texture.encoding = THREE.sRGBEncoding;
+      const cv = document.createElement('canvas'); cv.width = cv.height = S;
+      this.picRig = { scene, cam, rt, cv, buf: new Uint8Array(S * S * 4) };
+    }
+    const P = this.picRig, u = MatLib.uv(kind) || 0.25, D = clamp(1.25 / u, 2.4, 9.6);
+    const meshes = this.meshesFor([[0, 0, 0, D, D, D, col, kind, true, 0, '', 0, { s: 'ball' }]], false);
+    for (const m of meshes) P.scene.add(m);
+    P.cam.position.set(0, 0, D * 2.05); P.cam.lookAt(0, 0, 0);
+    const old = r.getRenderTarget(), cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
+    let url = '';
+    try {
+      r.setRenderTarget(P.rt); r.setClearColor(0x000000, 0); r.clear(); r.render(P.scene, P.cam);
+      r.readRenderTargetPixels(P.rt, 0, 0, S, S, P.buf);
+      const x = P.cv.getContext('2d'), im = x.createImageData(S, S);
+      for (let y = 0; y < S; y++) im.data.set(P.buf.subarray((S - 1 - y) * S * 4, (S - y) * S * 4), y * S * 4);     // (upside down in the GPU's rows)
+      x.putImageData(im, 0, 0);
+      url = P.cv.toDataURL();
+    } catch (e) { url = ''; }
+    r.setRenderTarget(old); r.setClearColor(cc, ca);
+    for (const m of meshes) { P.scene.remove(m); m.geometry.dispose(); }
+    this.picCache.set(key, url);
+    return url;
   },
 
   /** the tops of 'stud' boxes and the baseplate: a fine grain, no studs any more (their ask,
@@ -318,87 +447,6 @@ const World = {
       for (const [bx, by] of [[16, 16], [P - 16, 16], [16, P - 16], [P - 16, P - 16]]) {
         g.beginPath(); g.arc(x + bx, y + by, 4, 0, Math.PI * 2); g.fillStyle = 'rgba(30,40,60,0.16)'; g.fill();
         g.beginPath(); g.arc(x + bx - 1, y + by - 1, 2, 0, Math.PI * 2); g.fillStyle = 'rgba(255,255,255,0.55)'; g.fill();
-      }
-    }
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.encoding = THREE.sRGBEncoding;
-    t.anisotropy = 8;
-    return t;
-  },
-
-  /** a Map Studio material's picture (their ask, 2026-12-16: "the texture of the map"): light grey, so the part's
-      colour tints it as it does a Roblox material, laid in world space (MAT_UV: how many units one covers) */
-  makeMatTexture(kind) {
-    const S = 256, c = document.createElement('canvas');
-    c.width = c.height = S;
-    const g = c.getContext('2d');
-    let seed = 13 + kind.charCodeAt(0) * 31 + kind.length;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const grey = (v, a) => `rgba(${v | 0},${v | 0},${v | 0},${a})`;
-    const dots = (n, lo, hi, a, s0, s1) => { for (let i = 0; i < n; i++) { g.fillStyle = grey(rnd() < 0.5 ? lo : hi, a); const s = s0 + rnd() * (s1 - s0); g.fillRect(rnd() * S, rnd() * S, s, s); } };
-    g.fillStyle = grey(240, 1); g.fillRect(0, 0, S, S);
-    if (kind === 'wood') {
-      // four planks, each its own shade, with wavy grain, a seam along them and an end across
-      for (let i = 0; i < 4; i++) {
-        const y = i * S / 4;
-        g.fillStyle = grey(226 + rnd() * 26, 1); g.fillRect(0, y, S, S / 4);
-        for (let k = 0; k < 16; k++) {
-          g.strokeStyle = grey(150, 0.08 + rnd() * 0.14); g.lineWidth = 0.8 + rnd() * 1.6;
-          const yy = y + 4 + rnd() * (S / 4 - 8), ph = rnd() * 6;
-          g.beginPath(); g.moveTo(0, yy);
-          for (let x = 8; x <= S; x += 8) g.lineTo(x, yy + Math.sin(x * 0.025 + ph) * 2.2);
-          g.stroke();
-        }
-        g.fillStyle = grey(95, 0.5); g.fillRect(0, y, S, 2);
-        g.fillRect(Math.floor(rnd() * (S - 40)) + 20, y, 2, S / 4);
-      }
-    } else if (kind === 'brick') {
-      g.fillStyle = grey(196, 1); g.fillRect(0, 0, S, S);              // (the mortar)
-      const rows = 8, bh = S / rows, bw = S / 4;
-      for (let r = 0; r < rows; r++) for (let i = -1; i < 5; i++) {
-        const x = i * bw + (r % 2 ? bw / 2 : 0), y = r * bh;
-        g.fillStyle = grey(222 + rnd() * 30, 1); g.fillRect(x + 3, y + 3, bw - 6, bh - 6);
-        g.fillStyle = grey(255, 0.35); g.fillRect(x + 3, y + 3, bw - 6, 2);
-        g.fillStyle = grey(120, 0.18); g.fillRect(x + 3, y + bh - 5, bw - 6, 2);
-      }
-      dots(2500, 150, 255, 0.18, 1, 2.5);
-    } else if (kind === 'metal') {
-      // diamond plate on brushed steel
-      g.fillStyle = grey(224, 1); g.fillRect(0, 0, S, S);
-      for (let i = 0; i < 260; i++) { g.fillStyle = grey(rnd() < 0.5 ? 196 : 250, 0.45); g.fillRect(0, rnd() * S, S, 1); }
-      const n = 8, d = S / n;
-      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-        g.save(); g.translate((i + 0.5) * d, (j + 0.5) * d); g.rotate((i + j) % 2 ? 0.75 : -0.75);
-        g.fillStyle = grey(140, 0.4); g.fillRect(-d * 0.3, 1.5, d * 0.6, 3);
-        g.fillStyle = grey(255, 0.9); g.fillRect(-d * 0.3, -2.5, d * 0.6, 4);
-        g.restore();
-      }
-    } else if (kind === 'concrete') {
-      dots(9000, 175, 255, 0.22, 1, 3);
-      for (let i = 0; i < 6; i++) { g.fillStyle = grey(200, 0.25); g.beginPath(); g.arc(rnd() * S, rnd() * S, 2 + rnd() * 4, 0, Math.PI * 2); g.fill(); }
-      g.strokeStyle = grey(150, 0.3); g.lineWidth = 1;
-      for (let i = 0; i < 3; i++) {
-        let x = rnd() * S, y = rnd() * S;
-        g.beginPath(); g.moveTo(x, y);
-        for (let k = 0; k < 7; k++) { x += (rnd() - 0.5) * 30; y += (rnd() - 0.5) * 30; g.lineTo(x, y); }
-        g.stroke();
-      }
-    } else if (kind === 'grass') {
-      g.fillStyle = grey(222, 1); g.fillRect(0, 0, S, S);
-      for (let i = 0; i < 5200; i++) {
-        const x = rnd() * S, y = rnd() * S, h = 3 + rnd() * 6, lean = (rnd() - 0.5) * 4;
-        g.strokeStyle = grey(rnd() < 0.55 ? 255 : 165, 0.35 + rnd() * 0.3); g.lineWidth = 1;
-        g.beginPath(); g.moveTo(x, y); g.lineTo(x + lean, y - h); g.stroke();
-      }
-    } else if (kind === 'sand') {
-      dots(12000, 200, 255, 0.3, 1, 2);
-      g.strokeStyle = grey(190, 0.18); g.lineWidth = 2;
-      for (let i = 0; i < 10; i++) {
-        const y0 = (i + rnd() * 0.5) * S / 10;
-        g.beginPath(); g.moveTo(0, y0);
-        for (let x = 8; x <= S; x += 8) g.lineTo(x, y0 + Math.sin(x / S * Math.PI * 2 * 2 + i) * 4);
-        g.stroke();
       }
     }
     const t = new THREE.CanvasTexture(c);
@@ -481,7 +529,9 @@ const World = {
   load(def) {
     this.clearMap();
     this.def = def;
-    this.bounds = { x: def.size[0] / 2, z: def.size[1] / 2 };
+    // (a built-in map keeps you in by its size; one from the Map Studio has no edge but the walls its makers put up:
+    // their ask, 2026-12-17, def.open)
+    this.bounds = def.open ? null : { x: def.size[0] / 2, z: def.size[1] / 2 };
     const th = def.theme || {};
     this.scene.fog = new THREE.Fog(new THREE.Color(th.fog || th.skyHorizon || '#d6ecff'), th.fogNear || 80, th.fogFar || 210);
     if (th.sunDir) this.sunDir.set(...th.sunDir).normalize();
@@ -493,8 +543,10 @@ const World = {
     this.sun.intensity = th.sun || 2.0;
     this.vmHemi.color.copy(this.hemi.color); this.vmHemi.groundColor.copy(this.hemi.groundColor); this.vmHemi.intensity = this.hemi.intensity;
     this.makeSky(th.skyTop || '#5aa7ff', th.skyHorizon || '#d6ecff', th.clouds !== false);
+    this.paintEnv(th);          // (its sky in what's shiny)
     // baseplate
-    const gsize = Math.max(def.size[0], def.size[1]) + 260;
+    // (an open one's ground goes on for ever: as big as the fog lets you see, kept under the camera: updateSun)
+    const gsize = def.open ? Math.max(1400, Math.ceil((th.fogFar || 210) * 2.6)) : Math.max(def.size[0], def.size[1]) + 260;
     const ggeo = new THREE.PlaneGeometry(gsize, gsize);
     ggeo.rotateX(-Math.PI / 2);
     const uv = ggeo.attributes.uv;
@@ -507,6 +559,7 @@ const World = {
     ground.receiveShadow = true;
     this.mapGroup.add(ground);
     this.ground = ground;
+    ground.userData.follow = !!def.open;
     this.setBoxes(def.boxes, !!th.roofShadow);
     if (def.extras) def.extras(this.mapGroup);
     this.softTag(this.mapGroup);
@@ -519,11 +572,12 @@ const World = {
     this.colliders = []; this.grid.clear(); this.skins = []; this.skinGrid.clear();
     const list = this.prepParts(boxes);
     for (const b of list) {
-      const [x, y, z, sx, sy, sz, , kind, collide, shape] = b;
-      const solid = collide !== false && kind !== 'neon' && kind !== 'ceilLight';
-      if (b.rm) { if (solid) this.addObb(x, y, z, sx, sy, sz, b.rm, shape); continue; }     // (at an angle: no shot-mark skin)
+      const [x, y, z, sx, sy, sz, , , collide, shape] = b;
+      const solid = partSolid(b, b.pr || null);
+      // (at an angle, or a ball, a cylinder, a corner wedge: its own shape, no shot-mark skin)
+      if (b.rm) { if (solid) this.addObb(x, y, z, sx, sy, sz, b.rm, shape, b.sh); continue; }
       if (solid) this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
-      else if (collide === false && !shape && sy <= 0.2) this.addSkin(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
+      else if (collide === false && !shape && sy <= 0.2 && partTr(b, b.pr || null) < 1) this.addSkin(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
     }
     this.boxMeshes = this.meshesFor(list, roofShadow, true);
     for (const m of this.boxMeshes) this.mapGroup.add(m);
@@ -534,14 +588,15 @@ const World = {
     let out = null;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
-      if (!b[11]) { if (out) out.push(b); continue; }
+      if (!b[11] && !b[12]) { if (out) out.push(b); continue; }
       if (!out) out = boxes.slice(0, i);
-      const m = partRot(b[11]);
-      if (!m) { out.push(b.slice(0, 10)); continue; }
-      const flat = this.axisPart(b, m);
-      if (flat) { out.push(flat); continue; }
-      const t = b.slice(0, 10);
-      t.rm = m;
+      // (its own properties ride along: .pr; a ball, a cylinder or a corner wedge is always its own shape, turned or not: .sh)
+      const pr = partProps(b), sh = partShape(b), m = partRot(b[11]);
+      let t;
+      if (sh) { t = b.slice(0, 10); t.rm = m || PART_ID; }
+      else if (!m) t = b.slice(0, 10);
+      else { t = this.axisPart(b, m); if (!t) { t = b.slice(0, 10); t.rm = m; } }
+      t.pr = pr; t.sh = sh;
       out.push(t);
     }
     return out || boxes;
@@ -626,28 +681,47 @@ const World = {
       slabs cast a shadow too (a map's theme.roofShadow: the lobby's) */
   meshesFor(boxes, roofShadow, prepped) {
     if (!prepped) boxes = this.prepParts(boxes);
-    const buckets = { tile: [], stud: [], smooth: [], ceil: [], neon: [], ceilLight: [], glass: [] }, out = [];
-    for (const k of MAT_NEW) buckets[k] = [];
+    // one mesh per material and look (how see-through, how reflective, whether it casts a shadow: each part's own)
+    const map = new Map(), out = [];
+    let look = null, lk = '';
+    const buckets = {
+      get(k) {
+        const key = k + '|' + lk;
+        let q = map.get(key);
+        if (!q) { q = []; q.k = k; q.look = look; map.set(key, q); }
+        return q;
+      }
+    };
     const cuts = this.zCuts(boxes);
-    boxes.forEach((b, i) => this.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud', b[9], cuts[i], b.rm));
-    for (const k in buckets) {
-      if (!buckets[k].length) continue;
-      const mesh = new THREE.Mesh(this.buildGeometry(buckets[k]), this.mats[k]);
-      mesh.userData.kind = k;
-      // everything casts a shadow but glass (you see through it), roof slabs (but the lobby's) and the lights on them
-      mesh.castShadow = k !== 'glass' && (k !== 'ceil' || !!roofShadow) && k !== 'ceilLight';
-      mesh.receiveShadow = k !== 'neon' && k !== 'ceilLight';
+    boxes.forEach((b, i) => {
+      const pr = b.pr !== undefined ? b.pr : partProps(b), t = partTr(b, pr);
+      if (t >= 1) return;                     // (Transparency 1: not drawn, but solid if it collides: setBoxes)
+      const kind = MatLib.has(b[7]) ? b[7] : 'stud', r = pr && pr.r > 0 ? Math.min(1, +pr.r) : 0, cs = pr && pr.cs === 0 ? 0 : 1;
+      look = { t: Math.round(t * 1000) / 1000, r: Math.round(r * 1000) / 1000, cs }; lk = look.t + '|' + look.r + '|' + cs;
+      this.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], kind, b[9], cuts[i], b.rm, b.sh !== undefined ? b.sh : partShape(b));
+    });
+    for (const q of map.values()) {
+      const k = q.k, L = q.look;
+      const mesh = new THREE.Mesh(this.buildGeometry(q), this.matFor(k, L.t, L.r));
+      mesh.userData.kind = k; mesh.userData.look = L;
+      // everything casts a shadow but what you see through (the old maps' glass), roof slabs (but the lobby's), the lights on
+      // them, a force field, and what's had its Cast shadow turned off
+      mesh.castShadow = L.cs === 1 && L.t < 0.3 && (k !== 'ceil' || !!roofShadow) && k !== 'ceilLight' && k !== 'field';
+      mesh.receiveShadow = k !== 'neon' && k !== 'ceilLight' && k !== 'field';
+      if (L.t > 0 || k === 'field') mesh.renderOrder = 1;          // (see-through: after the solid ones)
       mesh.matrixAutoUpdate = false;
       out.push(mesh);
     }
     return out;
   },
+  /** where a face of material kind goes: a Plastic part's sides are smooth (its grain is on its top), and so is anything
+      the game has no picture for */
+  bucketOf(buckets, kind, top) { return buckets.get(kind === 'stud' ? (top ? 'stud' : 'smooth') : MatLib.has(kind) ? kind : 'smooth'); },
 
   /** a ramp: a wedge rising toward `shape` ('+x', '-x', '+z' or '-z'), built rising toward +x and turned */
   pushRamp(buckets, x, y, z, sx, sy, sz, col, kind, shape) {
     for (const [n, vs, top, shade] of this.rampFaces(sx, sy, sz, shape)) {
-      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind] || buckets.smooth;
-      target.push({ n, v: vs.map(q => [q[0] + x, q[1] + y, q[2] + z]), c: [col.r * shade, col.g * shade, col.b * shade], top, tile: MAT_UV[kind] || 0 });
+      this.bucketOf(buckets, kind, top).push({ n, v: vs.map(q => [q[0] + x, q[1] + y, q[2] + z]), c: [col.r * shade, col.g * shade, col.b * shade], top, tile: MatLib.uv(kind) });
     }
   },
   /** a ramp's five faces round its middle: [normal, corners, top (its slope), shade] */
@@ -676,18 +750,59 @@ const World = {
   /** a part at an angle (m: partRot): its faces, a box's six or a ramp's five, built round its middle, turned and moved to
       its place. Each face shaded by which way it looks now (as a box's are by its side), its texture laid along the
       part's own sides (U, V: buildGeometry), as a turned Roblox part's is */
-  pushTurned(buckets, x, y, z, sx, sy, sz, col, kind, shape, m) {
-    const faces = shape ? this.rampFaces(sx, sy, sz, shape) : this.boxFaces(sx, sy, sz);
+  pushTurned(buckets, x, y, z, sx, sy, sz, col, kind, shape, m, sh) {
+    const faces = sh ? this.shapeFaces(sx, sy, sz, sh) : shape ? this.rampFaces(sx, sy, sz, shape) : this.boxFaces(sx, sy, sz);
     const own = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];      // (its x, y, z in the world)
     const turn = p => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
-    for (const [n, vs, top] of faces) {
-      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind] || buckets.smooth;
-      const wn = turn(n);
-      const shade = wn[1] < 0 ? (kind === 'ceil' ? 1.0 : 0.9 + 0.18 * wn[1]) : 0.9 + 0.1 * wn[1];
+    const shadeOf = w => (w[1] < 0 ? (kind === 'ceil' ? 1.0 : 0.9 + 0.18 * w[1]) : 0.9 + 0.1 * w[1]);
+    const tile = MatLib.uv(kind);
+    for (const f of faces) {
+      const n = f[0], vs = f[1], top = f[2], ns = f[4], uvs = f[5];
+      const wn = turn(n), shade = shadeOf(wn);
       const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]), flat = ay >= ax && ay >= az;
-      target.push({ n: wn, v: vs.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; }), c: [col.r * shade, col.g * shade, col.b * shade], top,
-        tile: MAT_UV[kind] || 0, U: flat ? own[0] : (ax >= az ? own[2] : own[0]), V: flat ? own[2] : own[1] });
+      const q = { n: wn, v: vs.map(p => { const w = turn(p); return [w[0] + x, w[1] + y, w[2] + z]; }), c: [col.r * shade, col.g * shade, col.b * shade], top,
+        tile, U: flat ? own[0] : (ax >= az ? own[2] : own[0]), V: flat ? own[2] : own[1] };
+      // (a curved one's corners each face their own way, lit and shaded so: smooth; laid on its picture round it: uv)
+      if (ns) { q.ns = ns.map(turn); q.cs = q.ns.map(w => { const s = shadeOf(w); return [col.r * s, col.g * s, col.b * s]; }); }
+      if (uvs) q.uv = uvs;
+      this.bucketOf(buckets, kind, sh ? wn[1] > 0.7 : top).push(q);
     }
+  },
+  /** a Ball, a Cylinder or a CornerWedge round its middle, as Roblox's (their ask, 2026-12-17): its faces, [normal, corners
+      (outside: counterclockwise), top, -, each corner's normal (curved ones), each corner's place on its picture (units)] */
+  shapeFaces(sx, sy, sz, sh) {
+    const out = [];
+    if (sh === 'cw') {
+      // Roblox's CornerWedge: its peak over the +x, -z corner, upright triangles on its +x and -z sides, a slope down
+      // toward -x and one down toward +z, its whole bottom flat
+      const hx = sx / 2, hy = sy / 2, hz = sz / 2, L1 = Math.hypot(hx, hy), L2 = Math.hypot(hz, hy);
+      const A = [-hx, -hy, -hz], B = [hx, -hy, -hz], C = [hx, -hy, hz], D = [-hx, -hy, hz], P = [hx, hy, -hz];
+      out.push([[0, -1, 0], [A, B, C, D], false], [[1, 0, 0], [B, P, C, C], false], [[0, 0, -1], [A, P, B, B], false],
+        [[-hy / L1, hx / L1, 0], [A, D, P, P], true], [[0, hz / L2, hy / L2], [D, C, P, P], true]);
+      return out;
+    }
+    if (sh === 'cyl') {
+      // Roblox's Cylinder: lying along its own x, as wide as the smaller of its other two sizes
+      const hx = sx / 2, R = Math.min(sy, sz) / 2, N = clamp(Math.round(R * 10), 16, 64);
+      for (let i = 0; i < N; i++) {
+        const a0 = i / N * Math.PI * 2, a1 = (i + 1) / N * Math.PI * 2, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const n0 = [0, c0, s0], n1 = [0, c1, s1], mid = [0, Math.cos((a0 + a1) / 2), Math.sin((a0 + a1) / 2)];
+        out.push([mid, [[-hx, R * c0, R * s0], [-hx, R * c1, R * s1], [hx, R * c1, R * s1], [hx, R * c0, R * s0]], false, null, [n0, n1, n1, n0],
+          [[-hx, a0 * R], [-hx, a1 * R], [hx, a1 * R], [hx, a0 * R]]]);
+        out.push([[1, 0, 0], [[hx, 0, 0], [hx, R * c0, R * s0], [hx, R * c1, R * s1], [hx, R * c1, R * s1]], false]);
+        out.push([[-1, 0, 0], [[-hx, 0, 0], [-hx, R * c1, R * s1], [-hx, R * c0, R * s0], [-hx, R * c0, R * s0]], false]);
+      }
+      return out;
+    }
+    // Roblox's Ball: as big as its smallest size
+    const R = Math.min(sx, sy, sz) / 2, N = clamp(Math.round(R * 12), 16, 48), M = N >> 1;
+    const pt = (i, j) => { const ph = j / M * Math.PI, th = i / N * Math.PI * 2; return [Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th)]; };
+    for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) {
+      const ns = [pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)], mid = pt(i + 0.5, j + 0.5);
+      const uv = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => [a / N * Math.PI * 2 * R, b / M * Math.PI * R]);
+      out.push([mid, ns.map(n => [n[0] * R, n[1] * R, n[2] * R]), mid[1] > 0.7, null, ns, uv]);
+    }
+    return out;
   },
 
   /** Z-fighting (their report, 2026-12-08). Two faces at (nearly) the same depth flicker, so for
@@ -703,7 +818,7 @@ const World = {
     const TOL = 0.002, NEAR = 0.1, AX = [1, 1, 0, 0, 2, 2];
     // (a part at an angle neither cuts nor is cut, as a ramp)
     const bx = boxes.map(b => ({ lo: [b[0] - b[3] / 2, b[1] - b[4] / 2, b[2] - b[5] / 2], hi: [b[0] + b[3] / 2, b[1] + b[4] / 2, b[2] + b[5] / 2],
-      ramp: !!b[9] || !!b.rm, solid: !b[9] && !b.rm && b[7] !== 'glass' }));
+      ramp: !!b[9] || !!b.rm, solid: !b[9] && !b.rm && partTr(b, b.pr !== undefined ? b.pr : partProps(b)) === 0 }));      // (see-through: neither cuts)
     const sub = (list, u0, u1, v0, v1) => {
       const out = [];
       for (const r of list) {
@@ -743,20 +858,20 @@ const World = {
     });
   },
 
-  pushBox(buckets, x, y, z, sx, sy, sz, color, kind, shape, cuts, rm) {
+  pushBox(buckets, x, y, z, sx, sy, sz, color, kind, shape, cuts, rm, sh) {
     const col = new THREE.Color(color);
-    if (rm) { this.pushTurned(buckets, x, y, z, sx, sy, sz, col, kind, shape, rm); return; }
+    if (rm) { this.pushTurned(buckets, x, y, z, sx, sy, sz, col, kind, shape, rm, sh); return; }
     if (shape) { this.pushRamp(buckets, x, y, z, sx, sy, sz, col, kind, shape); return; }
     // faces: [normal, 4 corners] (ccw seen from outside)
     const F = this.boxFaces(sx, sy, sz);
     for (let f = 0; f < 6; f++) {
       const top = f === 0, pieces = cuts && cuts[f];
       if (pieces && !pieces.length) continue;          // all of it under other boxes (zCuts)
-      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind] || buckets.smooth;
+      const target = this.bucketOf(buckets, kind, top);
       // subtle side shading baked into colour (cheap fake AO at the bottom; a ceiling's underside
       // is what you see of it, so it stays light)
       const shade = f === 1 ? (kind === 'ceil' ? 1.0 : 0.72) : (top ? 1.0 : (f < 4 ? 0.9 : 0.95));
-      const c = [col.r * shade, col.g * shade, col.b * shade], tile = MAT_UV[kind] || 0;
+      const c = [col.r * shade, col.g * shade, col.b * shade], tile = MatLib.uv(kind);
       if (!pieces) { target.push({ n: F[f][0], v: F[f][1].map(p => [p[0] + x, p[1] + y, p[2] + z]), c, top, tile }); continue; }
       // what's left of a cut face: each piece takes the face's corners (same winding), moved to
       // its own edges; the textures are laid in world space, so the pieces join seamlessly
@@ -776,9 +891,13 @@ const World = {
       for (let k = 0; k < 4; k++) {
         const p = q.v[k];
         pos.set(p, i * 12 + k * 3);
-        nor.set(q.n, i * 12 + k * 3);
-        colr.set(q.c, i * 12 + k * 3);
-        if (q.U && (q.tile || q.top)) {
+        nor.set(q.ns ? q.ns[k] : q.n, i * 12 + k * 3);           // (a curved shape's: each corner its own, shapeFaces)
+        colr.set(q.cs ? q.cs[k] : q.c, i * 12 + k * 3);
+        if (q.uv && (q.tile || q.top)) {
+          // (round a ball or a cylinder: by the distance round it)
+          const s = q.tile || 1;
+          uv[i * 8 + k * 2] = q.uv[k][0] * s; uv[i * 8 + k * 2 + 1] = q.uv[k][1] * s;
+        } else if (q.U && (q.tile || q.top)) {
           // a part at an angle (pushTurned): its texture along its own sides
           const s = q.tile || 1, U = q.U, V = q.V;
           uv[i * 8 + k * 2] = (p[0] * U[0] + p[1] * U[1] + p[2] * U[2]) * s;
@@ -837,50 +956,112 @@ const World = {
       for the grid and quick misses) and its own shape (o): its middle, half sizes, rotation, a ramp's slope (w), and the
       axes it's tested on (A, for obbSat: the world's three, its faces' normals and each world axis crossed with each of its
       edges, each with how far along it the part reaches) */
-  addObb(x, y, z, sx, sy, sz, m, shape) {
-    const hx = sx / 2, hy = sy / 2, hz = sz / 2, o = { x, y, z, hx, hy, hz, m, w: null, A: null };
-    const P = [];
-    if (shape) {
-      const zr = shape[1] === 'z', s = shape[0] === '-' ? -1 : 1, hl = zr ? hz : hx, hw = zr ? hx : hz;
-      o.w = { z: zr, s, hl, k: sy / (2 * hl) };
-      const at = (c, yy, w) => (zr ? [w, yy, c] : [c, yy, w]);
-      for (const w of [-hw, hw]) P.push(at(-s * hl, -hy, w), at(s * hl, -hy, w), at(s * hl, hy, w));
-    } else for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) P.push([i * hx, j * hy, k * hz]);
-    const turn = p => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
-    const V = P.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; });
-    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (const v of V) {
-      if (v[0] < minX) minX = v[0]; if (v[0] > maxX) maxX = v[0];
-      if (v[1] < minY) minY = v[1]; if (v[1] > maxY) maxY = v[1];
-      if (v[2] < minZ) minZ = v[2]; if (v[2] > maxZ) maxZ = v[2];
-    }
-    const own = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]], faces = own.slice(), edges = own.slice();
-    if (o.w) {
-      // (a ramp: its slope's normal, and the slope's line up it)
-      const w = o.w, L = Math.hypot(1, w.k), at = (c, yy) => (w.z ? [0, yy, c] : [c, yy, 0]);
-      faces.push(turn(at(-w.s * w.k / L, 1 / L)));
-      edges.push(turn(at(1 / L, w.s * w.k / L)));
-    }
-    const W = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], axes = W.concat(faces);
-    for (const a of W) for (const e of edges) {
-      const cx = a[1] * e[2] - a[2] * e[1], cy = a[2] * e[0] - a[0] * e[2], cz = a[0] * e[1] - a[1] * e[0], l = Math.hypot(cx, cy, cz);
-      if (l > 1e-6) axes.push([cx / l, cy / l, cz / l]);
-    }
-    const A = [];
-    for (const n of axes) {
-      let lo = Infinity, hi = -Infinity;
-      for (const v of V) { const d = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; if (d < lo) lo = d; if (d > hi) hi = d; }
-      A.push(n[0], n[1], n[2], lo, hi);
-    }
-    o.A = new Float64Array(A);
-    const b = { minX, minY, minZ, maxX, maxY, maxZ, s: 0, tag: null, thin: (maxX - minX) < 0.9 && (maxZ - minZ) < 0.9, ramp: null, o };
+  addObb(x, y, z, sx, sy, sz, m, shape, sh) {
+    const o = this.solidOf(x, y, z, sx, sy, sz, m, shape, sh), L = o.lo, H = o.hi;
+    const b = { minX: L[0], minY: L[1], minZ: L[2], maxX: H[0], maxY: H[1], maxZ: H[2], s: 0, tag: null, thin: (H[0] - L[0]) < 0.9 && (H[2] - L[2]) < 0.9, ramp: null, o };
     this.colliders.push(b);
     this.gridPut(b, this.grid);
     return b;
   },
+  /** a part's own solid (addObb's o; the Map Studio's picking too): k its kind ('box', 'ramp', or a shape: 'ball' (R its
+      radius, tested exactly), 'cyl' or 'cw' (P: its sides as planes in its own frame, [nx, ny, nz, d] each: inside is
+      n.p <= d; a cylinder's round side as a many-sided one, close enough to its drawing)); lo, hi the box round it */
+  solidOf(x, y, z, sx, sy, sz, m, shape, sh) {
+    const hx = sx / 2, hy = sy / 2, hz = sz / 2, o = { x, y, z, hx, hy, hz, m, w: null, A: null, P: null, k: sh || (shape ? 'ramp' : 'box'), R: 0, lo: null, hi: null };
+    if (sh === 'ball') {
+      const R = o.R = Math.min(hx, hy, hz);
+      o.lo = [x - R, y - R, z - R]; o.hi = [x + R, y + R, z + R];
+      return o;
+    }
+    const P = [], faces0 = [], edges0 = [], planes = [];
+    if (sh === 'cyl') {
+      // (sides close enough to round: never more than 0.03 off its drawing, up to 64 of them)
+      const R = o.R = Math.min(hy, hz), N = clamp(2 * Math.ceil(Math.PI * Math.sqrt(R / 0.06) / 2), 12, 64), k = 1 / Math.cos(Math.PI / N);
+      planes.push(1, 0, 0, hx, -1, 0, 0, hx);
+      faces0.push([1, 0, 0]); edges0.push([1, 0, 0]);
+      for (let i = 0; i < N; i++) {
+        const a = i / N * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), b = a + Math.PI / N;
+        planes.push(0, c, s, R);
+        if (i < N / 2) { faces0.push([0, c, s]); edges0.push([0, -Math.sin(b), Math.cos(b)]); }
+        P.push([-hx, R * k * Math.cos(b), R * k * Math.sin(b)], [hx, R * k * Math.cos(b), R * k * Math.sin(b)]);
+      }
+    } else if (sh === 'cw') {
+      const L1 = Math.hypot(hx, hy), L2 = Math.hypot(hz, hy);
+      planes.push(0, -1, 0, hy, 1, 0, 0, hx, 0, 0, -1, hz, -hy / L1, hx / L1, 0, 0, 0, hz / L2, hy / L2, 0);
+      P.push([-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz], [hx, hy, -hz]);
+      faces0.push([0, 1, 0], [1, 0, 0], [0, 0, 1], [-hy / L1, hx / L1, 0], [0, hz / L2, hy / L2]);
+      edges0.push([1, 0, 0], [0, 1, 0], [0, 0, 1], [hx, hy, -hz], [0, hy, -hz], [hx, hy, 0]);
+    }
+    if (planes.length) o.P = new Float64Array(planes);
+    return this.finishSolid(o, P, faces0, edges0, shape);
+  },
+  finishSolid(o, P, faces0, edges0, shape) {
+    const { x, y, z, hx, hy, hz, m } = o;
+    const own = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
+    const turn = p => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
+    let faces, edges;
+    if (o.P) { faces = faces0.map(turn); edges = edges0.map(turn); }      // (a cylinder, a corner wedge: solidOf's)
+    else {
+      faces = own.slice(); edges = own.slice();
+      if (shape) {
+        const zr = shape[1] === 'z', s = shape[0] === '-' ? -1 : 1, hl = zr ? hz : hx, hw = zr ? hx : hz;
+        o.w = { z: zr, s, hl, k: hy / hl };
+        const at = (c, yy, w) => (zr ? [w, yy, c] : [c, yy, w]);
+        for (const w of [-hw, hw]) P.push(at(-s * hl, -hy, w), at(s * hl, -hy, w), at(s * hl, hy, w));
+        // (a ramp: its slope's normal, and the slope's line up it)
+        const W2 = o.w, L = Math.hypot(1, W2.k), at2 = (c, yy) => (W2.z ? [0, yy, c] : [c, yy, 0]);
+        faces.push(turn(at2(-W2.s * W2.k / L, 1 / L)));
+        edges.push(turn(at2(1 / L, W2.s * W2.k / L)));
+      } else for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) P.push([i * hx, j * hy, k * hz]);
+    }
+    const V = P.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; });
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const v of V) for (let i = 0; i < 3; i++) { if (v[i] < lo[i]) lo[i] = v[i]; if (v[i] > hi[i]) hi[i] = v[i]; }
+    o.lo = lo; o.hi = hi;
+    // the axes a character's box is tested along (SAT): the world's three, its faces' normals, each world axis crossed with
+    // each of its edges; one of each way (a cylinder's many sides would give the same ones over again)
+    const W = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], axes = [];
+    const add = n => { for (const a of axes) if (Math.abs(a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) > 0.99999) return; axes.push(n); };
+    for (const n of W.concat(faces)) { const l = Math.hypot(n[0], n[1], n[2]); if (l > 1e-9) add([n[0] / l, n[1] / l, n[2] / l]); }
+    for (const a of W) for (const e of edges) {
+      const cx = a[1] * e[2] - a[2] * e[1], cy = a[2] * e[0] - a[0] * e[2], cz = a[0] * e[1] - a[1] * e[0], l = Math.hypot(cx, cy, cz);
+      if (l > 1e-6) add([cx / l, cy / l, cz / l]);
+    }
+    const A = [];
+    for (const n of axes) {
+      let a0 = Infinity, a1 = -Infinity;
+      for (const v of V) { const d = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; if (d < a0) a0 = d; if (d > a1) a1 = d; }
+      A.push(n[0], n[1], n[2], a0, a1);
+    }
+    o.A = new Float64Array(A);
+    return o;
+  },
   /** a ray in an angled part's own frame (from l along d) against it: res.t0 and res.t1 where it goes in and out, and the face
       it goes in by (res.ax: 0-2 its own x, y, z, res.sg that face's side; 3 a ramp's slope). false: it misses */
   obbHit(o, lx, ly, lz, dx, dy, dz, res) {
+    if (o.k === 'ball') {
+      // (a ball: exactly; res.ax 5, the normal where it goes in: res.nx, ny, nz)
+      const dd = dx * dx + dy * dy + dz * dz, b = (lx * dx + ly * dy + lz * dz) / dd, c = (lx * lx + ly * ly + lz * lz - o.R * o.R) / dd, q = b * b - c;
+      if (q < 0) return false;
+      const sq = Math.sqrt(q);
+      res.t0 = -b - sq; res.t1 = -b + sq; res.ax = 5;
+      res.nx = (lx + dx * res.t0) / o.R; res.ny = (ly + dy * res.t0) / o.R; res.nz = (lz + dz * res.t0) / o.R;
+      return true;
+    }
+    if (o.P) {
+      // (its sides as planes: in past each it faces, out past each it leaves by; res.ax 4, res.f the plane it goes in by)
+      const P = o.P;
+      let a0 = -Infinity, a1 = Infinity, f = -1;
+      for (let i = 0; i < P.length; i += 4) {
+        const dn = P[i] * dx + P[i + 1] * dy + P[i + 2] * dz, dist = P[i + 3] - (P[i] * lx + P[i + 1] * ly + P[i + 2] * lz);
+        if (Math.abs(dn) < 1e-12) { if (dist < 0) return false; continue; }
+        const t = dist / dn;
+        if (dn < 0) { if (t > a0) { a0 = t; f = i; } } else if (t < a1) a1 = t;
+        if (a0 > a1) return false;
+      }
+      res.t0 = a0; res.t1 = a1; res.ax = 4; res.f = f;
+      return true;
+    }
     let t0 = -Infinity, t1 = Infinity, ax = -1, sg = 0;
     for (let i = 0; i < 3; i++) {
       const l = i === 0 ? lx : i === 1 ? ly : lz, d = i === 0 ? dx : i === 1 ? dy : dz, h = i === 0 ? o.hx : i === 1 ? o.hy : o.hz;
@@ -908,12 +1089,14 @@ const World = {
   obbNormal(o, res, n) {
     const m = o.m;
     let a = 0, b = 0, c = 0;
-    if (res.ax === 3) { const w = o.w, L = Math.hypot(1, w.k); b = 1 / L; if (w.z) c = -w.s * w.k / L; else a = -w.s * w.k / L; }
+    if (res.ax === 4) { if (res.f >= 0) { a = o.P[res.f]; b = o.P[res.f + 1]; c = o.P[res.f + 2]; } }
+    else if (res.ax === 5) { a = res.nx; b = res.ny; c = res.nz; }
+    else if (res.ax === 3) { const w = o.w, L = Math.hypot(1, w.k); b = 1 / L; if (w.z) c = -w.s * w.k / L; else a = -w.s * w.k / L; }
     else if (res.ax === 0) a = res.sg; else if (res.ax === 1) b = res.sg; else c = res.sg;
     n.x = m[0] * a + m[1] * b + m[2] * c; n.y = m[3] * a + m[4] * b + m[5] * c; n.z = m[6] * a + m[7] * b + m[8] * c;
     return n;
   },
-  _oh: { t0: 0, t1: 0, ax: 0, sg: 0 },
+  _oh: { t0: 0, t1: 0, ax: 0, sg: 0, f: -1, nx: 0, ny: 0, nz: 0 },
   _on: { x: 0, y: 0, z: 0 },
   /** a world ray (o, d normalised) against an angled part: how far along it goes in (-1: it misses it, or starts in it), the
       face's normal into n if given */
@@ -938,6 +1121,13 @@ const World = {
   /** a character's box (middle cx, cy, cz; half sizes r, hh, r) against an angled part, along each of the part's axes (SAT):
       false if they don't touch; else out (if given) the shortest way out of it, { x, y, z, d } */
   obbSat(b, cx, cy, cz, r, hh, out) {
+    if (b.o.k === 'ball') {
+      const o = b.o, qx = clamp(o.x, cx - r, cx + r), qy = clamp(o.y, cy - hh, cy + hh), qz = clamp(o.z, cz - r, cz + r);
+      const dx = qx - o.x, dy = qy - o.y, dz = qz - o.z, d = Math.hypot(dx, dy, dz);
+      if (d >= o.R) return false;
+      if (out) { if (d > 1e-9) { out.x = dx / d; out.y = dy / d; out.z = dz / d; } else { out.x = 0; out.y = 1; out.z = 0; } out.d = o.R - d; }
+      return true;
+    }
     const A = b.o.A;
     let best = Infinity;
     for (let i = 0; i < A.length; i += 5) {
@@ -990,6 +1180,21 @@ const World = {
       along the ground (each of its axes: how far in along it, over how level it is), the move into it stopped, so you slide
       along it as along a wall. (A box is pushed back along the axis moved: stepCharacter) */
   obbPush(a, b, r, h) {
+    if (b.o.k === 'ball') {
+      const o = b.o, hh = (h - 0.04) / 2, cy = a.pos.y + 0.02 + hh, qy = clamp(o.y, cy - hh, cy + hh), dy = qy - o.y;
+      if (Math.abs(dy) >= o.R) return;
+      const rh = Math.sqrt(o.R * o.R - dy * dy);           // (how far out it reaches at the height it touches you)
+      let ux = a.pos.x - o.x, uz = a.pos.z - o.z, l = Math.hypot(ux, uz);
+      if (l < 1e-6) { ux = 1; uz = 0; l = 1; }
+      ux /= l; uz /= l;
+      const need = rh + r * (Math.abs(ux) + Math.abs(uz)) - l;
+      if (need <= 0) return;
+      a.pos.x += ux * (need + 0.0005); a.pos.z += uz * (need + 0.0005);
+      const vn = a.vel.x * ux + a.vel.z * uz;
+      if (vn < 0) { a.vel.x -= vn * ux; a.vel.z -= vn * uz; }
+      a.hitWall = true;
+      return;
+    }
     const A = b.o.A, hh = (h - 0.04) / 2, cx = a.pos.x, cy = a.pos.y + 0.02 + hh, cz = a.pos.z;
     let best = Infinity, ux = 0, uz = 0;
     for (let i = 0; i < A.length; i += 5) {
@@ -1030,7 +1235,28 @@ const World = {
       when that way is up (it lies on it), else true */
   ballOut(b, q) {
     const B = b.o, m = B.m, r = q.r, w = B.w, px = q.x - B.x, py = q.y - B.y, pz = q.z - B.z;
+    if (B.k === 'ball') {
+      const d = Math.hypot(px, py, pz), need = B.R + r - d;
+      if (need <= 0) return false;
+      const ux = d > 1e-9 ? px / d : 0, uy = d > 1e-9 ? py / d : 1, uz = d > 1e-9 ? pz / d : 0;
+      q.x += ux * need; q.y += uy * need; q.z += uz * need;
+      return uy > 0.5 ? 'up' : true;
+    }
     const L = [m[0] * px + m[3] * py + m[6] * pz, m[1] * px + m[4] * py + m[7] * pz, m[2] * px + m[5] * py + m[8] * pz], H = [B.hx, B.hy, B.hz];
+    if (B.P) {
+      // (its sides as planes: out by the one it's least far into)
+      const P = B.P;
+      let best = -Infinity, f = 0;
+      for (let i = 0; i < P.length; i += 4) {
+        const s2 = P[i] * L[0] + P[i + 1] * L[1] + P[i + 2] * L[2] - P[i + 3];
+        if (s2 >= r) return false;
+        if (s2 > best) { best = s2; f = i; }
+      }
+      const n0 = P[f], n1 = P[f + 1], n2 = P[f + 2], need = r - best;
+      const wx = m[0] * n0 + m[1] * n1 + m[2] * n2, wy = m[3] * n0 + m[4] * n1 + m[5] * n2, wz = m[6] * n0 + m[7] * n1 + m[8] * n2;
+      q.x += wx * need; q.y += wy * need; q.z += wz * need;
+      return wy > 0.5 ? 'up' : true;
+    }
     let best = Infinity, ax = -1, sg = 0, n0 = 0, n1 = 0, n2 = 0;
     for (let i = 0; i < 3; i++) for (let s = -1; s <= 1; s += 2) {
       if (w && ((i === 1 && s > 0) || (i === (w.z ? 2 : 0) && s === -w.s))) continue;      // (a ramp: its slope in place of its top and low end)
@@ -1294,6 +1520,7 @@ const World = {
       }
       if (best >= 0) { a.snapDY += best - a.pos.y; a.pos.y = best; a.vel.y = 0; a.grounded = true; }
     }
+    if (!this.bounds) return;
     const lx = this.bounds.x - r, lz = this.bounds.z - r;
     if (a.pos.x < -lx) { a.pos.x = -lx; a.vel.x = 0; }
     if (a.pos.x > lx) { a.pos.x = lx; a.vel.x = 0; }
@@ -1318,6 +1545,12 @@ const World = {
     this.bounce.position.set(fx - this.sunDir.x * 40, 25, fz - this.sunDir.z * 40);
     this.bounce.target.updateMatrixWorld();
     if (this.sky) { this.sky.position.copy(this.camera.position); this.skyU.uTime.value += dt || 0; }
+    // (an open map's ground: under the camera, moved a whole tile at a time so its grain stays put)
+    const gr = this.ground;
+    if (gr && gr.userData.follow) { gr.position.x = Math.round(this.camera.position.x); gr.position.z = Math.round(this.camera.position.z); gr.updateMatrix(); }
+    // (Force Field material: its net drifts)
+    const ff = MatLib.cache.field;
+    if (ff && ff.map) { ff.map.offset.x = (ff.map.offset.x + (dt || 0) * 0.021) % 1; ff.map.offset.y = (ff.map.offset.y + (dt || 0) * 0.034) % 1; }
     // first-person arms: darken them when the camera stands in the world's shadow
     this.vmLitT -= dt || 0;
     if (this.vmLitT <= 0) {

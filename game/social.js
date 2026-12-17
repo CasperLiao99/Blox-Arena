@@ -232,6 +232,8 @@ const Social = {
     if (c.id && !p) { this.closeCard(); return; }
     const me = !c.id, u = c.u, key = u ? u.toLowerCase() : '', rel = me ? 'self' : (this.rel[key] || (this.isFriend(u) ? 'friend' : 'none'));
     const colors = me ? G.player.colors : p.colors, web = Net.enabled && Account.server;
+    // (their name in the name colour they chose, as over their head and in the list: their ask, 2026-12-17)
+    const paint = PAINT_BY_ID[me ? Settings.data.paint : p.paint];
     const b = (a, cls, label, icon, dis, title) => `<button class="btn pc-b ${cls}" data-a="${a}"${dis ? ' disabled' : ''}${title ? ` title="${escapeHtml(title)}"` : ''}>`
       + `<span>${label}</span>${pcSvg(icon)}</button>`;
     let friend = '';
@@ -266,7 +268,7 @@ const Social = {
       if (owner && u) adm += b('admin', 'gold', (p.r === 'admin' ? 'Remove Admin' : 'Make Admin') + (this.adminAsk ? '? Click again' : ''), 'crown');
     }
     c.html = `<div class="pc-top"><img class="pc-pic" src="${UI.headshot({ colors })}" alt="">`
-      + `<div class="pc-id"><div class="pc-n">${escapeHtml(c.name)}</div><div class="pc-u">${u ? '@' + escapeHtml(u) : 'Guest'}</div>`
+      + `<div class="pc-id"><div class="pc-n"${paint ? ` style="color:${paint.color}"` : ''}>${escapeHtml(c.name)}</div><div class="pc-u">${u ? '@' + escapeHtml(u) : 'Guest'}</div>`
       + `${rel === 'friend' ? `<div class="pc-f">${socSvg('friend')} Friends</div>` : where ? `<div class="pc-w">${where}</div>` : ''}</div></div>`
       + `<div class="pc-btns">${friend}${duel}`
       + b('profile', 'blue', 'View Profile', 'open', !u || !web, !u ? 'Guests have no profile' : '')
