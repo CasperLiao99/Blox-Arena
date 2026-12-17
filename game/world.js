@@ -44,6 +44,27 @@ function softSprite(mat) {
 const MAT_NEW = ['wood', 'brick', 'metal', 'concrete', 'grass', 'sand'];
 const MAT_UV = { tile: 0.125, wood: 0.25, brick: 0.25, metal: 0.25, concrete: 0.125, grass: 0.25, sand: 0.125 };
 
+/* A part at any angle (the Map Studio's, their answer 2026-12-17: "any angle", which meant redoing the map's drawing and
+   collisions). Its Orientation is Roblox's: [x, y, z] in degrees, turned round y, then x, then z, kept as the part's 12th
+   entry (the 11th is its name). One turned only in quarter turns is still the plain box (or upright ramp) it comes to
+   (World.axisPart), so the maps' boxes collide exactly as they always have; only a part really at an angle is an angled
+   one (World.addObb): solid inside its own turned box or wedge. */
+const PART_D2R = Math.PI / 180;
+/** a part's Orientation as its rotation: 9 numbers row by row (each column one of its own axes in the world); null: none */
+function partRot(o) {
+  if (!Array.isArray(o) || (!o[0] && !o[1] && !o[2])) return null;
+  const a = o[0] * PART_D2R, b = o[1] * PART_D2R, c = o[2] * PART_D2R;
+  const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cc = Math.cos(c), sc = Math.sin(c);
+  return [cb * cc + sb * sa * sc, sb * sa * cc - cb * sc, ca * sb,
+    ca * sc, ca * cc, -sa,
+    cb * sa * sc - sb * cc, sb * sc + cb * sa * cc, ca * cb];
+}
+/** an angled part's top is stood on up to 60 degrees (its face's normal at least this far up); steeper is a wall: it
+    pushes you off sideways, and you slide down it (the ramps of the old maps can be any steepness, as before) */
+const OBB_WALK = 0.5;
+/** where an angled part's top is looked for under a footprint when it isn't under its middle: the corners, the sides' middles */
+const OBB_FOOT = [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]];
+
 const World = {
   renderer: null, scene: null, camera: null, vmScene: null, vmCamera: null,
   sun: null, hemi: null, vmSun: null, mapGroup: null, sky: null, ground: null,
@@ -496,13 +517,54 @@ const World = {
   setBoxes(boxes, roofShadow) {
     for (const m of this.boxMeshes || []) { this.mapGroup.remove(m); m.geometry.dispose(); }
     this.colliders = []; this.grid.clear(); this.skins = []; this.skinGrid.clear();
-    for (const b of boxes) {
+    const list = this.prepParts(boxes);
+    for (const b of list) {
       const [x, y, z, sx, sy, sz, , kind, collide, shape] = b;
-      if (collide !== false && kind !== 'neon' && kind !== 'ceilLight') this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
+      const solid = collide !== false && kind !== 'neon' && kind !== 'ceilLight';
+      if (b.rm) { if (solid) this.addObb(x, y, z, sx, sy, sz, b.rm, shape); continue; }     // (at an angle: no shot-mark skin)
+      if (solid) this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
       else if (collide === false && !shape && sy <= 0.2) this.addSkin(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
     }
-    this.boxMeshes = this.meshesFor(boxes, roofShadow);
+    this.boxMeshes = this.meshesFor(list, roofShadow, true);
     for (const m of this.boxMeshes) this.mapGroup.add(m);
+  },
+  /** the parts as the map is built from them: one turned only in quarter turns as the plain box it is (axisPart), one at
+      an angle with its rotation on it (.rm); the rest as they are. (The same list back when nothing's turned) */
+  prepParts(boxes) {
+    let out = null;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (!b[11]) { if (out) out.push(b); continue; }
+      if (!out) out = boxes.slice(0, i);
+      const m = partRot(b[11]);
+      if (!m) { out.push(b.slice(0, 10)); continue; }
+      const flat = this.axisPart(b, m);
+      if (flat) { out.push(flat); continue; }
+      const t = b.slice(0, 10);
+      t.rm = m;
+      out.push(t);
+    }
+    return out || boxes;
+  },
+  /** a part turned only in quarter turns, as the plain box it comes to: its sizes along the world's axes, a ramp's rise
+      turned with it. null when it's really at an angle, or a ramp no longer upright (a wedge on its side) */
+  axisPart(b, m) {
+    const out = b.slice(0, 10);
+    for (let j = 0; j < 3; j++) {          // (each axis of the world: which of its own lies along it)
+      let i = -1;
+      for (let k = 0; k < 3; k++) {
+        const v = Math.abs(m[j * 3 + k]);
+        if (v > 1 - 1e-6) i = k; else if (v > 1e-6) return null;
+      }
+      if (i < 0) return null;
+      out[3 + j] = b[3 + i];
+    }
+    if (b[9]) {
+      if (m[4] < 1 - 1e-6) return null;
+      const k = b[9][1] === 'x' ? 0 : 2, s = b[9][0] === '-' ? -1 : 1, wx = m[k] * s, wz = m[6 + k] * s;
+      out[9] = Math.abs(wx) > 0.5 ? (wx > 0 ? '+x' : '-x') : (wz > 0 ? '+z' : '-z');
+    }
+    return out;
   },
 
   // ------------------------------------------------------------------ soft effects
@@ -562,11 +624,12 @@ const World = {
 
   /** one merged mesh per material for a list of boxes (the map, and the vote's map pictures). roofShadow: the roof
       slabs cast a shadow too (a map's theme.roofShadow: the lobby's) */
-  meshesFor(boxes, roofShadow) {
+  meshesFor(boxes, roofShadow, prepped) {
+    if (!prepped) boxes = this.prepParts(boxes);
     const buckets = { tile: [], stud: [], smooth: [], ceil: [], neon: [], ceilLight: [], glass: [] }, out = [];
     for (const k of MAT_NEW) buckets[k] = [];
     const cuts = this.zCuts(boxes);
-    boxes.forEach((b, i) => this.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud', b[9], cuts[i]));
+    boxes.forEach((b, i) => this.pushBox(buckets, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] || 'stud', b[9], cuts[i], b.rm));
     for (const k in buckets) {
       if (!buckets[k].length) continue;
       const mesh = new THREE.Mesh(this.buildGeometry(buckets[k]), this.mats[k]);
@@ -582,6 +645,13 @@ const World = {
 
   /** a ramp: a wedge rising toward `shape` ('+x', '-x', '+z' or '-z'), built rising toward +x and turned */
   pushRamp(buckets, x, y, z, sx, sy, sz, col, kind, shape) {
+    for (const [n, vs, top, shade] of this.rampFaces(sx, sy, sz, shape)) {
+      const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind] || buckets.smooth;
+      target.push({ n, v: vs.map(q => [q[0] + x, q[1] + y, q[2] + z]), c: [col.r * shade, col.g * shade, col.b * shade], top, tile: MAT_UV[kind] || 0 });
+    }
+  },
+  /** a ramp's five faces round its middle: [normal, corners, top (its slope), shade] */
+  rampFaces(sx, sy, sz, shape) {
     const alongZ = shape[1] === 'z', neg = shape[0] === '-';
     const hl = (alongZ ? sz : sx) / 2, hw = (alongZ ? sx : sz) / 2, hy = sy / 2;
     const turn = alongZ ? (neg ? p => [p[2], p[1], -p[0]] : p => [-p[2], p[1], p[0]]) : (neg ? p => [-p[0], p[1], -p[2]] : p => p);
@@ -589,10 +659,34 @@ const World = {
     const len = Math.hypot(2 * hl, 2 * hy);
     const faces = [[[0, -1, 0], [A, C, D, B], 0.72, false], [[1, 0, 0], [D, C, E, F], 0.9, false],
       [[-2 * hy / len, 2 * hl / len, 0], [B, F, E, A], 1.0, true], [[0, 0, 1], [B, D, F, B], 0.95, false], [[0, 0, -1], [C, A, A, E], 0.95, false]];
-    for (const [n, vs, shade, top] of faces) {
+    return faces.map(([n, vs, shade, top]) => [turn(n), vs.map(turn), top, shade]);
+  },
+  /** a box's six faces round its middle: [normal, corners (ccw seen from outside), top]. pushBox's order */
+  boxFaces(sx, sy, sz) {
+    const hx = sx / 2, hy = sy / 2, hz = sz / 2;
+    return [
+      [[0, 1, 0], [[-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz]], true],
+      [[0, -1, 0], [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz]], false],
+      [[1, 0, 0], [[hx, -hy, hz], [hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz]], false],
+      [[-1, 0, 0], [[-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz]], false],
+      [[0, 0, 1], [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]], false],
+      [[0, 0, -1], [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]], false]
+    ];
+  },
+  /** a part at an angle (m: partRot): its faces, a box's six or a ramp's five, built round its middle, turned and moved to
+      its place. Each face shaded by which way it looks now (as a box's are by its side), its texture laid along the
+      part's own sides (U, V: buildGeometry), as a turned Roblox part's is */
+  pushTurned(buckets, x, y, z, sx, sy, sz, col, kind, shape, m) {
+    const faces = shape ? this.rampFaces(sx, sy, sz, shape) : this.boxFaces(sx, sy, sz);
+    const own = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];      // (its x, y, z in the world)
+    const turn = p => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
+    for (const [n, vs, top] of faces) {
       const target = kind === 'stud' ? (top ? buckets.stud : buckets.smooth) : buckets[kind] || buckets.smooth;
-      target.push({ n: turn(n), v: vs.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; }),
-        c: [col.r * shade, col.g * shade, col.b * shade], top, tile: MAT_UV[kind] || 0 });
+      const wn = turn(n);
+      const shade = wn[1] < 0 ? (kind === 'ceil' ? 1.0 : 0.9 + 0.18 * wn[1]) : 0.9 + 0.1 * wn[1];
+      const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]), flat = ay >= ax && ay >= az;
+      target.push({ n: wn, v: vs.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; }), c: [col.r * shade, col.g * shade, col.b * shade], top,
+        tile: MAT_UV[kind] || 0, U: flat ? own[0] : (ax >= az ? own[2] : own[0]), V: flat ? own[2] : own[1] });
     }
   },
 
@@ -607,8 +701,9 @@ const World = {
       cut (a wedge isn't a box); glass doesn't cut (you see through it). */
   zCuts(boxes) {
     const TOL = 0.002, NEAR = 0.1, AX = [1, 1, 0, 0, 2, 2];
+    // (a part at an angle neither cuts nor is cut, as a ramp)
     const bx = boxes.map(b => ({ lo: [b[0] - b[3] / 2, b[1] - b[4] / 2, b[2] - b[5] / 2], hi: [b[0] + b[3] / 2, b[1] + b[4] / 2, b[2] + b[5] / 2],
-      ramp: !!b[9], solid: !b[9] && b[7] !== 'glass' }));
+      ramp: !!b[9] || !!b.rm, solid: !b[9] && !b.rm && b[7] !== 'glass' }));
     const sub = (list, u0, u1, v0, v1) => {
       const out = [];
       for (const r of list) {
@@ -648,19 +743,12 @@ const World = {
     });
   },
 
-  pushBox(buckets, x, y, z, sx, sy, sz, color, kind, shape, cuts) {
+  pushBox(buckets, x, y, z, sx, sy, sz, color, kind, shape, cuts, rm) {
     const col = new THREE.Color(color);
+    if (rm) { this.pushTurned(buckets, x, y, z, sx, sy, sz, col, kind, shape, rm); return; }
     if (shape) { this.pushRamp(buckets, x, y, z, sx, sy, sz, col, kind, shape); return; }
-    const hx = sx / 2, hy = sy / 2, hz = sz / 2;
     // faces: [normal, 4 corners] (ccw seen from outside)
-    const F = [
-      [[0, 1, 0], [[-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz]]],
-      [[0, -1, 0], [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz]]],
-      [[1, 0, 0], [[hx, -hy, hz], [hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz]]],
-      [[-1, 0, 0], [[-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz]]],
-      [[0, 0, 1], [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]]],
-      [[0, 0, -1], [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]]]
-    ];
+    const F = this.boxFaces(sx, sy, sz);
     for (let f = 0; f < 6; f++) {
       const top = f === 0, pieces = cuts && cuts[f];
       if (pieces && !pieces.length) continue;          // all of it under other boxes (zCuts)
@@ -690,7 +778,12 @@ const World = {
         pos.set(p, i * 12 + k * 3);
         nor.set(q.n, i * 12 + k * 3);
         colr.set(q.c, i * 12 + k * 3);
-        if (q.tile) {
+        if (q.U && (q.tile || q.top)) {
+          // a part at an angle (pushTurned): its texture along its own sides
+          const s = q.tile || 1, U = q.U, V = q.V;
+          uv[i * 8 + k * 2] = (p[0] * U[0] + p[1] * U[1] + p[2] * U[2]) * s;
+          uv[i * 8 + k * 2 + 1] = (p[0] * V[0] + p[1] * V[1] + p[2] * V[2]) * s;
+        } else if (q.tile) {
           // world-space panels on every face (a ramp's slope by its steepest side), 8 units per texture
           const ax = Math.abs(q.n[0]), ay = Math.abs(q.n[1]), az = Math.abs(q.n[2]);
           const flat = ay >= ax && ay >= az;
@@ -724,16 +817,237 @@ const World = {
       b.ramp = { z, s: shape[0] === '-' ? -1 : 1, a0, a1, k: (maxY - minY) / (a1 - a0) };
     }
     this.colliders.push(b);
+    this.gridPut(b, this.grid);
+    return b;
+  },
+  /** into the cells of a grid (the colliders', or the skins') under its box */
+  gridPut(b, grid) {
     const c = this.cell;
-    for (let gx = Math.floor(minX / c); gx <= Math.floor(maxX / c); gx++) {
-      for (let gz = Math.floor(minZ / c); gz <= Math.floor(maxZ / c); gz++) {
+    for (let gx = Math.floor(b.minX / c); gx <= Math.floor(b.maxX / c); gx++) {
+      for (let gz = Math.floor(b.minZ / c); gz <= Math.floor(b.maxZ / c); gz++) {
         const key = gx * 4096 + gz;
-        let list = this.grid.get(key);
-        if (!list) { list = []; this.grid.set(key, list); }
+        let list = grid.get(key);
+        if (!list) { list = []; grid.set(key, list); }
         list.push(b);
       }
     }
+  },
+
+  /** a part at an angle (partRot m; shape: a ramp's rise, along its own x or z): a collider with the box round it (min..max,
+      for the grid and quick misses) and its own shape (o): its middle, half sizes, rotation, a ramp's slope (w), and the
+      axes it's tested on (A, for obbSat: the world's three, its faces' normals and each world axis crossed with each of its
+      edges, each with how far along it the part reaches) */
+  addObb(x, y, z, sx, sy, sz, m, shape) {
+    const hx = sx / 2, hy = sy / 2, hz = sz / 2, o = { x, y, z, hx, hy, hz, m, w: null, A: null };
+    const P = [];
+    if (shape) {
+      const zr = shape[1] === 'z', s = shape[0] === '-' ? -1 : 1, hl = zr ? hz : hx, hw = zr ? hx : hz;
+      o.w = { z: zr, s, hl, k: sy / (2 * hl) };
+      const at = (c, yy, w) => (zr ? [w, yy, c] : [c, yy, w]);
+      for (const w of [-hw, hw]) P.push(at(-s * hl, -hy, w), at(s * hl, -hy, w), at(s * hl, hy, w));
+    } else for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) P.push([i * hx, j * hy, k * hz]);
+    const turn = p => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
+    const V = P.map(p => { const q = turn(p); return [q[0] + x, q[1] + y, q[2] + z]; });
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const v of V) {
+      if (v[0] < minX) minX = v[0]; if (v[0] > maxX) maxX = v[0];
+      if (v[1] < minY) minY = v[1]; if (v[1] > maxY) maxY = v[1];
+      if (v[2] < minZ) minZ = v[2]; if (v[2] > maxZ) maxZ = v[2];
+    }
+    const own = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]], faces = own.slice(), edges = own.slice();
+    if (o.w) {
+      // (a ramp: its slope's normal, and the slope's line up it)
+      const w = o.w, L = Math.hypot(1, w.k), at = (c, yy) => (w.z ? [0, yy, c] : [c, yy, 0]);
+      faces.push(turn(at(-w.s * w.k / L, 1 / L)));
+      edges.push(turn(at(1 / L, w.s * w.k / L)));
+    }
+    const W = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], axes = W.concat(faces);
+    for (const a of W) for (const e of edges) {
+      const cx = a[1] * e[2] - a[2] * e[1], cy = a[2] * e[0] - a[0] * e[2], cz = a[0] * e[1] - a[1] * e[0], l = Math.hypot(cx, cy, cz);
+      if (l > 1e-6) axes.push([cx / l, cy / l, cz / l]);
+    }
+    const A = [];
+    for (const n of axes) {
+      let lo = Infinity, hi = -Infinity;
+      for (const v of V) { const d = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; if (d < lo) lo = d; if (d > hi) hi = d; }
+      A.push(n[0], n[1], n[2], lo, hi);
+    }
+    o.A = new Float64Array(A);
+    const b = { minX, minY, minZ, maxX, maxY, maxZ, s: 0, tag: null, thin: (maxX - minX) < 0.9 && (maxZ - minZ) < 0.9, ramp: null, o };
+    this.colliders.push(b);
+    this.gridPut(b, this.grid);
     return b;
+  },
+  /** a ray in an angled part's own frame (from l along d) against it: res.t0 and res.t1 where it goes in and out, and the face
+      it goes in by (res.ax: 0-2 its own x, y, z, res.sg that face's side; 3 a ramp's slope). false: it misses */
+  obbHit(o, lx, ly, lz, dx, dy, dz, res) {
+    let t0 = -Infinity, t1 = Infinity, ax = -1, sg = 0;
+    for (let i = 0; i < 3; i++) {
+      const l = i === 0 ? lx : i === 1 ? ly : lz, d = i === 0 ? dx : i === 1 ? dy : dz, h = i === 0 ? o.hx : i === 1 ? o.hy : o.hz;
+      if (Math.abs(d) < 1e-12) { if (l < -h || l > h) return false; continue; }
+      let ta = (-h - l) / d, tb = (h - l) / d, s = -1;
+      if (ta > tb) { const t = ta; ta = tb; tb = t; s = 1; }
+      if (ta > t0) { t0 = ta; ax = i; sg = s; }
+      if (tb < t1) t1 = tb;
+      if (t0 > t1) return false;
+    }
+    const w = o.w;
+    if (w) {
+      // a ramp: under its slope too (g0 + g1 t <= 0), as the old ramps' (raycast)
+      const lc = w.z ? lz : lx, dc = w.z ? dz : dx;
+      const g0 = ly + o.hy - w.k * (w.s > 0 ? lc + w.hl : w.hl - lc), g1 = dy - w.k * w.s * dc;
+      if (Math.abs(g1) < 1e-12) { if (g0 > 0) return false; }
+      else if (g1 > 0) t1 = Math.min(t1, -g0 / g1);
+      else { const e = -g0 / g1; if (e > t0) { t0 = e; ax = 3; } }
+      if (t0 > t1) return false;
+    }
+    res.t0 = t0; res.t1 = t1; res.ax = ax; res.sg = sg;
+    return true;
+  },
+  /** the world normal of the face a ray went in by (obbHit's res), into n (x, y, z) */
+  obbNormal(o, res, n) {
+    const m = o.m;
+    let a = 0, b = 0, c = 0;
+    if (res.ax === 3) { const w = o.w, L = Math.hypot(1, w.k); b = 1 / L; if (w.z) c = -w.s * w.k / L; else a = -w.s * w.k / L; }
+    else if (res.ax === 0) a = res.sg; else if (res.ax === 1) b = res.sg; else c = res.sg;
+    n.x = m[0] * a + m[1] * b + m[2] * c; n.y = m[3] * a + m[4] * b + m[5] * c; n.z = m[6] * a + m[7] * b + m[8] * c;
+    return n;
+  },
+  _oh: { t0: 0, t1: 0, ax: 0, sg: 0 },
+  _on: { x: 0, y: 0, z: 0 },
+  /** a world ray (o, d normalised) against an angled part: how far along it goes in (-1: it misses it, or starts in it), the
+      face's normal into n if given */
+  obbRay(b, o, d, n) {
+    const B = b.o, m = B.m, px = o.x - B.x, py = o.y - B.y, pz = o.z - B.z, res = this._oh;
+    if (!this.obbHit(B, m[0] * px + m[3] * py + m[6] * pz, m[1] * px + m[4] * py + m[7] * pz, m[2] * px + m[5] * py + m[8] * pz,
+      m[0] * d.x + m[3] * d.y + m[6] * d.z, m[1] * d.x + m[4] * d.y + m[7] * d.z, m[2] * d.x + m[5] * d.y + m[8] * d.z, res) || res.t0 <= 0) return -1;
+    if (n) this.obbNormal(B, res, n);
+    return res.t0;
+  },
+  /** the up-and-down line through (x, z) in an angled part: where it's in it (out.top, out.bot) and the normal of its top
+      there (out.nx, ny, nz); false where it misses it */
+  obbCol(b, x, z, out) {
+    const B = b.o, m = B.m, y0 = b.maxY + 1, px = x - B.x, py = y0 - B.y, pz = z - B.z, res = this._oh;
+    if (!this.obbHit(B, m[0] * px + m[3] * py + m[6] * pz, m[1] * px + m[4] * py + m[7] * pz, m[2] * px + m[5] * py + m[8] * pz, -m[3], -m[4], -m[5], res)) return false;
+    out.top = y0 - res.t0; out.bot = y0 - res.t1;
+    const n = this.obbNormal(B, res, this._on);
+    out.nx = n.x; out.ny = n.y; out.nz = n.z;
+    return true;
+  },
+  _col: { top: 0, bot: 0, nx: 0, ny: 0, nz: 0 },
+  /** a character's box (middle cx, cy, cz; half sizes r, hh, r) against an angled part, along each of the part's axes (SAT):
+      false if they don't touch; else out (if given) the shortest way out of it, { x, y, z, d } */
+  obbSat(b, cx, cy, cz, r, hh, out) {
+    const A = b.o.A;
+    let best = Infinity;
+    for (let i = 0; i < A.length; i += 5) {
+      const nx = A[i], ny = A[i + 1], nz = A[i + 2];
+      const c = cx * nx + cy * ny + cz * nz, e = r * Math.abs(nx) + hh * Math.abs(ny) + r * Math.abs(nz);
+      const up = A[i + 4] - (c - e), down = c + e - A[i + 3];
+      if (up <= 0 || down <= 0) return false;
+      if (out) {
+        if (up < best) { best = up; out.x = nx; out.y = ny; out.z = nz; }
+        if (down < best) { best = down; out.x = -nx; out.y = -ny; out.z = -nz; }
+      }
+    }
+    if (out) out.d = best;
+    return true;
+  },
+  /** a character (feet x, y, z; r across, hh high) in an angled part? Not if it stands on its top: feet on or over the top
+      under its middle where that can be stood on (a ramp's way: the feet on the slope under the middle, its uphill side in it) */
+  obbOver(b, x, y, z, r, hh) {
+    if (x + r <= b.minX || x - r >= b.maxX || z + r <= b.minZ || z - r >= b.maxZ || y + hh <= b.minY || y >= b.maxY) return false;
+    if (!this.obbSat(b, x, y + hh / 2, z, r, hh / 2, null)) return false;
+    const c = this._col;
+    return !(this.obbCol(b, x, z, c) && c.ny >= OBB_WALK && y >= c.top - 1e-3);
+  },
+  /** the top of an angled part that can be stood on under (x, z); r > 0: when it isn't under the middle, the highest under a
+      footprint r across (its corners, its sides' middles). -Infinity: none, or too steep to stand on */
+  obbTop(b, x, z, r) {
+    const c = this._col;
+    if (this.obbCol(b, x, z, c)) return c.ny >= OBB_WALK ? c.top : -Infinity;
+    let best = -Infinity;
+    if (r > 0) for (const f of OBB_FOOT) if (this.obbCol(b, x + f[0] * r, z + f[1] * r, c) && c.ny >= OBB_WALK && c.top > best) best = c.top;
+    return best;
+  },
+  /** its underside over (x, z) (r > 0: or the lowest over a footprint r across); Infinity: none */
+  obbBottom(b, x, z, r) {
+    const c = this._col;
+    if (this.obbCol(b, x, z, c)) return c.bot;
+    let best = Infinity;
+    if (r > 0) for (const f of OBB_FOOT) if (this.obbCol(b, x + f[0] * r, z + f[1] * r, c) && c.bot < best) best = c.bot;
+    return best;
+  },
+  /** how much its top under (x, z) rises a unit along 'x' or 'z': a step onto its slope reaches that much further a unit moved */
+  obbRise(b, x, z, axis) {
+    const c = this._col;
+    if (!this.obbCol(b, x, z, c) || c.ny < OBB_WALK) return 0;
+    return Math.abs((axis === 'x' ? c.nx : c.nz) / c.ny);
+  },
+  /** its top under (x, z) is a slope that can be stood on: a jump into it rides up it, as up a ramp */
+  obbSlope(b, x, z) { const c = this._col; return this.obbCol(b, x, z, c) && c.ny >= OBB_WALK && c.ny < 0.999; },
+  /** out of an angled part sideways (its wall, a face too steep to stand on, a slanted underside over you): the shortest way
+      along the ground (each of its axes: how far in along it, over how level it is), the move into it stopped, so you slide
+      along it as along a wall. (A box is pushed back along the axis moved: stepCharacter) */
+  obbPush(a, b, r, h) {
+    const A = b.o.A, hh = (h - 0.04) / 2, cx = a.pos.x, cy = a.pos.y + 0.02 + hh, cz = a.pos.z;
+    let best = Infinity, ux = 0, uz = 0;
+    for (let i = 0; i < A.length; i += 5) {
+      const nx = A[i], ny = A[i + 1], nz = A[i + 2];
+      const c = cx * nx + cy * ny + cz * nz, e = r * Math.abs(nx) + hh * Math.abs(ny) + r * Math.abs(nz);
+      const up = A[i + 4] - (c - e), down = c + e - A[i + 3];
+      if (up <= 0 || down <= 0) return;
+      const l = Math.hypot(nx, nz);
+      if (l < 0.05) continue;
+      if (up / l < best) { best = up / l; ux = nx / l; uz = nz / l; }
+      if (down / l < best) { best = down / l; ux = -nx / l; uz = -nz / l; }
+    }
+    if (best === Infinity) return;
+    a.pos.x += ux * (best + 0.0005); a.pos.z += uz * (best + 0.0005);
+    const vn = a.vel.x * ux + a.vel.z * uz;
+    if (vn < 0) { a.vel.x -= vn * ux; a.vel.z -= vn * uz; }
+    a.hitWall = true;
+  },
+  /** the up-and-down move into an angled part (yPrev: the feet before it): landed on its top if that can be stood on and was
+      under the feet before the fall; the head against its underside if that was over the head before the jump. Else it's
+      beside it: true (pushed out sideways after: stepCharacter) */
+  obbVertical(a, b, r, h, yPrev) {
+    if (a.vel.y <= 0) {
+      const top = this.obbTop(b, a.pos.x, a.pos.z, r);
+      if (top > -Infinity && top <= yPrev + 0.05) {
+        a.pos.y = top;
+        if (a.vel.y < 0) a.landSpeed = -a.vel.y;
+        a.vel.y = 0; a.grounded = true;
+        return false;
+      }
+    } else {
+      const bot = this.obbBottom(b, a.pos.x, a.pos.z, r);
+      if (bot < Infinity && bot >= yPrev + a.height - 0.05) { a.pos.y = bot - a.height - 0.001; a.vel.y = 0; return false; }
+    }
+    return true;
+  },
+  /** a ball (q: x, y, z, r; a ragdoll's point, ragdoll.js) out of an angled part the shortest way: false if it isn't in it, 'up'
+      when that way is up (it lies on it), else true */
+  ballOut(b, q) {
+    const B = b.o, m = B.m, r = q.r, w = B.w, px = q.x - B.x, py = q.y - B.y, pz = q.z - B.z;
+    const L = [m[0] * px + m[3] * py + m[6] * pz, m[1] * px + m[4] * py + m[7] * pz, m[2] * px + m[5] * py + m[8] * pz], H = [B.hx, B.hy, B.hz];
+    let best = Infinity, ax = -1, sg = 0, n0 = 0, n1 = 0, n2 = 0;
+    for (let i = 0; i < 3; i++) for (let s = -1; s <= 1; s += 2) {
+      if (w && ((i === 1 && s > 0) || (i === (w.z ? 2 : 0) && s === -w.s))) continue;      // (a ramp: its slope in place of its top and low end)
+      const d = H[i] + r - s * L[i];
+      if (d <= 0) return false;
+      if (d < best) { best = d; ax = i; sg = s; }
+    }
+    if (w) {
+      const Lk = Math.hypot(1, w.k), nc = -w.s * w.k / Lk, ny = 1 / Lk, lc = w.z ? L[2] : L[0];
+      const d = r - ((lc - w.s * w.hl) * nc + (L[1] - B.hy) * ny);
+      if (d <= 0) return false;
+      if (d < best) { best = d; ax = 3; n1 = ny; if (w.z) n2 = nc; else n0 = nc; }
+    }
+    if (ax === 0) n0 = sg; else if (ax === 1) n1 = sg; else if (ax === 2) n2 = sg;
+    const wx = m[0] * n0 + m[1] * n1 + m[2] * n2, wy = m[3] * n0 + m[4] * n1 + m[5] * n2, wz = m[6] * n0 + m[7] * n1 + m[8] * n2;
+    q.x += wx * best; q.y += wy * best; q.z += wz * best;
+    return wy > 0.5 ? 'up' : true;
   },
 
   /** a thin drawn box nothing collides with (a floor's tile slab over the ground, a stripe on it): kept only so a
@@ -741,15 +1055,7 @@ const World = {
   addSkin(minX, minY, minZ, maxX, maxY, maxZ) {
     const b = { minX, minY, minZ, maxX, maxY, maxZ, s: 0 };
     this.skins.push(b);
-    const c = this.cell;
-    for (let gx = Math.floor(minX / c); gx <= Math.floor(maxX / c); gx++) {
-      for (let gz = Math.floor(minZ / c); gz <= Math.floor(maxZ / c); gz++) {
-        const key = gx * 4096 + gz;
-        let list = this.skinGrid.get(key);
-        if (!list) { list = []; this.skinGrid.set(key, list); }
-        list.push(b);
-      }
-    }
+    this.gridPut(b, this.skinGrid);
   },
   /** the top of what's drawn over (x, z) lying on a floor at height y: a skin (addSkin) resting there, up to 0.2
       thick (the highest, if they're stacked); y if there's none */
@@ -768,14 +1074,21 @@ const World = {
     const r = b.ramp, c = r.z ? z : x;
     return b.minY + clamp(r.s > 0 ? c - r.a0 : r.a1 - c, 0, r.a1 - r.a0) * r.k;
   },
-  /** the top of a collider over (x, z): its flat top, or a ramp's slope there */
-  topAt(b, x, z) { return b.ramp ? this.rampTop(b, x, z) : b.maxY; },
+  /** the top of a collider over (x, z): its flat top, or a ramp's slope there; an angled part's that can be stood on (r: or
+      under a footprint r across; -Infinity: none) */
+  topAt(b, x, z, r) { return b.o ? this.obbTop(b, x, z, r || 0) : b.ramp ? this.rampTop(b, x, z) : b.maxY; },
   /** feet at (x, y, z) standing on a ramp's slope: how much it rises a unit along x and along z there (out.x,
-      out.z); nothing on the flat, past a ramp's ends, or on something else (a slide's pull down it: Agent.update) */
+      out.z); nothing on the flat, past a ramp's ends, or on something else (a slide's pull down it: Agent.update). An
+      angled part's sloped top too */
   slopeAt(x, y, z, out) {
     out.x = 0; out.z = 0;
     const list = this.query(x, z, x, z, this._sl);
     for (const b of list) {
+      if (b.o) {
+        const c = this._col;
+        if (this.obbCol(b, x, z, c) && c.ny >= OBB_WALK && c.ny < 0.9999 && Math.abs(c.top - y) <= 0.05) { out.x = -c.nx / c.ny; out.z = -c.nz / c.ny; break; }
+        continue;
+      }
       const r = b.ramp;
       if (!r || x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
       const c = r.z ? z : x;
@@ -814,6 +1127,7 @@ const World = {
     for (let i = 0; i < list.length; i++) {
       const b = list[i];
       if (forCamera && b.thin) continue;
+      if (b.o) { const t = this.obbRay(b, o, d, null); if (t > 0 && t < best) best = t; continue; }      // (at an angle)
       let t1 = (b.minX - o.x) * ix, t2 = (b.maxX - o.x) * ix;
       let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2);
       t1 = (b.minY - o.y) * iy; t2 = (b.maxY - o.y) * iy;
@@ -842,6 +1156,11 @@ const World = {
     const ix = Math.abs(d.x) > 1e-9 ? 1 / d.x : 1e12, iy = Math.abs(d.y) > 1e-9 ? 1 / d.y : 1e12, iz = Math.abs(d.z) > 1e-9 ? 1 / d.z : 1e12;
     for (let i = 0; i < list.length; i++) {
       const b = list[i];
+      if (b.o) {           // (at an angle: its own face's normal)
+        const sn = this._sn, t = this.obbRay(b, o, d, sn);
+        if (t > 0 && t < best) { best = t; hit = true; n.set(sn.x, sn.y, sn.z); }
+        continue;
+      }
       let t1 = (b.minX - o.x) * ix, t2 = (b.maxX - o.x) * ix;
       let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2), ax = 0, e;
       t1 = (b.minY - o.y) * iy; t2 = (b.maxY - o.y) * iy;
@@ -869,23 +1188,28 @@ const World = {
   _rq: [],
   _sq: [],
   _pq: [],
+  _sn: { x: 0, y: 0, z: 0 },
 
   /** is a character-sized box (radius r, height h, feet at y) free of colliders? */
   boxFree(x, y, z, r, h) {
     const list = this.query(x - r, z - r, x + r, z + r, this._pq);
     for (const b of list) {
+      if (b.o) { if (this.obbOver(b, x, y, z, r, h)) return false; continue; }
       if (x + r > b.minX && x - r < b.maxX && y + h > b.minY && y < this.topAt(b, x, z) && z + r > b.minZ && z - r < b.maxZ) return false;
     }
     return true;
   },
 
-  /** axis-separated collision step for a character (pos = feet). */
+  /** axis-separated collision step for a character (pos = feet). A part at an angle (the Map Studio's) takes the same steps:
+      stood on by its top under the middle as a ramp is, stepped up onto, landed on; where a box pushes you back along the
+      axis you moved, it pushes you out sideways the shortest way (obbPush), so you slide along it */
   stepCharacter(a, dt) {
     const r = PLAYER_RADIUS, h = a.height, maxStep = 0.56;
     const list = this.query(a.pos.x - r - 2, a.pos.z - r - 2, a.pos.x + r + 2, a.pos.z + r + 2, this._pq);
     // (a ramp's top is its slope under the character's centre: walking up it is a run of tiny steps,
-    // its sides and high end block like walls)
-    const over = (px, py, pz, rr, hh, b) => px + rr > b.minX && px - rr < b.maxX && py + hh > b.minY && py < (b.ramp ? this.rampTop(b, px, pz) : b.maxY) && pz + rr > b.minZ && pz - rr < b.maxZ;
+    // its sides and high end block like walls. An angled part's the same: World.obbOver)
+    const over = (px, py, pz, rr, hh, b) => (b.o ? this.obbOver(b, px, py, pz, rr, hh)
+      : px + rr > b.minX && px - rr < b.maxX && py + hh > b.minY && py < (b.ramp ? this.rampTop(b, px, pz) : b.maxY) && pz + rr > b.minZ && pz - rr < b.maxZ);
     // X then Z with step-up
     for (const axis of ['x', 'z']) {
       const from = a.pos[axis];
@@ -893,25 +1217,26 @@ const World = {
       // how high a step this move can go up onto c: a step, and on a ramp as far up its slope as the
       // move went along it (fast, at a low frame rate, that's more than a step)
       const moved = Math.abs(a.pos[axis] - from);
-      const reach = c => maxStep + (c.ramp && c.ramp.z === (axis === 'z') ? c.ramp.k * moved : 0);
+      const reach = c => maxStep + (c.ramp && c.ramp.z === (axis === 'z') ? c.ramp.k * moved : 0) + (c.o ? this.obbRise(c, a.pos.x, a.pos.z, axis) * moved : 0);
       for (const b of list) {
         if (!over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, b)) continue;
-        if (a.grounded || b.ramp) {
+        if (a.grounded || b.ramp || (b.o && this.obbSlope(b, a.pos.x, a.pos.z))) {
           // up onto the highest of what's in the way, if all of it is within a step. (At the top of a
           // ramp, the ramp and the floor it leads onto are both in the way. Stepping onto the ramp's
           // slope alone, the floor's edge was in the way of the body, the step was refused, and the
           // ramp pushed back like a wall from its far end: thrown back down the whole ramp.) A step
-          // off a slope counts from the slope's height here, where this move takes the feet
+          // off a slope counts from the slope's height here, where this move takes the feet. (An angled
+          // part with nothing here to stand on, or too steep: in the way, no step)
           let base = a.pos.y, top = -Infinity;
           for (const c of list) {
-            if (!c.ramp || !over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, c)) continue;
-            const t = this.rampTop(c, a.pos.x, a.pos.z);
+            if (!(c.ramp || c.o) || !over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, c)) continue;
+            const t = this.topAt(c, a.pos.x, a.pos.z, r);
             if (t - a.pos.y <= reach(c) && t > base) base = t;
           }
           for (const c of list) {
             if (!over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, c)) continue;
-            const t = this.topAt(c, a.pos.x, a.pos.z);
-            if (c.ramp ? t - a.pos.y > reach(c) : t - base > maxStep) { top = -Infinity; break; }
+            const t = this.topAt(c, a.pos.x, a.pos.z, r);
+            if (t === -Infinity || (c.ramp || c.o ? t - a.pos.y > reach(c) : t - base > maxStep)) { top = -Infinity; break; }
             if (t > top) top = t;
           }
           if (top > a.pos.y) {
@@ -920,6 +1245,8 @@ const World = {
             if (clear) { a.snapDY += top - a.pos.y; a.pos.y = top; continue; }
           }
         }
+        // (at an angle: out of it sideways, the shortest way, not back along this move)
+        if (b.o) { this.obbPush(a, b, r, h); continue; }
         const minK = axis === 'x' ? b.minX : b.minZ, maxK = axis === 'x' ? b.maxX : b.maxZ;
         if (a.vel[axis] > 0) a.pos[axis] = minK - r - 0.0005;
         else if (a.vel[axis] < 0) a.pos[axis] = maxK + r + 0.0005;
@@ -937,23 +1264,32 @@ const World = {
     // Y
     a.vel.y += GRAVITY * dt;
     if (a.vel.y < -60) a.vel.y = -60;
+    const yPrev = a.pos.y;
     a.pos.y += a.vel.y * dt;
     const wasGrounded = a.grounded;
     a.grounded = false;
     if (a.pos.y <= 0) { a.pos.y = 0; if (a.vel.y < 0) a.landSpeed = -a.vel.y; a.vel.y = 0; a.grounded = true; }
+    let beside = false;
     for (const b of list) {
       if (!over(a.pos.x, a.pos.y, a.pos.z, r - 0.01, h, b)) continue;
+      if (b.o) { if (this.obbVertical(a, b, r - 0.01, h, yPrev)) beside = true; continue; }     // (landed on, the head on it, or beside it)
       const top = this.topAt(b, a.pos.x, a.pos.z);
       if (b.ramp && a.vel.y > 0) { a.pos.y = top; continue; }         // jumping up a slope: ride over it
       if (a.vel.y <= 0) { a.pos.y = top; if (a.vel.y < 0) a.landSpeed = -a.vel.y; a.vel.y = 0; a.grounded = true; }
       else { a.pos.y = b.minY - h - 0.001; a.vel.y = 0; }
     }
+    // (beside an angled part after the fall or the jump: a face too steep to stand on slid down, its edge: out sideways)
+    if (beside) for (const b of list) if (b.o && over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, b)) this.obbPush(a, b, r, h);
     // stick to ground when walking down small steps (and down ramps)
     if (!a.grounded && wasGrounded && a.vel.y <= 0 && a.vel.y > -8) {
       let best = -1;
       for (const b of list) {
-        if (!(a.pos.x + r > b.minX && a.pos.x - r < b.maxX && a.pos.z + r > b.minZ && a.pos.z - r < b.maxZ)) continue;
-        const top = this.topAt(b, a.pos.x, a.pos.z);
+        let top;
+        if (b.o) top = this.obbTop(b, a.pos.x, a.pos.z, r);
+        else {
+          if (!(a.pos.x + r > b.minX && a.pos.x - r < b.maxX && a.pos.z + r > b.minZ && a.pos.z - r < b.maxZ)) continue;
+          top = this.topAt(b, a.pos.x, a.pos.z);
+        }
         if (top <= a.pos.y && a.pos.y - top < 0.6 && top > best) best = top;
       }
       if (best >= 0) { a.snapDY += best - a.pos.y; a.pos.y = best; a.vel.y = 0; a.grounded = true; }

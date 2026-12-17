@@ -1532,11 +1532,11 @@
      white dots back to where the touch began; nothing while no thumb's on it (until the first touch the
      disc waits faintly at its spot). Measured on their video: the disc's rim a little lighter than it */
   #t-stick { position: fixed; inset: 0; z-index: 13; pointer-events: none; }
-  #t-stick i { position: absolute; left: 0; top: 0; width: 66px; height: 66px; margin: -33px; box-sizing: border-box; border-radius: 50%;
+  #t-stick i, .sd-stick i { position: absolute; left: 0; top: 0; width: 66px; height: 66px; margin: -33px; box-sizing: border-box; border-radius: 50%;
     background: rgba(0,0,0,.38) padding-box; border: 5px solid rgba(0,0,0,.24); opacity: 0; transition: opacity .2s var(--sine); }
-  #t-stick.on i { opacity: 1; transition: none; }
+  #t-stick.on i, .sd-stick.on i { opacity: 1; transition: none; }
   #t-stick.hint i { opacity: .55; }
-  #t-stick b { position: absolute; left: 0; top: 0; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.35); opacity: 0; }
+  #t-stick b, .sd-stick b { position: absolute; left: 0; top: 0; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.35); opacity: 0; }
   #touch.editing #t-stick { display: none; }
   /* the HUD on touch, as in the video: the top buttons twice the size; the hotbar round slots under the
      top right ones, each on its own spot (mobile.js), a gun's rounds inside them (Show Weapon Ammo); the
@@ -2178,23 +2178,26 @@
   body.in-studio #keystrip, body.in-studio #nametags, body.in-studio #bubbles, body.in-studio #scbub, body.in-studio #acct, body.in-studio #tr,
   body.in-studio #t-pad, body.in-studio #t-btns, body.in-studio #mb-search, body.in-studio #wstat, body.in-studio #lockhint { display: none !important; }
   body.in-studio.sd-testing #hud { display: block !important; }
+  /* (Test on a touch screen: the game's own touch controls, mobile.js; the 3D view's fingers are the studio's, studio.js) */
+  body.in-studio.sd-testing #t-pad, body.in-studio.sd-testing #t-btns { display: block !important; }
+  body.in-studio #game-canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   body.in-studio:not(.sd-testing) #chat { bottom: 34px; left: 236px; top: auto; }
   body.in-studio.sd-testing #studio > :not(.sd-test):not(.sd-tags) { display: none; }
   #studio { position: fixed; inset: 0; z-index: 40; pointer-events: none; color: #fff; font: 600 13px Montserrat, Inter, sans-serif; }
   #studio.hidden { display: none; }
   #studio > * { pointer-events: auto; }
-  #studio .sd-tags, #studio .sd-mq { pointer-events: none; }
+  #studio .sd-tags, #studio .sd-mq, #studio .sd-tip, #studio .sd-stick { pointer-events: none; }
   .sdi { width: 20px; height: 20px; fill: currentColor; flex: none; }
   .sd-rib { position: absolute; left: 0; right: 0; top: 0; height: 74px; display: flex; align-items: stretch; gap: 2px; padding: 4px 8px; background: rgba(14,16,24,.9);
     border-bottom: 2px solid rgba(255,255,255,.08); box-shadow: var(--glow); animation: sdDown .25s var(--sine); }
   @keyframes sdDown { from { translate: 0 -12px; opacity: 0; } }
-  .sd-name { display: grid; align-content: center; gap: 3px; padding: 0 14px 0 6px; min-width: 150px; max-width: 190px; border-right: 1px solid rgba(255,255,255,.1); }
+  .sd-name { display: grid; align-content: center; gap: 3px; padding: 0 12px 0 6px; min-width: 140px; max-width: 176px; border-right: 1px solid rgba(255,255,255,.1); }
   .sd-name b { font: 800 17px Montserrat, Inter, sans-serif; text-shadow: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sd-tc { justify-self: start; padding: 2px 8px; border-radius: 999px; background: rgba(65,214,122,.22); color: rgb(120,240,160); font: 700 11px Montserrat, Inter, sans-serif; }
   .sd-g { display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid rgba(255,255,255,.1); }
   .sd-gb { flex: 1; display: flex; align-items: center; gap: 2px; }
   .sd-gl { text-align: center; font: 600 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.5); }
-  .sd-b { width: 58px; height: 50px; display: grid; justify-items: center; align-content: center; gap: 2px; padding: 0; border: 2px solid transparent; border-radius: 8px; background: transparent;
+  .sd-b { width: 56px; height: 50px; display: grid; justify-items: center; align-content: center; gap: 2px; padding: 0; border: 2px solid transparent; border-radius: 8px; background: transparent;
     color: #fff; font: 700 11px Montserrat, Inter, sans-serif; cursor: pointer; transition: background .12s var(--sine), scale .1s var(--sine); }
   .sd-b:hover { background: rgba(255,255,255,.1); }
   .sd-b:active { scale: .93; }
@@ -2202,6 +2205,16 @@
   .sd-b .sdi { width: 22px; height: 22px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
   .sd-b[data-sd="pub"] { color: rgb(120,240,160); } .sd-b[data-sd="exit"] { color: rgb(255,140,140); } .sd-b[data-sd="test"] { color: rgb(255,214,90); }
   .sd-snap { display: grid; gap: 2px; padding: 0 4px; font: 700 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.7); }
+  /* (small buttons three to a column, as Roblox Studio's Clipboard; the settings two by two) */
+  .sd-col { display: grid; gap: 1px; align-content: center; }
+  .sd-s { display: flex; align-items: center; gap: 5px; height: 18px; padding: 0 8px 0 4px; border: 0; border-radius: 5px; background: transparent; color: #fff;
+    font: 700 11px Montserrat, Inter, sans-serif; cursor: pointer; transition: background .12s var(--sine), scale .1s var(--sine); }
+  .sd-s:hover { background: rgba(255,255,255,.1); } .sd-s:active { scale: .95; }
+  .sd-s .sdi { width: 14px; height: 14px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+  .sd-set { display: grid; grid-template-columns: auto auto; gap: 2px 8px; align-content: center; align-items: center; }
+  .sd-set .sd-snap { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0; }
+  .sd-set .sd-sel { height: 24px; }
+  .sd-loc { height: 24px; flex: none; }
   .sd-sel { height: 26px; padding: 0 6px; border-radius: 6px; border: 2px solid rgba(255,255,255,.12); background: rgba(30,34,46,.95); color: #fff; font: 700 12px Montserrat, Inter, sans-serif; }
   .sd-menu { position: absolute; z-index: 5; min-width: 180px; padding: 8px; border-radius: 10px; background: rgba(20,22,32,.97); border: 2px solid rgba(255,255,255,.12); box-shadow: var(--glow);
     display: grid; gap: 2px; animation: atPop .25s var(--back); }
@@ -2265,6 +2278,9 @@
   .sd-hint { margin-top: 12px; font: 600 11px/1.45 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); }
   .sd-wide { width: 100%; height: 32px; margin-top: 8px; border: 2px solid var(--line); border-radius: 7px; background: rgba(255,255,255,.1); color: #fff; font: 800 12px Montserrat, Inter, sans-serif; cursor: pointer; }
   .sd-wide.no { background: rgba(232,46,62,.75); }
+  .sd-wide .sdi { width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; }
+  .sd-tg.ic { display: flex; align-items: center; justify-content: center; gap: 3px; padding: 0 3px; font-size: 10px; }
+  .sd-tg.ic .sdi { width: 14px; height: 14px; }
   .sd-team { position: absolute; right: 264px; top: 82px; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 10px; background: rgba(14,16,24,.82);
     border: 2px solid rgba(255,255,255,.08); box-shadow: var(--glow); }
   .sd-th { font: 800 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); text-transform: uppercase; margin-right: 2px; }
@@ -2285,6 +2301,45 @@
   .sd-test { position: absolute; left: 50%; top: 12px; translate: -50% 0; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; border-radius: 999px;
     background: rgba(14,16,24,.9); border: 2px solid rgba(255,214,90,.7); box-shadow: var(--glow); font: 800 14px Montserrat, Inter, sans-serif; animation: atPop .3s var(--back); }
   .sd-test.hidden { display: none; }
+  /* the map's history (their ask, 2026-12-17): newest first, who and when */
+  .sd-hist { position: absolute; top: 130px; right: 264px; z-index: 4; width: 360px; max-height: calc(100% - 130px); display: flex; flex-direction: column; border-radius: 10px;
+    background: rgba(20,22,32,.97); border: 2px solid rgba(255,255,255,.12); box-shadow: var(--glow); color: #fff; animation: atPop .25s var(--back); }
+  .sd-hist.hub { left: 50%; top: 50%; right: auto; translate: -50% -50%; width: 440px; max-height: 560px; }
+  .sd-hh { display: flex; align-items: center; gap: 10px; padding: 10px 10px 8px 14px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .sd-hh > .sdi { width: 22px; height: 22px; color: rgb(120,200,255); }
+  .sd-hh b { display: block; font: 800 15px Montserrat, Inter, sans-serif; text-shadow: var(--outline); }
+  .sd-hh span { font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); }
+  .sd-hx { margin-left: auto; width: 34px; height: 30px; padding: 0; border: 2px solid var(--line); border-radius: 7px; background: rgb(232,46,62); color: #fff; display: grid; place-items: center; cursor: pointer; }
+  .sd-hx .sdi { width: 18px; height: 18px; }
+  .sd-hl { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px; }
+  .sd-he { display: flex; gap: 10px; padding: 7px 6px; border-radius: 6px; }
+  .sd-he + .sd-he { border-top: 1px solid rgba(255,255,255,.05); }
+  .sd-he > i { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: rgba(255,255,255,.5); }
+  .sd-he.edit > i { background: rgb(47,182,255); } .sd-he.pub > i { background: rgb(65,214,122); box-shadow: 0 0 6px rgb(65,214,122); }
+  .sd-he.unpub > i { background: rgb(232,46,62); } .sd-he.new > i { background: rgb(255,214,90); }
+  .sd-hw { font: 600 12px/1.4 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.9); }
+  .sd-hw b { font-weight: 800; color: #fff; }
+  .sd-ht { margin-top: 1px; font: 600 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); }
+  .sd-hn { padding: 16px 8px; text-align: center; font: 600 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); }
+  .sd-hf { padding: 6px 12px 9px; border-top: 1px solid rgba(255,255,255,.06); font: 600 10px/1.4 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.4); }
+  /* a Rotate drag's angle, by the pointer */
+  .sd-tip { position: absolute; z-index: 3; padding: 3px 9px; border-radius: 999px; background: rgba(14,16,24,.92); border: 2px solid rgba(47,182,255,.8); font: 800 13px Montserrat, Inter, sans-serif; }
+  .sd-tip.hidden { display: none; }
+  /* on a touch screen (their answer, 2026-12-17): the fly stick (the game's look), round buttons for the keys (the game's .t-b
+     look), the panels out of the way when you want the room */
+  #studio .sd-stick { position: absolute; inset: 0; }
+  .sd-tpad { display: none; position: absolute; right: 266px; bottom: 40px; grid-template-columns: repeat(2, 64px); gap: 10px; transition: right .2s var(--sine); }
+  body.sd-touch .sd-tpad { display: grid; }
+  .sd-tb { width: 64px; height: 64px; display: grid; place-items: center; align-content: center; gap: 1px; padding: 0; border-radius: 50%; border: 2px solid rgb(195,195,195);
+    background: rgba(60,60,60,.5); color: #fff; font: 700 10px Montserrat, Inter, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent; transition: background .08s var(--sine), scale .08s var(--sine); }
+  .sd-tb .sdi { width: 24px; height: 24px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .sd-tb.on { background: rgba(47,182,255,.45); border-color: rgba(47,182,255,.95); }
+  .sd-tb:active { scale: .92; }
+  .sd-exp, .sd-props { transition: translate .2s var(--sine), opacity .2s var(--sine); }
+  body.sd-nopanels .sd-exp { translate: -240px 0; opacity: 0; pointer-events: none; }
+  body.sd-nopanels .sd-props { translate: 264px 0; opacity: 0; pointer-events: none; }
+  body.sd-nopanels .sd-team, body.sd-nopanels .sd-hist:not(.hub), body.sd-nopanels .sd-tpad { right: 12px; }
   .sd-test span { display: flex; align-items: center; gap: 6px; color: rgb(255,214,90); }
   .sd-test button { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 2px solid var(--line); border-radius: 999px; background: rgb(232,46,62); color: #fff;
     font: 800 13px Montserrat, Inter, sans-serif; cursor: pointer; }
@@ -2327,12 +2382,14 @@
   .sdh-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .sdh-ph { width: 54px; height: 54px; fill: rgba(255,255,255,.25); }
   .sdh-in { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px 0; }
-  .sdh-in b { width: 100%; font: 800 15px Montserrat, Inter, sans-serif; }
+  .sdh-in > b { width: 100%; font: 800 15px Montserrat, Inter, sans-serif; }
   .sdh-chip { padding: 2px 8px; border-radius: 999px; font: 700 11px Montserrat, Inter, sans-serif; }
   .sdh-chip.pub { background: rgba(65,214,122,.25); color: rgb(130,245,170); } .sdh-chip.draft { background: rgba(255,214,90,.2); color: rgb(255,220,120); } .sdh-chip.orig { background: rgba(255,255,255,.1); color: rgba(255,255,255,.7); }
   .sdh-ed { display: flex; align-items: center; gap: 5px; font: 700 11px Montserrat, Inter, sans-serif; color: rgb(120,200,255); }
   .sdh-ed::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: rgb(65,214,122); box-shadow: 0 0 6px rgb(65,214,122); }
   .sdh-bs { display: flex; justify-content: flex-end; align-items: flex-end; gap: 6px; padding: 8px 10px 10px; }
+  .sdh-meta { width: 100%; font: 600 11px/1.45 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.6); }
+  .sdh-meta b { font-weight: 800; color: rgba(255,255,255,.88); }
   .sdh-none { grid-column: 1 / -1; padding: 20px; text-align: center; font: 600 13px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); }
 </style>
 </head>

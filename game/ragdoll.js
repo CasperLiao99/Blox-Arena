@@ -280,6 +280,8 @@ class Ragdoll {
     for (const b of boxes) for (const q of P) {
       const r = q.r;
       if (q.x + r <= b.minX || q.x - r >= b.maxX || q.z + r <= b.minZ || q.z - r >= b.maxZ || q.y + r <= b.minY) continue;
+      // (a part at an angle, the Map Studio's: out of its own turned shape, world.js)
+      if (b.o) { if (q.y - r < b.maxY && World.ballOut(b, q) === 'up') q.hit = true; continue; }
       const top = b.ramp ? World.rampTop(b, q.x, q.z) : b.maxY;
       if (q.y - r >= top) continue;
       let d = top - (q.y - r), ax = 0, e;

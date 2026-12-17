@@ -236,7 +236,8 @@ const Mobile = {
     for (let i = this.pulses.length - 1; i >= 0; i--) if (G.frame > this.pulses[i].f) { Input.src(this.pulses[i].code, 'pulse', false); this.pulses.splice(i, 1); }
     if (this.editing) return;
     const p = G.player, st = G.state, def = p && p.weapon;
-    const play = Input.scheme === 'touch' && !!p && (st === 'lobby' || st === 'range' || st === 'match') && !G.uiOpen && !Chat.isTyping();
+    // (the Map Studio's Test too: walking the map as a player, studio.js)
+    const play = Input.scheme === 'touch' && !!p && (st === 'lobby' || st === 'range' || st === 'match' || (st === 'studio' && Studio.testing)) && !G.uiOpen && !Chat.isTyping();
     const fight = play && p.alive && !p.unarmed;          // (the lobby too: an admin's given themselves weapons there, admin.js)
     if (!play) { this.boardOpen = false; if (this.shown !== false) { this.shown = false; this.el.classList.add('hidden'); this.letGo(); } return; }
     if (this.shown !== true || this.placedIn !== st) { this.shown = true; this.placedIn = st; this.el.classList.remove('hidden'); this.place(); }
@@ -245,7 +246,7 @@ const Mobile = {
       qmelee: fight && p.slotOf(2) >= 0, qutil: fight && p.slotOf(3) >= 0,     // (none on an admin's hotbar: no button. admin.js)
       aim: fight && (!def.melee && !def.throwable && !def.noAds || def.cls === 'knife'),     // (the Bow's: it draws it; the Daggers have none)
       pick: play && (st === 'range' || (st === 'match' && typeof Match.canRepick === 'function' && Match.canRepick())),
-      board: play && st !== 'lobby', view: play && st !== 'lobby' && p.alive
+      board: play && st !== 'lobby' && st !== 'studio', view: play && st !== 'lobby' && p.alive
     };
     for (const b of MOB_BTNS) {
       const on = !!when[b.when], el = this.btnEl[b.id];

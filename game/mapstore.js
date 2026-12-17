@@ -22,11 +22,14 @@ const MapStore = {
     let ids = [];
     try { ids = JSON.parse(localStorage.getItem(CMAP_LIST_LS) || '[]'); } catch (e) { ids = []; }
     if (!Array.isArray(ids)) ids = [];
-    for (const e of ids) { const d = e && this.cached(e.id); if (d && d.rev === e.rev) this.install(d); }
+    for (const e of ids) { const d = e && this.cached(e.id); if (d && this.same(d, e)) this.install(d); }
     this.list = ids.filter(e => e && MAPS.byId[e.id] && MAPS.byId[e.id].custom);
   },
   cached(id) { try { return JSON.parse(localStorage.getItem(CMAP_LS + id) || 'null'); } catch (e) { return null; } },
-  saveIds() { try { localStorage.setItem(CMAP_LIST_LS, JSON.stringify(this.list.map(e => ({ id: e.id, rev: e.rev })))); } catch (e) { /* full: fetched again next time */ } },
+  saveIds() { try { localStorage.setItem(CMAP_LIST_LS, JSON.stringify(this.list.map(e => ({ id: e.id, rev: e.rev, at: e.at })))); } catch (e) { /* full: fetched again next time */ } },
+  /** a copy (d) is the one the list (e) says: its version and when it was published (taken out and published again, a map
+      could once start again at version 1, so a copy kept from before looked current: the time tells them apart) */
+  same(d, e) { return !!d && !!e && d.rev === e.rev && (+d.at || 0) === (+e.at || 0); },
 
   /** the server's list (welcome: m.cm; cmaps: m.l, with who published or took back which) */
   onList(list, m) {
@@ -34,9 +37,9 @@ const MapStore = {
     this.list = list.filter(e => e && typeof e.id === 'string' && /^[a-z0-9_-]{1,24}$/.test(e.id));
     for (const e of this.list) {
       const have = MAPS.byId[e.id];
-      if (have && have.custom && have.rev === e.rev) continue;
+      if (have && have.custom && this.same(have, e)) continue;
       const d = this.cached(e.id);
-      if (d && d.rev === e.rev) this.install(d);
+      if (d && this.same(d, e)) this.install(d);
       else Net.send({ t: 'cmap', id: e.id });
     }
     for (const g of MAPS.arenas.slice()) if (g.custom && !this.list.some(e => e.id === g.id)) this.uninstall(g.id);
@@ -51,7 +54,7 @@ const MapStore = {
   /** a published map arrived (cmap) */
   onMap(m) {
     const d = m && m.def;
-    if (!d || d.id !== m.id || !this.list.some(e => e.id === d.id && e.rev === d.rev)) return;
+    if (!d || d.id !== m.id || !this.list.some(e => e.id === d.id && this.same(d, e))) return;
     try { localStorage.setItem(CMAP_LS + d.id, JSON.stringify(d)); } catch (e) { /* full: fetched again next time */ }
     this.install(d);
     this.saveIds();
@@ -89,7 +92,7 @@ const MapStore = {
     const out = { id: d.id, name: String(d.name || d.id).slice(0, 24), size: [+d.size[0] || 80, +d.size[1] || 80], boxes: d.boxes,
       theme: Object.assign({ skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' }, d.theme || {}),
       spawns: { a, b, ffa: ffa.length ? ffa : a.concat(b) }, exits: Array.isArray(d.exits) ? d.exits : [],
-      waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, by: d.by || '', base: d.base || null };
+      waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.base || null };
     if (c.length) out.spawns.c = c;
     return out;
   }

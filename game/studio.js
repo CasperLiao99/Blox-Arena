@@ -7,25 +7,39 @@
    Properties, Team Create) in our look (studioui.js draws the panels).
 
    A map here is parts (maps.js's boxes: [x, y, z, sizeX, sizeY, sizeZ,
-   colour, material, collides, ramp, name]) and starts ({ sp: a blue | b
-   red | c green | f FFA, x, y, z, yaw }), each under an id. The server
-   keeps the draft (server.js, Map Studio) and puts everyone's changes in,
-   in the order they come, sending each to all who have the map open, its
-   maker too: what you see is the server's map with your own changes that
-   haven't come back yet laid on top again (view = doc + pend), so two
-   people moving the same part end up seeing the same thing.
+   colour, material, collides, ramp, name, orientation]) and starts ({ sp:
+   a blue | b red | c green | f FFA, x, y, z, yaw }), each under an id. A
+   part's orientation is Roblox's Orientation: [x, y, z] in degrees, at any
+   angle (their answer, 2026-12-17: "any angle"; world.js collides with it),
+   left out while it's 0, 0, 0; its name is '' when it has an orientation
+   and no name. The server keeps the draft (server.js, Map Studio) and puts
+   everyone's changes in, in the order they come, sending each to all who
+   have the map open, its maker too: what you see is the server's map with
+   your own changes that haven't come back yet laid on top again (view =
+   doc + pend), so two people moving the same part end up seeing the same.
+   It also keeps the map's history: who made it, who changed it and how
+   much, who published it (their ask, 2026-12-17: studioui.js shows it).
 
    Camera (as Studio's): hold the right button and move the mouse to look,
    W A S D to fly, Q / E down and up, Shift slower, the wheel in and out,
    F to look at what's selected. Click a part to select it (Shift or Ctrl:
    add or take off), drag on nothing for a box around several. Tools
    (Ctrl+1..4 or 1..4): Select, Move (six arrows), Scale (a handle on each
-   face) and Rotate (a ring per axis: turns a quarter at a time; parts
-   here are boxes along the axes, so quarter turns are what they can do).
-   Ctrl+Z / Ctrl+Y undo and redo your own changes, Ctrl+C / V / D copy,
-   paste and duplicate, Delete takes them out, Ctrl+R turns them round,
-   Ctrl+T tips them over. Test walks the map as a player; Publish puts it
-   in the game (mapstore.js), for the modes the admins pick for it.
+   face, on the part's own faces when it's turned) and Rotate (a ring per
+   axis, turning by the Turn snap's steps: 15 degrees, as Roblox Studio's,
+   or freely with it off). Ctrl+L: the handles along the world's axes or
+   the part's own (Local), as Roblox Studio's. Ctrl+Z / Ctrl+Y undo and
+   redo your own changes, Ctrl+C / V / D copy, paste and duplicate, Delete
+   takes them out, Ctrl+R turns them round a quarter, Ctrl+T tips them
+   over. Test walks the map as a player; Publish puts it in the game
+   (mapstore.js), for the modes the admins pick for it.
+
+   On a touch screen (their answer, 2026-12-17: the Map Studio on phones
+   too): one finger taps to select (Multi on: adds, as Shift), drags a
+   handle, or turns the camera on nothing (Box on: draws a box to select
+   with); two fingers pinch to fly in and out and slide to move the camera;
+   the left thumb's corner (the game's joystick's, mobile.js) flies as
+   W A S D; the touch pad's buttons do the keys (studioui.js).
    ===================================================================== */
 'use strict';
 
@@ -35,6 +49,8 @@ const SD_MATS = [['tile', 'Panels'], ['stud', 'Plastic'], ['smooth', 'Smooth'], 
 const SD_SWATCH = ['#ffffff', '#eef0f3', '#c4cad2', '#7b8592', '#2f3540', '#111418', '#ff5a52', '#c0563f', '#e8481a', '#f2b134', '#ffd24a', '#fff4c2',
   '#41d67a', '#3f9b4b', '#4a9a6a', '#3d8bff', '#3f7fc0', '#22d3ee', '#bfe3ff', '#c084fc', '#fb7185', '#7a5230', '#d9a23a', '#e3ddd2'];
 const SD_SNAPS = [0, 0.1, 0.25, 0.5, 1, 2, 4];
+/** the Rotate tool's steps, in degrees (0: any angle); Roblox Studio's own is 15 */
+const SD_TURNS = [0, 1, 5, 15, 30, 45, 90];
 const SD_SIDES = { a: { n: 'Blue start', c: '#3d8bff' }, b: { n: 'Red start', c: '#ff5a52' }, c: { n: 'Green start', c: '#41d67a' }, f: { n: 'FFA spot', c: '#c084fc' } };
 /** Insert's parts: their size, colour, material, whether they collide, ramp */
 const SD_INSERT = {
@@ -47,11 +63,40 @@ const SD_INSERT = {
 };
 const SD_AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 const SD_AXC = ['#ff4d5e', '#46d36a', '#3d8bff'];
-/** a quarter turn round +y: where a ramp's rise goes */
-const SD_TURN_Y = { '+x': '-z', '-z': '-x', '-x': '+z', '+z': '+x' };
+/** a corner's sides (x, y, z: -1 or 1), in the order the selection box's edges join them */
+const SD_CORNERS = [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1], [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]];
 const sdIsPart = v => Array.isArray(v);
 const sdNewId = () => Math.random().toString(36).slice(2, 8) + (Studio.idN++).toString(36);
 const sdR = v => Math.round(v * 1000) / 1000;
+/** an angle in degrees as a part keeps it: -180 up to 180, to a thousandth (the server's sdDeg is the same) */
+const sdDeg = n => { let a = ((n % 360) + 360) % 360; if (a > 180) a -= 360; a = Math.round(a * 1000) / 1000; return a === -180 ? 180 : a || 0; };
+/** a part's Orientation ([x, y, z] degrees), or null: not turned */
+const sdOri = v => (sdIsPart(v) && Array.isArray(v[11]) ? v[11] : null);
+const _sdE = new THREE.Euler();
+/** a part's rotation as a quaternion (into q): its Orientation, Roblox's order (y, then x, then z: three.js's 'YXZ') */
+function sdQuat(v, q) {
+  const o = sdOri(v);
+  q = q || new THREE.Quaternion();
+  return o ? q.setFromEuler(_sdE.set(o[0] * PART_D2R, o[1] * PART_D2R, o[2] * PART_D2R, 'YXZ')) : q.identity();
+}
+/** a part (a copy) with Orientation o (degrees): none kept while it's 0, 0, 0 */
+function sdWithOri(v, o) {
+  const n = v.slice(0, 11), a = o.map(sdDeg);
+  if (a.some(x => x !== 0)) { if (n.length < 11) n[10] = ''; n[11] = a; }
+  else if (!n[10]) n.length = 10;
+  return n;
+}
+/** a part (a copy) turned to q */
+function sdWithQuat(v, q) {
+  _sdE.setFromQuaternion(q, 'YXZ');
+  return sdWithOri(v, [_sdE.x / PART_D2R, _sdE.y / PART_D2R, _sdE.z / PART_D2R]);
+}
+/** a part (a copy) named (empty: no name) */
+function sdWithName(v, name) {
+  const n = v.slice();
+  if (name) n[10] = name; else if (sdOri(v)) n[10] = ''; else n.length = 10;
+  return n;
+}
 
 const Studio = {
   on: false,              // in the studio (G.state 'studio')
@@ -62,7 +107,7 @@ const Studio = {
   view: new Map(),        // what you see: doc, yours on top
   seq: 0, idN: 1, rev: 0, saved: true,
   sel: [],                // your selection (ids)
-  tool: 'select', snap: 0.5, speed: 1,
+  tool: 'select', snap: 0.5, turnSnap: 15, speed: 1, local: false,
   cam: { x: 0, y: 20, z: 40, yaw: 0, pitch: -0.5 },
   keys: new Set(),
   who: new Map(),         // the others editing: their id -> { name, c, colors, cam: [x, y, z, yaw, pitch], sel, at, mesh, tag, box }
@@ -71,19 +116,22 @@ const Studio = {
   drag: null,             // a handle or a box being dragged
   testing: false,
   dirty: false, buildT: 0, camT: 0, camSent: '',
+  // touch: the fingers on the 3D view, the joystick's finger and its push (x right, y forward), Up / Down held, Multi, Box
+  fingers: new Map(), tStick: null, stickV: { x: 0, y: 0 }, tUpDown: 0, tMulti: false, tBox: false, pinch: null, lastTap: null,
 
   canUse() { return Net.online && Account.isAdmin(); },
 
   init() {
     const v = new THREE.Vector3();
-    this._v = v; this._ray = new THREE.Raycaster();
+    this._v = v; this._ray = new THREE.Raycaster(); this._q = new THREE.Quaternion(); this._gq = new THREE.Quaternion();
     addEventListener('keydown', e => this.key(e, true), true);
     addEventListener('keyup', e => this.key(e, false), true);
-    addEventListener('blur', () => this.keys.clear());
+    addEventListener('blur', () => { this.keys.clear(); this.tUpDown = 0; });
     const cv = $('game-canvas');
     cv.addEventListener('pointerdown', e => this.down(e));
     addEventListener('pointermove', e => this.moveP(e));
     addEventListener('pointerup', e => this.up(e));
+    addEventListener('pointercancel', e => this.up(e));
     StudioUI.init();
   },
 
@@ -96,7 +144,8 @@ const Studio = {
       case 'sd_cam': { const w = this.who.get(m.by); if (w) w.cam = m.c; break; }
       case 'sd_sel': { const w = this.who.get(m.by); if (w) { w.sel = m.s || []; this.dirty = true; } break; }
       case 'sd_who': this.onWho(m); break;
-      case 'sd_saved': this.saved = true; StudioUI.status(); break;
+      case 'sd_saved': this.saved = true; StudioUI.status(); StudioUI.histSaved(); break;
+      case 'sd_hist': StudioUI.onHist(m); break;
       case 'sd_err': UI.toast(String(m.text || 'Something went wrong.')); Sfx.play('empty', 0.6); break;
       case 'sd_gone': if (this.on && m.id === this.id) { this.leave(true); UI.toast(`${m.by} deleted this map.`); } else StudioUI.refreshHub(); break;
     }
@@ -112,8 +161,10 @@ const Studio = {
   initFrom(map) {
     const items = [];
     // (each colour as #rrggbb, each size at least 0.01: what the server takes)
-    for (const b of map.boxes) items.push([sdNewId(), [b[0], b[1], b[2], Math.max(0.01, b[3]), Math.max(0.01, b[4]), Math.max(0.01, b[5]), '#' + new THREE.Color(b[6]).getHexString(),
-      b[7] || 'stud', b[8] !== false, b[9] || 0]]);
+    for (const b of map.boxes) {
+      const v = [b[0], b[1], b[2], Math.max(0.01, b[3]), Math.max(0.01, b[4]), Math.max(0.01, b[5]), '#' + new THREE.Color(b[6]).getHexString(), b[7] || 'stud', b[8] !== false, b[9] || 0];
+      items.push([sdNewId(), Array.isArray(b[11]) ? sdWithOri(v, b[11]) : v]);
+    }
     const sp = map.spawns || {};
     for (const [k, list] of [['a', sp.a], ['b', sp.b], ['c', sp.c], ['f', sp.ffa]]) for (const s of list || []) items.push([sdNewId(), { sp: k, x: s.x, y: s.y || 0, z: s.z, yaw: s.yaw || 0 }]);
     return { base: MapStore.built[map.id] ? map.id : null, meta: { name: map.name, size: map.size.slice(), theme: { skyTop: map.theme.skyTop || '#4a86d8', skyHorizon: map.theme.skyHorizon || '#dbe8f5', ground: map.theme.ground || '#bfc2c0' } }, items };
@@ -138,6 +189,7 @@ const Studio = {
     this.doc = new Map(Array.isArray(m.items) ? m.items : []);
     this.metaDoc = m.meta; this.meta = m.meta;
     this.pend = []; this.view = new Map(this.doc); this.sel = []; this.hist = []; this.fut = []; this.saved = true;
+    StudioUI.setHist(m.log, m.made);
     this.me = m.me || '#3d8bff';
     for (const w of this.who.values()) this.dropWho(w);
     this.who.clear();
@@ -185,20 +237,22 @@ const Studio = {
     }
     return meta;
   },
-  /** your changes: in your view at once, off to the server */
-  commit(ops) {
+  /** your changes: in your view at once, off to the server. st: how many steps they are for the map's history (one an
+      Undo-able change; a drag's stream as it moves is none, its end is one) */
+  commit(ops, st) {
     if (!ops.length) return;
     const seq = ++this.seq;
     this.pend.push({ seq, ops });
     const meta = this.applyOps(this.view, ops);
     this.saved = false;
-    Net.send({ t: 'sd_op', seq, ops });
+    Net.send({ t: 'sd_op', seq, ops, st: st || 0 });
     if (meta) { const th = JSON.stringify(this.meta.theme) !== JSON.stringify(meta.theme), sz = meta.size[0] !== this.meta.size[0] || meta.size[1] !== this.meta.size[1]; this.meta = meta; if (th || sz) this.loadWorld(); }
     this.sel = this.sel.filter(id => this.view.has(id));
     this.dirty = true;
     StudioUI.render();
   },
-  /** changes ([[id, value or null: gone]]): yours, on the undo list (before: what to go back to, if not what's there now) */
+  /** changes ([[id, value or null: gone]]): yours, on the undo list (before: what to go back to, if not what's there now;
+      quiet: no step in the history, a drag's stream put back as it was) */
   put(changes, opts) {
     const o = opts || {}, ops = [], before = [];
     for (const [id, v] of changes) {
@@ -208,24 +262,24 @@ const Studio = {
       else ops.push([was !== null ? 's' : 'a', id, v]);
     }
     if (!o.noHist) { this.hist.push({ before, after: changes.slice() }); if (this.hist.length > 120) this.hist.shift(); this.fut = []; }
-    this.commit(ops);
+    this.commit(ops, o.quiet ? 0 : 1);
   },
   putMeta(patch) {
     const before = { name: this.meta.name, size: this.meta.size.slice(), theme: Object.assign({}, this.meta.theme) };
     this.hist.push({ mb: before, ma: patch }); this.fut = [];
-    this.commit([['m', patch]]);
+    this.commit([['m', patch]], 1);
   },
   undo() {
     const e = this.hist.pop();
     if (!e) { UI.toast('Nothing to undo.'); return; }
-    if (e.mb) this.commit([['m', e.mb]]); else this.put(e.before.filter(([id, v]) => v !== null || this.view.has(id)), { noHist: true });
+    if (e.mb) this.commit([['m', e.mb]], 1); else this.put(e.before.filter(([id, v]) => v !== null || this.view.has(id)), { noHist: true });
     this.fut.push(e);
     Sfx.play('click', 0.4);
   },
   redo() {
     const e = this.fut.pop();
     if (!e) { UI.toast('Nothing to redo.'); return; }
-    if (e.ma) this.commit([['m', e.ma]]); else this.put(e.after, { noHist: true });
+    if (e.ma) this.commit([['m', e.ma]], 1); else this.put(e.after, { noHist: true });
     this.hist.push(e);
     Sfx.play('click', 0.4);
   },
@@ -250,6 +304,7 @@ const Studio = {
     Object.assign(this.cam, { x: 0, y: R * 0.42, z: R * 0.62, yaw: 0, pitch: -0.62 });
     this.giz = this.makeGizmo();
     World.scene.add(this.giz);
+    this.tLetGo();
     StudioUI.enter();
   },
   /** out: back to the lobby (quiet: the server's already let you go) */
@@ -258,6 +313,7 @@ const Studio = {
     if (this.testing) this.stopTest(true);
     if (!quiet) Net.send({ t: 'sd_close' });
     this.on = false; this.id = null; this.drag = null;
+    this.tLetGo();
     for (const w of this.who.values()) this.dropWho(w);
     this.who.clear();
     if (this.giz) { World.scene.remove(this.giz); this.giz = null; }
@@ -316,15 +372,14 @@ const Studio = {
       const boxes = [...lifted.values()].filter(sdIsPart);
       if (boxes.length) for (const m of World.meshesFor(boxes, false)) g.add(m);
     }
-    // selection boxes
+    // selection boxes (a part at an angle: its own turned box)
     const val = id => (lifted && lifted.has(id) ? lifted.get(id) : this.view.get(id));
     const boxLines = (ids, col) => {
       const pos = [];
       for (const id of ids) {
         const v = val(id);
         if (!v) continue;
-        const [lo, hi] = this.bounds(v, 0.04);
-        const c = [[lo.x, lo.y, lo.z], [hi.x, lo.y, lo.z], [hi.x, lo.y, hi.z], [lo.x, lo.y, hi.z], [lo.x, hi.y, lo.z], [hi.x, hi.y, lo.z], [hi.x, hi.y, hi.z], [lo.x, hi.y, hi.z]];
+        const c = this.cornerList(v, 0.04);
         for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) pos.push(...c[a], ...c[b]);
       }
       if (!pos.length) return;
@@ -347,11 +402,31 @@ const Studio = {
     grp.position.set(s.x, s.y, s.z); grp.rotation.y = s.yaw;
     return grp;
   },
-  /** a part's or a start's box: [lo, hi] (pad: a little bigger) */
+  /** a part's or a start's box round it, along the world's axes: [lo, hi] (pad: a little bigger). A part at an angle: the box
+      its turned corners fit in */
   bounds(v, pad) {
     const p = pad || 0;
-    if (sdIsPart(v)) return [new THREE.Vector3(v[0] - v[3] / 2 - p, v[1] - v[4] / 2 - p, v[2] - v[5] / 2 - p), new THREE.Vector3(v[0] + v[3] / 2 + p, v[1] + v[4] / 2 + p, v[2] + v[5] / 2 + p)];
+    if (sdIsPart(v)) {
+      const m = partRot(sdOri(v)), hx = v[3] / 2, hy = v[4] / 2, hz = v[5] / 2;
+      const ex = m ? Math.abs(m[0]) * hx + Math.abs(m[1]) * hy + Math.abs(m[2]) * hz : hx;
+      const ey = m ? Math.abs(m[3]) * hx + Math.abs(m[4]) * hy + Math.abs(m[5]) * hz : hy;
+      const ez = m ? Math.abs(m[6]) * hx + Math.abs(m[7]) * hy + Math.abs(m[8]) * hz : hz;
+      return [new THREE.Vector3(v[0] - ex - p, v[1] - ey - p, v[2] - ez - p), new THREE.Vector3(v[0] + ex + p, v[1] + ey + p, v[2] + ez + p)];
+    }
     return [new THREE.Vector3(v.x - 0.9 - p, v.y - p, v.z - 0.9 - p), new THREE.Vector3(v.x + 0.9 + p, v.y + 2.6 + p, v.z + 0.9 + p)];
+  },
+  /** its eight corners ([x, y, z] each, SD_CORNERS' order) in the world: a part's own turned box (pad: a little bigger) */
+  cornerList(v, pad) {
+    const p = pad || 0;
+    if (sdIsPart(v) && sdOri(v)) {
+      const m = partRot(sdOri(v)), hx = v[3] / 2 + p, hy = v[4] / 2 + p, hz = v[5] / 2 + p;
+      return SD_CORNERS.map(([i, j, k]) => {
+        const x = i * hx, y = j * hy, z = k * hz;
+        return [v[0] + m[0] * x + m[1] * y + m[2] * z, v[1] + m[3] * x + m[4] * y + m[5] * z, v[2] + m[6] * x + m[7] * y + m[8] * z];
+      });
+    }
+    const [lo, hi] = this.bounds(v, p);
+    return SD_CORNERS.map(([i, j, k]) => [i < 0 ? lo.x : hi.x, j < 0 ? lo.y : hi.y, k < 0 ? lo.z : hi.z]);
   },
   /** the box round a set of ids: { lo, hi, c (its middle) } */
   boxOf(ids, vals) {
@@ -364,6 +439,26 @@ const Studio = {
     }
     if (lo.x === Infinity) return null;
     return { lo, hi, c: lo.clone().add(hi).multiplyScalar(0.5) };
+  },
+  /** the box round a set of ids along a frame's axes (q: its rotation): { c (its middle, in the world), half (its half sizes) } */
+  boxIn(ids, q, vals) {
+    const qi = q.clone().invert(), lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity), p = new THREE.Vector3();
+    for (const id of ids) {
+      const v = vals ? vals.get(id) : this.view.get(id);
+      if (!v) continue;
+      for (const c of this.cornerList(v)) { p.set(c[0], c[1], c[2]).applyQuaternion(qi); lo.min(p); hi.max(p); }
+    }
+    if (lo.x === Infinity) return null;
+    return { c: lo.clone().add(hi).multiplyScalar(0.5).applyQuaternion(q), half: hi.clone().sub(lo).multiplyScalar(0.5) };
+  },
+  /** the way the handles point: the world's, or the first selected part's own (Local, Ctrl+L, as Roblox Studio's). Scale's are
+      always the part's own: its handles sit on its own faces, as Roblox's do */
+  frame(q) {
+    q = q || new THREE.Quaternion();
+    if (this.tool === 'scale' || this.local) {
+      for (const id of this.sel) { const v = this.view.get(id); if (sdIsPart(v)) return sdQuat(v, q); }
+    }
+    return q.identity();
   },
 
   // ---------------------------------------------------------------- the others (Team Create)
@@ -423,16 +518,18 @@ const Studio = {
     }
     const f = new THREE.Vector3(-Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), -Math.cos(c.yaw) * Math.cos(c.pitch));
     const r = new THREE.Vector3(Math.cos(c.yaw), 0, -Math.sin(c.yaw));
-    if (!typing) {
-      const K = this.keys, sp = 26 * this.speed * (K.has('ShiftLeft') || K.has('ShiftRight') ? 0.3 : 1) * dt, ctl = K.has('ControlLeft') || K.has('ControlRight');
-      if (!ctl) {
-        const mv = new THREE.Vector3();
-        if (K.has('KeyW')) mv.add(f); if (K.has('KeyS')) mv.sub(f);
-        if (K.has('KeyD')) mv.add(r); if (K.has('KeyA')) mv.sub(r);
-        if (K.has('KeyE')) mv.y += 1; if (K.has('KeyQ')) mv.y -= 1;
-        c.x += mv.x * sp; c.y += mv.y * sp; c.z += mv.z * sp;
-      }
+    const K = this.keys, slow = K.has('ShiftLeft') || K.has('ShiftRight'), mv = new THREE.Vector3();
+    if (!typing && !K.has('ControlLeft') && !K.has('ControlRight')) {
+      if (K.has('KeyW')) mv.add(f); if (K.has('KeyS')) mv.sub(f);
+      if (K.has('KeyD')) mv.add(r); if (K.has('KeyA')) mv.sub(r);
+      if (K.has('KeyE')) mv.y += 1; if (K.has('KeyQ')) mv.y -= 1;
     }
+    // (touch: the joystick as W A S D, the Up / Down buttons as E / Q)
+    const S = this.stickV;
+    if (S.x || S.y) mv.addScaledVector(f, S.y).addScaledVector(r, S.x);
+    mv.y += this.tUpDown;
+    const sp = 26 * this.speed * (slow ? 0.3 : 1) * dt;
+    c.x += mv.x * sp; c.y += mv.y * sp; c.z += mv.z * sp;
     if (Input.mouse.wheel) { const d = -Input.mouse.wheel * 3.2 * this.speed; c.x += f.x * d; c.y += f.y * d; c.z += f.z * d; }
     const cam = World.camera;
     cam.position.set(c.x, c.y, c.z);
@@ -472,17 +569,27 @@ const Studio = {
     this._ray.setFromCamera(ndc, World.camera);
     return this._ray.ray;
   },
-  /** the nearest part or start under the pointer: its id, or null */
+  /** the nearest part or start under the pointer: its id, or null (a part at an angle: its own turned box) */
   pick(x, y) {
-    const ray = this.rayAt(x, y), box = new THREE.Box3(), hit = new THREE.Vector3();
+    const ray = this.rayAt(x, y), box = new THREE.Box3(), hit = new THREE.Vector3(), lr = new THREE.Ray(), qi = new THREE.Quaternion(), c = new THREE.Vector3();
     let best = null, bd = Infinity;
     for (const [id, v] of this.view) {
-      const [lo, hi] = this.bounds(v);
-      box.set(lo, hi);
-      if (!ray.intersectBox(box, hit)) continue;
-      const d = hit.distanceTo(ray.origin);
+      let r = ray;
+      if (sdOri(v)) {
+        // (in the part's own frame, where it's a plain box)
+        sdQuat(v, qi).invert();
+        lr.origin.copy(ray.origin).sub(c.set(v[0], v[1], v[2])).applyQuaternion(qi);
+        lr.direction.copy(ray.direction).applyQuaternion(qi);
+        box.min.set(-v[3] / 2, -v[4] / 2, -v[5] / 2); box.max.set(v[3] / 2, v[4] / 2, v[5] / 2);
+        r = lr;
+      } else {
+        const [lo, hi] = this.bounds(v);
+        box.set(lo, hi);
+      }
+      if (!r.intersectBox(box, hit)) continue;
+      const d = hit.distanceTo(r.origin);
       // (inside a big part, a floor you stand over: what's in it still comes first)
-      const inside = box.containsPoint(ray.origin);
+      const inside = box.containsPoint(r.origin);
       const score = inside ? d + 1e4 : d;
       if (score < bd) { bd = score; best = id; }
     }
@@ -496,7 +603,25 @@ const Studio = {
     this.dirty = true;
     StudioUI.render();
   },
+  /** what's wholly inside a box on the screen (client pixels): a box round a few parts doesn't take the floor they stand on,
+      or the walls round them */
+  boxSelect(xa, ya, xb, yb, add) {
+    const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), y0 = Math.min(ya, yb), y1 = Math.max(ya, yb), v = this._v, out = [];
+    for (const [id, val] of this.view) {
+      let inside = true;
+      for (const c of this.cornerList(val)) {
+        v.set(c[0], c[1], c[2]).project(World.camera);
+        const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+        inside = v.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1;
+        if (!inside) break;
+      }
+      if (inside) out.push(id);
+    }
+    this.select(out, add);
+  },
   setTool(t) { this.tool = t; StudioUI.renderTools(); },
+  /** Ctrl+L: the handles along the world's axes or the part's own (Roblox Studio's Local / World) */
+  setLocal(on) { this.local = !!on; StudioUI.renderTools(); StudioUI.status(); },
 
   // ---------------------------------------------------------------- the handles (Move, Scale, Rotate)
   makeGizmo() {
@@ -539,19 +664,23 @@ const Studio = {
   placeGizmo() {
     const g = this.giz;
     if (!g) return;
-    const vals = this.drag && this.drag.lift ? new Map([...this.view, ...this.drag.lift]) : null;
-    const bx = this.sel.length && this.tool !== 'select' ? this.boxOf(this.sel, vals) : null;
+    const D = this.drag, vals = D && D.lift ? new Map([...this.view, ...D.lift]) : null;
+    const q = D ? D.q : this.frame(this._gq);
+    const bx = this.sel.length && this.tool !== 'select' ? this.boxIn(this.sel, q, vals) : null;
     g.visible = !!bx;
     if (!bx) return;
-    const k = Math.max(0.35, World.camera.position.distanceTo(bx.c) * 0.075);
-    g.position.copy(bx.c);
+    // (the rings stay where the turn goes round while you turn; bigger to grab on a touch screen)
+    const at = D && D.h.h === 'rotate' ? D.c : bx.c;
+    const k = Math.max(0.35, World.camera.position.distanceTo(at) * 0.075) * (this.touchUi() ? 1.45 : 1);
+    g.position.copy(at);
+    g.quaternion.copy(q);
     g.userData.move.visible = this.tool === 'move';
     g.userData.rotate.visible = this.tool === 'rotate';
     g.userData.scale.visible = this.tool === 'scale';
     g.userData.move.scale.setScalar(k);
     g.userData.rotate.scale.setScalar(k);
     // (the balls sit just off each face of the selection's box, kept their size on screen)
-    const half = bx.hi.clone().sub(bx.lo).multiplyScalar(0.5);
+    const half = bx.half;
     g.userData.scale.children.forEach(ball => {
       const { a, s } = ball.userData;
       ball.position.set(0, 0, 0);
@@ -565,19 +694,24 @@ const Studio = {
     this.rayAt(x, y);
     const grp = this.giz.userData[this.tool];
     if (!grp || !grp.visible) return null;
+    this.giz.updateMatrixWorld(true);
     const hits = this._ray.intersectObject(grp, true);
     return hits.length ? hits[0].object.userData : null;
   },
 
   // ---------------------------------------------------------------- the pointer
   down(e) {
-    if (!this.on || this.testing || e.button !== 0 || Input.locked) return;
+    if (!this.on || this.testing) return;
+    if (e.pointerType === 'touch') { this.tDown(e); return; }
+    if (e.button !== 0 || Input.locked) return;
     const h = this.pickHandle(e.clientX, e.clientY);
     if (h && h.h) { this.startDrag(h, e); e.preventDefault(); return; }
     this.press = { x: e.clientX, y: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, box: false };
   },
   moveP(e) {
     if (!this.on) return;
+    if (this.fingers.has(e.pointerId)) { this.tMove(e); return; }
+    if (e.pointerType === 'touch') return;
     if (this.drag) { this.dragTo(e.clientX, e.clientY, e); return; }
     const p = this.press;
     if (!p) return;
@@ -586,135 +720,133 @@ const Studio = {
   },
   up(e) {
     if (!this.on) return;
+    if (this.fingers.has(e.pointerId)) { this.tUp(e); return; }
+    if (e.pointerType === 'touch') return;
     if (this.drag) { this.endDrag(); return; }
     const p = this.press;
     this.press = null;
-    if (!p || e.button !== 0) return;
-    if (p.box) {
-      StudioUI.marquee(null);
-      // (what's wholly inside the box: a box round a few parts doesn't take the floor they stand on, or the walls round them)
-      const x0 = Math.min(p.x, e.clientX), x1 = Math.max(p.x, e.clientX), y0 = Math.min(p.y, e.clientY), y1 = Math.max(p.y, e.clientY), v = this._v, out = [];
-      for (const [id, val] of this.view) {
-        const [lo, hi] = this.bounds(val);
-        let inside = true;
-        for (let i = 0; i < 8 && inside; i++) {
-          v.set(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z).project(World.camera);
-          const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
-          inside = v.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1;
-        }
-        if (inside) out.push(id);
-      }
-      this.select(out, p.add);
-      return;
-    }
+    if (!p || e.button !== 0 || e.type === 'pointercancel') { if (p && p.box) StudioUI.marquee(null); return; }
+    if (p.box) { StudioUI.marquee(null); this.boxSelect(p.x, p.y, e.clientX, e.clientY, p.add); return; }
     const id = this.pick(e.clientX, e.clientY);
     if (id) this.select([id], p.add);
     else if (!p.add) this.select([]);
   },
-  /** a handle grabbed: what's selected comes out of the map, to be drawn on its own while it moves */
+  /** a handle grabbed: what's selected comes out of the map, to be drawn on its own while it moves. The frame (q) and the
+      handle's axis in the world (A) stay as they were when it was grabbed */
   startDrag(h, e) {
     const start = new Map();
     for (const id of this.sel) start.set(id, this.view.get(id));
-    const bx = this.boxOf(this.sel);
+    const q = this.frame(new THREE.Quaternion()), bx = this.boxIn(this.sel, q);
     if (!bx) return;
-    this.drag = { h, start, lift: new Map(start), c: bx.c.clone(), x0: e.clientX, y0: e.clientY, sentT: 0, steps: 0, ang: 0 };
+    const A = SD_AX[h.a].clone().applyQuaternion(q);
+    this.drag = { h, q, A, start, lift: new Map(start), c: bx.c.clone(), x0: e.clientX, y0: e.clientY, sentT: 0, ang: 0 };
     if (h.h !== 'rotate') {
-      const A = SD_AX[h.a].clone(), camDir = new THREE.Vector3();
+      const camDir = new THREE.Vector3();
       World.camera.getWorldDirection(camDir);
       const n = camDir.clone().sub(A.clone().multiplyScalar(camDir.dot(A)));
       if (n.lengthSq() < 1e-6) n.set(A.y, A.z, A.x);
       this.drag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n.normalize(), bx.c);
       this.drag.p0 = this.rayAt(e.clientX, e.clientY).intersectPlane(this.drag.plane, new THREE.Vector3());
     } else {
-      const A = SD_AX[h.a];
-      this.drag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(A.clone(), bx.c);
-      const p0 = this.rayAt(e.clientX, e.clientY).intersectPlane(this.drag.plane, new THREE.Vector3());
-      this.drag.a0 = p0 ? this.angleOn(p0, h.a, bx.c) : 0;
+      // (the ring's plane, and two ways across it the angle round it is measured from)
+      const D = this.drag, w = Math.abs(A.x) < 0.9 ? SD_AX[0] : SD_AX[1];
+      D.U = w.clone().sub(A.clone().multiplyScalar(w.dot(A))).normalize();
+      D.V = A.clone().cross(D.U);
+      D.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(A.clone(), bx.c);
+      const p0 = this.rayAt(e.clientX, e.clientY).intersectPlane(D.plane, new THREE.Vector3());
+      D.a0 = p0 ? this.angleOn(p0, D) : 0;
     }
     this.rebuild();
   },
-  angleOn(p, a, c) {
-    const d = p.clone().sub(c);
-    return a === 0 ? Math.atan2(d.z, d.y) : a === 1 ? Math.atan2(d.x, d.z) : Math.atan2(d.y, d.x);
-  },
+  /** where a point is round the turning ring (radians, the way the right hand turns round its axis) */
+  angleOn(p, D) { const d = p.clone().sub(D.c); return Math.atan2(d.dot(D.V), d.dot(D.U)); },
   snapTo(d) { const s = this.snap; return s > 0 ? Math.round(d / s) * s : d; },
   dragTo(x, y) {
     const D = this.drag, h = D.h;
     const p = this.rayAt(x, y).intersectPlane(D.plane, new THREE.Vector3());
     if (!p) return;
     const lift = new Map();
-    if (h.h === 'move' || h.h === 'scale') {
+    if (h.h === 'move') {
       if (!D.p0) return;
-      const A = SD_AX[h.a], d = this.snapTo(p.clone().sub(D.p0).dot(A));
+      const d = this.snapTo(p.clone().sub(D.p0).dot(D.A)), dx = D.A.x * d, dy = D.A.y * d, dz = D.A.z * d;
       for (const [id, v] of D.start) {
-        if (h.h === 'move') {
-          if (sdIsPart(v)) { const n = v.slice(); n[h.a] = sdR(v[h.a] + d); lift.set(id, n); }
-          else { const n = Object.assign({}, v); n['xyz'[h.a]] = sdR(v['xyz'[h.a]] + d); lift.set(id, n); }
-        } else {
-          if (!sdIsPart(v)) { lift.set(id, v); continue; }
-          const n = v.slice(), min = Math.max(0.05, this.snap || 0.05), was = v[3 + h.a];
-          const size = Math.max(min, sdR(was + d * h.s));
-          n[3 + h.a] = size; n[h.a] = sdR(v[h.a] + h.s * (size - was) / 2);
-          lift.set(id, n);
-        }
+        if (sdIsPart(v)) { const n = v.slice(); n[0] = sdR(v[0] + dx); n[1] = sdR(v[1] + dy); n[2] = sdR(v[2] + dz); lift.set(id, n); }
+        else lift.set(id, Object.assign({}, v, { x: sdR(v.x + dx), y: sdR(v.y + dy), z: sdR(v.z + dz) }));
+      }
+    } else if (h.h === 'scale') {
+      if (!D.p0) return;
+      const d = this.snapTo(p.clone().sub(D.p0).dot(D.A));
+      for (const [id, v] of D.start) {
+        if (!sdIsPart(v)) { lift.set(id, v); continue; }
+        // (along its own axis lying nearest the handle's; its middle moves half the growth toward the handle's side)
+        const own = this.ownAxis(sdQuat(v, this._q), D.A), n = v.slice(), min = Math.max(0.05, this.snap || 0.05), was = v[3 + own.i];
+        const size = Math.max(min, sdR(was + d * h.s)), mv = h.s * (size - was) / 2;
+        n[3 + own.i] = size;
+        n[0] = sdR(v[0] + own.dir.x * mv); n[1] = sdR(v[1] + own.dir.y * mv); n[2] = sdR(v[2] + own.dir.z * mv);
+        lift.set(id, n);
       }
     } else {
-      // Rotate: a quarter turn each time the pointer goes another 45 degrees round the ring
-      const ang = this.angleOn(p, h.a, D.c), dA = Math.atan2(Math.sin(ang - D.a0), Math.cos(ang - D.a0));
-      const steps = Math.round(dA / (Math.PI / 2));
-      if (steps === D.steps) return;
-      D.steps = steps;
-      const r = this.turned(D.start, h.a, steps, D.c);
-      if (!r) return;
-      for (const [id, v] of r) lift.set(id, v);
+      // Rotate: by the Turn snap's steps (any angle with it off), round the ring's axis through the selection's middle
+      const ang = this.angleOn(p, D), dA = Math.atan2(Math.sin(ang - D.a0), Math.cos(ang - D.a0));
+      const st = this.turnSnap * PART_D2R, th = st > 0 ? Math.round(dA / st) * st : dA;
+      if (Math.abs(th - D.ang) < 1e-9) return;
+      D.ang = th;
+      for (const [id, v] of this.turned(D.start, D.A, th, D.c)) lift.set(id, v);
+      StudioUI.turnTip(th / PART_D2R, x, y);
     }
     D.lift = lift;
     // (the others see it move: a few times a second, as plain changes; the end of it is the one that's undone)
     const now = performance.now();
-    if (now - D.sentT > 120) { D.sentT = now; this.commit([...lift].map(([id, v]) => ['s', id, v])); D.sent = true; }
+    if (now - D.sentT > 120) { D.sentT = now; this.commit([...lift].map(([id, v]) => ['s', id, v]), 0); D.sent = true; }
     else this.drawOverlays();
   },
   endDrag() {
     const D = this.drag;
     this.drag = null;
+    StudioUI.turnTip(null);
     if (!D) return;
     const changed = [...D.lift].filter(([id, v]) => JSON.stringify(v) !== JSON.stringify(D.start.get(id)));
     if (changed.length) { this.put(changed, { before: D.start }); Sfx.play('click', 0.35); }
-    else if (D.sent) this.put([...D.start], { noHist: true });
+    else if (D.sent) this.put([...D.start], { noHist: true, quiet: true });
     this.rebuild();
   },
-  /** values turned a quarter turn `steps` times round axis a (through c): null if it can't be (a ramp tipped over) */
-  turned(vals, a, steps, c) {
-    const q = ((steps % 4) + 4) % 4, out = new Map();
-    if (!q) { for (const [id, v] of vals) out.set(id, v); return out; }
-    for (const [id, v] of vals) if (a !== 1 && sdIsPart(v) && v[9]) { UI.toast('Ramps only turn round (the green ring, or Ctrl+R).'); return null; }
-    const rot = (x, y, z) => {        // one quarter turn round +a
-      if (a === 1) return [z, y, -x];
-      if (a === 0) return [x, -z, y];
-      return [-y, x, z];
-    };
+  /** of a part turned q, its own axis lying nearest the world way A: { i (0-2), dir (that axis in the world, pointing A's way) } */
+  ownAxis(q, A) {
+    let best = -1, i = 0;
+    const dir = new THREE.Vector3(), t = new THREE.Vector3();
+    for (let k = 0; k < 3; k++) {
+      t.copy(SD_AX[k]).applyQuaternion(q);
+      const d = t.dot(A);
+      if (Math.abs(d) > best) { best = Math.abs(d); i = k; dir.copy(t).multiplyScalar(d < 0 ? -1 : 1); }
+    }
+    return { i, dir };
+  },
+  /** values turned th radians round the world way A through c: a part's Orientation turned with it, a start's facing (it
+      stays upright) */
+  turned(vals, A, th, c) {
+    const out = new Map(), qr = new THREE.Quaternion().setFromAxisAngle(A, th), p = new THREE.Vector3(), q = new THREE.Quaternion();
     for (const [id, v] of vals) {
-      let x, y, z;
-      if (sdIsPart(v)) { x = v[0] - c.x; y = v[1] - c.y; z = v[2] - c.z; } else { x = v.x - c.x; y = v.y - c.y; z = v.z - c.z; }
-      let s = sdIsPart(v) ? [v[3], v[4], v[5]] : null, ramp = sdIsPart(v) ? v[9] : 0, yaw = sdIsPart(v) ? 0 : v.yaw;
-      for (let i = 0; i < q; i++) {
-        [x, y, z] = rot(x, y, z);
-        if (s) s = a === 1 ? [s[2], s[1], s[0]] : a === 0 ? [s[0], s[2], s[1]] : [s[1], s[0], s[2]];
-        if (ramp) ramp = SD_TURN_Y[ramp];
-        if (a === 1) yaw += Math.PI / 2;
+      if (sdIsPart(v)) {
+        p.set(v[0], v[1], v[2]).sub(c).applyQuaternion(qr).add(c);
+        const n = sdWithQuat(v, q.copy(qr).multiply(sdQuat(v, this._q)));
+        n[0] = sdR(p.x); n[1] = sdR(p.y); n[2] = sdR(p.z);
+        out.set(id, n);
+      } else {
+        p.set(v.x, v.y, v.z).sub(c).applyQuaternion(qr).add(c);
+        const f = new THREE.Vector3(-Math.sin(v.yaw), 0, -Math.cos(v.yaw)).applyQuaternion(qr);
+        const yaw = Math.hypot(f.x, f.z) > 1e-6 ? Math.atan2(-f.x, -f.z) : v.yaw;
+        out.set(id, Object.assign({}, v, { x: sdR(p.x), y: sdR(p.y), z: sdR(p.z), yaw: sdR(yaw) }));
       }
-      // (turned about the middle of the box, a part can land half way between the snap's steps: kept as it is)
-      if (sdIsPart(v)) { const n = v.slice(); n[0] = sdR(c.x + x); n[1] = sdR(c.y + y); n[2] = sdR(c.z + z); n[3] = s[0]; n[4] = s[1]; n[5] = s[2]; n[9] = ramp || 0; out.set(id, n); }
-      else out.set(id, Object.assign({}, v, { x: sdR(c.x + x), y: sdR(c.y + y), z: sdR(c.z + z), yaw: sdR(Math.atan2(Math.sin(yaw), Math.cos(yaw))) }));
     }
     return out;
   },
-  /** Ctrl+R / Ctrl+T: what's selected, turned round (y) or tipped over (x) a quarter */
+  /** Ctrl+R / Ctrl+T: what's selected, turned round (y) or tipped over (x) a quarter, round its middle */
   turnSel(a) {
     if (!this.sel.length) return;
     const vals = new Map(this.sel.map(id => [id, this.view.get(id)])), bx = this.boxOf(this.sel);
-    const r = bx && this.turned(vals, a, 1, bx.c);
-    if (r) { this.put([...r]); Sfx.play('click', 0.4); }
+    if (!bx) return;
+    this.put([...this.turned(vals, SD_AX[a], Math.PI / 2, bx.c)]);
+    Sfx.play('click', 0.4);
   },
 
   // ---------------------------------------------------------------- Insert, clipboard, delete
@@ -816,7 +948,7 @@ const Studio = {
     this.keys.add(e.code);
     const ctl = e.ctrlKey || e.metaKey;
     const done = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-    if (e.code === 'Escape') { done(); if (StudioUI.closeMenus()) return; if (this.sel.length) this.select([]); return; }
+    if (e.code === 'Escape') { done(); if (StudioUI.closeMenus()) return; if (StudioUI.closeHist()) return; if (this.sel.length) this.select([]); return; }
     if (ctl && e.code === 'KeyZ') { done(); if (e.shiftKey) this.redo(); else this.undo(); return; }
     if (ctl && e.code === 'KeyY') { done(); this.redo(); return; }
     if (ctl && e.code === 'KeyC') { done(); this.copy(); return; }
@@ -825,6 +957,7 @@ const Studio = {
     if (ctl && e.code === 'KeyD') { done(); this.paste(true); return; }
     if (ctl && e.code === 'KeyR') { done(); this.turnSel(1); return; }
     if (ctl && e.code === 'KeyT') { done(); this.turnSel(0); return; }
+    if (ctl && e.code === 'KeyL') { done(); this.setLocal(!this.local); Sfx.play('click', 0.4); return; }
     if (ctl && e.code === 'KeyA') { done(); this.select([...this.view.keys()]); return; }
     const tools = { Digit1: 'select', Digit2: 'move', Digit3: 'scale', Digit4: 'rotate' };
     if (tools[e.code]) { done(); this.setTool(tools[e.code]); return; }
@@ -834,10 +967,103 @@ const Studio = {
     if (!ctl && !/^(Key[WASDQE]|Shift|Control|Alt|Meta)/.test(e.code) && e.code !== 'Slash' && e.code !== 'Enter') e.stopImmediatePropagation();
   },
 
+  // ---------------------------------------------------------------- touch (their answer, 2026-12-17: phones too)
+  touchUi() { return Input.scheme === 'touch'; },
+  /** a finger on the 3D view: on a handle, a drag of it; with another finger already on the view, the two fly the camera;
+      in the left thumb's corner, a tap or (once it moves) the joystick; anywhere else a tap or (once it moves) a turn of
+      the camera, or with Box on, a box to select with */
+  tDown(e) {
+    e.preventDefault();
+    try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* (gone) */ }
+    const F = this.fingers, f = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t0: performance.now(), k: 'tap' };
+    const others = [...F.values()];
+    if (others.some(g => g.k === 'drag' || g.k === 'two')) { f.k = 'none'; F.set(f.id, f); return; }
+    const free = others.filter(g => g.k === 'tap' || g.k === 'look' || g.k === 'box');
+    if (free.length) {
+      const g = free[0];
+      if (g.k === 'box') StudioUI.marquee(null);
+      g.k = 'two'; f.k = 'two';
+      F.set(f.id, f);
+      this.pinch = { d: Math.hypot(f.x - g.x, f.y - g.y), mx: (f.x + g.x) / 2, my: (f.y + g.y) / 2 };
+      return;
+    }
+    const h = this.pickHandle(e.clientX, e.clientY);
+    if (h && h.h && !this.drag) { f.k = 'drag'; F.set(f.id, f); this.startDrag(h, e); return; }
+    if (!this.tStick && !this.tBox && this.inStickZone(e.clientX, e.clientY)) f.k = 'tapStick';      // (Box on: a box anywhere)
+    F.set(f.id, f);
+  },
+  tMove(e) {
+    const f = this.fingers.get(e.pointerId);
+    if (!f) return;
+    const dx = e.clientX - f.lx, dy = e.clientY - f.ly;
+    f.x = e.clientX; f.y = e.clientY;
+    const far = Math.hypot(f.x - f.x0, f.y - f.y0) > 9;
+    if (f.k === 'tapStick' && far) {
+      // (the stick's middle where the thumb landed, kept a reach in from the edge, as the game's)
+      const R = MOB_STICK_R * (UI.scale || 1);
+      f.x0 = clamp(f.x0, R + 8, innerWidth - R - 8); f.y0 = clamp(f.y0, R + 8, innerHeight - R - 8);
+      f.k = 'stick'; this.tStick = f;
+    }
+    else if (f.k === 'tap' && far) f.k = this.tBox ? 'box' : 'look';
+    if (f.k === 'drag') { if (this.drag) this.dragTo(f.x, f.y); }
+    else if (f.k === 'stick') {
+      // (full speed MOB_STICK_R layout pixels out, its dead zone the Settings' one, as the game's joystick: mobile.js)
+      const R = MOB_STICK_R * (UI.scale || 1), sx = (f.x - f.x0) / R, sy = (f.y - f.y0) / R, m = Math.hypot(sx, sy), dz = clamp(Settings.data.touchDead, 0, 0.6);
+      const k = m <= dz ? 0 : Math.min(1, (m - dz) / (1 - dz)) / m;
+      this.stickV.x = sx * k; this.stickV.y = -sy * k;
+      StudioUI.drawStick(f);
+    } else if (f.k === 'look') {
+      // (as the game's own turning on touch: a swipe across the screen half a turn at sensitivity 1, mobile.js)
+      const k = MOB_LOOK * Settings.data.touchSens / innerWidth * ROBLOX_RAD_PER_PX;
+      this.cam.yaw -= dx * k;
+      this.cam.pitch = clamp(this.cam.pitch - dy * k * 0.77, -1.55, 1.55);
+    } else if (f.k === 'box') StudioUI.marquee(f.x0, f.y0, f.x, f.y);
+    else if (f.k === 'two') this.tTwo();
+    f.lx = f.x; f.ly = f.y;
+  },
+  /** two fingers: spreading them flies in (as the wheel), pinching flies out; sliding both moves the camera with them */
+  tTwo() {
+    const two = [...this.fingers.values()].filter(g => g.k === 'two'), P = this.pinch;
+    if (two.length !== 2 || !P) return;
+    const [a, b] = two, d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, c = this.cam;
+    const f = new THREE.Vector3(-Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), -Math.cos(c.yaw) * Math.cos(c.pitch));
+    const r = new THREE.Vector3(Math.cos(c.yaw), 0, -Math.sin(c.yaw)), u = r.clone().cross(f);
+    const fly = (d - P.d) / innerHeight * 40 * this.speed, pan = 30 * this.speed / innerHeight, px = (mx - P.mx) * pan, py = (my - P.my) * pan;
+    c.x += f.x * fly - r.x * px + u.x * py; c.y += f.y * fly - r.y * px + u.y * py; c.z += f.z * fly - r.z * px + u.z * py;
+    P.d = d; P.mx = mx; P.my = my;
+  },
+  tUp(e) {
+    const f = this.fingers.get(e.pointerId);
+    if (!f) return;
+    this.fingers.delete(e.pointerId);
+    if (f.k === 'drag') { if (this.drag) this.endDrag(); }
+    else if (f.k === 'stick') { this.tStick = null; this.stickV.x = this.stickV.y = 0; StudioUI.drawStick(null); }
+    else if (f.k === 'box') { StudioUI.marquee(null); if (e.type !== 'pointercancel') this.boxSelect(f.x0, f.y0, f.x, f.y, this.tMulti); }
+    else if ((f.k === 'tap' || f.k === 'tapStick') && e.type !== 'pointercancel' && performance.now() - f.t0 < 600) this.tap(f.x, f.y);
+    if (f.k === 'two') { for (const g of this.fingers.values()) if (g.k === 'two') g.k = 'none'; this.pinch = null; }
+  },
+  /** a tap: what's under it selected (Multi on: added or taken off, as Shift); a second tap on it soon after looks at it (F) */
+  tap(x, y) {
+    const id = this.pick(x, y), now = performance.now(), L = this.lastTap;
+    if (id && L && L.id === id && now - L.t < 380) { this.lastTap = null; this.select([id]); this.focus(); Sfx.play('click', 0.3); return; }
+    this.lastTap = { id, t: now };
+    if (id) this.select([id], this.tMulti); else if (!this.tMulti) this.select([]);
+    Sfx.play('click', 0.25);
+  },
+  /** the joystick's corner: the game's own (mobile.js; on the right with Settings' left-handed layout) */
+  inStickZone(x, y) { return Mobile.inStickZone(x / innerWidth, y / innerHeight); },
+  /** every finger let go (in, out, a test) */
+  tLetGo() {
+    if (this.drag) this.endDrag();
+    this.fingers.clear(); this.tStick = null; this.stickV.x = this.stickV.y = 0; this.tUpDown = 0; this.pinch = null;
+    StudioUI.drawStick(null); StudioUI.marquee(null);
+  },
+
   // ---------------------------------------------------------------- Test: walk it as a player
   test() {
     if (this.testing) return;
     const { p } = this.aimPoint(), pl = G.player;
+    this.tLetGo();
     this.testing = true;
     this.camSaved = Object.assign({}, this.cam);
     this.select([]);
@@ -854,7 +1080,8 @@ const Studio = {
     if (this.overlay) this.overlay.visible = false;
     StudioUI.testing(true);
     Input.lock();
-    Chat.system('Testing the map: click to look round, Esc then Stop (or Esc again) to go back to editing.');
+    Chat.system(this.touchUi() ? 'Testing the map: the game\'s touch controls; Stop (at the top) to go back to editing.'
+      : 'Testing the map: click to look round, Esc then Stop (or Esc again) to go back to editing.');
   },
   updateTest(dt) {
     const p = G.player;
