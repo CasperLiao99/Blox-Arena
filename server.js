@@ -1057,8 +1057,17 @@ function sdKids(list) {
   const ids = new Set();
   return Array.isArray(list) ? list.slice(0, SD_INST.max).map(x => sdKid(x, 'part', ids)).filter(Boolean) : [];
 }
-/** a part or a start as the game sent it, checked (null: no good) */
+/** what it's in (a Model's or a Folder's id: game/studio.js sdParent), checked */
+const sdPid = p => (typeof p === 'string' && SD_IID.test(p) ? p : null);
+/** a part, a start, a Model or a Folder as the game sent it, checked (null: no good) */
 function sdItem(v) {
+  // (a Model or a Folder (their ask, 2026-12-21): its name, what it's in, a Model's Scale. Publish leaves them out)
+  if (v && typeof v === 'object' && !Array.isArray(v) && (v.g === 'm' || v.g === 'f')) {
+    const o = { g: v.g, n: typeof v.n === 'string' && v.n.trim() ? v.n.trim().replace(/\s+/g, ' ').slice(0, 32) : v.g === 'm' ? 'Model' : 'Folder' };
+    if (sdPid(v.p)) o.p = v.p;
+    if (v.g === 'm' && sdNum(v.sc, 0.001, 1000) && v.sc !== 1) o.sc = Math.round(v.sc * 1000) / 1000;
+    return o;
+  }
   if (Array.isArray(v)) {
     if (v.length < 9 || v.length > 13) return null;
     const [x, y, z, sx, sy, sz, col, kind, collide, ramp, name, ori, props] = v;
@@ -1081,22 +1090,42 @@ function sdItem(v) {
       if (props.l === 1) pr.l = 1;
       const kids = sdKids(props.k);           // (what's in it: SD_INST)
       if (kids.length) pr.k = kids;
+      if (sdPid(props.p)) pr.p = props.p;      // (in a Model or a Folder)
       if (Object.keys(pr).length) { if (out.length < 11) out[10] = ''; if (out.length < 12) out[11] = 0; out[12] = pr; }
     }
     return out;
   }
-  if (v && typeof v === 'object' && ['a', 'b', 'c', 'd', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10))
-    return { sp: v.sp, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
+  if (v && typeof v === 'object' && ['a', 'b', 'c', 'd', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10)) {
+    const o = { sp: v.sp, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
+    if (sdPid(v.p)) o.p = v.p;
+    return o;
+  }
   return null;
 }
-/** a map's own settings (name, size, sky and ground), changed by m where it's good */
+/* a map's Lighting (their ask, 2026-12-21: "make anything editable"; game/studio.js SD_THEME, what game/world.js load
+   reads): colours, numbers from lo to hi, on/off. null: back to the game's own */
+const SD_THEME = { skyTop: 'col', skyHorizon: 'col', ground: 'col', fog: 'col', hemiSky: 'col', hemiGround: 'col',
+  fogNear: [0, 2000], fogFar: [10, 4000], sun: [0, 6], hemi: [0, 3], clouds: 'bool', roofShadow: 'bool' };
+/** a map's own settings (name, size, its Lighting), changed by m where it's good */
 function sdMeta(m, old) {
   const o = old || { name: 'New map', size: [80, 80], theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' } };
   const out = { name: o.name, size: o.size.slice(), theme: Object.assign({}, o.theme) };
   if (!m || typeof m !== 'object') return out;
   if (typeof m.name === 'string' && m.name.trim()) out.name = m.name.trim().replace(/\s+/g, ' ').slice(0, 24);
   if (Array.isArray(m.size) && m.size.length === 2 && m.size.every(n => sdNum(n, 20, 400))) out.size = m.size.map(n => Math.round(n));
-  if (m.theme && typeof m.theme === 'object') for (const k of ['skyTop', 'skyHorizon', 'ground']) if (typeof m.theme[k] === 'string' && SD_HEX.test(m.theme[k])) out.theme[k] = m.theme[k].toLowerCase();
+  const th = m.theme;
+  if (th && typeof th === 'object') {
+    for (const [k, ty] of Object.entries(SD_THEME)) {
+      if (!(k in th)) continue;
+      const v = th[k];
+      if (v === null) { if (k !== 'skyTop' && k !== 'skyHorizon' && k !== 'ground') delete out.theme[k]; }
+      else if (ty === 'col') { if (typeof v === 'string' && SD_HEX.test(v)) out.theme[k] = v.toLowerCase(); }
+      else if (ty === 'bool') { if (typeof v === 'boolean') out.theme[k] = v; }
+      else if (sdNum(v, ty[0], ty[1])) out.theme[k] = Math.round(v * 1000) / 1000;
+    }
+    // (a built-in map's sun's way, kept as it came)
+    if (Array.isArray(th.sunDir) && th.sunDir.length === 3 && th.sunDir.every(n => sdNum(n, -1, 1))) out.theme.sunDir = th.sunDir.slice();
+  }
   return out;
 }
 const sdOf = p => (p.sd ? sdDrafts.get(p.sd) || null : null);
@@ -1134,29 +1163,92 @@ function sdLater(s) {
   if (s.saveT) sdSave(s, true);
   setTimeout(() => { if (!s.members.size && !s.saveT && sdDrafts.get(s.d.id) === s) sdDrafts.delete(s.d.id); }, 60000);
 }
-/** an entry in a draft's history ({ k: 'new' | 'edit' | 'pub' | 'unpub', by, at, ... }), numbered (i), the last SD_LOG kept;
-    to everyone with it open */
-function sdLog(s, e) {
+/* Restorable history (their ask, 2026-12-21: "I want the history restoreable"): an entry that starts something (a new
+   run of someone's changes, a publish, a restore, the map's start) keeps the map as it was right then (its pre: a
+   snapshot's number), gzipped in cmap:s:<map>:<n>, so the Studio's Map History and Create's History can put the draft
+   back to it. Only the last SD_SNAPS are kept (an older entry: no Restore); a restore is in the history too, with the map
+   from before it, so it can be undone the same way */
+const SD_SNAPS = 30;
+/** the map as it is now, as a snapshot keeps it */
+const sdBody = s => JSON.stringify({ items: [...s.items], meta: s.d.meta });
+/** entry e: body (sdBody) kept as how the map was then (e.pre); the same as the last kept: that one */
+function sdSnap(s, e, body) {
+  const d = s.d, snaps = Array.isArray(d.snaps) ? d.snaps : (d.snaps = []);
+  const h = crypto.createHash('sha1').update(body).digest('base64').slice(0, 16), last = snaps[snaps.length - 1];
+  if (last && last.h === h) { e.pre = last.n; return; }
+  const n = d.snN = (d.snN | 0) + 1;
+  snaps.push({ n, h, at: Date.now() });
+  e.pre = n;
+  Store.set(`cmap:s:${d.id}:${n}`, zlib.gzipSync(body).toString('base64')).catch(err => log('map snapshot not saved: ' + err.message));
+  // (the oldest out, and any no entry points at now)
+  const used = new Set((d.log || []).map(x => x.pre).concat(n));
+  for (let j = snaps.length - 1, kept = 0; j >= 0; j--) {
+    const o = snaps[j];
+    if (used.has(o.n) && kept < SD_SNAPS) { kept++; continue; }
+    snaps.splice(j, 1);
+    Store.del(`cmap:s:${d.id}:${o.n}`).catch(() => {});
+    for (const x of d.log || []) if (x.pre === o.n) delete x.pre;
+  }
+}
+/** an entry in a draft's history ({ k: 'new' | 'edit' | 'pub' | 'unpub' | 'restore', by, at, ... }), numbered (i), the last
+    SD_LOG kept; to everyone with it open. body: the map as it was then (sdBody), to restore it to */
+function sdLog(s, e, body) {
   const d = s.d, log = Array.isArray(d.log) ? d.log : (d.log = []);
   e.i = d.logN = (d.logN | 0) + 1;
+  if (body) sdSnap(s, e, body);
   log.push(e);
   if (log.length > SD_LOG) log.splice(0, log.length - SD_LOG);
   sdSend(s, { t: 'sd_hist', id: d.id, e });
 }
-/** someone's changes in the history: one entry for an editor's changes close together (n: how many, as Undo counts them;
-    t0 to at: when), moved to the end as it grows; a publish between starts a new one */
-function sdLogEdit(s, by, steps) {
-  const d = s.d, log = Array.isArray(d.log) ? d.log : (d.log = []), now = Date.now();
+/** where by's changes now go in the history: the entry (its index) of theirs they join, or -1: a new one */
+function sdEditAt(s, by) {
+  const log = Array.isArray(s.d.log) ? s.d.log : [], now = Date.now();
   for (let j = log.length - 1; j >= 0 && j >= log.length - 12; j--) {
     const e = log[j];
-    if (e.k === 'pub' || e.k === 'unpub') break;
+    if (e.k === 'pub' || e.k === 'unpub' || e.k === 'restore') break;
     if (e.k !== 'edit' || e.by !== by || now - e.at > SD_MERGE_MS) continue;
+    return j;
+  }
+  return -1;
+}
+/** someone's changes in the history: one entry for an editor's changes close together (n: how many, as Undo counts them;
+    t0 to at: when), moved to the end as it grows; a publish between starts a new one. pre: the map from before them
+    (sdBody), for a new one's Restore */
+function sdLogEdit(s, by, steps, pre) {
+  const d = s.d, log = Array.isArray(d.log) ? d.log : (d.log = []), now = Date.now(), j = sdEditAt(s, by);
+  if (j >= 0) {
+    const e = log[j];
     e.at = now; e.n += steps;
     if (j !== log.length - 1) { log.splice(j, 1); log.push(e); }
     if (steps) sdSend(s, { t: 'sd_hist', id: d.id, e });
     return;
   }
-  sdLog(s, { k: 'edit', by, at: now, t0: now, n: steps });
+  sdLog(s, { k: 'edit', by, at: now, t0: now, n: steps }, pre || null);
+}
+/** the draft put back to how it was at entry i of its history (its pre); null, or what went wrong */
+async function sdRestore(s, i, by) {
+  const d = s.d, e = (d.log || []).find(x => x.i === i);
+  if (!e || !e.pre) return 'That point in the history can\'t be restored any more.';
+  const raw = await Store.get(`cmap:s:${d.id}:${e.pre}`).catch(() => null);
+  let o = null;
+  try { o = raw && JSON.parse(zlib.gunzipSync(Buffer.from(raw, 'base64')).toString('utf8')); } catch (err) { o = null; }
+  if (!o || !Array.isArray(o.items)) return 'That point in the history can\'t be restored any more.';
+  if (sdDrafts.get(d.id) !== s) return 'That map is gone.';
+  const items = [];
+  for (const x of o.items) {
+    if (!Array.isArray(x) || typeof x[0] !== 'string' || !SD_IID.test(x[0])) continue;
+    const v = sdItem(x[1]);
+    if (v) items.push([x[0], v]);
+  }
+  const pre = sdBody(s), at = Date.now(), when = e.k === 'edit' ? e.t0 || e.at : e.at;
+  s.items = new Map(items);
+  d.meta = sdMeta(o.meta, null);
+  d.rev++; d.at = at; d.by = by;
+  sdLog(s, { k: 'restore', by, at, to: i, toK: e.k, toAt: when, toBy: e.by || null }, pre);
+  sdSend(s, { t: 'sd_reset', id: d.id, items, meta: d.meta, rev: d.rev, by, when });
+  sdSave(s);
+  log(`${by} restored map ${d.id} to how it was at ${new Date(when).toISOString()}`);
+  return null;
 }
 /** a draft's history, for the Map Studio's list (game/studioui.js) */
 async function sdHist(p, m) {
@@ -1187,7 +1279,7 @@ async function sdOpen(p, m) {
     const by = p.dn || p.name, at = Date.now(), base = typeof init.base === 'string' && SD_ID.test(init.base) ? init.base : null;
     const d = { id, base, meta: sdMeta(init.meta), items, rev: 0, by, at, made: { by, at }, log: [], logN: 0 };
     s = sdDrafts.get(id);
-    if (!s) { s = { d, items: new Map(items), members: new Map(), saveT: null }; sdDrafts.set(id, s); sdLog(s, { k: 'new', by, at, base }); sdSave(s, true); log(`${p.name} started map ${id} in the studio`); }
+    if (!s) { s = { d, items: new Map(items), members: new Map(), saveT: null }; sdDrafts.set(id, s); sdLog(s, { k: 'new', by, at, base }, sdBody(s)); sdSave(s, true); log(`${p.name} started map ${id} in the studio`); }
   }
   if (p.conn.dead || !conns.has(p.conn)) return;
   const used = new Set([...s.members.values()].map(w => w.c));
@@ -1205,6 +1297,8 @@ function sdOps(p, m) {
   if (!s || !Array.isArray(m.ops) || m.ops.length > 2000) return;
   const done = [];
   let full = false;
+  // (the start of someone's new run of changes: the map from before it, for its Restore)
+  const pre = sdEditAt(s, p.dn || p.name) < 0 ? sdBody(s) : null;
   for (const op of m.ops) {
     if (!Array.isArray(op)) continue;
     const k = op[0], iid = op[1];
@@ -1223,7 +1317,7 @@ function sdOps(p, m) {
   if (full) p.conn.send({ t: 'sd_err', text: `A map holds ${SD_MAX} parts at most.` });
   if (done.length) {
     s.d.rev++; s.d.at = Date.now(); s.d.by = p.dn || p.name;
-    sdLogEdit(s, s.d.by, m.st === undefined ? 1 : Math.min(50, Math.max(0, m.st | 0)));
+    sdLogEdit(s, s.d.by, m.st === undefined ? 1 : Math.min(50, Math.max(0, m.st | 0)), pre);
     sdSave(s);
   }
   sdSend(s, { t: 'sd_op', by: p.id, seq: m.seq | 0, ops: done, rev: s.d.rev });
@@ -1257,15 +1351,18 @@ async function sdPublish(p, m) {
   let mx = 10, mz = 10;            // (how far out it reaches: its size, for its picture, its ground and its bots. No edge: open)
   for (const v of s.items.values()) {
     if (Array.isArray(v)) {
-      // (no names but those; a turned part's orientation, its other properties)
+      // (no names but those; a turned part's orientation, its other properties (not what Model or Folder it's in: the
+      // Studio's alone))
       const b = v.slice(0, 10), nm = typeof v[10] === 'string' && tpTo.has(v[10]) ? v[10] : 0;
       if (nm) b[10] = nm;
       if (Array.isArray(v[11])) { b[10] = nm; b[11] = v[11]; }
-      if (v[12]) { b[10] = nm; b[11] = Array.isArray(v[11]) ? v[11] : 0; b[12] = v[12]; }
+      let pr = v[12];
+      if (pr && pr.p) { pr = Object.assign({}, pr); delete pr.p; if (!Object.keys(pr).length) pr = null; }
+      if (pr) { b[10] = nm; b[11] = Array.isArray(v[11]) ? v[11] : 0; b[12] = pr; }
       boxes.push(b);
       const r = Array.isArray(v[11]) ? Math.hypot(v[3], v[4], v[5]) / 2 : 0;
       mx = Math.max(mx, Math.abs(v[0]) + (r || v[3] / 2)); mz = Math.max(mz, Math.abs(v[2]) + (r || v[5] / 2));
-    } else { sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw }); mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
+    } else if (v && sp[v.sp]) { sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw }); mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
   }
   const size = [Math.ceil(mx * 2 + 4), Math.ceil(mz * 2 + 4)];
   if (!place && (!sp.a.length || !sp.b.length)) { p.conn.send({ t: 'sd_err', text: 'Place a blue and a red start first.' }); return; }
@@ -1286,7 +1383,7 @@ async function sdPublish(p, m) {
   cmapList = cmapList.filter(e => e.id !== d.id).concat({ id: d.id, name: def.name, rev, by: def.by, at, base: def.base });
   await Store.set('cmap:list', cmapList);
   cmapsTell({ by: p.dn || p.name, pub: d.id });
-  sdLog(s, { k: 'pub', by: def.by, at, rev, n: boxes.length });
+  sdLog(s, { k: 'pub', by: def.by, at, rev, n: boxes.length }, sdBody(s));          // (the version published, to restore)
   sdSave(s);
   log(`${p.name} published map ${d.id} (${def.name}: ${boxes.length} parts)`);
 }
@@ -1309,6 +1406,9 @@ async function sdDelete(p, m) {
   if (!id) return;
   const s = sdDrafts.get(id);
   if (s) { clearTimeout(s.saveT); s.saveT = null; for (const o of [...s.members.keys()]) { o.conn.send({ t: 'sd_gone', id, by: p.dn || p.name }); o.sd = null; } sdDrafts.delete(id); }
+  // (its history's snapshots too)
+  const old = s ? s.d : await Store.get('cmap:d:' + id).catch(() => null);
+  for (const o of (old && Array.isArray(old.snaps) ? old.snaps : [])) Store.del(`cmap:s:${id}:${o.n}`).catch(() => {});
   await Store.del('cmap:d:' + id).catch(() => {});
   const e = sdIdx.find(x => x.id === id);
   if (e) sdIndexSet({ id }, true);
@@ -1659,6 +1759,11 @@ function onMessage(p, text) {
     case 'sd_unpub': if (isStaff(p)) sdUnpublish(p, m).catch(e => log('unpublish: ' + e.message)); break;
     case 'sd_hist': if (isStaff(p)) sdHist(p, m).catch(e => log('map history: ' + e.message)); break;
     case 'sd_del': if (p.role === 'owner') sdDelete(p, m).catch(e => log('map delete: ' + e.message)); break;
+    case 'sd_restore': {   // the open map put back to how it was at its history's entry m.i (sdRestore)
+      const s = isStaff(p) && sdOf(p);
+      if (s) sdRestore(s, m.i | 0, p.dn || p.name).then(err => { if (err && !p.conn.dead) p.conn.send({ t: 'sd_err', text: err }); }, e => log('map restore: ' + e.message));
+      break;
+    }
     case 'sd_chat': {   // Team Create's chat (their ask, 2026-12-17: Roblox Studio's): to everyone with that map open
       const s = sdOf(p);
       if (!s || now - (p.chatT || 0) < 400) return;
@@ -2934,6 +3039,16 @@ const SOCIAL = {
     const sd = await sdLoad(id);
     if (sd && !sd.members.size) sdLater(sd);
     return { ok: true, id, log: sd ? sd.d.log || [] : [], made: sd ? sd.d.made || null : null };
+  },
+  /** a map's draft put back to how it was at its history's entry ({id, i}: sdRestore); anyone with it open sees it at once */
+  async maprestore(me, m) {
+    if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
+    const id = typeof m.id === 'string' && SD_ID.test(m.id) ? m.id : null;
+    const s = id && await sdLoad(id);
+    if (!s) return no('No such map.');
+    const err = await sdRestore(s, m.i | 0, shownName(me));
+    if (!s.members.size) { if (s.saveT) sdSave(s, true); sdLater(s); }
+    return err ? no(err) : { ok: true, log: s.d.log || [] };
   },
   /** a published map out of the game ({id}; a game's own map: the original back) */
   async mapunpub(me, m) {

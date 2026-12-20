@@ -152,22 +152,47 @@
   async function history(id) {
     const d = (st.drafts || []).find(e => e.id === id), name = d ? d.name : id;
     const box = modal(`<h2>History <span class="c">${esc(name)}</span></h2><div class="cr-hl"><div class="spin"></div></div>`
-      + '<div class="hint">Who started it, who changed it and how much (as Undo counts them), who published it: the last 150.</div>', true);
+      + '<div class="hint">Who started it, who changed it and how much (as Undo counts them), who published it: the last 150. Restore puts the map back as it was then (anyone editing it sees that at once); it\'s in the history too, so it can be undone the same way.</div>', true);
     const r = await call('maphist', { id });
     const list = $('.cr-hl', box);
     if (!list) return;
     if (!r.ok) { list.innerHTML = `<div class="empty">${esc(r.error || 'That didn\'t work.')}</div>`; return; }
     const built = st.built || [];
     const by = n => `<b>${esc(n || 'Someone')}</b>`;
+    // (Restore (their ask, 2026-12-21: "I want the history restoreable"): an entry the server kept the map from, e.pre)
+    const tip = e => {
+      const t = when(e.k === 'edit' ? e.t0 || e.at : e.at);
+      return e.k === 'pub' ? `Put the map back as it was published${e.rev ? ` (version ${e.rev})` : ''}, ${t}` : e.k === 'new' ? `Put the map back as it was when it was started, ${t}`
+        : e.k === 'restore' ? `Put the map back as it was before this restore, ${t}` : `Put the map back as it was before ${e.by || 'these'}'s changes, ${t}`;
+    };
     const line = e => {
       const base = e.base ? (built.find(m => m.id === e.base) || {}).name : null;
       const what = e.k === 'new' ? `${by(e.by)} started it${base ? ' from ' + esc(base) : ''}` : e.k === 'pub' ? `${by(e.by)} published it${e.rev ? ` (version ${e.rev})` : ''}`
-        : e.k === 'unpub' ? `${by(e.by)} took it out of the game` : `${by(e.by)} changed it${e.n ? `: ${e.n} ${e.n === 1 ? 'change' : 'changes'}` : ''}`;
-      return `<div class="cr-he ${esc(e.k)}"><i></i><div><div>${what}</div><span title="${esc(when(e.at))}">${ago(e.at)} · ${esc(when(e.at))}</span></div></div>`;
+        : e.k === 'unpub' ? `${by(e.by)} took it out of the game` : e.k === 'restore' ? `${by(e.by)} restored it to how it was ${esc(when(e.toAt))}`
+          : `${by(e.by)} changed it${e.n ? `: ${e.n} ${e.n === 1 ? 'change' : 'changes'}` : ''}`;
+      const rs = e.pre ? `<button class="cr-rs" data-i="${e.i}" title="${esc(tip(e))}">Restore</button>` : '';
+      return `<div class="cr-he ${esc(e.k)}"><i></i><div><div>${what}</div><span title="${esc(when(e.at))}">${ago(e.at)} · ${esc(when(e.at))}</span></div>${rs}</div>`;
     };
-    const L = (r.log || []).slice().reverse();
-    const made = r.made && !(r.log || []).some(e => e.k === 'new') ? `<div class="cr-he new"><i></i><div><div>${by(r.made.by)} started it</div><span>${esc(when(r.made.at))}</span></div></div>` : '';
-    list.innerHTML = L.length || made ? L.map(line).join('') + made : '<div class="empty">Nothing yet: changes and publishes show here.</div>';
+    const draw = log => {
+      const L = (log || []).slice().reverse();
+      const made = r.made && !(log || []).some(e => e.k === 'new') ? `<div class="cr-he new"><i></i><div><div>${by(r.made.by)} started it</div><span>${esc(when(r.made.at))}</span></div></div>` : '';
+      list.innerHTML = L.length || made ? L.map(line).join('') + made : '<div class="empty">Nothing yet: changes and publishes show here.</div>';
+      list.querySelectorAll('.cr-rs').forEach(b => {
+        b.onclick = () => {
+          const e = (log || []).find(x => x.i === +b.dataset.i);
+          if (!e) return;
+          const ok = modal(`<h2>Restore?</h2><div class="sub">${esc(tip(e))}. Anyone editing it sees that at once; it's not in the game till someone publishes it. It's in the history too, so it can be undone the same way.</div><div class="macts"><button class="btn dark" data-x>Cancel</button><button class="btn" data-go>Restore</button></div>`);
+          $('[data-x]', ok).onclick = () => ok.close();
+          $('[data-go]', ok).onclick = async ev => {
+            ev.target.disabled = true;
+            const rr = await call('maprestore', { id, i: e.i });
+            ok.close();
+            if (said(rr, 'Restored: open it in the Map Studio to see it.')) draw(rr.log);
+          };
+        };
+      });
+    };
+    draw(r.log);
   }
   function ask(text, ok, fn, red) {
     const box = modal(`<h2>${esc(ok)}?</h2><div class="sub">${esc(text)}</div><div class="macts"><button class="btn dark" data-x>Cancel</button><button class="btn${red ? ' red' : ''}" data-go>${esc(ok)}</button></div>`);
@@ -337,6 +362,11 @@ const CREATE_CSS = `
   .cr-he.edit > i { background: rgb(76,174,255); } .cr-he.pub > i { background: rgb(85,255,127); box-shadow: 0 0 6px rgb(85,255,127); }
   .cr-he.unpub > i { background: rgb(255,85,127); } .cr-he.new > i { background: rgb(255,200,60); }
   .cr-he span { font-size: 11px; color: var(--fg3); }
+  .cr-he > div { flex: 1; min-width: 0; }
+  .cr-he.restore > i { background: rgb(192,132,252); box-shadow: 0 0 6px rgb(192,132,252); }
+  .cr-rs { flex: none; align-self: center; height: 28px; padding: 0 10px; border: 2px solid var(--line); border-radius: 7px; background: var(--well); color: var(--fg);
+    font: 800 12px Montserrat, sans-serif; cursor: pointer; text-shadow: var(--ts); transition: background .12s var(--sine); }
+  .cr-rs:hover { background: var(--sel); }
   main.calm .cr-card, main.calm .mm-row { animation: none; }      /* (drawn again: they don't come in again, site.js calm) */
   .mm-list { display: grid; gap: 10px; }
   .mm-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 12px; padding: 10px; border-radius: 8px; background: var(--well); animation: pop .3s var(--back) backwards;

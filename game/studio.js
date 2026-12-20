@@ -47,14 +47,20 @@
 const SD_MATS = MAT_LIST.map(m => [m.k, m.n]);
 const SD_SWATCH = ['#ffffff', '#eef0f3', '#c4cad2', '#7b8592', '#2f3540', '#111418', '#ff5a52', '#c0563f', '#e8481a', '#f2b134', '#ffd24a', '#fff4c2',
   '#41d67a', '#3f9b4b', '#4a9a6a', '#3d8bff', '#3f7fc0', '#22d3ee', '#bfe3ff', '#c084fc', '#fb7185', '#7a5230', '#d9a23a', '#e3ddd2'];
-const SD_SNAPS = [0, 0.1, 0.25, 0.5, 1, 2, 4];
+/* Studs (their ask, 2026-12-21: "use studs instead of meters"): the Studio shows and takes every length in studs, as
+   Roblox Studio does; the maps keep the game's units (core.js: 1 stud = 0.5 units), so nothing already built changes */
+const SD_STUD = 2;                // studs a unit
+const sdStud = u => Math.round(u * SD_STUD * 1000) / 1000;
+/** the Move step's ▼ list, in studs (Roblox Studio's own is 1 stud) */
+const SD_SNAPS = [0, 0.2, 0.5, 1, 2, 4, 8];
 /** the Rotate tool's steps, in degrees (0: any angle); Roblox Studio's own is 15 */
 const SD_TURNS = [0, 1, 5, 15, 30, 45, 90];
 /** the Snap to Grid boxes (studioui.js): any step can be typed, from min to max, dp places kept; list: the ▼'s (0: Off).
-    on: the step in use (0: off), v: the one in the box, kept while it's off */
+    on: the step in use (0: off), v: the one in the box, kept while it's off. Both kept in the game's units (radians' degrees
+    for Rotate); k: what one of them is in the box's unit (Move: studs) */
 const SD_SNAPBOX = {
-  turn: { n: 'Rotate', unit: '°', min: 0.1, max: 180, dp: 2, list: SD_TURNS, on: 'turnSnap', v: 'turnV' },
-  snap: { n: 'Move', unit: ' m', min: 0.01, max: 64, dp: 3, list: SD_SNAPS, on: 'snap', v: 'snapV' }
+  turn: { n: 'Rotate', unit: '°', min: 0.1, max: 180, dp: 2, k: 1, list: SD_TURNS, on: 'turnSnap', v: 'turnV' },
+  snap: { n: 'Move', unit: ' studs', min: 0.01, max: 128, dp: 3, k: SD_STUD, list: SD_SNAPS, on: 'snap', v: 'snapV' }
 };
 const SD_NEW_SIZE = 90;           // a new map's first floor (its walls round it: parts like any other)
 const SD_EDGE_H = 120;           // a built-in map's old edge as walls you can't see: how tall (it had none: nothing went over it)
@@ -73,7 +79,19 @@ const SD_INSERT = {
   ramp: { n: 'Ramp', g: 'Ready-made', ic: 'ramp', v: [4, 2, 6, '#d5dae1', 'tile', true, '+z'] },
   light: { n: 'Light strip', g: 'Ready-made', ic: 'part', v: [4, 0.12, 0.4, '#fff4c2', 'neon', false, 0] },
   glass: { n: 'Window', g: 'Ready-made', ic: 'part', v: [4, 3, 0.2, '#bfe3ff', 'glass', true, 0], p: { t: 0.6 } },
-  invis: { n: 'Invisible Wall', g: 'Ready-made', ic: 'part', v: [8, 12, 1, '#ffffff', 'smooth', true, 0], p: { t: 1 } }
+  invis: { n: 'Invisible Wall', g: 'Ready-made', ic: 'part', v: [8, 12, 1, '#ffffff', 'smooth', true, 0], p: { t: 1 } },
+  // (parts with objects in them, ready to go (k: its objects). The lobby's range entrance (their ask, 2026-12-21: "add
+  // lobby's shooting range entrance as a part like default part"): the whole of it as a Model (many: its parts, maps.js
+  // rangeEntrance), or just its door, an invisible part that's walked into for the Shooting Range)
+  rentr: { n: 'Range Entrance', g: 'Ready-made', ic: 'model', many: () => rangeEntrance(0, 0) },
+  rdoor: { n: 'Range Door', g: 'Ready-made', ic: 'prompt', v: [4.2, 3, 5.2, '#47c6ff', 'smooth', false, 0], p: { t: 1, cs: 0 },
+    k: () => [Object.assign(Inst.make('ProximityPrompt'), { at: 'Shooting Range', act: 'range', trig: 'touch' })] },
+  sign: { n: 'Sign', g: 'Ready-made', ic: 'sgui', v: [3, 1, 0.1, '#151a24', 'smooth', false, 0],
+    k: () => [Object.assign(Inst.make('SurfaceGui'), { k: [Object.assign(Inst.make('TextLabel'), { t: 'SIGN', bt: 1, st: 0.4 })] })] },
+  btext: { n: 'Floating Text', g: 'Ready-made', ic: 'bgui', v: [0.5, 0.5, 0.5, '#ffffff', 'smooth', false, 0], p: { t: 1, cs: 0 },
+    k: v => [Object.assign(Inst.make('BillboardGui', v), { sz: [4, 1.2], k: [Object.assign(Inst.make('TextLabel'), { t: 'Text', bt: 1, st: 0 })] })] },
+  lamp: { n: 'Lamp', g: 'Ready-made', ic: 'bulb', v: [0.6, 0.6, 0.6, '#fff4c2', 'neon', false, 0], p: { s: 'ball' },
+    k: () => [Inst.make('PointLight')] }
 };
 /** a part's shape as the Studio names it: block, ball, cyl, wedge (a ramp) or cw */
 const sdShape = v => (sdIsPart(v) ? (v[12] && v[12].s) || (v[9] ? 'wedge' : 'block') : null);
@@ -134,6 +152,52 @@ const SD_AXC = ['#ff4d5e', '#46d36a', '#3d8bff'];
 /** a corner's sides (x, y, z: -1 or 1), in the order the selection box's edges join them */
 const SD_CORNERS = [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1], [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]];
 const sdIsPart = v => Array.isArray(v);
+/* Models and Folders (their ask, 2026-12-21: "add folder model", Roblox Studio's): { g: 'm' a Model | 'f' a Folder, n: its
+   Name, p?: what it's in }. A part says what it's in with its properties' p, a start with its own p (none: the Workspace).
+   A Model moves, scales (evenly, as Roblox's) and turns as one, and a click on any of its parts in the 3D view selects it
+   (Alt: just the part); a Folder only keeps things together. Neither reaches the game: Publish leaves them out */
+const sdIsGroup = v => !!v && !Array.isArray(v) && (v.g === 'm' || v.g === 'f');
+const sdIsStart = v => !!v && !Array.isArray(v) && typeof v.sp === 'string';
+/** what it's in (a Model's or a Folder's id), or null: the Workspace */
+const sdParent = v => (Array.isArray(v) ? (v[12] && typeof v[12].p === 'string' ? v[12].p : null) : v && typeof v.p === 'string' ? v.p : null);
+/** it (a copy), in pid (null: the Workspace) */
+function sdWithParent(v, pid) {
+  if (sdIsPart(v)) return sdWithProps(v, { p: pid || null });
+  const n = Object.assign({}, v);
+  if (pid) n.p = pid; else delete n.p;
+  return n;
+}
+const SD_GROUPS = { m: { n: 'Model', ic: 'model' }, f: { n: 'Folder', ic: 'folder' } };
+/* a map's Lighting (their ask, 2026-12-21: "make anything editable"): what world.js load() reads of a map's theme, each
+   with its kind (col: a colour, num: lo..hi, studs: a length in units shown in studs, bool) and what it is when the map
+   doesn't say (world.js's own). The server's sdMeta checks the same (SD_THEME there) */
+const SD_THEME = {
+  skyTop: { n: 'Sky Top', k: 'col', d: '#4a86d8' },
+  skyHorizon: { n: 'Sky Horizon', k: 'col', d: '#dbe8f5' },
+  ground: { n: 'Baseplate', k: 'col', d: '#bfc2c0' },
+  clouds: { n: 'Clouds', k: 'bool', d: true },
+  fog: { n: 'Fog Color', k: 'col', d: '' },
+  fogNear: { n: 'Fog Start', k: 'studs', lo: 0, hi: 2000, d: 80 },
+  fogFar: { n: 'Fog End', k: 'studs', lo: 10, hi: 4000, d: 210 },
+  sun: { n: 'Sun Brightness', k: 'num', lo: 0, hi: 6, d: 2 },
+  hemi: { n: 'Ambient', k: 'num', lo: 0, hi: 3, d: 0.55 },
+  hemiSky: { n: 'Ambient Sky', k: 'col', d: '#d6e6ff' },
+  hemiGround: { n: 'Ambient Ground', k: 'col', d: '#a89f92' },
+  roofShadow: { n: 'Roof Shadows', k: 'bool', d: false }
+};
+/** a theme with only what the Studio edits (sunDir and the rest a built-in map has are kept too) */
+function sdThemeOf(th) {
+  const o = {};
+  for (const [k, f] of Object.entries(SD_THEME)) {
+    const v = th[k];
+    if (v === undefined || v === null || v === '') continue;
+    if (f.k === 'col' && typeof v === 'string') o[k] = v.toLowerCase();
+    else if (f.k === 'bool') { if (!!v !== f.d) o[k] = !!v; }
+    else if (typeof v === 'number' && Number.isFinite(v)) o[k] = clamp(v, f.lo, f.hi);
+  }
+  if (Array.isArray(th.sunDir) && th.sunDir.length === 3 && th.sunDir.every(Number.isFinite)) o.sunDir = th.sunDir.slice();
+  return o;
+}
 const sdNewId = () => Math.random().toString(36).slice(2, 8) + (Studio.idN++).toString(36);
 const sdR = v => Math.round(v * 1000) / 1000;
 /** an angle in degrees as a part keeps it: -180 up to 180, to a thousandth (the server's sdDeg is the same) */
@@ -231,9 +295,9 @@ const Studio = {
   setSnap(f, n, on) {
     const b = SD_SNAPBOX[f];
     if (!b) return;
-    if (typeof n === 'number' && Number.isFinite(n)) {
+    if (typeof n === 'number' && Number.isFinite(n)) {        // (n: in the box's unit, studs for Move)
       if (n <= 0) this[b.on] = 0;
-      else { const p = 10 ** b.dp; this[b.v] = this[b.on] = Math.round(clamp(n, b.min, b.max) * p) / p; }
+      else { const p = 10 ** b.dp; this[b.v] = this[b.on] = Math.round(clamp(n, b.min, b.max) * p) / p / b.k; }
     } else if (typeof on === 'boolean') this[b.on] = on ? this[b.v] : 0;
     try { localStorage.setItem('bloxarena.sdsnap', JSON.stringify({ snap: this.snap, turnSnap: this.turnSnap, snapV: this.snapV, turnV: this.turnV })); } catch (e) { /* ignore */ }
   },
@@ -244,7 +308,7 @@ const Studio = {
     if (!o || typeof o !== 'object') return;
     for (const b of Object.values(SD_SNAPBOX)) {
       const v = +o[b.v], on = +o[b.on];
-      if (Number.isFinite(v) && v >= b.min && v <= b.max) this[b.v] = v;
+      if (Number.isFinite(v) && v >= b.min / b.k - 1e-9 && v <= b.max / b.k) this[b.v] = v;
       if (Number.isFinite(on)) this[b.on] = on > 0 ? this[b.v] : 0;
     }
   },
@@ -259,6 +323,7 @@ const Studio = {
       case 'sd_who': this.onWho(m); break;
       case 'sd_saved': this.saved = true; StudioUI.status(); StudioUI.histSaved(); break;
       case 'sd_hist': StudioUI.onHist(m); break;
+      case 'sd_reset': this.onReset(m); break;
       case 'sd_chat': StudioUI.onChat(m); break;
       case 'sd_err': Sfx.play('empty', 0.6); StudioUI.flash(String(m.text || 'Something went wrong.'), 'err'); StudioPage.fail(String(m.text || '')); break;
       case 'sd_gone': if (this.on && m.id === this.id) this.leave(true, `${m.by} deleted this map.`); break;
@@ -273,7 +338,7 @@ const Studio = {
   },
   /** a built-in map as a draft's start: its parts and starts under new ids */
   initFrom(map) {
-    const items = [];
+    const items = [], models = new Map();
     // (each colour as #rrggbb, each size at least 0.01: what the server takes)
     for (const b of map.boxes) {
       const v = [b[0], b[1], b[2], Math.max(0.01, b[3]), Math.max(0.01, b[4]), Math.max(0.01, b[5]), '#' + new THREE.Color(b[6]).getHexString(), b[7] || 'stud', b[8] !== false, b[9] || 0];
@@ -283,6 +348,12 @@ const Studio = {
       if (b[12] && typeof b[12] === 'object') {
         const pr = JSON.parse(JSON.stringify(b[12]));
         if (pr.k) { const k = instCleanList(pr.k); pr.k = k.length ? k : null; }      // (every property there: instances.js)
+        // (g: a built-in map's Model it's in, by name (maps.js rangeEntrance): one Model here)
+        if (typeof pr.g === 'string' && pr.g) {
+          if (!models.has(pr.g)) { const gid = sdNewId(); models.set(pr.g, gid); items.push([gid, { g: 'm', n: pr.g.slice(0, 32) }]); }
+          pr.p = models.get(pr.g);
+        }
+        pr.g = null;
         n = sdWithProps(n, pr);
       }
       items.push([sdNewId(), n]);
@@ -300,7 +371,9 @@ const Studio = {
       for (const [x, z, sx, sz, n] of [[0, -hz - T / 2, 2 * hx + 2 * T, T, 'North'], [0, hz + T / 2, 2 * hx + 2 * T, T, 'South'], [-hx - T / 2, 0, T, 2 * hz, 'West'], [hx + T / 2, 0, T, 2 * hz, 'East']])
         items.push([sdNewId(), [x, Hh / 2 - 2, z, sx, Hh, sz, '#ffffff', 'smooth', true, 0, 'Invisible Wall ' + n, 0, { t: 1, l: 1 }]]);
     }
-    return { base: MapStore.built[map.id] ? map.id : null, meta: { name: map.name, theme: { skyTop: map.theme.skyTop || '#4a86d8', skyHorizon: map.theme.skyHorizon || '#dbe8f5', ground: map.theme.ground || '#bfc2c0' } }, items };
+    // (its lighting as it is: the fog, the sun, the light from the sky, all of it editable now: Lighting, their ask 2026-12-21)
+    const th = Object.assign({ skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' }, map.theme);
+    return { base: MapStore.built[map.id] ? map.id : null, meta: { name: map.name, theme: sdThemeOf(th) }, items };
   },
   /** a new map's start: a floor, walls round it, five starts a side. (No size to pick: build as far out as you like, their
       ask, 2026-12-17; these are parts like any other) */
@@ -348,6 +421,21 @@ const Studio = {
     if (m.ops && m.ops.length) this.saved = false;
     this.refreshView(!!meta);
   },
+  /** someone restored the map to how it was at a point in its history (their ask, 2026-12-21: "I want the history
+      restoreable"): the whole map as the server has it now. Undo can't reach back past it (restoring again can) */
+  onReset(m) {
+    if (!this.on || m.id !== this.id) return;
+    if (this.drag) { this.drag = null; StudioUI.turnTip(null); }
+    this.doc = new Map(Array.isArray(m.items) ? m.items : []);
+    this.metaDoc = m.meta; this.meta = m.meta; this.rev = m.rev | 0;
+    this.pend = []; this.hist = []; this.fut = []; this.obj = null;
+    this.view = new Map(this.doc);
+    this.sel = this.sel.filter(id => this.view.has(id));
+    this.saved = false;
+    this.loadWorld();
+    StudioUI.renderTop(); StudioUI.render();
+    StudioUI.flash(`${m.by || 'Someone'} restored the map to how it was ${m.when ? sduWhen(m.when) : 'earlier'}.`, 'warn');
+  },
   /** the view again: the server's map, your changes still on their way laid on top */
   refreshView(metaChanged) {
     const v = new Map(this.doc);
@@ -366,7 +454,12 @@ const Studio = {
       if (op[0] === 'a') map.set(op[1], op[2]);
       else if (op[0] === 's') { if (map.has(op[1])) map.set(op[1], op[2]); }
       else if (op[0] === 'd') map.delete(op[1]);
-      else if (op[0] === 'm') meta = Object.assign({}, this.meta, op[1], { theme: Object.assign({}, this.meta.theme, op[1].theme || {}) });
+      else if (op[0] === 'm') {
+        // (a Lighting field set to null: back to the game's own, so it's taken out)
+        const th = Object.assign({}, (meta || this.meta).theme, op[1].theme || {});
+        for (const k of Object.keys(th)) if (th[k] === null) delete th[k];
+        meta = Object.assign({}, meta || this.meta, op[1], { theme: th });
+      }
     }
     return meta;
   },
@@ -399,6 +492,8 @@ const Studio = {
   },
   putMeta(patch) {
     const before = { name: this.meta.name, theme: Object.assign({}, this.meta.theme) };
+    // (a field it adds: null to go back to, its Undo taking it out again)
+    if (patch.theme) for (const k of Object.keys(patch.theme)) if (!(k in before.theme)) before.theme[k] = null;
     this.hist.push({ mb: before, ma: patch }); this.fut = [];
     this.commit([['m', patch]], 1);
   },
@@ -469,7 +564,7 @@ const Studio = {
         if (hide) continue;
         const r = Array.isArray(v[11]) ? Math.hypot(v[3], v[4], v[5]) / 2 : 0;
         mx = Math.max(mx, Math.abs(v[0]) + (r || v[3] / 2)); mz = Math.max(mz, Math.abs(v[2]) + (r || v[5] / 2));
-      } else { mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
+      } else if (sdIsStart(v)) { mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
     }
     return [Math.ceil(mx * 2 + 4), Math.ceil(mz * 2 + 4)];
   },
@@ -478,7 +573,7 @@ const Studio = {
     const boxes = [], sp = { a: [], b: [], c: [], d: [], ffa: [] };
     for (const v of this.view.values()) {
       if (sdIsPart(v)) boxes.push(v);
-      else sp[v.sp === 'f' ? 'ffa' : v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw });
+      else if (sdIsStart(v)) sp[v.sp === 'f' ? 'ffa' : v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw });
     }
     const m = this.meta;
     return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, boxes, spawns: { a: sp.a, b: sp.b, c: sp.c, d: sp.d, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]] };
@@ -512,7 +607,7 @@ const Studio = {
     const drag = this.drag, lifted = drag && drag.lift;
     // starts: a disc in the side's colour, an arrow where it faces, a post
     for (const [id, v] of this.view) {
-      if (sdIsPart(v)) continue;
+      if (!sdIsStart(v)) continue;
       const s = lifted && lifted.has(id) ? lifted.get(id) : v;
       g.add(this.startMesh(s));
     }
@@ -523,13 +618,22 @@ const Studio = {
     }
     // selection boxes (a part at an angle: its own turned box)
     const val = id => (lifted && lifted.has(id) ? lifted.get(id) : this.view.get(id));
+    const EDGES = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+    const vals = lifted ? new Map([...this.view, ...lifted]) : null;
     const boxLines = (ids, col) => {
       const pos = [];
       for (const id of ids) {
         const v = val(id);
         if (!v) continue;
-        const c = this.cornerList(v, 0.04);
-        for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) pos.push(...c[a], ...c[b]);
+        // (a Model or a Folder: one box round all that's in it, as Roblox Studio's)
+        let c;
+        if (sdIsGroup(v)) {
+          const bx = this.boxOf(this.leaves([id]), vals);
+          if (!bx) continue;
+          const lo = bx.lo.clone().subScalar(0.08), hi = bx.hi.clone().addScalar(0.08);
+          c = SD_CORNERS.map(([i, j, k]) => [i < 0 ? lo.x : hi.x, j < 0 ? lo.y : hi.y, k < 0 ? lo.z : hi.z]);
+        } else c = this.cornerList(v, 0.04);
+        for (const [a, b] of EDGES) pos.push(...c[a], ...c[b]);
       }
       if (!pos.length) return;
       const geo = new THREE.BufferGeometry();
@@ -580,9 +684,11 @@ const Studio = {
   /** the box round a set of ids: { lo, hi, c (its middle) } */
   boxOf(ids, vals) {
     const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    // (a Model or a Folder: what's in it)
+    if (!vals && ids.some(id => sdIsGroup(this.view.get(id)))) ids = this.leaves(ids);
     for (const id of ids) {
       const v = vals ? vals.get(id) : this.view.get(id);
-      if (!v) continue;
+      if (!v || sdIsGroup(v)) continue;
       const [a, b] = this.bounds(v);
       lo.min(a); hi.max(b);
     }
@@ -594,7 +700,7 @@ const Studio = {
     const qi = q.clone().invert(), lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity), p = new THREE.Vector3();
     for (const id of ids) {
       const v = vals ? vals.get(id) : this.view.get(id);
-      if (!v) continue;
+      if (!v || sdIsGroup(v)) continue;
       for (const c of this.cornerList(v)) { p.set(c[0], c[1], c[2]).applyQuaternion(qi); lo.min(p); hi.max(p); }
     }
     if (lo.x === Infinity) return null;
@@ -604,11 +710,15 @@ const Studio = {
       always the part's own: its handles sit on its own faces, as Roblox's do */
   frame(q) {
     q = q || new THREE.Quaternion();
-    if (this.tool === 'scale' || this.local) {
-      for (const id of this.sel) { const v = this.view.get(id); if (sdIsPart(v)) return sdQuat(v, q); }
+    // (a Model or several parts: the world's, the box round them all, as Roblox Studio scales a group)
+    const one = this.sel.length === 1 && sdIsPart(this.view.get(this.sel[0]));
+    if ((this.tool === 'scale' && one) || this.local) {
+      for (const id of this.leaves()) { const v = this.view.get(id); if (sdIsPart(v)) return sdQuat(v, q); }
     }
     return q.identity();
   },
+  /** does Scale work on what's selected as a group (evenly every way, Roblox Studio's): a Model, a Folder, or more than one */
+  groupScale() { return this.sel.length > 1 || this.sel.some(id => sdIsGroup(this.view.get(id))); },
 
   // ---------------------------------------------------------------- the others (Team Create)
   addWho(w) {
@@ -725,6 +835,7 @@ const Studio = {
     let best = null, bd = Infinity;
     for (const [id, v] of this.view) {
       let t, inside;
+      if (sdIsGroup(v)) continue;
       if (sdIsPart(v)) {
         if (sdProps(v).l) continue;
         sdQuat(v, qi).invert();
@@ -746,9 +857,99 @@ const Studio = {
     }
     return best;
   },
+  // ---------------------------------------------------------------- Models and Folders: the tree
+  /** what's in what: parent id ('' the Workspace) -> its ids, in the map's order (one in something that's gone: the Workspace's) */
+  childMap() {
+    const m = new Map([['', []]]);
+    for (const [id, v] of this.view) {
+      let p = sdParent(v);
+      if (p && (p === id || !sdIsGroup(this.view.get(p)))) p = null;
+      const k = p || '';
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(id);
+    }
+    // (a loop of groups each in the other, from two people's changes crossing: the ones in it shown in the Workspace)
+    const seen = new Set(), reach = id => { if (seen.has(id)) return; seen.add(id); for (const c of m.get(id) || []) reach(c); };
+    reach('');
+    for (const [id, v] of this.view) if (!seen.has(id) && sdIsGroup(v)) { m.get('').push(id); const p = sdParent(v); if (m.has(p)) m.set(p, m.get(p).filter(x => x !== id)); reach(id); }
+    return m;
+  },
+  /** every id in these (a Model's, a Folder's: all that's in it, however deep), the groups too (with: false: only parts
+      and starts) */
+  under(ids, withGroups, cm) {
+    const C = cm || this.childMap(), out = [], seen = new Set();
+    const go = id => {
+      if (seen.has(id) || !this.view.has(id)) return;
+      seen.add(id);
+      const v = this.view.get(id);
+      if (sdIsGroup(v)) { if (withGroups) out.push(id); for (const c of C.get(id) || []) go(c); } else out.push(id);
+    };
+    for (const id of ids) go(id);
+    return out;
+  },
+  /** the parts and starts what's selected stands for (a Model, a Folder: what's in it) */
+  leaves(ids) { return this.under(ids || this.sel, false); },
+  /** of what's selected, those not inside another one that's selected (what Group, Copy, Delete take as they are) */
+  roots(ids) {
+    const s = new Set(ids || this.sel);
+    return (ids || this.sel).filter(id => { for (let p = sdParent(this.view.get(id)), n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) if (s.has(p)) return false; return true; });
+  },
+  /** what a click on a part in the 3D view selects: the outermost Model it's in (Roblox's), or itself */
+  topOf(id) {
+    let top = id;
+    for (let p = sdParent(this.view.get(id)), n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) { const g = this.view.get(p); if (!sdIsGroup(g)) break; if (g.g === 'm') top = p; }
+    return top;
+  },
+  /** is a inside b (however deep)? */
+  isIn(a, b) { for (let p = sdParent(this.view.get(a)), n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) if (p === b) return true; return false; },
+  /** Ctrl+G (a Model) / Ctrl+Alt+G (a Folder): what's selected, in a new one where the first of them was */
+  group(kind) {
+    const r = this.roots();
+    if (!r.length) { UI.toast('Select something to group first.'); Sfx.play('empty', 0.5); return; }
+    const par = sdParent(this.view.get(r[0])), pid = par && sdIsGroup(this.view.get(par)) ? par : null, gid = sdNewId();
+    this.put([[gid, Object.assign({ g: kind, n: SD_GROUPS[kind].n }, pid ? { p: pid } : {})], ...r.map(id => [id, sdWithParent(this.view.get(id), gid)])]);
+    this.select([gid]);
+    StudioUI.out(`Grouped ${r.length} into a ${SD_GROUPS[kind].n}.`);
+    Sfx.play('equip', 0.45);
+  },
+  /** Ctrl+U: the Models and Folders selected taken apart, what was in them left where they were */
+  ungroup() {
+    const gs = this.sel.filter(id => sdIsGroup(this.view.get(id)));
+    if (!gs.length) { UI.toast('Select a Model or a Folder to ungroup.'); Sfx.play('empty', 0.5); return; }
+    const C = this.childMap(), ch = [], freed = [];
+    for (const g of gs) {
+      const up = sdParent(this.view.get(g));
+      for (const c of C.get(g) || []) { if (gs.includes(c)) continue; ch.push([c, sdWithParent(this.view.get(c), up && !gs.includes(up) ? up : null)]); freed.push(c); }
+      ch.push([g, null]);
+    }
+    this.put(ch);
+    this.select(freed);
+    StudioUI.out(`Ungrouped ${gs.length}.`);
+    Sfx.play('click', 0.45);
+  },
+  /** the Explorer's drag: ids into a Model or a Folder (pid; null: the Workspace) */
+  reparent(ids, pid) {
+    if (pid && !sdIsGroup(this.view.get(pid))) return;
+    const ch = this.roots(ids).filter(id => id !== pid && !(pid && this.isIn(pid, id)) && sdParent(this.view.get(id)) !== pid)
+      .map(id => [id, sdWithParent(this.view.get(id), pid)]);
+    if (!ch.length) return;
+    this.put(ch);
+    if (pid) StudioUI.openTo(pid);
+    Sfx.play('click', 0.4);
+  },
+  /** a new Model or Folder (in pid, or the Workspace), selected */
+  insertGroup(kind, pid) {
+    const id = sdNewId();
+    this.put([[id, Object.assign({ g: kind, n: SD_GROUPS[kind].n }, pid ? { p: pid } : {})]]);
+    if (pid) StudioUI.openTo(pid);
+    this.select([id]);
+    Sfx.play('equip', 0.45);
+  },
+
   select(ids, add) {
     this.obj = null;                  // (an object in a part: selectObj, after this)
     const list = ids.filter(id => this.view.has(id));
+    if (list.length) StudioUI.reveal(list[0]);          // (the Explorer opens the Models and Folders it's in, as Roblox Studio's)
     if (add) { const s = new Set(this.sel); for (const id of list) { if (s.has(id)) s.delete(id); else s.add(id); } this.sel = [...s]; }
     else this.sel = list;
     Net.send({ t: 'sd_sel', s: this.sel.slice(0, 500) });
@@ -757,10 +958,11 @@ const Studio = {
   },
   /** what's wholly inside a box on the screen (client pixels): a box round a few parts doesn't take the floor they stand on,
       or the walls round them */
-  boxSelect(xa, ya, xb, yb, add) {
+  boxSelect(xa, ya, xb, yb, add, alt) {
     const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), y0 = Math.min(ya, yb), y1 = Math.max(ya, yb), v = this._v, out = [];
+    const fit = new Set();
     for (const [id, val] of this.view) {
-      if (sdProps(val).l) continue;           // (Locked: not from the 3D view)
+      if (sdIsGroup(val) || sdProps(val).l) continue;           // (Locked: not from the 3D view)
       let inside = true;
       for (const c of this.cornerList(val)) {
         v.set(c[0], c[1], c[2]).project(World.camera);
@@ -768,7 +970,13 @@ const Studio = {
         inside = v.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1;
         if (!inside) break;
       }
-      if (inside) out.push(id);
+      if (inside) fit.add(id);
+    }
+    // (a part in a Model: the Model, if all of it is in the box; Alt: the parts themselves)
+    for (const id of fit) {
+      const t = alt ? id : this.topOf(id);
+      if (t === id) out.push(id);
+      else if (!out.includes(t) && this.leaves([t]).every(c => fit.has(c) || sdProps(this.view.get(c)).l)) out.push(t);
     }
     this.select(out, add);
   },
@@ -819,7 +1027,7 @@ const Studio = {
     if (!g) return;
     const D = this.drag, vals = D && D.lift ? new Map([...this.view, ...D.lift]) : null;
     const q = D ? D.q : this.frame(this._gq);
-    const bx = this.sel.length && this.tool !== 'select' ? this.boxIn(this.sel, q, vals) : null;
+    const bx = this.sel.length && this.tool !== 'select' ? this.boxIn(D ? [...D.start.keys()] : this.leaves(), q, vals) : null;
     g.visible = !!bx;
     if (!bx) return;
     // (the rings stay where the turn goes round while you turn; bigger to grab on a touch screen)
@@ -859,7 +1067,8 @@ const Studio = {
     if (e.button !== 0 || Input.locked) return;
     const h = this.pickHandle(e.clientX, e.clientY);
     if (h && h.h) { this.startDrag(h, e); e.preventDefault(); return; }
-    this.press = { x: e.clientX, y: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, box: false };
+    this.press = { x: e.clientX, y: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, alt: e.altKey, box: false };
+    if (e.altKey) e.preventDefault();
   },
   moveP(e) {
     if (!this.on) return;
@@ -879,20 +1088,22 @@ const Studio = {
     const p = this.press;
     this.press = null;
     if (!p || e.button !== 0 || e.type === 'pointercancel') { if (p && p.box) StudioUI.marquee(null); return; }
-    if (p.box) { StudioUI.marquee(null); this.boxSelect(p.x, p.y, e.clientX, e.clientY, p.add); return; }
+    if (p.box) { StudioUI.marquee(null); this.boxSelect(p.x, p.y, e.clientX, e.clientY, p.add, p.alt); return; }
     const id = this.pick(e.clientX, e.clientY);
-    if (id) this.select([id], p.add);
+    // (a part in a Model: the Model, as Roblox Studio's; Alt held: the part itself)
+    if (id) { const t = p.alt ? id : this.topOf(id); this.select([t], p.add); }
     else if (!p.add) this.select([]);
   },
   /** a handle grabbed: what's selected comes out of the map, to be drawn on its own while it moves. The frame (q) and the
       handle's axis in the world (A) stay as they were when it was grabbed */
   startDrag(h, e) {
-    const start = new Map();
-    for (const id of this.sel) start.set(id, this.view.get(id));
-    const q = this.frame(new THREE.Quaternion()), bx = this.boxIn(this.sel, q);
+    const start = new Map(), ids = this.leaves();
+    for (const id of ids) start.set(id, this.view.get(id));
+    const q = this.frame(new THREE.Quaternion()), bx = this.boxIn(ids, q);
     if (!bx) return;
     const A = SD_AX[h.a].clone().applyQuaternion(q);
-    this.drag = { h, q, A, start, lift: new Map(start), c: bx.c.clone(), x0: e.clientX, y0: e.clientY, sentT: 0, ang: 0 };
+    // (group: Scale on a Model or several things, evenly, Roblox Studio's; half: the box's half sizes then)
+    this.drag = { h, q, A, start, lift: new Map(start), c: bx.c.clone(), half: bx.half.clone(), group: this.groupScale(), x0: e.clientX, y0: e.clientY, sentT: 0, ang: 0 };
     if (h.h !== 'rotate') {
       const camDir = new THREE.Vector3();
       World.camera.getWorldDirection(camDir);
@@ -913,9 +1124,12 @@ const Studio = {
   },
   /** where a point is round the turning ring (radians, the way the right hand turns round its axis) */
   angleOn(p, D) { const d = p.clone().sub(D.c); return Math.atan2(d.dot(D.V), d.dot(D.U)); },
-  snapTo(d) { const s = this.snap; return s > 0 ? sdR(Math.round(d / s) * s) : d; },      // (sdR: a typed step's steps come out exact, 0.9 not 0.8999…)
-  dragTo(x, y) {
+  /** a drag's distance in the Move step's steps (Shift held while dragging: none, as Roblox Studio's) */
+  snapTo(d) { const s = this.drag && this.drag.free ? 0 : this.snap; return s > 0 ? sdR(Math.round(d / s) * s) : d; },      // (sdR: a typed step's steps come out exact, 0.9 not 0.8999…)
+  dragTo(x, y, e) {
     const D = this.drag, h = D.h;
+    // (Roblox Studio's keys while dragging: Shift, no snapping; Ctrl on Scale, both sides at once, its middle staying put)
+    if (e && e.pointerType === 'mouse') { D.free = !!e.shiftKey; D.both = !!(e.ctrlKey || e.metaKey); }
     const p = this.rayAt(x, y).intersectPlane(D.plane, new THREE.Vector3());
     if (!p) return;
     const lift = new Map();
@@ -926,23 +1140,37 @@ const Studio = {
         if (sdIsPart(v)) { const n = v.slice(); n[0] = sdR(v[0] + dx); n[1] = sdR(v[1] + dy); n[2] = sdR(v[2] + dz); lift.set(id, n); }
         else lift.set(id, Object.assign({}, v, { x: sdR(v.x + dx), y: sdR(v.y + dy), z: sdR(v.z + dz) }));
       }
+    } else if (h.h === 'scale' && D.group) {
+      // a group (a Model, a Folder, several things): every way at once by the same amount, as Roblox Studio's (one
+      // axis alone would skew a part at an angle). The box's far side stays put (Ctrl: its middle); each part grows
+      // and moves out from there, a start only moves
+      if (!D.p0) return;
+      const d = this.snapTo(p.clone().sub(D.p0).dot(D.A)), ext = 2 * D.half.getComponent(h.a);
+      if (!(ext > 1e-6)) return;
+      let small = Infinity;
+      for (const v of D.start.values()) if (sdIsPart(v)) small = Math.min(small, v[3], v[4], v[5]);
+      const k = Math.max((ext + d * h.s * (D.both ? 2 : 1)) / ext, small < Infinity ? 0.02 / small : 0.01, 0.01);
+      const at = D.both ? D.c.clone() : D.c.clone().addScaledVector(D.A, -h.s * D.half.getComponent(h.a)), o = new THREE.Vector3();
+      for (const [id, v] of D.start) lift.set(id, this.scaledBy(v, k, at, o));
+      D.k = k;
     } else if (h.h === 'scale') {
       if (!D.p0) return;
       const d = this.snapTo(p.clone().sub(D.p0).dot(D.A));
       for (const [id, v] of D.start) {
         if (!sdIsPart(v)) { lift.set(id, v); continue; }
-        // (along its own axis lying nearest the handle's; its middle moves half the growth toward the handle's side)
+        // (along its own axis lying nearest the handle's; its middle moves half the growth toward the handle's side, or
+        // with Ctrl, it grows both ways and stays where it is)
         const own = this.ownAxis(sdQuat(v, this._q), D.A), n = v.slice(), min = Math.max(0.05, this.snap || 0.05), was = v[3 + own.i];
-        const size = Math.max(min, sdR(was + d * h.s)), mv = h.s * (size - was) / 2;
+        const size = Math.max(min, sdR(was + d * h.s * (D.both ? 2 : 1))), mv = D.both ? 0 : h.s * (size - was) / 2;
         n[3 + own.i] = size;
         sdShapeSize(n, own.i);
         n[0] = sdR(v[0] + own.dir.x * mv); n[1] = sdR(v[1] + own.dir.y * mv); n[2] = sdR(v[2] + own.dir.z * mv);
         lift.set(id, n);
       }
     } else {
-      // Rotate: by the Turn snap's steps (any angle with it off), round the ring's axis through the selection's middle
+      // Rotate: by the Turn snap's steps (any angle with it off, or Shift held), round the ring's axis through the selection's middle
       const ang = this.angleOn(p, D), dA = Math.atan2(Math.sin(ang - D.a0), Math.cos(ang - D.a0));
-      const st = this.turnSnap * PART_D2R, th = st > 0 ? Math.round(dA / st) * st : dA;
+      const st = D.free ? 0 : this.turnSnap * PART_D2R, th = st > 0 ? Math.round(dA / st) * st : dA;
       if (Math.abs(th - D.ang) < 1e-9) return;
       D.ang = th;
       for (const [id, v] of this.turned(D.start, D.A, th, D.c)) lift.set(id, v);
@@ -960,6 +1188,16 @@ const Studio = {
     StudioUI.turnTip(null);
     if (!D) return;
     const changed = [...D.lift].filter(([id, v]) => JSON.stringify(v) !== JSON.stringify(D.start.get(id)));
+    // (a Model scaled with the handles: its Scale (Properties) goes with it, as Roblox's)
+    if (changed.length && D.group && D.k && Math.abs(D.k - 1) > 1e-6) {
+      for (const id of this.sel) {
+        const g = this.view.get(id);
+        if (!sdIsGroup(g) || g.g !== 'm') continue;
+        const ng = Object.assign({}, g), sc = sdR((g.sc || 1) * D.k);
+        if (sc === 1) delete ng.sc; else ng.sc = sc;
+        changed.push([id, ng]);
+      }
+    }
     if (changed.length) { this.put(changed, { before: D.start }); Sfx.play('click', 0.35); }
     else if (D.sent) this.put([...D.start], { noHist: true, quiet: true });
     this.rebuild();
@@ -994,10 +1232,62 @@ const Studio = {
     }
     return out;
   },
+  /** a part or a start (a copy) scaled k times out from the point at (o: a vector to use): a part's sizes times k, its turn
+      the same; a BillboardGui's size and offset and a PointLight's reach with it, as Roblox's Model scaling takes what's
+      in a part along */
+  scaledBy(v, k, at, o) {
+    o = o || new THREE.Vector3();
+    if (sdIsPart(v)) {
+      o.set(v[0], v[1], v[2]).sub(at).multiplyScalar(k).add(at);
+      let n = v.slice();
+      n[0] = sdR(o.x); n[1] = sdR(o.y); n[2] = sdR(o.z);
+      n[3] = Math.max(0.01, sdR(v[3] * k)); n[4] = Math.max(0.01, sdR(v[4] * k)); n[5] = Math.max(0.01, sdR(v[5] * k));
+      const kids = Inst.kids(v);
+      if (kids.some(c => c.c === 'BillboardGui' || c.c === 'PointLight')) {
+        n = sdWithProps(n, { k: kids.map(c => {
+          if (c.c === 'BillboardGui') return Object.assign({}, c, { sz: c.sz.map(x => sdR(x * k)), off: c.off.map(x => sdR(x * k)) });
+          if (c.c === 'PointLight') return Object.assign({}, c, { rg: sdR(clamp(c.rg * k, 0.5, 40)) });
+          return c;
+        }) });
+      }
+      return n;
+    }
+    if (!sdIsStart(v)) return v;
+    o.set(v.x, v.y, v.z).sub(at).multiplyScalar(k).add(at);
+    return Object.assign({}, v, { x: sdR(o.x), y: sdR(o.y), z: sdR(o.z) });
+  },
+  /** a Model's Scale (Properties, Roblox's Model.Scale): what's in it scaled from where it is to k, round its box's middle */
+  scaleGroup(id, k) {
+    const g = this.view.get(id);
+    if (!sdIsGroup(g) || !(k > 0)) return;
+    const was = g.sc || 1, by = k / was, ids = this.leaves([id]), bx = this.boxOf(ids);
+    if (!bx || Math.abs(by - 1) < 1e-6) return;
+    const o = new THREE.Vector3(), ch = ids.map(c => [c, this.scaledBy(this.view.get(c), by, bx.c, o)]), ng = Object.assign({}, g);
+    if (sdR(k) === 1) delete ng.sc; else ng.sc = sdR(k);
+    ch.push([id, ng]);
+    this.put(ch);
+  },
+  /** the Models and Folders selected, named n */
+  renameGroup(n) {
+    const ch = this.sel.filter(id => sdIsGroup(this.view.get(id)) && this.view.get(id).n !== n).map(id => [id, Object.assign({}, this.view.get(id), { n })]);
+    if (ch.length) this.put(ch);
+  },
+  /** a Model's or a Folder's Position (Properties: its box's middle) moved to p ([x, y, z], units): all that's in it with it */
+  moveGroup(id, axis, to) {
+    const ids = this.leaves([id]), bx = this.boxOf(ids);
+    if (!bx) return;
+    const d = to - bx.c.getComponent(axis);
+    if (Math.abs(d) < 1e-6) return;
+    this.put(ids.map(c => {
+      const v = this.view.get(c);
+      if (sdIsPart(v)) { const n = v.slice(); n[axis] = sdR(n[axis] + d); return [c, n]; }
+      return [c, Object.assign({}, v, { ['xyz'[axis]]: sdR(v['xyz'[axis]] + d) })];
+    }));
+  },
   /** Ctrl+R / Ctrl+T: what's selected, turned round (y) or tipped over (x) a quarter, round its middle */
   turnSel(a) {
     if (!this.sel.length) return;
-    const vals = new Map(this.sel.map(id => [id, this.view.get(id)])), bx = this.boxOf(this.sel);
+    const ids = this.leaves(), vals = new Map(ids.map(id => [id, this.view.get(id)])), bx = this.boxOf(ids);
     if (!bx) return;
     this.put([...this.turned(vals, SD_AX[a], Math.PI / 2, bx.c)]);
     Sfx.play('click', 0.4);
@@ -1015,7 +1305,34 @@ const Studio = {
     p.y = 0;
     return { p, n: new THREE.Vector3(0, 1, 0) };
   },
-  insert(kind) {
+  /** a ready-made Model (SD_INSERT's many: its parts, as maps.js makes them) standing where the screen's middle looks,
+      as it is (Ctrl+R turns it), selected */
+  insertMany(kind, pid) {
+    const t = SD_INSERT[kind], { p } = this.aimPoint(), s = this.snap || 0.5, sn = v => Math.round(v / s) * s;
+    const parts = t.many();
+    let lx = Infinity, hx = -Infinity, lz = Infinity, hz = -Infinity, ly = Infinity;
+    for (const b of parts) { lx = Math.min(lx, b[0] - b[3] / 2); hx = Math.max(hx, b[0] + b[3] / 2); lz = Math.min(lz, b[2] - b[5] / 2); hz = Math.max(hz, b[2] + b[5] / 2); ly = Math.min(ly, b[1] - b[4] / 2); }
+    const dx = sn(p.x - (lx + hx) / 2), dz = sn(p.z - (lz + hz) / 2), dy = Math.max(0, p.y) - ly, gid = sdNewId();
+    const ch = [[gid, Object.assign({ g: 'm', n: t.n }, pid && sdIsGroup(this.view.get(pid)) ? { p: pid } : {})]];
+    for (const b of parts) {
+      let v = [sdR(b[0] + dx), sdR(b[1] + dy), sdR(b[2] + dz), b[3], b[4], b[5], '#' + new THREE.Color(b[6]).getHexString(), b[7] || 'stud', b[8] !== false, b[9] || 0];
+      if (typeof b[10] === 'string' && b[10]) v = sdWithName(v, b[10]);
+      const pr = b[12] && typeof b[12] === 'object' ? JSON.parse(JSON.stringify(b[12])) : {};
+      if (pr.k) { const k = instCleanList(pr.k); pr.k = k.length ? k : null; }
+      pr.g = null; pr.p = gid;
+      ch.push([sdNewId(), sdWithProps(v, pr)]);
+    }
+    this.put(ch);
+    if (pid) StudioUI.openTo(pid);
+    this.select([gid]);
+    if (this.tool === 'select') this.setTool('move');
+    StudioUI.out(`Inserted a ${t.n} (a Model of ${parts.length} parts: Alt+click one to pick it alone, Ctrl+U to take them apart).`);
+    Sfx.play('equip', 0.45);
+  },
+  /** a part, a start, a Model or a Folder in (pid: in that Model or Folder, the Explorer's +; else the Workspace) */
+  insert(kind, pid) {
+    if (kind === 'model' || kind === 'folder') { this.insertGroup(kind === 'model' ? 'm' : 'f', pid); return; }      // ('f' alone: the FFA start)
+    if (SD_INSERT[kind] && SD_INSERT[kind].many) { this.insertMany(kind, pid); return; }
     const { p, n } = this.aimPoint(), id = sdNewId(), s = this.snap || 0.5, sn = v => Math.round(v / s) * s;
     let v;
     if (SD_SIDES[kind]) v = { sp: kind, x: sdR(sn(p.x)), y: sdR(Math.max(0, p.y)), z: sdR(sn(p.z)), yaw: sdR(this.cam.yaw + Math.PI) };
@@ -1028,7 +1345,9 @@ const Studio = {
       v[1] = sdR(Math.max(v[4] / 2, p.y + (n.y > 0.5 ? v[4] / 2 : n.y * v[4] / 2)));
       v[10] = t.n;
       if (t.p) v = sdWithProps(v, t.p);
+      if (t.k) v = sdWithProps(v, { k: t.k(v) });          // (a ready-made one's objects: a sign's SurfaceGui, the range door's prompt)
     }
+    if (pid && sdIsGroup(this.view.get(pid))) { v = sdWithParent(v, pid); StudioUI.openTo(pid); }
     this.put([[id, v]]);
     this.select([id]);
     if (this.tool === 'select') this.setTool('move');
@@ -1042,29 +1361,44 @@ const Studio = {
       return true;
     }
     if (!this.sel.length) return false;
-    this.clip = this.sel.map(id => this.view.get(id)).filter(Boolean).map(v => (sdIsPart(v) ? v.slice() : Object.assign({}, v)));
+    this.clip = this.copyOf(this.roots());
     this.clipObj = null;
-    UI.toast(`Copied ${this.clip.length} ${this.clip.length === 1 ? 'thing' : 'things'}.`);
+    const n = this.clip.roots.length;
+    UI.toast(`Copied ${n} ${n === 1 ? 'thing' : 'things'}.`);
     return true;
   },
-  /** paste: the copies where they were (dup) or moved over to what the screen's middle looks at */
+  /** these (and what's in the Models and Folders among them): { roots: their ids, list: [[id, value]] } */
+  copyOf(roots) {
+    const list = this.under(roots, true).map(id => { const v = this.view.get(id); return [id, sdIsPart(v) ? v.slice() : Object.assign({}, v)]; });
+    return { roots: roots.slice(), list };
+  },
+  /** paste: the copies where they were (dup: in the same Model or Folder, as Roblox's Duplicate) or moved over to what the
+      screen's middle looks at (in the Workspace) */
   paste(dup) {
     if (dup && this.objNow()) { this.dupObj(); return; }
     if (!dup && this.clipObj) { this.pasteObj(this.clipObj); return; }
-    const list = dup ? this.sel.map(id => this.view.get(id)).filter(Boolean) : this.clip;
-    if (!list || !list.length) return;
+    const c = dup ? this.copyOf(this.roots()) : this.clip;
+    if (!c || !c.list || !c.list.length) return;
+    const vals = new Map(c.list), leaf = c.list.filter(([, v]) => !sdIsGroup(v)).map(([id]) => id);
     let off = new THREE.Vector3();
     if (!dup) {
-      const vals = new Map(list.map((v, i) => [String(i), v])), bx = this.boxOf([...vals.keys()], vals), { p } = this.aimPoint();
+      const bx = this.boxOf(leaf, vals), { p } = this.aimPoint();
       if (bx) { off = p.clone().sub(bx.c); off.y = p.y - bx.lo.y; const s = this.snap || 0.5; off.x = Math.round(off.x / s) * s; off.z = Math.round(off.z / s) * s; }
     }
-    const ch = list.map(v => {
-      const id = sdNewId();
-      if (sdIsPart(v)) { const n = v.slice(); n[0] = sdR(n[0] + off.x); n[1] = sdR(n[1] + off.y); n[2] = sdR(n[2] + off.z); return [id, n]; }
-      return [id, Object.assign({}, v, { x: sdR(v.x + off.x), y: sdR(v.y + off.y), z: sdR(v.z + off.z) })];
+    // (new ids for all, what's in a copied Model in its copy; the copied things themselves where they were (dup) or in the Workspace)
+    const ids = new Map(c.list.map(([id]) => [id, sdNewId()])), top = new Set(c.roots);
+    const ch = c.list.map(([old, v]) => {
+      let n;
+      if (sdIsPart(v)) { n = v.slice(); n[0] = sdR(n[0] + off.x); n[1] = sdR(n[1] + off.y); n[2] = sdR(n[2] + off.z); }
+      else if (sdIsStart(v)) n = Object.assign({}, v, { x: sdR(v.x + off.x), y: sdR(v.y + off.y), z: sdR(v.z + off.z) });
+      else n = Object.assign({}, v);
+      const p = sdParent(v);
+      if (top.has(old)) { const keep = dup && p && sdIsGroup(this.view.get(p)); n = sdWithParent(n, keep ? p : null); }
+      else if (p) n = sdWithParent(n, ids.get(p) || null);
+      return [ids.get(old), n];
     });
     this.put(ch);
-    this.select(ch.map(c => c[0]));
+    this.select(c.roots.map(id => ids.get(id)));
     if (this.tool === 'select') this.setTool('move');
     Sfx.play('equip', 0.45);
   },
@@ -1082,8 +1416,8 @@ const Studio = {
       return;
     }
     if (!this.sel.length) return;
-    const n = this.sel.length;
-    this.put(this.sel.map(id => [id, null]));
+    const n = this.roots().length;
+    this.put(this.under(this.sel, true).map(id => [id, null]));          // (a Model, a Folder: all that's in it too)
     this.sel = [];
     Net.send({ t: 'sd_sel', s: [] });
     Sfx.play('click', 0.5);
@@ -1092,18 +1426,19 @@ const Studio = {
   },
   /** F: the camera to what's selected */
   focus() {
-    const bx = this.boxOf(this.sel);
+    const bx = this.boxOf(this.leaves());
     if (!bx) return;
     const R = Math.max(3, bx.hi.distanceTo(bx.lo)) * 0.9 + 4, c = this.cam;
     const f = new THREE.Vector3(-Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), -Math.cos(c.yaw) * Math.cos(c.pitch));
     c.x = bx.c.x - f.x * R; c.y = bx.c.y - f.y * R; c.z = bx.c.z - f.z * R;
   },
   /** a change from the Properties panel to everything selected: fn(value) -> its new value (or the same) */
-  edit(fn) {
+  edit(fn, deep) {
     const ch = [];
-    for (const id of this.sel) {
+    // (deep: the parts in a Model or a Folder too: its Color, its Material, Lock, as Roblox Studio's buttons do)
+    for (const id of deep ? this.under(this.sel, true) : this.sel) {
       const v = this.view.get(id);
-      if (!v) continue;
+      if (!v || sdIsGroup(v)) continue;          // (a Model's or a Folder's own: renameGroup, scaleGroup, moveGroup)
       const n = fn(sdIsPart(v) ? v.slice() : Object.assign({}, v));
       if (n && JSON.stringify(n) !== JSON.stringify(v)) ch.push([id, n]);
     }
@@ -1206,6 +1541,9 @@ const Studio = {
     if (ctl && e.code === 'KeyR') { done(); this.turnSel(1); return; }
     if (ctl && e.code === 'KeyT') { done(); this.turnSel(0); return; }
     if (ctl && e.code === 'KeyL') { done(); this.setLocal(!this.local); Sfx.play('click', 0.4); return; }
+    // (Roblox Studio's: Ctrl+G a Model, Ctrl+Alt+G a Folder, Ctrl+U ungroup)
+    if (ctl && e.code === 'KeyG') { done(); this.group(e.altKey ? 'f' : 'm'); return; }
+    if (ctl && e.code === 'KeyU') { done(); this.ungroup(); return; }
     if (ctl && e.code === 'KeyA') { done(); this.select([...this.view.keys()]); return; }
     const tools = { Digit1: 'select', Digit2: 'move', Digit3: 'scale', Digit4: 'rotate' };
     if (tools[e.code]) { done(); this.setTool(tools[e.code]); return; }
@@ -1293,9 +1631,9 @@ const Studio = {
   /** a tap: what's under it selected (Multi on: added or taken off, as Shift); a second tap on it soon after looks at it (F) */
   tap(x, y) {
     const id = this.pick(x, y), now = performance.now(), L = this.lastTap;
-    if (id && L && L.id === id && now - L.t < 380) { this.lastTap = null; this.select([id]); this.focus(); Sfx.play('click', 0.3); return; }
+    if (id && L && L.id === id && now - L.t < 380) { this.lastTap = null; this.select([this.topOf(id)]); this.focus(); Sfx.play('click', 0.3); return; }
     this.lastTap = { id, t: now };
-    if (id) this.select([id], this.tMulti); else if (!this.tMulti) this.select([]);
+    if (id) this.select([this.topOf(id)], this.tMulti); else if (!this.tMulti) this.select([]);
     Sfx.play('click', 0.25);
   },
   /** the joystick's corner: the game's own (mobile.js; on the right with Settings' left-handed layout) */

@@ -72,7 +72,12 @@ const SDU_ICONS = {
   tlabel: 'M4 4h16v5h-2.5V6.5h-4v11H16V20H8v-2.5h2.5v-11h-4V9H4z',
   frame: 'M3 5h18v14H3zm2 2v10h14V7z',
   prompt: 'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm0 2a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1zm3 2.5h6v2h-4V11h3.5v2H11v1.5h4v2H9z',
-  bulb: 'M12 2a7 7 0 0 1 4 12.7V17H8v-2.3A7 7 0 0 1 12 2zM9 18h6v2H9zm1 3h4v1h-4z'
+  bulb: 'M12 2a7 7 0 0 1 4 12.7V17H8v-2.3A7 7 0 0 1 12 2zM9 18h6v2H9zm1 3h4v1h-4z',
+  // (Models and Folders, Roblox Studio's)
+  model: 'M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM8 13h8v8H8zm2 2v4h4v-4z',
+  folder: 'M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  ungroup: 'M2 2h7v7H2zm13 0h7v7h-7zM2 15h7v7H2zm13 0h7v7h-7zM10.5 10.5h3v3h-3z',
+  sun: 'M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zM11 1h2v4h-2zm0 18h2v4h-2zM1 11h4v2H1zm18 0h4v2h-4zM4.2 5.6l1.4-1.4 2.8 2.8L7 8.4zm11.4 11.4 1.4-1.4 2.8 2.8-1.4 1.4zM4.2 18.4l2.8-2.8 1.4 1.4-2.8 2.8zM15.6 7l2.8-2.8 1.4 1.4L17 8.4z'
 };
 const sduSvg = (k, cls) => `<svg class="${cls || 'sdi'}" viewBox="0 0 24 24"><path d="${SDU_ICONS[k]}"/></svg>`;
 const sduNum = v => (Math.round(v * 1000) / 1000).toString();
@@ -89,6 +94,14 @@ function sduAgo(ms) {
 }
 /** a time as a date and a clock (a history entry's, on hover) */
 const sduWhen = ms => (ms ? new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');      // (in the game's English)
+/** what Restore on a history entry does, in words (the website's History says the same: sitecreate.js) */
+function sduRestoreTip(e) {
+  const t = sduWhen(e.k === 'edit' ? e.t0 || e.at : e.at);
+  return e.k === 'pub' ? `Put the map back as it was published${e.rev ? ` (version ${e.rev})` : ''}, ${t}`
+    : e.k === 'new' ? `Put the map back as it was when it was started, ${t}`
+      : e.k === 'restore' ? `Put the map back as it was before this restore, ${t}`
+        : `Put the map back as it was before ${e.by || 'these'}'s changes, ${t}`;
+}
 /** the touch pad's buttons (studio.js's fingers do the rest): [action, label, icon, held (true) or a toggle / a press] */
 const SDU_TPAD = [['up', 'Up', 'up', true], ['down', 'Down', 'down', true], ['multi', 'Multi', 'multi'], ['box', 'Box', 'box'], ['look', 'Look at', 'eye'], ['panels', 'Panels', 'panels']];
 /** the panels, as View lists them: [id, name, icon] */
@@ -105,6 +118,13 @@ const SDU_TABS = [['home', 'Home'], ['model', 'Model'], ['test', 'Test'], ['view
 /** a shape as Properties names it (Roblox's own names) and its icon */
 const SDU_SHAPES = [['block', 'Block', 'part'], ['ball', 'Ball', 'ball'], ['cyl', 'Cylinder', 'cyl'], ['wedge', 'Wedge', 'ramp'], ['cw', 'CornerWedge', 'cw']];
 const SDU_OUT_MAX = 200;           // Output's lines kept
+/** Properties' tips for the map's Lighting (studio.js SD_THEME) */
+const SDU_LIGHT_TIPS = {
+  skyTop: 'The sky straight up', skyHorizon: 'The sky down by the horizon', ground: 'The ground that goes on for ever under the map',
+  clouds: 'Clouds drifting across the sky', fog: 'The fog\'s colour (the sky\'s horizon if it\'s not set)', fogNear: 'How far off the fog starts, in studs',
+  fogFar: 'Past this many studs, only fog', sun: 'How bright the sun is (0 to 6)', hemi: 'The light from all round: how bright the shade is (0 to 3)',
+  hemiSky: 'The colour the shade takes from above', hemiGround: 'The colour the shade takes from below', roofShadow: 'A roof shades what\'s under it (an indoor map)'
+};
 
 const StudioUI = {
   el: null, menu: null, expT: 0,
@@ -118,7 +138,41 @@ const StudioUI = {
     el.id = 'studio'; el.className = 'hidden';
     document.body.appendChild(el);
     el.addEventListener('click', e => { const b = e.target.closest('[data-sd]'); if (b && el.contains(b) && !b.disabled) this.act(b.dataset.sd, b, e); });
-    el.addEventListener('dblclick', e => { const r = e.target.closest('.sd-row'); if (r) { Studio.select([r.dataset.id]); Studio.focus(); } });
+    // (a row double-clicked: the camera to it, as Roblox Studio's; an object's, to its part)
+    el.addEventListener('dblclick', e => {
+      if (e.target.closest('.sd-tw, .sd-add')) return;
+      const r = e.target.closest('.sd-row');
+      if (!r) return;
+      if (r.dataset.p) Studio.selectObj(r.dataset.id, r.dataset.p.split('/')); else Studio.select([r.dataset.id]);
+      Studio.focus();
+    });
+    // (the Explorer's rows dragged onto a Model or a Folder: into it; onto Workspace: out of them all, as Roblox Studio's)
+    el.addEventListener('dragstart', e => {
+      const r = e.target.closest && e.target.closest('.sd-row[draggable]');
+      if (!r) return;
+      this.dragIds = Studio.sel.includes(r.dataset.id) ? Studio.sel.slice() : [r.dataset.id];
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', 'sd'); } catch (err) { /* ignore */ }
+    });
+    const dropAt = e => (this.dragIds ? e.target.closest('.sd-row.gr, .sd-fold.ws') : null);
+    el.addEventListener('dragover', e => {
+      const t = dropAt(e);
+      if (this.dropEl && this.dropEl !== t) this.dropEl.classList.remove('drop');
+      this.dropEl = t;
+      if (!t) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      t.classList.add('drop');
+    });
+    el.addEventListener('drop', e => {
+      const t = dropAt(e);
+      if (this.dropEl) this.dropEl.classList.remove('drop');
+      this.dropEl = null;
+      if (!t) return;
+      e.preventDefault();
+      Studio.reparent(this.dragIds, t.classList.contains('ws') ? null : t.dataset.id);
+      this.dragIds = null;
+    });
+    el.addEventListener('dragend', () => { if (this.dropEl) this.dropEl.classList.remove('drop'); this.dropEl = null; this.dragIds = null; });
     el.addEventListener('change', e => this.change(e.target));
     el.addEventListener('input', e => {
       const t = e.target;
@@ -158,6 +212,7 @@ const StudioUI = {
     if (j >= 0) this.log.splice(j, 1);
     else if (m.e.k === 'pub') this.out(`${m.e.by || 'Someone'} published it${m.e.rev ? ` (version ${m.e.rev})` : ''}: everyone has it now.`, 'ok');
     else if (m.e.k === 'unpub') this.out(`${m.e.by || 'Someone'} took it out of the game.`, 'warn');
+    else if (m.e.k === 'restore') this.out(`${m.e.by || 'Someone'} restored it to how it was ${sduWhen(m.e.toAt)}.`, 'warn');
     this.log.push(m.e);
     this.renderHist();
   },
@@ -168,27 +223,37 @@ const StudioUI = {
   /** the history's entries, newest first (log null: still coming) */
   histHtml(log, made) {
     const by = n => `<b>${escapeHtml(n || 'Someone')}</b>`;
+    // (their ask, 2026-12-21: "I want the history restoreable": an entry the server kept the map from (e.pre) has Restore:
+    // the map as it was just before it, for an edit; as published, for a publish)
     const line = e => {
       const base = e.base && MapStore.built[e.base] ? MapStore.built[e.base].name : null;
       const what = e.k === 'new' ? `${by(e.by)} started it${base ? ` from ${escapeHtml(base)}` : ''}`
         : e.k === 'pub' ? `${by(e.by)} published it${e.rev ? ` (version ${e.rev})` : ''}`
           : e.k === 'unpub' ? `${by(e.by)} took it out of the game`
-            : `${by(e.by)} changed it${e.n ? `: ${e.n} ${e.n === 1 ? 'change' : 'changes'}` : ''}`;
+            : e.k === 'restore' ? `${by(e.by)} restored it to how it was ${escapeHtml(sduWhen(e.toAt))}`
+              : `${by(e.by)} changed it${e.n ? `: ${e.n} ${e.n === 1 ? 'change' : 'changes'}` : ''}`;
       const span = e.k === 'edit' && e.t0 && e.at - e.t0 > 90000 ? ` (over ${Math.round((e.at - e.t0) / 60000)} min)` : '';
+      const rs = e.pre ? `<button class="sd-hr" data-sd="restore" data-i="${e.i}" title="${escapeHtml(sduRestoreTip(e))}">${sduSvg('reset')}Restore</button>` : '';
       return `<div class="sd-he ${e.k}"><i></i><div><div class="sd-hw">${what}${span}</div>`
-        + `<div class="sd-ht" title="${escapeHtml(sduWhen(e.at))}">${sduAgo(e.at)} · ${escapeHtml(sduWhen(e.at))}</div></div></div>`;
+        + `<div class="sd-ht" title="${escapeHtml(sduWhen(e.at))}">${sduAgo(e.at)} · ${escapeHtml(sduWhen(e.at))}</div></div>${rs}</div>`;
     };
     const L = log ? log.slice().reverse() : null;
     // (an older draft, from before the history: who made it isn't known, only what's happened since)
     const madeLine = made && !(log || []).some(e => e.k === 'new') ? `<div class="sd-he new"><i></i><div><div class="sd-hw">${by(made.by)} started it</div><div class="sd-ht">${escapeHtml(sduWhen(made.at))}</div></div></div>` : '';
     return `<div class="sd-hl" data-keep-scroll>${!L ? '<div class="sd-hn">Loading…</div>' : L.length || madeLine ? L.map(line).join('') + madeLine : '<div class="sd-hn">Nothing yet: changes and publishes show here.</div>'}</div>`
-      + '<div class="sd-hf">Who started it, who changed it and how much (as Undo counts them), who published it: the last 150.</div>';
+      + '<div class="sd-hf">Who started it, who changed it and how much (as Undo counts them), who published it: the last 150. Restore puts the map back as it was then (for everyone editing); it\'s in the history too, so it can be undone the same way.</div>';
+  },
+  /** Restore on entry i: asked first */
+  restore(i) {
+    const e = this.log.find(x => x.i === i);
+    if (!e || !e.pre) return;
+    this.ask(`${sduRestoreTip(e)}? Everyone editing sees it at once, and it's not published till someone publishes it. Undo can't take it back, but restoring again can (it's in the history).`, 'Restore', () => Net.send({ t: 'sd_restore', i }));
   },
   /** the open map's, in its panel */
   renderHist() { if (Studio.on && this.P) this.P.hist.innerHTML = this.histHtml(this.log, this.made); },
   // ---------------------------------------------------------------- the studio
   enter() {
-    this.q = ''; this.tq = ''; this.shut = new Set(); this.objAt = null;
+    this.q = ''; this.tq = ''; this.shut = new Set(); this.opened = new Set(); this.objAt = null;
     this.outLines = []; this.chat = []; this.ribTab = null;
     this.el.innerHTML = '<div class="sd-top"></div><div class="sd-rib"></div><div class="sd-stat"></div>'
       + '<div class="sd-tags"></div><div class="sd-mq hidden"></div><div class="sd-tip hidden"></div>'
@@ -279,7 +344,8 @@ const StudioUI = {
         + G2('Edit', B('m-mat', 'Material', 'mat', 'Material of what\'s selected', 'dd') + B('m-color', 'Color', 'color', 'Color of what\'s selected', 'dd')
           + `<div class="sd-col">${S('lock', lock ? 'Unlock' : 'Lock', 'lock', 'Locked: not selected by clicking it in the 3D view (the Explorer still can)', lock ? 'on' : '')}${S('del', 'Delete', 'del', 'Delete (Del)')}${S('focus', 'Look at', 'eye', 'Look at it (F)')}</div>`)
         + G2('Test', B('test', 'Play', 'play', 'Walk the map as a player, here', 'go'))
-        + G2('Settings', B('mapset', 'Map', 'map', 'The map\'s own settings: its name, sky and ground (Properties, nothing selected)'));
+        + G2('Group', `<div class="sd-col">${S('group', 'Group', 'model', 'Group as a Model (Ctrl+G): moves, scales and turns as one; a click on one of its parts selects it (Alt+click: the part)')}${S('folder', 'Folder', 'folder', 'Group as a Folder (Ctrl+Alt+G): only keeps them together in the Explorer')}${S('ungroup', 'Ungroup', 'ungroup', 'Ungroup (Ctrl+U): what was in it left where it was')}</div>`)
+        + G2('Settings', B('mapset', 'Map', 'map', 'The map\'s own settings: its name (Properties, nothing selected)') + B('mlight', 'Lighting', 'sun', 'The map\'s Lighting: sky, fog, sun, ambient (Properties, nothing selected)'));
     } else if (this.tab === 'model') {
       h = tools
         + G2('Snap to Grid', `<div class="sd-set">${this.snapBox('turn', 'Rotate turns this far a step. Untick it: any angle')}`
@@ -288,6 +354,7 @@ const StudioUI = {
         + G2('Parts', B('m-part', 'Part', 'part', 'Insert a part', 'dd') + B('m-mat', 'Material', 'mat', '', 'dd') + B('m-color', 'Color', 'color', '', 'dd')
           + `<div class="sd-col">${S('lock', lock ? 'Unlock' : 'Lock', 'lock', 'Locked: not selected by clicking it in the 3D view', lock ? 'on' : '')}${S('dup', 'Duplicate', 'dup', 'Duplicate (Ctrl+D)')}${S('del', 'Delete', 'del', 'Delete (Del)')}</div>`)
         + G2('Turn', B('turnY', 'Round', 'turnY', 'A quarter turn round (Ctrl+R)') + B('tipX', 'Tip', 'tipX', 'Tipped over a quarter (Ctrl+T)') + B('upright', 'Upright', 'upright', 'Orientation 0, 0, 0'))
+        + G2('Group', B('group', 'Group', 'model', 'Group as a Model (Ctrl+G)') + B('folder', 'Folder', 'folder', 'Group as a Folder (Ctrl+Alt+G)') + B('ungroup', 'Ungroup', 'ungroup', 'Ungroup (Ctrl+U)'))
         + G2('Camera', `<div class="sd-set one"><label class="sd-snap">Fly speed${sel('speed', [0.5, 1, 2, 4], Studio.speed, s => s + '×')}</label>${S('focus', 'Look at it', 'eye', 'The camera to what\'s selected (F)')}</div>`);
     } else if (this.tab === 'test') {
       h = G2('Test', B('test', 'Play', 'play', 'Walk the map as a player, here', 'go') + B('stop', 'Stop', 'stop', 'Back to editing (Esc)', 'no'))
@@ -305,7 +372,7 @@ const StudioUI = {
   },
   /** a Snap to Grid box (SD_SNAPBOX): its tick (on or off), the step typed in it, its unit, the ▼'s list (as Roblox Studio's) */
   snapBox(f, title) {
-    const b = SD_SNAPBOX[f], on = Studio[b.on] > 0, v = Studio[b.v];
+    const b = SD_SNAPBOX[f], on = Studio[b.on] > 0, v = Math.round(Studio[b.v] * b.k * 1000) / 1000;
     return `<div class="sd-snap${on ? '' : ' off'}" title="${escapeHtml(title)}"><label class="sd-tick"><input type="checkbox" data-f="${f}On"${on ? ' checked' : ''}><i></i>${b.n}</label>`
       + `<span class="sd-num"><input class="sd-numv" data-f="${f}" value="${v}" inputmode="decimal" maxlength="7" spellcheck="false" autocomplete="off" aria-label="${b.n} step">`
       + `<i class="sd-unit">${b.unit.trim()}</i><button class="sd-numdd" data-sd="m-${f}" title="The usual steps" aria-label="The usual steps"><svg viewBox="0 0 10 6"><path d="M0 0h10L5 6z"/></svg></button></span></div>`;
@@ -317,7 +384,7 @@ const StudioUI = {
     if (loc) { loc.classList.toggle('on', Studio.local); loc.textContent = Studio.local ? 'Local' : 'World'; }
     this.el.querySelectorAll('[data-sd="stop"]').forEach(b => { if (b.closest('.sd-rib')) b.disabled = !Studio.testing; });
   },
-  selLocked() { return Studio.sel.length > 0 && Studio.sel.every(id => { const v = Studio.view.get(id); return !sdIsPart(v) || sdProps(v).l; }) && Studio.sel.some(id => sdIsPart(Studio.view.get(id))); },
+  selLocked() { const L = Studio.leaves(); return L.length > 0 && L.every(id => { const v = Studio.view.get(id); return !sdIsPart(v) || sdProps(v).l; }) && L.some(id => sdIsPart(Studio.view.get(id))); },
 
   // ---------------------------------------------------------------- menus (Part, Material, Color, File)
   /** a menu under a button: what's in it */
@@ -330,7 +397,22 @@ const StudioUI = {
       const groups = {};
       for (const [k, t] of Object.entries(SD_INSERT)) (groups[t.g] = groups[t.g] || []).push(`<button class="sd-mi" data-sd="ins" data-k="${k}">${sduSvg(t.ic)}${t.n}</button>`);
       m.innerHTML = Object.entries(groups).map(([g, l]) => `<div class="sd-mh">${g}</div>${l.join('')}`).join('')
-        + '<div class="sd-mh">Starts</div>' + Object.entries(SD_SIDES).map(([k, s]) => `<button class="sd-mi" data-sd="ins" data-k="${k}"><i class="sd-dot" style="background:${s.c}"></i>${s.n}</button>`).join('');
+        + '<div class="sd-mh">Starts</div>' + Object.entries(SD_SIDES).map(([k, s]) => `<button class="sd-mi" data-sd="ins" data-k="${k}"><i class="sd-dot" style="background:${s.c}"></i>${s.n}</button>`).join('')
+        + '<div class="sd-mh">Group</div>' + Object.values(SD_GROUPS).map(g => `<button class="sd-mi" data-sd="ins" data-k="${g.ic}">${sduSvg(g.ic)}${g.n}</button>`).join('')
+        + '<div class="sd-mh">Objects <small>in what\'s selected</small></div>' + Inst.canHold('part').concat('TextLabel', 'Frame').map(c => `<button class="sd-mi" data-sd="iobj" data-k="${c}" title="${escapeHtml(INST_UI[c].tip)}">${sduSvg(INST_UI[c].ic)}${c}</button>`).join('');
+    } else if (kind === 'm-obj') {
+      // (the Explorer's + on a row: what can go in it, as Roblox Studio's Insert Object. A Model's or a Folder's: parts and
+      // the rest; a part's: its objects; a GUI's: a TextLabel, a Frame)
+      const id = btn.dataset.id, g = btn.dataset.g || null, v = Studio.view.get(id);
+      m.dataset.id = id; if (g) m.dataset.g = g;
+      if (sdIsGroup(v)) {
+        m.innerHTML = '<div class="sd-mh">Insert in it</div>' + Object.values(SD_GROUPS).map(x => `<button class="sd-mi" data-sd="gins" data-k="${x.ic}">${sduSvg(x.ic)}${x.n}</button>`).join('')
+          + Object.entries(SD_INSERT).map(([k, t]) => `<button class="sd-mi" data-sd="gins" data-k="${k}">${sduSvg(t.ic)}${t.n}</button>`).join('')
+          + Object.entries(SD_SIDES).map(([k, x]) => `<button class="sd-mi" data-sd="gins" data-k="${k}"><i class="sd-dot" style="background:${x.c}"></i>${x.n}</button>`).join('');
+      } else {
+        const gk = g && sdIsPart(v) ? Inst.find(v, [g]) : null, list = Inst.canHold(gk ? gk.kid.c : 'part');
+        m.innerHTML = `<div class="sd-mh">Insert Object</div>` + list.map(c => `<button class="sd-mi" data-sd="iobj" data-k="${c}" title="${escapeHtml(INST_UI[c].tip)}">${sduSvg(INST_UI[c].ic)}${c}</button>`).join('');
+      }
     } else if (kind === 'm-mat') {
       m.classList.add('wide', 'mats');
       const cur = this.selKind();
@@ -342,10 +424,10 @@ const StudioUI = {
     } else if (kind === 'm-turn' || kind === 'm-snap') {
       const f = kind.slice(2), b = SD_SNAPBOX[f], cur = Studio[b.on];
       m.classList.add('snaps');
-      m.innerHTML = `<div class="sd-mh">${b.n} step</div>` + b.list.map(s => `<button class="sd-mi${s === cur ? ' on' : ''}" data-sd="snapset" data-f="${f}" data-v="${s}">${s ? s + b.unit : 'Off'}</button>`).join('');
+      m.innerHTML = `<div class="sd-mh">${b.n} step</div>` + b.list.map(s => `<button class="sd-mi${Math.abs(s - cur * b.k) < 1e-6 ? ' on' : ''}" data-sd="snapset" data-f="${f}" data-v="${s}">${s ? s + b.unit : 'Off'}</button>`).join('');
     } else if (kind === 'm-file') {
       m.innerHTML = `<button class="sd-mi" data-sd="pub">${sduSvg('pub')}Publish to the game…</button><button class="sd-mi" data-sd="hist">${sduSvg('hist')}Map history</button>`
-        + `<button class="sd-mi" data-sd="mapset">${sduSvg('map')}Map settings</button><button class="sd-mi" data-sd="layout">${sduSvg('reset')}Reset the layout</button>`
+        + `<button class="sd-mi" data-sd="mapset">${sduSvg('map')}Map settings</button><button class="sd-mi" data-sd="mlight">${sduSvg('sun')}Lighting</button><button class="sd-mi" data-sd="layout">${sduSvg('reset')}Reset the layout</button>`
         + `<button class="sd-mi no" data-sd="exit">${sduSvg('exit')}Exit to Create</button>`;
     }
     this.el.appendChild(m);
@@ -366,11 +448,11 @@ const StudioUI = {
     return m.dataset.k;
   },
   selColor() {
-    for (const id of Studio.sel) { const v = Studio.view.get(id); if (sdIsPart(v)) return v[6]; }
+    for (const id of Studio.leaves()) { const v = Studio.view.get(id); if (sdIsPart(v)) return v[6]; }
     return '#a3a2a5';
   },
   selKind() {
-    const ks = Studio.sel.map(id => Studio.view.get(id)).filter(sdIsPart).map(v => v[7]);
+    const ks = Studio.leaves().map(id => Studio.view.get(id)).filter(sdIsPart).map(v => v[7]);
     return ks.length && ks.every(k => k === ks[0]) ? ks[0] : null;
   },
   /** every material as a ball of it, in groups (the game's own, Roblox's, the old maps'): act k on a click */
@@ -428,18 +510,33 @@ const StudioUI = {
       case 'unpub': this.ask('Take this map back out of the game?' + (Studio.base ? ' The original comes back.' : ''), 'Take it out', () => Net.send({ t: 'sd_unpub', id: Studio.id }), true); break;
       case 'exit': this.closeMenus(); if (StudioPage.on) StudioPage.exit(); else Studio.leave(); break;
       case 'ins': this.closeMenus(); Studio.insert(b.dataset.k); break;
+      case 'gins': { const m = b.closest('.sd-menu'), id = m && m.dataset.id; this.closeMenus(); Studio.insert(b.dataset.k, id); break; }
+      case 'iobj': {
+        // (from the Explorer's +: into that part or GUI; from the Part menu: into what's selected)
+        const m = b.closest('.sd-menu'), id = m && m.dataset.id;
+        this.closeMenus();
+        Studio.insertObj(b.dataset.k, id ? { id, path: m.dataset.g ? [m.dataset.g] : [] } : null);
+        break;
+      }
+      case 'fold': { const k2 = b.dataset.k, S = b.dataset.gr ? this.opened : this.shut; if (S.has(k2)) S.delete(k2); else S.add(k2); this.renderExplorer(); return; }
+      case 'orow': Studio.selectObj(b.dataset.id, b.dataset.p.split('/')); break;
+      case 'group': Studio.group('m'); break;
+      case 'folder': Studio.group('f'); break;
+      case 'ungroup': Studio.ungroup(); break;
+      case 'restore': this.restore(+b.dataset.i); return;
+      case 'mlight': this.closeMenus(); Studio.select([]); SdDock.open('props'); this.cats.delete('light'); this.renderProps(true); this.out('Properties: the map\'s Lighting (nothing selected).'); break;
       case 'snapset': this.closeMenus(); Studio.setSnap(b.dataset.f, +b.dataset.v); this.renderRibbon(); this.status(); break;
       case 'mat': this.closeMenus(); this.setMat(b.dataset.k); break;
       case 'tmat': this.setMat(b.dataset.k); break;
       case 'col': this.closeMenus(); this.setColor(b.dataset.c); break;
       case 'who': Studio.goTo(+b.dataset.id); break;
-      case 'row': Studio.select([b.dataset.id], e.shiftKey || e.ctrlKey || e.metaKey || Studio.tMulti); break;
+      case 'row': if (e.target.closest('.sd-tw, .sd-add')) return; Studio.select([b.dataset.id], e.shiftKey || e.ctrlKey || e.metaKey || Studio.tMulti); break;
       case 'cat': { const c = b.dataset.k; if (this.cats.has(c)) this.cats.delete(c); else this.cats.add(c); this.renderProps(true); break; }
       case 'side': Studio.edit(v => (sdIsPart(v) ? v : Object.assign(v, { sp: b.dataset.k }))); break;
       case 'lock': {
-        if (!Studio.sel.some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
+        if (!Studio.leaves().some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
         const on = !this.selLocked();
-        Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, { l: on ? 1 : null }) : v));
+        Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, { l: on ? 1 : null }) : v), true);
         this.out(on ? `Locked ${Studio.sel.length}: clicking them in the 3D view won't select them now (the Explorer still can).` : `Unlocked ${Studio.sel.length}.`);
         this.renderRibbon();
         break;
@@ -450,25 +547,25 @@ const StudioUI = {
       case 'tipX': Studio.turnSel(0); return;
       case 'upright': Studio.edit(v => (sdIsPart(v) ? sdWithOri(v, [0, 0, 0]) : v)); break;
     }
-    if (k !== 'row' && k !== 'who') Sfx.play('click', 0.4);
+    if (k !== 'row' && k !== 'who' && k !== 'orow') Sfx.play('click', 0.4);
   },
   /** a material on what's selected. Glass, Neon and the Ceiling light kept as they look: their Transparency said
       outright (the old maps' glass was see-through by itself, their lights walked through: world.js partTr, partSolid),
       and whether a part collides is its own (Roblox's: a material doesn't change it) */
   setMat(k) {
-    if (!Studio.sel.some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
+    if (!Studio.leaves().some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
     Studio.edit(v => {
       if (!sdIsPart(v)) return v;
       const t = sdProps(v).t;
       v[7] = k;
       return k === 'glass' || k === 'neon' || k === 'ceilLight' ? sdWithProps(v, { t: typeof t === 'number' ? t : 0 }) : v;
-    });
+    }, true);
     this.out(`Material: ${MAT_BY[k] ? MAT_BY[k].n : k}.`);
   },
   setColor(c) {
-    if (!Studio.sel.some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
+    if (!Studio.leaves().some(id => sdIsPart(Studio.view.get(id)))) { UI.toast('Select some parts first.'); return; }
     const col = '#' + new THREE.Color(c).getHexString();
-    Studio.edit(v => { if (sdIsPart(v)) v[6] = col; return v; });
+    Studio.edit(v => { if (sdIsPart(v)) v[6] = col; return v; }, true);
   },
   /** a value typed or picked in a panel */
   change(t) {
@@ -484,7 +581,38 @@ const StudioUI = {
     if (f === 'speed') { Studio.speed = +t.value; return; }
     if (f === 'colorPick') { this.setColor(t.value); return; }
     if (f === 'mname') { const n = t.value.trim(); if (n) { Studio.putMeta({ name: n.slice(0, 24) }); this.renderTop(); } return; }
-    if (f.startsWith('th-')) { Studio.putMeta({ theme: { [f.slice(3)]: t.value } }); return; }
+    if (f.startsWith('lt:')) {        // (the map's Lighting: SD_THEME)
+      const k = f.slice(3), F = SD_THEME[k];
+      if (!F) return;
+      let v;
+      if (F.k === 'col') v = t.value.toLowerCase();
+      else if (F.k === 'bool') v = t.checked;
+      else { const n = num(); if (n === null) { this.renderProps(true); return; } v = Math.round(clamp(F.k === 'studs' ? n / SD_STUD : n, F.lo, F.hi) * 1000) / 1000; }
+      Studio.putMeta({ theme: { [k]: v } });
+      return;
+    }
+    if (f.startsWith('o:')) {         // (an object's: instances.js INST_SCHEMA; a length typed in studs)
+      const ob = Studio.objNow();
+      if (!ob) return;
+      const [, key, ix] = f.split(':'), c = ob.kid.c;
+      if (key === 'n') { const n = t.value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 32); Studio.editObj(k => { if (n) k.n = n; else delete k.n; return k; }); this.renderExplorer(); return; }
+      const P = INST_SCHEMA[c].p.find(p => p[0] === key);
+      if (!P) return;
+      const [, ty, op] = P, m = (INST_LEN[c] || []).includes(key) ? SD_STUD : 1;
+      let val;
+      if (ty === 'bool') val = t.checked;
+      else if (ty === 'num' || ty === 'v2' || ty === 'v3') {
+        const n = num();
+        if (n === null) { this.renderProps(true); return; }
+        if (ty === 'num') val = n / m; else { val = ob.kid[key].slice(); val[+ix] = n / m; }
+      } else val = t.value;
+      Studio.editObj(k => { k[key] = instVal(val, ty, op, k[key]); return k; });
+      this.renderProps(true);
+      return;
+    }
+    if (f === 'gname') { const n = t.value.replace(/\s+/g, ' ').trim().slice(0, 32); if (n) Studio.renameGroup(n); else this.renderProps(true); return; }
+    if (f === 'gsc') { const n = num(); if (n === null || !(n > 0)) { this.renderProps(true); return; } Studio.scaleGroup(Studio.sel[0], clamp(n, 0.01, 100)); return; }
+    { const g = /^gp([xyz])$/.exec(f); if (g) { const n = num(); if (n === null) { this.renderProps(true); return; } Studio.moveGroup(Studio.sel[0], 'xyz'.indexOf(g[1]), n / SD_STUD); return; } }
     if (f === 'name') { const n = t.value.trim().slice(0, 32); Studio.edit(v => (sdIsPart(v) ? sdWithName(v, n) : v)); return; }
     if (f === 'collide') { Studio.edit(v => { if (sdIsPart(v)) v[8] = t.checked; return v; }); return; }
     if (f === 'shadow') { Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, { cs: t.checked ? null : 0 }) : v)); return; }
@@ -504,9 +632,10 @@ const StudioUI = {
       const n = num();
       if (n === null) { this.renderProps(true); return; }
       const ax = 'xyz'.indexOf(m[2]);
+      const u = m[1] === 'o' ? n : n / SD_STUD;          // (Size and Position typed in studs)
       Studio.edit(v => {
-        if (m[1] === 'p') { if (sdIsPart(v)) v[ax] = n; else v[m[2]] = n; }
-        else if (m[1] === 's') { if (sdIsPart(v)) { v[3 + ax] = Math.max(0.01, n); sdShapeSize(v, ax); } }
+        if (m[1] === 'p') { if (sdIsPart(v)) v[ax] = sdR(u); else v[m[2]] = sdR(u); }
+        else if (m[1] === 's') { if (sdIsPart(v)) { v[3 + ax] = Math.max(0.01, sdR(u)); sdShapeSize(v, ax); } }
         else if (sdIsPart(v)) { const o = (sdOri(v) || [0, 0, 0]).slice(); o[ax] = n; return sdWithOri(v, o); }
         return v;
       });
@@ -532,49 +661,90 @@ const StudioUI = {
     if (!box || !Studio.on) return;
     const sel = new Set(Studio.sel), q = this.q || '', mark = new Map(), ob = Studio.objNow() ? Studio.obj : null, obp = ob ? ob.path.join('/') : '';
     for (const w of Studio.who.values()) for (const id of w.sel || []) if (!mark.has(id)) mark.set(id, w.c);
-    const parts = [], starts = [];
-    let n = 0;
-    // (a part's objects under it, as Roblox Studio's tree: an arrow folds them away; + on a row, hovered: Insert Object)
-    const fold = (key, open) => `<i class="sd-tw${open ? ' open' : ''}" data-sd="fold" data-k="${key}" title="${open ? 'Fold away' : 'Show what\'s in it'}">${sduSvg('chev')}</i>`;
+    // (Roblox Studio's tree (their ask, 2026-12-21: "add folder model"): the Workspace, its Models and Folders (an arrow
+    // folds one away; dragged onto one, a row goes in it), the parts and starts in them, a part's objects under it; + on
+    // a row, hovered: Insert Object (in a Model or a Folder: a part, a start, another one))
+    const fold = (key, open, gr) => `<i class="sd-tw${open ? ' open' : ''}" data-sd="fold" data-k="${key}"${gr ? ' data-gr="1"' : ''} title="${open ? 'Fold away' : 'Show what\'s in it'}">${sduSvg('chev')}</i>`;
     const plus = (id, gi) => `<i class="sd-add" data-sd="m-obj" data-id="${id}"${gi ? ` data-g="${gi}"` : ''} title="Insert Object">${sduSvg('plus')}</i>`;
     const named = k => (k.n || k.c).toLowerCase();
     const orow = (id, path, k, d, extra) => {
       const p = path.join('/');
       return `<button class="sd-row ob${ob && ob.id === id && obp === p ? ' on' : ''}${k.on === false ? ' ghost' : ''}" data-sd="orow" data-id="${id}" data-p="${p}" style="--d:${d}" title="${escapeHtml(k.c)}">`
-        + `${extra && extra.f ? extra.f : ''}${sduSvg(INST_UI[k.c].ic)}<span>${escapeHtml(k.n || k.c)}</span>${extra && extra.p ? extra.p : ''}</button>`;
+        + `${extra && extra.f ? extra.f : '<i class="sd-tw none"></i>'}${sduSvg(INST_UI[k.c].ic)}<span>${escapeHtml(k.n || k.c)}</span>${extra && extra.p ? extra.p : ''}</button>`;
     };
-    for (const [id, v] of Studio.view) {
-      const isP = sdIsPart(v), sh = isP ? sdShape(v) : null, pr = isP ? sdProps(v) : {}, kids = isP ? Inst.kids(v) : [];
-      const name = isP ? (v[10] || (sh === 'block' ? (MAT_BY[v[7]] ? MAT_BY[v[7]].n : 'Plastic') + ' part' : SDU_SHAPES.find(x => x[0] === sh)[1])) : SD_SIDES[v.sp].n;
-      if (q && !name.toLowerCase().includes(q) && !kids.some(k => named(k).includes(q) || (k.k || []).some(s => named(s).includes(q)))) continue;
-      if (++n > 400 && !sel.has(id)) continue;
-      const ic = isP ? SDU_SHAPES.find(x => x[0] === sh)[2] : 'start', open = kids.length > 0 && (!this.shut.has(id) || !!q);
-      let row = `<button class="sd-row${sel.has(id) && !(ob && ob.id === id) ? ' on' : ''}${pr.t >= 1 ? ' ghost' : ''}" data-sd="row" data-id="${id}"${mark.has(id) ? ` style="--wc:${mark.get(id)}"` : ''}>`
-        + `${kids.length ? fold(id, open) : ''}${sduSvg(ic)}<span>${escapeHtml(name)}</span>${isP ? plus(id) : ''}${pr.l ? sduSvg('lock', 'sdi lk') : ''}<i class="sd-chip" style="background:${isP ? v[6] : SD_SIDES[v.sp].c}"></i>${mark.has(id) ? '<i class="sd-wm"></i>' : ''}</button>`;
-      if (open) {
-        for (const k of kids) {
-          const gk = id + '/' + k.i, sub = INST_GUIS.includes(k.c) ? k.k || [] : [], so = sub.length > 0 && (!this.shut.has(gk) || !!q);
-          row += orow(id, [k.i], k, 1, { f: sub.length ? fold(gk, so) : '', p: INST_GUIS.includes(k.c) ? plus(id, k.i) : '' });
-          if (so) for (const s of sub) row += orow(id, [k.i, s.i], s, 2);
-        }
+    const nameOf = v => {
+      if (sdIsGroup(v)) return v.n || SD_GROUPS[v.g].n;
+      if (!sdIsPart(v)) return SD_SIDES[v.sp] ? SD_SIDES[v.sp].n : 'Start';
+      const sh = sdShape(v);
+      return v[10] || (sh === 'block' ? (MAT_BY[v[7]] ? MAT_BY[v[7]].n : 'Plastic') + ' part' : SDU_SHAPES.find(x => x[0] === sh)[1]);
+    };
+    const C = Studio.childMap();
+    // (filtering: a row shows if it or anything in it matches; what's in a Model shows under it)
+    const hit = new Map();
+    const matches = id => {
+      if (hit.has(id)) return hit.get(id);
+      hit.set(id, false);
+      const v = Studio.view.get(id);
+      let m = nameOf(v).toLowerCase().includes(q);
+      if (!m && sdIsPart(v)) m = Inst.kids(v).some(k => named(k).includes(q) || (k.k || []).some(x => named(x).includes(q)));
+      if (!m && sdIsGroup(v)) m = (C.get(id) || []).some(matches);
+      hit.set(id, m);
+      return m;
+    };
+    // (the order: Models and Folders first, then parts, then starts, each as they came)
+    const rank = v => (sdIsGroup(v) ? 0 : sdIsPart(v) ? 1 : 2);
+    const order = ids => ids.slice().sort((x, y) => rank(Studio.view.get(x)) - rank(Studio.view.get(y)));
+    const out = [];
+    let n = 0, cut = 0;
+    const walk = (id, d) => {
+      const v = Studio.view.get(id);
+      if (!v || (q && !matches(id))) return;
+      if (++n > 600 && !sel.has(id)) { cut++; return; }
+      const isP = sdIsPart(v), isG = sdIsGroup(v), pr = isP ? sdProps(v) : {}, kids = isP ? Inst.kids(v) : [], inG = isG ? order(C.get(id) || []) : [];
+      const has = isG ? inG.length > 0 : kids.length > 0, open = has && ((isG ? this.opened.has(id) : !this.shut.has(id)) || !!q);
+      const ic = isG ? SD_GROUPS[v.g].ic : isP ? SDU_SHAPES.find(x => x[0] === sdShape(v))[2] : 'start';
+      const chip = isG ? '' : `<i class="sd-chip" style="background:${isP ? v[6] : (SD_SIDES[v.sp] || {}).c || '#fff'}"></i>`;
+      out.push(`<button class="sd-row${isG ? ' gr' : ''}${sel.has(id) && !(ob && ob.id === id) ? ' on' : ''}${pr.t >= 1 ? ' ghost' : ''}" data-sd="row" data-id="${id}" draggable="true" style="--d:${d}${mark.has(id) ? ';--wc:' + mark.get(id) : ''}">`
+        + `${has ? fold(id, open, isG) : '<i class="sd-tw none"></i>'}${sduSvg(ic)}<span>${escapeHtml(nameOf(v))}</span>${isP || isG ? plus(id) : ''}${pr.l ? sduSvg('lock', 'sdi lk') : ''}${chip}${mark.has(id) ? '<i class="sd-wm"></i>' : ''}</button>`);
+      if (!open) return;
+      if (isG) { for (const c of inG) walk(c, d + 1); return; }
+      for (const k of kids) {
+        const gk = id + '/' + k.i, sub = INST_GUIS.includes(k.c) ? k.k || [] : [], so = sub.length > 0 && (!this.shut.has(gk) || !!q);
+        out.push(orow(id, [k.i], k, d + 1, { f: sub.length ? fold(gk, so) : '', p: INST_GUIS.includes(k.c) ? plus(id, k.i) : '' }));
+        if (so) for (const x of sub) out.push(orow(id, [k.i, x.i], x, d + 2));
       }
-      (isP ? parts : starts).push(row);
-    }
-    box.innerHTML = `<div class="sd-fold">${sduSvg('map')}Workspace <small>${parts.length}</small></div>${parts.join('')}`
-      + `<div class="sd-fold">${sduSvg('start')}Starts <small>${starts.length}</small></div>${starts.join('')}${n > 400 ? `<div class="sd-more">${n - 400} more: filter to find them</div>` : ''}`;
+    };
+    for (const id of order(C.get('') || [])) walk(id, 0);
+    let parts = 0;
+    for (const v of Studio.view.values()) if (sdIsPart(v)) parts++;
+    box.innerHTML = `<div class="sd-fold ws" title="Drag a row here: out of every Model and Folder">${sduSvg('map')}Workspace <small>${parts} parts</small></div>${out.join('')}`
+      + (cut ? `<div class="sd-more">${cut} more: filter to find them</div>` : '') + (!out.length && q ? '<div class="sd-more">Nothing called that.</div>' : '');
     const on = box.querySelector('.sd-row.on'), at = Studio.sel[0] + (ob ? '/' + obp : '');
     if (on && this.scrollSel !== at) { this.scrollSel = at; on.scrollIntoView({ block: 'nearest' }); }
   },
   /** a part's objects shown in the Explorer (and its GUI's, gi) */
-  openTo(id, gi) { this.shut.delete(id); if (gi) this.shut.delete(id + '/' + gi); },
+  /** the Models and Folders id is in, open (not it): its row shows */
+  reveal(id) {
+    if (!this.opened) return;
+    for (let p = sdParent(Studio.view.get(id)), n = 0; p && n < 64; p = sdParent(Studio.view.get(p)), n++) this.opened.add(p);
+  },
+  openTo(id, gi) {
+    if (!this.shut) return;
+    this.shut.delete(id);
+    if (sdIsGroup(Studio.view.get(id))) this.opened.add(id);
+    if (gi) this.shut.delete(id + '/' + gi);
+    for (let p = sdParent(Studio.view.get(id)), n = 0; p && n < 64; p = sdParent(Studio.view.get(p)), n++) this.opened.add(p);      // (the Models and Folders it's in, open)
+  },
 
   // ---------------------------------------------------------------- Properties (Roblox's groups: Data, Appearance, Behavior, Part, Transform)
   renderProps(force) {
     const box = this.P && this.P.props.querySelector('.sd-pb');
     if (!box) return;
     if (!force && this.typing() && box.contains(document.activeElement)) return;      // (not while you're typing in it)
-    const vals = Studio.sel.map(id => Studio.view.get(id)).filter(Boolean);
-    const key = JSON.stringify([Studio.sel, vals, Studio.meta, Studio.live, this.touchOn, [...this.cats]]);
+    const vals = Studio.sel.map(id => Studio.view.get(id)).filter(Boolean), ob = Studio.objNow();
+    // (a Model's Position is its parts' box: that, not every part, says when it's changed)
+    const gb = vals.some(sdIsGroup) ? Studio.boxOf(Studio.leaves()) : null;
+    const key = JSON.stringify([Studio.sel, vals, Studio.meta, Studio.live, this.touchOn, [...this.cats], ob ? Studio.obj.path : 0, gb ? [gb.lo, gb.hi] : 0]);
     if (!force && key === this.propKey) return;
     this.propKey = key;
     const numIn = (f, v, w) => `<input class="sd-n${w ? ' ' + w : ''}" data-f="${f}" value="${v === '' ? '' : sduNum(v)}" placeholder="—">`;
@@ -582,24 +752,39 @@ const StudioUI = {
     const cat = (k, label, rows) => `<button class="sdq-c${this.cats.has(k) ? ' shut' : ''}" data-sd="cat" data-k="${k}">${sduSvg('chev')}${label}</button>${this.cats.has(k) ? '' : rows}`;
     const ck = (f, on, label) => `<label class="sd-ck"><input type="checkbox" data-f="${f}"${on === true ? ' checked' : ''}><i></i>${on === '' ? 'mixed' : label || ''}</label>`;
     const opt = (f, list, cur) => `<select class="sd-sel" data-f="${f}">${cur === '' ? '<option value="" selected>—</option>' : ''}${list.map(([v, n]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
+    const stud = v => (v === '' ? '' : sdStud(v));          // (a length as it's shown: studs, their ask 2026-12-21)
+    const same = (list, f) => { const a = list.map(f); return a.every(x => x === a[0]) ? a[0] : ''; };
+    if (ob) { box.innerHTML = this.objProps(ob, { numIn, row, cat, ck, opt }); return; }
     if (!vals.length) {
-      const m = Studio.meta, parts = [...Studio.view.values()].filter(sdIsPart).length, starts = Studio.view.size - parts, ext = Studio.extent();
+      const m = Studio.meta, th = m.theme;
+      let parts = 0, starts = 0, groups = 0;
+      for (const v of Studio.view.values()) { if (sdIsPart(v)) parts++; else if (sdIsGroup(v)) groups++; else starts++; }
+      const ext = Studio.extent();
+      // (the map's Lighting, Roblox Studio's Lighting's: what world.js load() reads of its theme; their ask 2026-12-21,
+      // "make anything editable")
+      const light = Object.entries(SD_THEME).map(([k, F]) => {
+        const v = th[k] !== undefined && th[k] !== null && th[k] !== '' ? th[k] : F.d;
+        if (F.k === 'col') return row(F.n, `<input type="color" data-f="lt:${k}" value="${v || th.skyHorizon || '#dbe8f5'}">`, SDU_LIGHT_TIPS[k]);
+        if (F.k === 'bool') return row(F.n, ck('lt:' + k, !!v, 'Yes'), SDU_LIGHT_TIPS[k]);
+        return row(F.n, numIn('lt:' + k, F.k === 'studs' ? sdStud(v) : v), SDU_LIGHT_TIPS[k]);
+      }).join('');
       box.innerHTML = `<div class="sdq-t">${sduSvg('map')}Workspace <small>the map</small></div>`
         + cat('data', 'Data', row('Name', `<input class="sd-t" data-f="mname" maxlength="24" value="${escapeHtml(m.name)}">`))
-        + cat('sky', 'Sky and ground', row('Sky (top)', `<input type="color" data-f="th-skyTop" value="${m.theme.skyTop}">`)
-          + row('Sky (horizon)', `<input type="color" data-f="th-skyHorizon" value="${m.theme.skyHorizon}">`) + row('Ground', `<input type="color" data-f="th-ground" value="${m.theme.ground}">`))
-        + cat('game', 'In the game', `<div class="sd-info">${parts} parts · ${starts} starts · it reaches ${Math.round(ext[0])} × ${Math.round(ext[1])}<br>No edge of its own: put up Invisible Walls (Part, Ready-made) where players must stop.<br>${Studio.live ? 'Published: people play it.' : 'Not published yet.'}`
+        + cat('light', 'Lighting', light)
+        + cat('game', 'In the game', `<div class="sd-info">${parts} parts · ${starts} starts${groups ? ` · ${groups} Models and Folders` : ''} · it reaches ${Math.round(sdStud(ext[0]))} × ${Math.round(sdStud(ext[1]))} studs<br>No edge of its own: put up Invisible Walls (Part, Ready-made) where players must stop.<br>${Studio.live ? 'Published: people play it.' : 'Not published yet.'}`
           + `${Studio.base ? `<br>Made from ${escapeHtml((MapStore.built[Studio.base] || {}).name || Studio.base)}: published, it takes its place.` : ''}</div>`
           + (Studio.live ? '<button class="sd-wide no" data-sd="unpub">Take it out of the game</button>' : '')
-          + `<button class="sd-wide" data-sd="hist" title="Who changed and published it">${sduSvg('hist')}Map history</button>`)
-        + `<div class="sd-hint">Nothing selected: these are the map's own settings. ${this.touchOn ? 'Tap' : 'Click'} a part to see its own.</div>`;
+          + `<button class="sd-wide" data-sd="hist" title="Who changed and published it, and Restore">${sduSvg('hist')}Map history</button>`)
+        + `<div class="sd-hint">Nothing selected: these are the map's own settings. Lengths are in studs, as Roblox Studio's. ${this.touchOn ? 'Tap' : 'Click'} a part to see its own.</div>`;
       return;
     }
-    const parts = vals.filter(sdIsPart), starts = vals.filter(v => !sdIsPart(v));
-    const same = (list, f) => { const a = list.map(f); return a.every(x => x === a[0]) ? a[0] : ''; };
+    const groups = vals.filter(sdIsGroup);
+    if (groups.length === vals.length) { box.innerHTML = this.groupProps(groups, gb, { numIn, row, cat, opt, same }); return; }
+    const items = vals.filter(v => !sdIsGroup(v)), parts = items.filter(sdIsPart), starts = items.filter(sdIsStart);
     const title = vals.length === 1 ? (parts.length ? 'Part' : 'Start') : `${vals.length} selected`;
     let html = `<div class="sdq-t">${sduSvg(parts.length ? 'part' : 'start')}${title}${vals.length === 1 && parts.length && parts[0][10] ? ` <small>${escapeHtml(parts[0][10])}</small>` : ''}</div>`;
-    const px = same(vals, v => (sdIsPart(v) ? v[0] : v.x)), py = same(vals, v => (sdIsPart(v) ? v[1] : v.y)), pz = same(vals, v => (sdIsPart(v) ? v[2] : v.z));
+    if (groups.length) html += `<div class="sd-hint">and ${groups.length} ${groups.length === 1 ? 'Model or Folder' : 'Models and Folders'}: what's here is for the parts and starts selected.</div>`;
+    const px = same(items, v => (sdIsPart(v) ? v[0] : v.x)), py = same(items, v => (sdIsPart(v) ? v[1] : v.y)), pz = same(items, v => (sdIsPart(v) ? v[2] : v.z));
     if (parts.length) {
       const P = parts, sp = f => same(P, f), pr = v => sdProps(v);
       const col = sp(v => v[6]), kind = sp(v => v[7]), shape = sp(v => sdShape(v)), ramp = sp(v => v[9] || 0);
@@ -617,25 +802,78 @@ const StudioUI = {
         + row('Locked', ck('locked', sp(v => !!pr(v).l), 'Yes'), 'Not selected by clicking it in the 3D view (the Explorer still can)'));
       html += cat('part', 'Part', row('Shape', opt('shape', SDU_SHAPES.map(([k, n]) => [k, n]), shape))
         + (shape === 'wedge' ? row('Rises Toward', opt('rise', [['+x', '+X'], ['-x', '-X'], ['+z', '+Z'], ['-z', '-Z']], ramp)) : ''));
-      // (Roblox's Orientation: degrees round x, y and z, turned y first, then x, then z)
+      // (Roblox's Orientation: degrees round x, y and z, turned y first, then x, then z. Size and Position in studs)
       const ori = i => sp(v => (sdOri(v) || [0, 0, 0])[i]);
-      html += cat('xf', 'Transform', row('Size', `${numIn('sx', sp(v => v[3]))}${numIn('sy', sp(v => v[4]))}${numIn('sz', sp(v => v[5]))}`, shape === 'ball' ? 'A Ball is as big every way' : shape === 'cyl' ? 'A Cylinder lies along its X; Y and Z are how wide it is' : '')
-        + row('Position', `${numIn('px', px)}${numIn('py', py)}${numIn('pz', pz)}`)
-        + row('Orientation', `${numIn('ox', ori(0))}${numIn('oy', ori(1))}${numIn('oz', ori(2))}`)
+      html += cat('xf', 'Transform', row('Size', `${numIn('sx', stud(sp(v => v[3])))}${numIn('sy', stud(sp(v => v[4])))}${numIn('sz', stud(sp(v => v[5])))}`, (shape === 'ball' ? 'A Ball is as big every way. ' : shape === 'cyl' ? 'A Cylinder lies along its X; Y and Z are how wide it is. ' : '') + 'In studs')
+        + row('Position', `${numIn('px', stud(px))}${numIn('py', stud(py))}${numIn('pz', stud(pz))}`, 'Its middle, in studs')
+        + row('Orientation', `${numIn('ox', ori(0))}${numIn('oy', ori(1))}${numIn('oz', ori(2))}`, 'Degrees round X, Y and Z')
         + row('Turn', `<button class="sd-tg ic" data-sd="turnY" title="A quarter turn round (Ctrl+R)">${sduSvg('turnY')}Round</button>`
           + `<button class="sd-tg ic" data-sd="tipX" title="Tipped over a quarter (Ctrl+T)">${sduSvg('tipX')}Tip</button>`
           + `<button class="sd-tg ic" data-sd="upright" title="Orientation 0, 0, 0">${sduSvg('upright')}Upright</button>`));
+      if (P.length === 1) {
+        const kids = Inst.kids(P[0]);
+        html += cat('objs', 'Objects', `<div class="sd-info">${kids.length ? kids.map(k => escapeHtml(k.n || k.c)).join(', ') : 'Nothing in it yet.'}</div>`
+          + `<button class="sd-wide" data-sd="m-obj" data-id="${Studio.sel.find(id => sdIsPart(Studio.view.get(id)))}" title="A SurfaceGui, a BillboardGui, a ProximityPrompt, a PointLight">${sduSvg('plus')}Insert Object</button>`);
+      }
     }
     if (starts.length) {
-      const team = same(starts, s => s.sp);
-      const yaw = same(starts, s => Math.round(s.yaw * 180 / Math.PI));
-      html += cat('start', 'Start', row('Team', opt('team', Object.entries(SD_SIDES).map(([k, s]) => [k, s.n]), team)) + row('Facing', `${numIn('yaw', yaw)}<b>°</b>`));
-      if (!parts.length) html += cat('xf', 'Transform', row('Position', `${numIn('px', px)}${numIn('py', py)}${numIn('pz', pz)}`));
+      const team = same(starts, x => x.sp);
+      const yaw = same(starts, x => Math.round(x.yaw * 180 / Math.PI));
+      html += cat('start', 'Start', row('Team', opt('team', Object.entries(SD_SIDES).map(([k, x]) => [k, x.n]), team)) + row('Facing', `${numIn('yaw', yaw)}<b>°</b>`));
+      if (!parts.length) html += cat('xf', 'Transform', row('Position', `${numIn('px', stud(px))}${numIn('py', stud(py))}${numIn('pz', stud(pz))}`, 'In studs'));
     }
     html += `<div class="sd-hint">${this.touchOn ? 'Drag the handles (Move, Scale, Rotate), or type here. A part slopes at any angle: Orientation, or the Rotate rings.'
-      : 'Drag the handles (Move, Scale, Rotate), or type here. Ctrl+R turns it round, Ctrl+T tips it over, Ctrl+L: the handles along its own sides.'}</div>`;
+      : 'Drag the handles (Move, Scale, Rotate), or type here. Shift while dragging: no snapping; Ctrl on Scale: both sides at once. Ctrl+G groups them as a Model.'}</div>`;
     box.innerHTML = html;
     this.fillMatPics(box);
+  },
+  /** Properties for Models and Folders (all that's selected): Name; a Model's Scale, its Position (the middle of the box
+      round what's in it) and that box's Size, in studs, as Roblox Studio's Model has (Pivot, Scale) */
+  groupProps(groups, bx, h) {
+    const { numIn, row, cat, same } = h, one = groups.length === 1 ? groups[0] : null, cls = same(groups, g => g.g);
+    const leaves = Studio.leaves(), np = leaves.filter(id => sdIsPart(Studio.view.get(id))).length, ns = leaves.length - np;
+    let html = `<div class="sdq-t">${sduSvg(SD_GROUPS[cls || 'm'].ic)}${one ? SD_GROUPS[one.g].n : `${groups.length} selected`}${one ? ` <small>${escapeHtml(one.n)}</small>` : ''}</div>`;
+    html += cat('data', 'Data', row('Name', `<input class="sd-t" data-f="gname" maxlength="32" value="${escapeHtml(same(groups, g => g.n))}" placeholder="—">`)
+      + row('ClassName', `<span class="sdq-ro">${cls ? SD_GROUPS[cls].n : 'mixed'}</span>`));
+    if (one && one.g === 'm' && bx) {
+      const sz = bx.hi.clone().sub(bx.lo);
+      html += cat('xf', 'Transform', row('Scale', numIn('gsc', one.sc || 1), 'Everything in it, bigger or smaller every way at once round its middle (Roblox\'s Model Scale): 2 is twice as big as it was made')
+        + row('Position', `${numIn('gpx', sdStud(bx.c.x))}${numIn('gpy', sdStud(bx.c.y))}${numIn('gpz', sdStud(bx.c.z))}`, 'The middle of the box round what\'s in it, in studs: everything in it moves with it')
+        + row('Size', `<span class="sdq-ro">${sduNum(sdStud(sz.x))} × ${sduNum(sdStud(sz.y))} × ${sduNum(sdStud(sz.z))}</span>`, 'The box round what\'s in it, in studs'));
+    }
+    html += cat('in', 'In it', `<div class="sd-info">${np} parts${ns ? ` · ${ns} starts` : ''}</div>`
+      + `<button class="sd-wide" data-sd="ungroup" title="What's in it left where it is (Ctrl+U)">${sduSvg('ungroup')}Ungroup</button>`);
+    html += `<div class="sd-hint">${cls === 'f' ? 'A Folder only keeps things together in the Explorer: drag rows onto it.'
+      : `A Model moves, scales and turns as one. ${this.touchOn ? 'Tapping' : 'Clicking'} one of its parts in the 3D view selects it${this.touchOn ? '' : ' (Alt+click: just the part)'}. Scale's handles make it bigger every way at once, as Roblox Studio's.`}</div>`;
+    return html;
+  },
+  /** Properties for an object in a part (instances.js): its class's, in Roblox's groups (INST_UI), lengths in studs */
+  objProps(ob, h) {
+    const { numIn, row, cat, ck, opt } = h, k = ob.kid, c = k.c, U = INST_UI[c], S = INST_SCHEMA[c], len = INST_LEN[c] || [];
+    const groups = {}, order = ['Data', 'Appearance', 'Text', 'Behavior', 'Transform'];
+    for (const [key, ty, op] of S.p) {
+      const L = U.p[key] || [key, 'Data'];
+      let label = L[0], tip = L[2] || '', v = k[key], html;
+      if (c === 'ProximityPrompt' && key === 'arg') {           // (its Target: only for an Action that has one)
+        const A = INST_ARG[k.act];
+        if (!A) continue;
+        label = A[0]; tip = A[1];
+      }
+      const m = len.includes(key) ? SD_STUD : 1;
+      if (ty === 'num') html = numIn('o:' + key, v * m);
+      else if (ty === 'bool') html = ck('o:' + key, v === true, 'Yes');
+      else if (ty === 'col') html = `<input type="color" data-f="o:${key}" value="${v}">`;
+      else if (ty === 'enum') html = opt('o:' + key, L[3] || op.map(x => [x, x]), v);
+      else if (ty === 'text') html = `<input class="sd-t" data-f="o:${key}" maxlength="${op}" value="${escapeHtml(v)}">`;
+      else html = v.map((x, i) => numIn(`o:${key}:${i}`, x * m)).join('');
+      (groups[L[1]] = groups[L[1]] || []).push(row(label, html, tip));
+    }
+    let out = `<div class="sdq-t">${sduSvg(U.ic)}${c} <small>in ${escapeHtml(ob.gui ? ob.gui.n || ob.gui.c : ob.v[10] || 'its part')}</small></div>`;
+    out += cat('o-Data', 'Data', row('Name', `<input class="sd-t" data-f="o:n" maxlength="32" value="${escapeHtml(k.n || '')}" placeholder="${c}">`) + row('ClassName', `<span class="sdq-ro">${c}</span>`) + (groups.Data || []).join(''));
+    for (const g of order.slice(1)) if (groups[g]) out += cat('o-' + g, g, groups[g].join(''));
+    if (INST_GUIS.includes(c)) out += `<button class="sd-wide" data-sd="m-obj" data-id="${ob.v === Studio.view.get(Studio.obj.id) ? Studio.obj.id : ''}" data-g="${k.i}">${sduSvg('plus')}Insert a TextLabel or a Frame</button>`;
+    out += `<div class="sd-hint">${escapeHtml(U.tip)}. Delete takes it out; Ctrl+C, Ctrl+V, Ctrl+D copy it.</div>`;
+    return out;
   },
 
   // ---------------------------------------------------------------- Toolbox (down the left, as Roblox Studio's)
@@ -649,6 +887,9 @@ const StudioUI = {
     for (const [k, t] of Object.entries(SD_INSERT)) groups[t.g] = (groups[t.g] || '') + tile(k, t.n, sduSvg(t.ic));
     let h = Object.entries(groups).map(([g, b]) => sec(g, b)).join('');
     h += sec('Starts', Object.entries(SD_SIDES).map(([k, s]) => tile(k, s.n, `<i class="sd-dot" style="background:${s.c}"></i>`)).join(''));
+    h += sec('Group', Object.values(SD_GROUPS).map(g => tile(g.ic, g.n, sduSvg(g.ic))).join(''));
+    // (Roblox Studio's objects, into the part (or the GUI) that's selected: instances.js)
+    h += sec('Objects', Inst.canHold('part').concat('TextLabel', 'Frame').filter(c => has(c)).map(c => `<button class="sd-tt" data-sd="iobj" data-k="${c}" title="${escapeHtml(INST_UI[c].tip)}: into what's selected">${sduSvg(INST_UI[c].ic)}<span>${c}</span></button>`).join(''));
     const mats = MAT_LIST.filter(m => has(m.n)).map(m => `<button class="sd-mat" data-sd="tmat" data-k="${m.k}" data-n="${escapeHtml(m.n.toLowerCase())}" title="${escapeHtml(m.n)}: on what's selected">`
       + `<img alt="" data-mk="${m.k}"${this.matPics[m.k] ? ` src="${this.matPics[m.k]}"` : ''}><span>${escapeHtml(m.n)}</span></button>`).join('');
     if (mats) h += `<div class="sd-mh">Materials <small>on what's selected</small></div><div class="sd-mats">${mats}</div>`;
@@ -762,9 +1003,9 @@ const StudioUI = {
     if (!box || !Studio.on) return;
     const n = Studio.who.size + 1;
     box.innerHTML = `<span class="sd-sv${Studio.saved ? '' : ' busy'}">${Studio.saved ? 'Saved' : 'Saving…'}</span><span>${n === 1 ? 'Only you editing' : n + ' editing'}</span>`
-      + `<span>${Studio.sel.length ? Studio.sel.length + ' selected' : 'Nothing selected'}</span><span>Move ${Studio.snap ? Studio.snap + ' m' : 'off'} · Rotate ${Studio.turnSnap ? Studio.turnSnap + '°' : 'any angle'}${Studio.local ? ' · Local' : ''}</span>`
+      + `<span>${Studio.sel.length ? Studio.sel.length + ' selected' : 'Nothing selected'}</span><span>Move ${Studio.snap ? sdStud(Studio.snap) + ' studs' : 'off'} · Rotate ${Studio.turnSnap ? Studio.turnSnap + '°' : 'any angle'}${Studio.local ? ' · Local' : ''}</span>`
       + (this.touchOn ? '<span class="sd-keys">Drag: look · Left thumb: fly · Two fingers: pinch to fly in and out, slide to move · Tap: select · Tap twice: look at it</span>'
-        : '<span class="sd-keys">Right-drag: look · WASD: fly · Q/E: down/up · Shift: slow · Wheel: in/out · F: look at it · Drag a panel\'s tab to move it</span>');
+        : '<span class="sd-keys">Right-drag: look · WASD: fly · Q/E: down/up · Shift: slow · Wheel: in/out · F: look at it · Alt+click: a part in a Model · Shift while dragging: no snap · Ctrl on Scale: both sides</span>');
   },
   /** a box being dragged on nothing (null: gone) */
   marquee(x0, y0, x1, y1) {

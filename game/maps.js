@@ -20,7 +20,7 @@ function OBJ(c, o, kids) { const x = Object.assign(Inst.make(c), o || {}); if (k
 /** part b named, with objects in it (its 13th entry's k: instances.js) and other properties (props: Transparency t...) */
 function withObjs(b, name, kids, props) {
   b[9] = b[9] || 0; b[10] = name || ''; b[11] = 0;
-  b[12] = Object.assign({}, props || {}, { k: kids });
+  b[12] = Object.assign({}, props || {}, kids ? { k: kids } : {});
   return b;
 }
 /** a sign as the lobby's were drawn in code till 2026-12-18 (a dark plate, a stripe of col along its top and bottom, the
@@ -124,6 +124,29 @@ for (const st of QUEUE_STATIONS) {
 const LOBBY_KIOSK = { x: -29, z: 2 };       // avatar booth (west)
 const RANGE_PORTAL = { x: 24, z: 2 };       // the door to the shooting range (east): walk through it
 
+/** the lobby's way into the Shooting Range (east), as parts: an alcove (sides, a back, a lit ceiling), a glowing portal
+    of glass, neon round the doorway and on the floor, and the Range Door: an invisible part with a ProximityPrompt whose
+    Trigger is walking into it (its Action: the range). Its doorway at x (it opens toward -x, you walk in toward +x).
+    In the Map Studio they're one Model, "Shooting Range Entrance" (their ask, 2026-12-21: "add lobby's shooting range
+    entrance as a part like default part"; studio.js SD_INSERT's Range Entrance puts one in any map). g: the Model they
+    make there (studio.js initFrom) */
+function rangeEntrance(x, z) {
+  const wall2 = '#d5dae1', dark = '#2a303b', ceil = '#c3c8d0', cyan = '#47c6ff', G = 'Shooting Range Entrance';
+  const out = [
+    B(x + 2.5, z - 3.5, 4, 1, 8, wall2, 0, 'tile'), B(x + 2.5, z + 3.5, 4, 1, 8, wall2, 0, 'tile'), B(x + 4.8, z, 1, 8, 8, dark, 0, 'tile'),
+    B(x + 2.5, z, 4, 8, 0.4, ceil, 7.5, 'ceil', false),
+    B(x + 3.2, z, 0.3, 6, 7.5, cyan, 0, 'glass', false),
+    D(x - 0.6, z - 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(x - 0.6, z + 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(x - 0.6, z, 0.15, 6.4, 0.25, cyan, 7.5, 'neon'),
+    D(x - 1.2, z, 0.2, 6, 0.05, cyan, 0, 'neon')
+  ];
+  const names = ['Entrance Side', 'Entrance Side', 'Entrance Back', 'Entrance Ceiling', 'Range Portal', 'Doorway Light', 'Doorway Light', 'Doorway Light', 'Floor Light'];
+  out.forEach((p, i) => withObjs(p, names[i], null, { g: G }));
+  // (walked into: the range. Where the old door's line was, a step into the doorway)
+  out.push(withObjs([x + 1.6, 1.5, z, 4.2, 3, 5.2, cyan, 'smooth', false, 0], 'Range Door',
+    [OBJ('ProximityPrompt', { at: 'Shooting Range', act: 'range', trig: 'touch' })], { t: 1, cs: 0, g: G }));
+  return out;
+}
+
 function buildLobby() {
   const b = [];
   const floor = '#cdd2d9', floorHall = '#4a515d', wall = '#e6e9ee', wall2 = '#d5dae1', dark = '#2a303b', frame = '#3a4150',
@@ -194,17 +217,8 @@ function buildLobby() {
     [OBJ('ProximityPrompt', { at: 'Avatar Editor', ot: 'on the website', act: 'avatar', dist: 5.5 })]));
   b.push(D(k.x, k.z, 3.5, 3.5, 0.06, '#ffb02e', 0, 'neon'));
   b.push(D(-24.3, k.z, 0.2, 12.4, 0.3, '#ffb02e', 7, 'neon'));
-  // ---- the range door (east): a lit doorway into a glowing portal
-  const rp = RANGE_PORTAL;
-  b.push(B(rp.x + 2.5, rp.z - 3.5, 4, 1, 8, wall2, 0, 'tile'), B(rp.x + 2.5, rp.z + 3.5, 4, 1, 8, wall2, 0, 'tile'), B(rp.x + 4.8, rp.z, 1, 8, 8, dark, 0, 'tile'));
-  b.push(B(rp.x + 2.5, rp.z, 4, 8, 0.4, ceil, 7.5, 'ceil', false));
-  b.push(B(rp.x + 3.2, rp.z, 0.3, 6, 7.5, cyan, 0, 'glass', false));
-  b.push(D(rp.x - 0.6, rp.z - 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(rp.x - 0.6, rp.z + 3.1, 0.15, 0.25, 7.5, cyan, 0, 'neon'), D(rp.x - 0.6, rp.z, 0.15, 6.4, 0.25, cyan, 7.5, 'neon'));
-  b.push(D(rp.x - 1.2, rp.z, 0.2, 6, 0.05, cyan, 0, 'neon'));
-  // (walked into: the range. An invisible part over the doorway with a ProximityPrompt whose Trigger is walking into it;
-  // where the old door's line was, a step into the doorway)
-  b.push(withObjs([rp.x + 1.6, 1.5, rp.z, 4.2, 3, 5.2, cyan, 'smooth', false, 0], 'Range Door',
-    [OBJ('ProximityPrompt', { at: 'Shooting Range', act: 'range', trig: 'touch' })], { t: 1, cs: 0 }));
+  // ---- the range door (east): a lit doorway into a glowing portal (one Model in the Map Studio: rangeEntrance)
+  b.push(...rangeEntrance(RANGE_PORTAL.x, RANGE_PORTAL.z));
   // ---- crates, benches, planters
   const crate = (x, z, s, y) => [B(x, z, s, s, s, '#a8743f', y || 0, 'smooth'), D(x, z, s + 0.06, 0.16, s + 0.04, '#7b5129', y || 0), D(x, z, 0.16, s + 0.06, s + 0.04, '#7b5129', y || 0)];
   const ammo = (x, z, alongZ) => [B(x, z, alongZ ? 1.3 : 2.4, alongZ ? 2.4 : 1.3, 1.1, '#4f7a3f', 0, 'smooth'), D(x, z, alongZ ? 1.36 : 2.0, alongZ ? 2.0 : 1.36, 0.16, '#33502a', 0.9)];

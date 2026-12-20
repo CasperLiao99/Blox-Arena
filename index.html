@@ -2245,7 +2245,7 @@
   .sd-num:hover { border-color: rgba(255,255,255,.25); }
   .sd-num:focus-within { border-color: var(--sd-hi); }
   .sd-numv { width: 40px; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: #fff; font: 700 12px Montserrat, Inter, sans-serif; text-align: right; }
-  .sd-unit { padding: 0 2px 0 2px; font: 700 12px Montserrat, Inter, sans-serif; font-style: normal; color: rgba(255,255,255,.7); }
+  .sd-unit { padding: 0 2px 0 4px; font: 700 12px Montserrat, Inter, sans-serif; font-style: normal; color: rgba(255,255,255,.7); }
   .sd-numdd { display: grid; place-items: center; width: 20px; height: 100%; padding: 0; border: 0; border-left: 1px solid rgba(255,255,255,.1); border-radius: 0 4px 4px 0; background: transparent; color: #fff; cursor: pointer; }
   .sd-numdd:hover { background: rgba(255,255,255,.1); }
   .sd-numdd svg { width: 8px; height: 5px; fill: currentColor; }
@@ -2313,6 +2313,22 @@
   .sd-chip { width: 10px; height: 10px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.35); flex: none; }
   .sd-wm { width: 7px; height: 7px; border-radius: 50%; background: var(--wc); flex: none; }
   .sd-more { padding: 8px; font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.5); }
+  /* the Explorer's tree (their ask, 2026-12-21: Models and Folders, Roblox Studio's): indented by depth, an arrow to fold,
+     + (Insert Object) on the hovered row, a row dragged onto a Model or a Folder (or the Workspace) goes in it */
+  .sd-list .sd-row { padding-left: calc(4px + var(--d, 0) * 14px); gap: 5px; }
+  .sd-tw { flex: none; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 3px; color: rgba(255,255,255,.6); cursor: pointer; }
+  .sd-tw .sdi { width: 13px; height: 13px; transform: rotate(-90deg); transition: transform .12s var(--sine); }
+  .sd-tw.open .sdi { transform: none; }
+  .sd-tw:hover { background: rgba(255,255,255,.12); color: #fff; }
+  .sd-tw.none { visibility: hidden; pointer-events: none; }
+  .sd-add { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; color: #fff; opacity: 0; cursor: pointer; transition: opacity .1s var(--sine); }
+  .sd-add .sdi { width: 13px; height: 13px; }
+  .sd-row:hover .sd-add { opacity: .75; }
+  .sd-add:hover { opacity: 1 !important; background: rgba(85,255,127,.25); }
+  .sd-row.gr .sdi:not(.lk) { color: rgb(255,214,90); }
+  .sd-row.ob .sdi { color: rgba(140,200,255,.85); }
+  .sd-row.drop, .sd-fold.ws.drop { background: rgba(85,255,127,.22); box-shadow: inset 0 0 0 2px rgba(85,255,127,.8); border-radius: 4px; }
+  .sd-fold.ws { border-radius: 4px; }
   /* Properties, in Roblox's groups: a name down the left, its value on the right */
   .sd-pb { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 10px; }
   .sdq-t { display: flex; align-items: center; gap: 7px; padding: 8px 10px; font: 800 13px Montserrat, Inter, sans-serif; border-bottom: 1px solid var(--sd-ln); }
@@ -2443,6 +2459,14 @@
   .sd-he > i { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: rgba(255,255,255,.5); }
   .sd-he.edit > i { background: rgb(47,182,255); } .sd-he.pub > i { background: rgb(65,214,122); box-shadow: 0 0 6px rgb(65,214,122); }
   .sd-he.unpub > i { background: rgb(232,46,62); } .sd-he.new > i { background: rgb(255,214,90); }
+  .sd-he.restore > i { background: rgb(192,132,252); box-shadow: 0 0 6px rgb(192,132,252); }
+  .sd-he > div { flex: 1; min-width: 0; }
+  /* Restore (their ask, 2026-12-21: "I want the history restoreable"): the map back as it was then */
+  .sd-hr { flex: none; align-self: center; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 2px solid rgba(255,255,255,.14); border-radius: 6px;
+    background: rgba(255,255,255,.06); color: rgba(255,255,255,.85); font: 800 11px Montserrat, Inter, sans-serif; cursor: pointer; opacity: .7; transition: opacity .12s var(--sine), background .12s var(--sine); }
+  .sd-hr .sdi { width: 13px; height: 13px; }
+  .sd-he:hover .sd-hr { opacity: 1; }
+  .sd-hr:hover { background: rgba(85,255,127,.25); border-color: rgba(85,255,127,.6); color: #fff; }
   .sd-hw { font: 600 12px/1.4 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.9); }
   .sd-hw b { font-weight: 800; color: #fff; }
   .sd-ht { margin-top: 1px; font: 600 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); }

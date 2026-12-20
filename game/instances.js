@@ -10,7 +10,7 @@
      SurfaceGui       drawn on one face of its part. Light Influence 0: it
                       glows (as the lobby's signs), 1: lit as its part is
      BillboardGui     over its part, turned to the camera: Size and Offset in
-                      metres (the Studio's units), Always On Top, Max Distance
+                      studs (the Studio's units), Always On Top, Max Distance
      TextLabel        in a GUI: its text always fits its box, wrapped at the
                       spaces (Roblox's TextScaled); Position and Size as
                       Roblox's Scale (0 to 1 of the GUI); background, outline
@@ -37,7 +37,7 @@ const INST_SCHEMA = /*SCHEMA*/{
 }/*END*/;
 const INST_MAX = 16;            // objects in a part, or in a GUI
 const INST_LIGHTS = 12;         // a map's PointLights that shine (each one costs every lit surface a little)
-const INST_PPU = 100;           // a GUI's pixels a metre (fewer on a big one)
+const INST_PPU = 100;           // a GUI's pixels a unit (two studs; fewer on a big one)
 const INST_FONTS = { fredoka: 'Fredoka, Inter, sans-serif', montserrat: 'Montserrat, Inter, sans-serif', inter: 'Inter, sans-serif' };
 const INST_GUIS = ['SurfaceGui', 'BillboardGui'];
 /* how the Studio shows them: the icon (studioui.js SDU_ICONS), what it's for, each property's label, its group (Roblox's
@@ -47,8 +47,8 @@ const INST_UI = {
     face: ['Face', 'Data', 'Which side of the part it\'s on', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]],
     li: ['Light Influence', 'Appearance', '0: it glows, as the lobby\'s signs; 1: lit as its part is'], on: ['Enabled', 'Behavior'] } },
   BillboardGui: { ic: 'bgui', tip: 'Floats over its part, turned to the camera: put TextLabels and Frames in it', p: {
-    sz: ['Size', 'Data', 'How wide and tall, in metres'], off: ['Offset', 'Data', 'From the middle of its part, in metres (X, Y, Z)'],
-    top: ['Always On Top', 'Behavior', 'Seen through walls'], far: ['Max Distance', 'Behavior', 'Not seen from further away than this (0: from anywhere)'], on: ['Enabled', 'Behavior'] } },
+    sz: ['Size', 'Data', 'How wide and tall, in studs'], off: ['Offset', 'Data', 'From the middle of its part, in studs (X, Y, Z)'],
+    top: ['Always On Top', 'Behavior', 'Seen through walls'], far: ['Max Distance', 'Behavior', 'Not seen from further away than this many studs (0: from anywhere)'], on: ['Enabled', 'Behavior'] } },
   TextLabel: { ic: 'tlabel', tip: 'Text in a GUI: it always fits its box', p: {
     t: ['Text', 'Text'], tc: ['Text Color', 'Text'], f: ['Font', 'Text', '', [['fredoka', 'Fredoka'], ['montserrat', 'Montserrat'], ['inter', 'Inter']]], b: ['Bold', 'Text'],
     xa: ['Text X Alignment', 'Text', '', [['c', 'Center'], ['l', 'Left'], ['r', 'Right']]], sc: ['Text Stroke Color', 'Text', 'The outline round the letters'],
@@ -61,10 +61,13 @@ const INST_UI = {
     at: ['Action Text', 'Data', 'What the prompt says it does'], ot: ['Object Text', 'Data', 'What it\'s on (shown smaller)'],
     act: ['Action', 'Behavior', 'What it does (there are no scripts: the game\'s own)', [['none', 'Nothing'], ['avatar', 'Avatar Editor'], ['range', 'Shooting Range'], ['lobby', 'Back to the Lobby'], ['tp', 'Teleport'], ['msg', 'Message'], ['page', 'Website page']]],
     arg: ['Target', 'Behavior'], trig: ['Trigger', 'Behavior', '', [['key', 'The use key (E)'], ['touch', 'Walking into the part']]],
-    hold: ['Hold Duration', 'Behavior', 'Seconds the key is held (0: a press)'], dist: ['Max Activation Distance', 'Behavior', 'How near, in metres, from the middle of its part'], on: ['Enabled', 'Behavior'] } },
+    hold: ['Hold Duration', 'Behavior', 'Seconds the key is held (0: a press)'], dist: ['Max Activation Distance', 'Behavior', 'How near, in studs, from the middle of its part'], on: ['Enabled', 'Behavior'] } },
   PointLight: { ic: 'bulb', tip: 'A light at its part\'s middle', p: {
-    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in metres'], on: ['Enabled', 'Behavior'] } }
+    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs'], on: ['Enabled', 'Behavior'] } }
 };
+/** the properties that are lengths: kept in the game's units, shown and typed in studs (studio.js SD_STUD, their ask
+    2026-12-21: "use studs instead of meters") */
+const INST_LEN = { BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'] };
 /** what a prompt's Target is, by its Action (none: it has none) */
 const INST_ARG = { tp: ['Part Name', 'The Name of the part to land on'], msg: ['Message', 'Said in the chat, to whoever used it'], page: ['Page', 'A page of the website: /home, /my/avatar, /friends, /private-server, /account'] };
 /* a SurfaceGui's faces, as Roblox's (in its part's own frame): n out of it, r to the right and u up as you read it, its
@@ -237,7 +240,7 @@ const Inst = {
     }
     for (const [key, e] of this.tex) if (!e.used) { e.tex.dispose(); this.tex.delete(key); }
   },
-  /** a GUI's picture, w x h metres: drawn, or the same one again */
+  /** a GUI's picture, w x h units: drawn, or the same one again */
   texFor(gui, w, h) {
     const kids = (gui.k || []).filter(x => x.on);
     if (!kids.length || !(w > 0 && h > 0)) return null;
