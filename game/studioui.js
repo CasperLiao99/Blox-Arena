@@ -678,7 +678,9 @@ const StudioUI = {
       case 'tcset': Studio.tcamSet(b.dataset.id); return;
       case 'qsel': { const k2 = b.dataset.k; for (const [i, v] of Studio.view) if (sdIsPart(v) && sdProps(v).cn === 'QueueScreen' && sdProps(v).qi === k2) { Studio.select([i]); StudioUI.openTo && StudioUI.openTo(i); return; } UI.toast('No QueueScreen is "' + k2 + '".'); return; }
       case 'fold': { const k2 = b.dataset.k, S = b.dataset.gr ? this.opened : this.shut; if (S.has(k2)) S.delete(k2); else S.add(k2); this.renderExplorer(); return; }
-      case 'orow': if (this.mqEat) { this.mqEat = false; return; } if (e && e.target.closest('.sd-tw, .sd-add')) return; Studio.selectObj(b.dataset.id, b.dataset.p.split('/')); break;
+      case 'orow': if (this.mqEat) { this.mqEat = false; return; } if (e && e.target.closest('.sd-tw, .sd-add')) return;
+        if (e && (e.ctrlKey || e.metaKey)) { Studio.toggleObj(b.dataset.id, b.dataset.p.split('/')); return; }          // (Ctrl+click: one more, or one fewer)
+        Studio.selectObj(b.dataset.id, b.dataset.p.split('/')); break;
       case 'sgnew': this.closeMenus(); Studio.insertObj('ScreenGui'); break;
       case 'align': Studio.setAlign(!Studio.autoAlign); break;
       case 'anchor': {
@@ -934,8 +936,8 @@ const StudioUI = {
       if (!sdIsPart(v)) return v;
       let n = sdWithProps(v, { s: s === 'ball' || s === 'cyl' || s === 'cw' ? s : null });
       n[9] = s === 'wedge' ? (v[9] || '+z') : 0;
-      if (s === 'ball') { const d = Math.min(n[3], n[4], n[5]); n[3] = n[4] = n[5] = d; }
-      if (s === 'cyl') { const d = Math.min(n[4], n[5]); n[4] = n[5] = d; }
+      // (its Size kept as it was (their ask, 2026-12-22: "changing shape shouldnt change the size"): a Ball is drawn as big as
+      // its smallest side, a Cylinder as wide as the smaller of its Y and Z, inside it, till its Size is changed)
       return n;
     });
   },
@@ -945,6 +947,7 @@ const StudioUI = {
     const box = this.P && this.P.explorer.querySelector('.sd-list');
     if (!box || !Studio.on || this.renaming) return;          // (not while a row's being renamed: it'd go)
     const sel = new Set(Studio.sel), q = this.q || '', mark = new Map(), ob = Studio.objNow() ? Studio.obj : null, obp = ob ? ob.path.join('/') : '';
+    const obSet = new Set((Studio.objs || []).map(o => o.id + '/' + o.path.join('/')));          // (more objects selected with it)
     for (const w of Studio.who.values()) for (const id of w.sel || []) if (!mark.has(id)) mark.set(id, w.c);
     // (Roblox Studio's tree (their ask, 2026-12-21: "add folder model"; "the same functions as roblox studio"): the Workspace,
     // its Models and Folders (an arrow folds one away; dragged onto one, a row goes in it), the parts, rigs and starts in
@@ -963,7 +966,7 @@ const StudioUI = {
         if (++n > 900) { cut++; continue; }
         const p = path.concat(k.i), ps = p.join('/'), key = id + '/' + ps, kids = k.k || [], so = kids.length > 0 && (!this.shut.has(key) || !!q);
         const U = INST_UI[k.c] || { ic: 'frame' };
-        out.push(`<button class="sd-row ob${ob && ob.id === id && obp === ps ? ' on' : ''}${k.on === false ? ' ghost' : ''}" data-sd="orow" data-id="${id}" data-p="${ps}" style="--d:${d}" title="${escapeHtml(k.c)}">`
+        out.push(`<button class="sd-row ob${(ob && ob.id === id && obp === ps) || obSet.has(id + '/' + ps) ? ' on' : ''}${k.on === false ? ' ghost' : ''}" data-sd="orow" data-id="${id}" data-p="${ps}" style="--d:${d}" title="${escapeHtml(k.c)}">`
           + `${kids.length ? fold(key, so) : '<i class="sd-tw none"></i>'}${sduSvg(U.ic)}<span>${escapeHtml(k.n || k.c)}</span>${instHolds(k.c) ? plus(id, ps) : ''}</button>`);
         if (so) objRows(id, kids, p, d + 1, flt && !named(k).includes(q));
       }
@@ -1085,13 +1088,16 @@ const StudioUI = {
     const x1 = clamp((M.lx - r.left) / z, 0, L.clientWidth) + L.scrollLeft, y1 = clamp((M.ly - r.top) / z, 0, L.clientHeight) + L.scrollTop;
     const top = Math.min(M.y0, y1), bot = Math.max(M.y0, y1), left = Math.min(M.x0, x1), right = Math.max(M.x0, x1);
     Object.assign(M.box.style, { left: left + 'px', top: top + 'px', width: Math.max(1, right - left) + 'px', height: Math.max(1, bot - top) + 'px' });
-    const ids = [];
-    for (const row of L.querySelectorAll('.sd-row[data-sd="row"]')) {
+    const ids = [], objs = [];
+    // (an object's row too: a Texture, a ProximityPrompt, a Decal... (their ask, 2026-12-22))
+    for (const row of L.querySelectorAll('.sd-row[data-sd="row"], .sd-row[data-sd="orow"]')) {
       const rt = row.offsetTop, inside = rt + row.offsetHeight > top && rt < bot;
       row.classList.toggle('mq', inside);
-      if (inside) ids.push(row.dataset.id);
+      if (!inside) continue;
+      if (row.dataset.sd === 'orow') objs.push({ id: row.dataset.id, path: row.dataset.p.split('/') });
+      else if (!row.classList.contains('svc')) ids.push(row.dataset.id);
     }
-    M.ids = ids;
+    M.ids = ids; M.objs = objs;
   },
   /** let go: what the box crossed selected (Ctrl or Shift held as it began: added); a click on the empty space below the rows,
       nothing selected (Roblox Studio's) */
@@ -1108,7 +1114,8 @@ const StudioUI = {
     if (cancel) return;
     this.mqEat = true;
     setTimeout(() => { this.mqEat = false; }, 0);           // (the click that follows the box: not a row's)
-    const ids = M.ids || [];
+    const ids = M.ids || [], objs = M.objs || [];
+    if (objs.length) { Studio.selectObjs(objs, ids, M.add); if (ids.length) this.anchor = ids[0]; return; }
     Studio.select(M.add ? [...new Set(M.base.concat(ids))] : ids);
     if (ids.length) this.anchor = ids[0];
   },
@@ -1186,7 +1193,7 @@ const StudioUI = {
     const vals = Studio.sel.map(id => Studio.view.get(id)).filter(Boolean), ob = Studio.objNow();
     // (a Model's Position is its parts' box: that, not every part, says when it's changed)
     const gb = vals.some(sdIsGroup) ? Studio.boxOf(Studio.leaves()) : null;
-    const key = JSON.stringify([Studio.sel, vals, Studio.meta, Studio.live, this.touchOn, [...this.cats], ob ? Studio.obj.path : 0, gb ? [gb.lo, gb.hi] : 0, [...this.uexp], (this.texList || []).length]);
+    const key = JSON.stringify([Studio.sel, vals, Studio.meta, Studio.live, this.touchOn, [...this.cats], ob ? Studio.obj.path : 0, (Studio.objs || []).length, gb ? [gb.lo, gb.hi] : 0, [...this.uexp], (this.texList || []).length]);
     if (!force && key === this.propKey) return;
     this.propKey = key;
     const numIn = (f, v, w) => `<input class="sd-n${w ? ' ' + w : ''}" data-f="${f}" value="${v === '' ? '' : sduNum(v)}" placeholder="—">`;
@@ -1423,6 +1430,8 @@ const StudioUI = {
     }
     const where = ob.gui ? ob.gui.n || ob.gui.c : sdIsUi(ob.v) ? 'StarterGui' : ob.v[10] || 'its part';
     let out = `<div class="sdq-t">${sduSvg(U.ic)}${escapeHtml(k.n || c)} <small>${c} in ${escapeHtml(where)}</small></div>`;
+    const more = (Studio.objs || []).length;
+    if (more) out += `<div class="sd-hint">and ${more} more selected: a change here goes to every ${c} selected; Delete, Ctrl+C and Ctrl+D take them all.</div>`;
     const data = row('Name', `<input class="sd-t" data-f="o:n" maxlength="32" value="${escapeHtml(k.n || '')}" placeholder="${c}">`) + row('ClassName', ro(c)) + row('Parent', ro(where)) + (groups.Data || []).join('');
     const names = SDU_OBJ_ORDER.concat(Object.keys(groups).filter(g => !SDU_OBJ_ORDER.includes(g) && g !== 'Tags' && g !== 'Attributes'), ['Tags', 'Attributes']);
     for (const g of names) {
@@ -1689,7 +1698,7 @@ const StudioUI = {
     if (!box || !Studio.on) return;
     const n = Studio.who.size + 1;
     box.innerHTML = `<span class="sd-sv${Studio.saved ? '' : ' busy'}">${Studio.saved ? 'Saved' : 'Saving…'}</span><span>${n === 1 ? 'Only you editing' : n + ' editing'}</span>`
-      + `<span>${Studio.sel.length ? Studio.sel.length + ' selected' : 'Nothing selected'}</span><span>Move ${Studio.snap ? sdStud(Studio.snap) + ' studs' : 'off'} · Rotate ${Studio.turnSnap ? Studio.turnSnap + '°' : 'any angle'}${Studio.local ? ' · Local' : ''} · Auto Align ${Studio.autoAlign ? 'on' : 'off'}</span>`
+      + `<span>${Studio.sel.length ? (Studio.obj ? Studio.objList().length : Studio.sel.length + (Studio.objs || []).length) + ' selected' : 'Nothing selected'}</span><span>Move ${Studio.snap ? sdStud(Studio.snap) + ' studs' : 'off'} · Rotate ${Studio.turnSnap ? Studio.turnSnap + '°' : 'any angle'}${Studio.local ? ' · Local' : ''} · Auto Align ${Studio.autoAlign ? 'on' : 'off'}</span>`
       + (this.touchOn ? '<span class="sd-keys">Drag: look · Left thumb: fly · Two fingers: pinch to fly in and out, slide to move · Tap: select · Tap twice: look at it</span>'
         : '<span class="sd-keys">Right-drag: look · WASD: fly · Q/E: down/up · Shift: slow · Wheel: in/out · F: look at it · F2: rename · Alt+click: a part in a Model · Shift while dragging: no snap · Ctrl on Scale: both sides</span>');
   },

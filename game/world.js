@@ -540,7 +540,9 @@ const World = {
     this.scene.fog = new THREE.Fog(new THREE.Color(th.fog || th.skyHorizon || '#d6ecff'), th.fogNear || 80, th.fogFar || 210);
     if (th.sunDir) this.sunDir.set(...th.sunDir).normalize();
     this.hemi.color.set(th.hemiSky || 0xd6e6ff);
-    this.hemi.groundColor.set(th.hemiGround || 0xa89f92);
+    // (the light from below: a light grey, as Roblox's outdoor ambient is the same from every side; it was a dim brown, so
+    // a ceiling's or a tipped part's underside went nearly black (their report, 2026-12-22: "the shaddow like its weird"))
+    this.hemi.groundColor.set(th.hemiGround || 0xc6c4bf);
     // less fill and a little more sun than before: shade reads darker against the lit faces
     // (it used to be nearly as bright, so everything looked washed out)
     this.hemi.intensity = th.hemi || 0.55;
@@ -757,7 +759,7 @@ const World = {
     const turn = alongZ ? (neg ? p => [p[2], p[1], -p[0]] : p => [-p[2], p[1], p[0]]) : (neg ? p => [-p[0], p[1], -p[2]] : p => p);
     const A = [-hl, -hy, -hw], B = [-hl, -hy, hw], C = [hl, -hy, -hw], D = [hl, -hy, hw], E = [hl, hy, -hw], F = [hl, hy, hw];
     const len = Math.hypot(2 * hl, 2 * hy);
-    const faces = [[[0, -1, 0], [A, C, D, B], 0.72, false], [[1, 0, 0], [D, C, E, F], 0.9, false],
+    const faces = [[[0, -1, 0], [A, C, D, B], 0.8, false], [[1, 0, 0], [D, C, E, F], 0.9, false],
       [[-2 * hy / len, 2 * hl / len, 0], [B, F, E, A], 1.0, true], [[0, 0, 1], [B, D, F, B], 0.95, false], [[0, 0, -1], [C, A, A, E], 0.95, false]];
     return faces.map(([n, vs, shade, top]) => [turn(n), vs.map(turn), top, shade]);
   },
@@ -780,7 +782,7 @@ const World = {
     const faces = sh ? this.shapeFaces(sx, sy, sz, sh) : shape ? this.rampFaces(sx, sy, sz, shape) : this.boxFaces(sx, sy, sz);
     const own = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];      // (its x, y, z in the world)
     const turn = p => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
-    const shadeOf = w => (w[1] < 0 ? (kind === 'ceil' ? 1.0 : 0.9 + 0.18 * w[1]) : 0.9 + 0.1 * w[1]);
+    const shadeOf = w => (w[1] < 0 ? (kind === 'ceil' ? 1.0 : 0.9 + 0.1 * w[1]) : 0.9 + 0.1 * w[1]);
     const tile = MatLib.uv(kind);
     for (const f of faces) {
       const n = f[0], vs = f[1], top = f[2], ns = f[4], uvs = f[5];
@@ -809,7 +811,7 @@ const World = {
     }
     if (sh === 'cyl') {
       // Roblox's Cylinder: lying along its own x, as wide as the smaller of its other two sizes
-      const hx = sx / 2, R = Math.min(sy, sz) / 2, N = clamp(Math.round(R * 10), 16, 64);
+      const hx = sx / 2, R = Math.min(sy, sz) / 2, N = clamp(Math.round(R * 12), 32, 64);
       for (let i = 0; i < N; i++) {
         const a0 = i / N * Math.PI * 2, a1 = (i + 1) / N * Math.PI * 2, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
         const n0 = [0, c0, s0], n1 = [0, c1, s1], mid = [0, Math.cos((a0 + a1) / 2), Math.sin((a0 + a1) / 2)];
@@ -820,13 +822,16 @@ const World = {
       }
       return out;
     }
-    // Roblox's Ball: as big as its smallest size
-    const R = Math.min(sx, sy, sz) / 2, N = clamp(Math.round(R * 12), 16, 48), M = N >> 1;
+    // Roblox's Ball: as big as its smallest size. Round enough not to look cut (it had 16 sides: a small one was a lumpy
+    // thing that jumped as it rolled, their report 2026-12-22 "the ball is buggy"); its material laid on it as on a box's
+    // sides, each bit from the side it faces, along the part's own axes (pushTurned's U, V): as dense all round as on a
+    // block, where wrapped round like a globe one picture was stretched round its middle and squeezed at its top and bottom
+    // ("only top and bottom has material and the side of it just dont have")
+    const R = Math.min(sx, sy, sz) / 2, N = clamp(Math.round(R * 16), 32, 64), M = N >> 1;
     const pt = (i, j) => { const ph = j / M * Math.PI, th = i / N * Math.PI * 2; return [Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th)]; };
     for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) {
       const ns = [pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)], mid = pt(i + 0.5, j + 0.5);
-      const uv = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => [a / N * Math.PI * 2 * R, b / M * Math.PI * R]);
-      out.push([mid, ns.map(n => [n[0] * R, n[1] * R, n[2] * R]), mid[1] > 0.7, null, ns, uv]);
+      out.push([mid, ns.map(n => [n[0] * R, n[1] * R, n[2] * R]), mid[1] > 0.7, null, ns]);
     }
     return out;
   },
@@ -896,7 +901,7 @@ const World = {
       const target = this.bucketOf(buckets, kind, top);
       // subtle side shading baked into colour (cheap fake AO at the bottom; a ceiling's underside
       // is what you see of it, so it stays light)
-      const shade = f === 1 ? (kind === 'ceil' ? 1.0 : 0.72) : (top ? 1.0 : (f < 4 ? 0.9 : 0.95));
+      const shade = f === 1 ? (kind === 'ceil' ? 1.0 : 0.8) : (top ? 1.0 : (f < 4 ? 0.9 : 0.95));
       const c = [col.r * shade, col.g * shade, col.b * shade], tile = MatLib.uv(kind);
       if (!pieces) { target.push({ n: F[f][0], v: F[f][1].map(p => [p[0] + x, p[1] + y, p[2] + z]), c, top, tile }); continue; }
       // what's left of a cut face: each piece takes the face's corners (same winding), moved to

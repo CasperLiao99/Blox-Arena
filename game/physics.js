@@ -35,6 +35,11 @@ const PHYS_RIDER = 1.6;        // someone standing on one weighs as much as this
 const PHYS_FRIC = { ice: 0.2, glacier: 0.25 };          // a part's own grip by its Material (the rest: PHYS_FRIC_DEF; two parts' multiply)
 const PHYS_FRIC_DEF = 0.62;
 const PHYS_BOUNCE = 0.35;      // each one's (two parts' multiply: a little bounce, as Roblox's Plastic)
+const PHYS_PUSH_F = 160;       // the most a player pushes with (a force: friction holds back what's too heavy for it)
+const PHYS_PUSH_T = 0.12;      // how soon a push brings what's pushed up to its speed (seconds)
+const PHYS_PUSH_LEAN = 0.6;    // a push at most this much of what's pushed's weight (as someone leaning on a box: a block or a
+                               // cube slides, it would tip only if pushed harder than its weight; one taller than it is deep,
+                               // pushed high, still tips: a plank goes over with a sixth of its weight)
 
 const _phq = [], _pv = new THREE.Vector3(), _phv = new THREE.Vector3(), _phw = new THREE.Vector3(), _phu = new THREE.Vector3();
 const _phQ = new THREE.Quaternion(), _phQ2 = new THREE.Quaternion(), _phM = new THREE.Matrix4();
@@ -146,6 +151,28 @@ const Physics = {
     w.broadphase = new C.SAPBroadphase(w);
     w.allowSleep = true;
     w.solver.iterations = 12;
+    // (the pushes and the people standing on parts, as forces every step of the solver's: friction and the ground answer them
+    // as they would a real push, so a box slides, a tall plank tips, a ball rolls. Forces are cleared after each step)
+    w.addEventListener('postStep', () => this.applyPushes());
+    // (friction as Roblox's and the real world's: what a part resting on others grips with is its weight times the two's
+    // friction (Coulomb's), however many points it touches on. cannon-es gave every point that much, and as a step's push
+    // (an impulse) where it's a force: some 60 times too much for a box on four corners, so a box never slid (a light push
+    // didn't move it, a slide stopped dead, a harder one only tipped it; their report 2026-12-22, "the block shouldnt just
+    // rotate"). Measured against the textbook (a box at 5 a second on Plastic stops in 0.91, Coulomb's 0.96; pushed with 20.4
+    // it's at 7.30 after a second, Coulomb's 7.3). Shared among the points, each still where it is, so a box pushed off its
+    // middle turns as a real one does. A part on others that don't move: its weight shared over all of them; on one that
+    // moves: that pair's)
+    const np = w.narrowphase, gc = np.getContacts.bind(np), ST = C.Body.STATIC;
+    np.getContacts = (p1, p2, world, res, old, fr, pool) => {
+      gc(p1, p2, world, res, old, fr, pool);
+      if (!fr.length) return;
+      const n = new Map(), key = f => (f.bj.type === ST ? f.bi.id : f.bi.type === ST ? f.bj.id : f.bi.id + ':' + f.bj.id);
+      for (const f of fr) { const k = key(f); n.set(k, (n.get(k) || 0) + 1); }
+      for (const f of fr) {
+        const s = world.dt / Math.max(1, n.get(key(f)) / 2);          // (two friction directions a point)
+        f.maxForce *= s; f.minForce *= s;
+      }
+    };
     w.defaultContactMaterial.friction = PHYS_FRIC_DEF * PHYS_FRIC_DEF;
     w.defaultContactMaterial.restitution = PHYS_BOUNCE * PHYS_BOUNCE;
     // (the ground under everything, as the simple one and the players have it: y 0)
@@ -252,6 +279,8 @@ const Physics = {
     const C = this.lib, SL = C.Body.SLEEPING;
     for (const b of this.bodies) if (b.cb && b.col && b.cb.sleepState !== SL) this.around(b);
     this.pushes(dt);
+    for (const b of this.bodies) if (b.cb) { b.cb.force.set(0, 0, 0); b.cb.torque.set(0, 0, 0); }
+    this.applyPushes();
     this.world.step(PHYS_STEP, dt, PHYS_STEPS);
     for (const b of this.bodies) {
       const cb = b.cb;
@@ -266,10 +295,32 @@ const Physics = {
       this.place(b);
     }
   },
-  /** whoever walks into one pushes it, at their waist (a tall one topples, a Ball rolls, a light one goes nearly as fast as
-      they walk, a big one hardly); whoever stands on one is a weight on it there (a plank on a log tips) */
+  /** this frame's pushes and weights as forces (pushes'), each from how fast the point pushed is going now */
+  applyPushes() {
+    const L = this.pushL;
+    if (!L || !L.length) return;
+    const C = this.lib, f = this._pf || (this._pf = new C.Vec3()), at = this._pa || (this._pa = new C.Vec3());
+    for (const P of L) {
+      const cb = P.b.cb, r = P.r;
+      if (!cb) continue;
+      at.set(r.x, r.y, r.z);
+      if (P.w) { f.set(0, -P.w, 0); cb.applyForce(f, at); continue; }          // (someone standing on it)
+      const v = cb.velocity, w = cb.angularVelocity;
+      const along = (v.x + w.y * r.z - w.z * r.y) * P.dx + (v.z + w.x * r.y - w.y * r.x) * P.dz;
+      if (along >= P.want) continue;
+      const F = Math.min(PHYS_PUSH_F, PHYS_PUSH_LEAN * -GRAVITY * P.b.mass, (P.want - along) * P.b.mass / PHYS_PUSH_T);
+      f.set(P.dx * F, 0, P.dz * F);
+      cb.applyForce(f, at);
+    }
+  },
+  /** whoever walks into one pushes it, as their body does (their ask, 2026-12-22: "the block shouldnt just rotate its not
+      like a real physic"): where they touch it, at the middle of the height they and it share (a block lower than they are
+      is pushed level with its middle, so it slides; a plank taller than them is pushed under its middle, so it tips if it's
+      thin; a Ball slides, then rolls as it grips), as a force friction answers (a heavy one hardly moves, too heavy not at
+      all). Whoever stands on one is a weight on it there (a plank on a log tips). Kept for the frame's steps: applyPushes */
   pushes(dt) {
-    const r = PLAYER_RADIUS + 0.1, g = -GRAVITY;
+    const r = PLAYER_RADIUS + 0.1, g = -GRAVITY, L = this.pushL || (this.pushL = []);
+    L.length = 0;
     for (const a of G.agents) {
       if (!a.alive) continue;
       const wl = a.wish ? Math.hypot(a.wish.x, a.wish.z) : 0;
@@ -285,12 +336,14 @@ const Physics = {
           : (lf.applyQuaternion(qi), Math.abs(lf.x) < hx + 0.03 && Math.abs(lf.y) < hy + 0.03 && Math.abs(lf.z) < hz + 0.03);
         if (onIt) {
           _phw.copy(feet).sub(b.pos);
-          cb.applyImpulse(new this.lib.Vec3(0, -PHYS_RIDER * g * dt, 0), new this.lib.Vec3(_phw.x, _phw.y, _phw.z));
+          L.push({ b, r: { x: _phw.x, y: _phw.y, z: _phw.z }, w: PHYS_RIDER * g });
           continue;
         }
         if (wl < 0.1) continue;
-        // the point of it nearest them, at their waist
-        const P = _phv.set(a.pos.x, clamp(a.pos.y + a.height * 0.45, c.minY, c.maxY), a.pos.z), Q = _phu;
+        // the point of it nearest them, at the middle of the height they share
+        const y0 = Math.max(c.minY, a.pos.y), y1 = Math.min(c.maxY, a.pos.y + a.height);
+        if (y1 <= y0) continue;
+        const P = _phv.set(a.pos.x, (y0 + y1) / 2, a.pos.z), Q = _phu;
         if (t.sh === 'ball') Q.copy(P).sub(b.pos).setLength(R0).add(b.pos);
         else {
           Q.copy(P).sub(b.pos).applyQuaternion(qi);
@@ -309,8 +362,8 @@ const Physics = {
         const along = (v.x + w.y * rz - w.z * ry) * _pv.x + (v.z + w.x * ry - w.y * rx) * _pv.z;
         const k = clamp(1.4 / (b.mass + 0.4), 0.05, 1), want = PHYS_PUSH * into * k;
         if (along >= want) continue;
-        const J = (want - along) * b.mass * 0.5;
-        cb.applyImpulse(new this.lib.Vec3(_pv.x * J, 0, _pv.z * J), new this.lib.Vec3(rx, ry, rz));
+        cb.wakeUp();
+        L.push({ b, r: { x: rx, y: ry, z: rz }, dx: _pv.x, dz: _pv.z, want });
       }
     }
   },

@@ -1156,10 +1156,18 @@ async function sdLoad(id) {
   const d = await Store.get('cmap:d:' + id).catch(() => null);
   if (sdDrafts.has(id)) return sdDrafts.get(id);          // (someone else's open read it meanwhile)
   if (!d) return null;
+  // (one of the game's own maps' drafts (they keep its id) from before a draft said what it was made from: it was made
+  // from that one, so History's Original can put it back (their ask, 2026-12-22: "my Lobby and ShootingRange already
+  // editted and its a mess in studio and I want to be able to restore the original version"))
+  if (!d.base && sdBuiltId(id)) d.base = id;
   const s = { d, items: new Map(Array.isArray(d.items) ? d.items : []), members: new Map(), saveT: null };
   sdDrafts.set(id, s);
   return s;
 }
+/** id, if it's one of the game's own maps (a draft of it keeps its id), else null */
+const sdBuiltId = id => (typeof id === 'string' && BUILT_MAPS.some(e => e.id === id) ? id : null);
+/** the drafts' list as it's sent: each one made from a built-in map says so (sdLoad) */
+const sdIdxOut = () => sdIdx.map(e => Object.assign({}, e, { base: e.base || sdBuiltId(e.id), ed: sdDrafts.has(e.id) ? [...sdDrafts.get(e.id).members.keys()].map(o => o.dn || o.name) : [] }));
 function sdIndexSet(d, gone) {
   sdIdx = sdIdx.filter(e => e.id !== d.id);
   if (!gone) sdIdx.push({ id: d.id, name: d.meta.name, base: d.base || null, by: d.by, at: d.at, n: d.items.length, mk: d.made ? d.made.by : null });
@@ -1337,7 +1345,7 @@ async function sdHist(p, m) {
   if (!p.conn.dead) p.conn.send({ t: 'sd_hist', id, log: s ? s.d.log || [] : [], made: s ? s.d.made || null : null });
 }
 function sdList(p) {
-  p.conn.send({ t: 'sd_list', drafts: sdIdx.map(e => Object.assign({}, e, { ed: sdDrafts.has(e.id) ? [...sdDrafts.get(e.id).members.keys()].map(o => o.dn || o.name) : [] })), live: cmapList });
+  p.conn.send({ t: 'sd_list', drafts: sdIdxOut(), live: cmapList });
 }
 /** p opens a draft (m.id); one that isn't there yet starts as the map the game sent (m.init: a built-in one, or a new map's start) */
 async function sdOpen(p, m) {
@@ -3192,7 +3200,7 @@ const SOCIAL = {
   /** the maps: the game's own, every draft (who's editing it now), what's published, when each picture was drawn */
   async maps(me) {
     if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
-    return { ok: true, built: BUILT_MAPS, drafts: sdIdx.map(e => Object.assign({}, e, { ed: sdDrafts.has(e.id) ? [...sdDrafts.get(e.id).members.keys()].map(o => o.dn || o.name) : [] })),
+    return { ok: true, built: BUILT_MAPS, drafts: sdIdxOut(),
       live: cmapList, pics: mpicIdx, owner: roleOf(me) === 'owner' };
   },
   /** a map's history ({id}) */
@@ -3202,7 +3210,7 @@ const SOCIAL = {
     if (!id) return no('No such map.');
     const sd = await sdLoad(id);
     if (sd && !sd.members.size) sdLater(sd);
-    return { ok: true, id, log: sd ? sd.d.log || [] : [], made: sd ? sd.d.made || null : null };
+    return { ok: true, id, log: sd ? sd.d.log || [] : [], made: sd ? sd.d.made || null : null, base: sd ? sd.d.base || null : null };
   },
   /** a map's draft put back to how it was at its history's entry ({id, i}: sdRestore); anyone with it open sees it at once */
   async maprestore(me, m) {

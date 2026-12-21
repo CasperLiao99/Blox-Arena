@@ -215,7 +215,7 @@ const SD_THEME = {
   sun: { n: 'Sun Brightness', k: 'num', lo: 0, hi: 6, d: 2 },
   hemi: { n: 'Ambient', k: 'num', lo: 0, hi: 3, d: 0.55 },
   hemiSky: { n: 'Ambient Sky', k: 'col', d: '#d6e6ff' },
-  hemiGround: { n: 'Ambient Ground', k: 'col', d: '#a89f92' },
+  hemiGround: { n: 'Ambient Ground', k: 'col', d: '#c6c4bf' },
   roofShadow: { n: 'Roof Shadows', k: 'bool', d: false }
 };
 /** a theme with only what the Studio edits (sunDir and the rest a built-in map has are kept too) */
@@ -1203,6 +1203,7 @@ const Studio = {
       same go, so the Explorer and Properties are drawn once, with it (they were drawn with its part first) */
   select(ids, add, obj) {
     this.obj = obj ? { id: obj.id, path: obj.path.slice() } : null;
+    this.objs = [];             // (more objects selected with it: selectObjs)
     const list = ids.filter(id => this.view.has(id));
     if (obj) StudioUI.reveal(obj.id, obj.path); else if (list.length) StudioUI.reveal(list[0]);          // (the Explorer opens what it's in, as Roblox Studio's)
     if (add) { const s = new Set(this.sel); for (const id of list) { if (s.has(id)) s.delete(id); else s.add(id); } this.sel = [...s]; }
@@ -1789,6 +1790,8 @@ const Studio = {
     const ob = this.objNow();
     if (ob) {                         // (an object: pasted into the part or the GUI that's selected then)
       this.clipObj = JSON.parse(JSON.stringify(ob.kid));
+      // (several: all of them, pasted together)
+      this.clipObjs = (this.objs || []).length ? this.objList().map(x => JSON.parse(JSON.stringify(Inst.find(this.view.get(x.id), x.path).kid))) : null;
       UI.toast(`Copied the ${ob.kid.c}.`);
       return true;
     }
@@ -1810,7 +1813,15 @@ const Studio = {
   paste(dup, into) {
     if (into && !sdIsGroup(this.view.get(into))) into = null;
     if (dup && this.objNow()) { this.dupObj(); return; }
-    if (!dup && this.clipObj) { this.pasteObj(this.clipObj); return; }
+    if (!dup && this.clipObj) {
+      // (several copied: each where one would go, all of them selected after, as Roblox Studio's)
+      if (this.clipObjs && this.clipObjs.length > 1) {
+        const at = this.obj ? { id: this.obj.id, path: this.obj.path.slice() } : null, got = [];
+        for (const o of this.clipObjs) { this.pasteObj(o, at); if (this.obj) got.push({ id: this.obj.id, path: this.obj.path.slice() }); }
+        if (got.length > 1) this.selectObjs(got, [], false);
+      } else this.pasteObj(this.clipObj);
+      return;
+    }
     const c = dup ? this.copyOf(this.roots()) : this.clip;
     if (!c || !c.list || !c.list.length) return;
     const vals = new Map(c.list), leaf = c.list.filter(([, v]) => !sdIsGroup(v)).map(([id]) => id);
@@ -1856,7 +1867,25 @@ const Studio = {
     else UI.toast('There\'s nothing in it.');
   },
   del() {
-    const ob = this.objNow();
+    const ob = this.objNow(), more = (this.objs || []).length;
+    if (more) {
+      // (several objects (and parts) selected: all of them; the deepest first, so each one's path still finds it)
+      const list = this.objList().sort((a, b) => b.path.length - a.path.length), vals = new Map(), gone = new Set(this.obj ? [] : this.under(this.sel, true));
+      for (const x of list) {
+        if (gone.has(x.id)) continue;
+        const cur = vals.get(x.id) || this.view.get(x.id), n = Inst.find(cur, x.path) ? Inst.withKid(cur, x.path, () => null) : null;
+        if (n) vals.set(x.id, n);
+      }
+      const ch = [...vals].concat([...gone].map(id => [id, null]));
+      if (ch.length) this.put(ch);
+      const n = list.length + (this.obj ? 0 : this.roots().length);
+      this.obj = null; this.objs = []; this.sel = [];
+      Net.send({ t: 'sd_sel', s: [] });
+      Sfx.play('click', 0.5);
+      StudioUI.render();
+      StudioUI.flash(`Deleted ${n}.`);
+      return;
+    }
     if (ob) {                         // (an object: just it, out of its part or its GUI)
       const o = this.obj, name = ob.kid.n || ob.kid.c;
       this.put([[o.id, Inst.withKid(ob.v, o.path, () => null)]]);
@@ -1908,6 +1937,37 @@ const Studio = {
     if (!sdIsPart(v) && !sdIsUi(v)) return;
     this.select([id], false, { id, path });
   },
+  /** several objects selected (their ask, 2026-12-22: "the texture or proximityprompt or decal or other things should also be
+      able to box select in the explorer like other parts"): list [{ id, path }], the first the one Properties shows; items:
+      parts (Models, rigs...) selected with them (then they're what Properties shows). add: to what's selected already */
+  selectObjs(list, items, add) {
+    const key = o => o.id + '|' + o.path.join('/'), seen = new Set(), all = [];
+    for (const o of (add ? this.objList() : []).concat(list)) {
+      const v = this.view.get(o.id);
+      if (seen.has(key(o)) || !(sdIsPart(v) || sdIsUi(v)) || !Inst.find(v, o.path)) continue;
+      seen.add(key(o)); all.push({ id: o.id, path: o.path.slice() });
+    }
+    const its = (items || []).filter(id => this.view.has(id));
+    if (its.length) this.select(add ? [...new Set(this.sel.concat(its))] : its);
+    else if (all.length) this.select([all[0].id], false, all[0]);
+    else { this.select([]); return; }
+    this.objs = its.length ? all : all.slice(1);
+    StudioUI.render(true);
+  },
+  /** Ctrl+click on an object's row: it added to the objects selected, or taken off */
+  toggleObj(id, path) {
+    const list = this.objList(), i = list.findIndex(o => o.id === id && o.path.join('/') === path.join('/'));
+    if (i >= 0) list.splice(i, 1); else list.push({ id, path });
+    if (!list.length) { this.select([]); return; }
+    this.selectObjs(list, this.obj || !this.sel.length ? [] : this.sel.filter(x => !list.some(o => o.id === x)));
+  },
+  /** every object selected (the one Properties shows first), each still there */
+  objList() {
+    const out = [], ob = this.objNow();
+    if (ob) out.push({ id: this.obj.id, path: this.obj.path.slice() });
+    for (const o of this.objs || []) { const v = this.view.get(o.id); if ((sdIsPart(v) || sdIsUi(v)) && Inst.find(v, o.path)) out.push(o); }
+    return out;
+  },
   /** the StarterGui: [its id, it], or null (the map hasn't one yet: it's made with its first ScreenGui) */
   starterGui() { for (const [id, v] of this.view) if (sdIsUi(v)) return [id, v]; return null; },
   /** the object selected now: { kid, gui (what it's in, or null), chain, v (its part, or the StarterGui) }; null when none is
@@ -1923,8 +1983,16 @@ const Studio = {
   editObj(fn) {
     const o = this.obj, v = o && this.view.get(o.id);
     if (!sdIsPart(v) && !sdIsUi(v)) return;
-    const n = Inst.withKid(v, o.path, k => fn(k) || k);
-    if (JSON.stringify(n) !== JSON.stringify(v)) this.put([[o.id, n]]);
+    // (several selected: the change to each of them that's the same class as the one shown, as Roblox Studio's Properties)
+    const f0 = Inst.find(v, o.path), c = f0 && f0.kid.c, vals = new Map();
+    for (const x of this.objList()) {
+      const cur = vals.get(x.id) || this.view.get(x.id), f = Inst.find(cur, x.path);
+      if (!f || f.kid.c !== c) continue;
+      vals.set(x.id, Inst.withKid(cur, x.path, k => fn(k) || k));
+    }
+    if (!vals.size) vals.set(o.id, Inst.withKid(v, o.path, k => fn(k) || k));
+    const ch = [...vals].filter(([id, n]) => JSON.stringify(n) !== JSON.stringify(this.view.get(id)));
+    if (ch.length) this.put(ch);
   },
   /** where an object of class c goes, from what's selected (at: the Explorer's +, { id, path }): { id, path (what it goes in:
       none, the part or the StarterGui itself), name, make (the StarterGui to be made) }, or { no: why it can't }. As Roblox
@@ -2001,6 +2069,13 @@ const Studio = {
   dupObj() {
     const ob = this.objNow();
     if (!ob) return;
+    if ((this.objs || []).length) {
+      // (several: each beside itself)
+      const got = [];
+      for (const x of this.objList()) { const v = this.view.get(x.id), f = Inst.find(v, x.path); if (f) { this.putObj({ id: x.id, path: x.path.slice(0, -1), name: 'it' }, instFresh(f.kid), `Duplicated the ${f.kid.c}.`); if (this.obj) got.push({ id: this.obj.id, path: this.obj.path.slice() }); } }
+      if (got.length > 1) this.selectObjs(got, [], false);
+      return;
+    }
     const o = this.obj;
     this.putObj({ id: o.id, path: o.path.slice(0, -1), name: ob.gui ? ob.gui.n || ob.gui.c : sdIsPart(ob.v) ? ob.v[10] || 'the part' : 'StarterGui' }, instFresh(ob.kid), `Duplicated the ${ob.kid.c}.`);
   },

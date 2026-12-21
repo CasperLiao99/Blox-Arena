@@ -175,7 +175,7 @@
     };
     // (the original (their ask, 2026-12-21: "there should be a one more option and thats original and it lets you to restore
     // the original one like other restore"): last, the game's own map it was made from)
-    const baseId = (d && d.base) || ((r.log || []).find(e => e.base) || {}).base || null, baseMap = baseId ? built.find(m => m.id === baseId) : null;
+    const baseId = r.base || (d && d.base) || ((r.log || []).find(e => e.base) || {}).base || (built.some(m => m.id === id) ? id : null), baseMap = baseId ? built.find(m => m.id === baseId) : null;
     const draw = log => {
       const L = (log || []).slice().reverse();
       const made = r.made && !(log || []).some(e => e.k === 'new') ? `<div class="cr-he new"><i></i><div><div>${by(r.made.by)} started it</div><span>${esc(when(r.made.at))}</span></div></div>` : '';

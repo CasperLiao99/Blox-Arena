@@ -928,6 +928,66 @@ function instText(g, o, r, S, ctx, X) {
 }
 
 const _iv = new THREE.Vector3(), _iw = new THREE.Vector3(), _iq = new THREE.Quaternion(), _ie = new THREE.Euler(), _iOne = new THREE.Vector3(1, 1, 1), _ip = new THREE.Vector3();
+/** a face of a part that isn't a box (a Wedge, a CornerWedge, a Ball, a Cylinder) as Roblox lays a Texture, a Decal or a
+    SurfaceGui on it (their ask, 2026-12-22: "in any part the texture should work"; it was a flat square on the box round
+    the part): the part's own surface that looks that way, in its own frame. A Wedge's Top and Front are its slope, its
+    sides triangles; a Ball's is the half of it facing that way, a Cylinder's its end or half its round side. { tris: [[[p,
+    n] x 3]...], r, u (its across and up), s0, s1, t0, t1 (how far it reaches along them) }; null: a box (a plane, as
+    before); 'none': the shape has no face that way (a Wedge's thin end) */
+function instFaceOf(b, key) {
+  const pr = b[12] && typeof b[12] === 'object' ? b[12] : null, sh = pr && (pr.s === 'ball' || pr.s === 'cyl' || pr.s === 'cw') ? pr.s : null, rise = typeof b[9] === 'string' && b[9] ? b[9] : null;
+  if ((!sh && !rise) || typeof World === 'undefined' || !World.shapeFaces) return null;
+  const F = INST_FACES[key] || INST_FACES.F, n = F.n;
+  const faces = sh ? World.shapeFaces(b[3], b[4], b[5], sh) : World.rampFaces(b[3], b[4], b[5], rise);
+  const dot = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2], nrm = a => { const L = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / L, a[1] / L, a[2] / L]; };
+  const cross = (a, c) => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]];
+  const off = (a, o) => { const d = dot(a, o); return [a[0] - d * o[0], a[1] - d * o[1], a[2] - d * o[2]]; };
+  const curved = sh === 'ball' || (sh === 'cyl' && Math.abs(n[0]) < 0.5);
+  let sel, r, u;
+  if (curved) { sel = faces.filter(f => f[4] && dot(nrm(f[0]), n) > 1e-3); r = F.r; u = F.u; }
+  else {
+    let best = -2, nf = null;
+    for (const f of faces) { if (f[4]) continue; const d = dot(nrm(f[0]), n); if (d > best + 1e-6) { best = d; nf = nrm(f[0]); } }
+    if (!nf || best < 0.05) return 'none';
+    sel = faces.filter(f => !f[4] && dot(nrm(f[0]), nf) > 0.999);
+    // (its across and up: the face's own laid onto it, so a slope's picture runs up the slope, not stretched)
+    r = off(F.r, nf); if (Math.hypot(r[0], r[1], r[2]) < 0.2) r = cross(F.u, nf); r = nrm(r);
+    u = off(off(F.u, nf), r); if (Math.hypot(u[0], u[1], u[2]) < 0.2) u = cross(nf, r); u = nrm(u);
+  }
+  const tris = [];
+  let s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity;
+  for (const f of sel) {
+    const vs = f[1], fn = nrm(f[0]), vn = i => (f[4] ? f[4][i] : fn);
+    for (const [a, c, d] of [[0, 1, 2], [0, 2, 3]]) {
+      const A = vs[a], B = vs[c], D = vs[d];
+      if (!A || !B || !D) continue;
+      const cr = cross([B[0] - A[0], B[1] - A[1], B[2] - A[2]], [D[0] - A[0], D[1] - A[1], D[2] - A[2]]);
+      if (Math.hypot(cr[0], cr[1], cr[2]) < 1e-10) continue;          // (a triangle's quad's fourth corner: the same as one)
+      const t = [[A, vn(a)], [B, vn(c)], [D, vn(d)]];
+      if (dot(cr, fn) < 0) t.reverse();                                // (counterclockwise from outside)
+      tris.push(t);
+      for (const p of [A, B, D]) { const s = dot(p, r), tt = dot(p, u); if (s < s0) s0 = s; if (s > s1) s1 = s; if (tt < t0) t0 = tt; if (tt > t1) t1 = tt; }
+    }
+  }
+  if (!tris.length || !(s1 - s0 > 1e-4 && t1 - t0 > 1e-4)) return 'none';
+  return { tris, r, u, s0, s1, t0, t1 };
+}
+/** such a face's geometry, pushed out e along it, its picture laid by uv(dl, dt): how far a corner is from its left and its top */
+function instFaceGeo(fc, e, uv) {
+  const N = fc.tris.length, pos = new Float32Array(N * 9), nor = new Float32Array(N * 9), uvs = new Float32Array(N * 6);
+  fc.tris.forEach((t, i) => t.forEach(([p, nn], j) => {
+    pos[i * 9 + j * 3] = p[0] + nn[0] * e; pos[i * 9 + j * 3 + 1] = p[1] + nn[1] * e; pos[i * 9 + j * 3 + 2] = p[2] + nn[2] * e;
+    nor[i * 9 + j * 3] = nn[0]; nor[i * 9 + j * 3 + 1] = nn[1]; nor[i * 9 + j * 3 + 2] = nn[2];
+    const q = uv(p[0] * fc.r[0] + p[1] * fc.r[1] + p[2] * fc.r[2] - fc.s0, fc.t1 - (p[0] * fc.u[0] + p[1] * fc.u[1] + p[2] * fc.u[2]));
+    uvs[i * 6 + j * 2] = q[0]; uvs[i * 6 + j * 2 + 1] = q[1];
+  }));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  g.computeBoundingSphere();
+  return g;
+}
 /** an Attachment's point in the world: its Position in its part's own frame (part at pos, turned q) */
 function instAttPos(k, pos, q, out) {
   const p = Array.isArray(k.pos) ? k.pos : [0, 0, 0];
@@ -1099,12 +1159,23 @@ const Inst = {
     return e.tex;
   },
   addSurface(b, k, pos, q, group) {
-    const F = INST_FACES[k.face] || INST_FACES.F, w = b[F.w], h = b[F.h], tx = this.texFor(k, w, h);
+    // (on a part that isn't a box: on its own surface, as a Texture is (instFaceOf), a Wedge's slope as big as the slope)
+    const fc = instFaceOf(b, k.face);
+    if (fc === 'none') return;
+    const F = INST_FACES[k.face] || INST_FACES.F, w = fc ? fc.s1 - fc.s0 : b[F.w], h = fc ? fc.t1 - fc.t0 : b[F.h], tx = this.texFor(k, w, h);
     if (!tx) return;
     const li = k.li, br = Math.max(0, k.bri), off = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, depthWrite: false, depthTest: !k.top };
     const mat = li > 0
       ? new THREE.MeshLambertMaterial(Object.assign({ map: tx, color: new THREE.Color(li, li, li), emissiveMap: tx, emissive: new THREE.Color(1 - li, 1 - li, 1 - li).multiplyScalar(br) }, off))
       : new THREE.MeshBasicMaterial(Object.assign({ map: tx, toneMapped: false, color: new THREE.Color(br, br, br) }, off));
+    if (fc) {
+      const m = new THREE.Mesh(instFaceGeo(fc, 0.012, (dl, dt) => [dl / w, 1 - dt / h]), mat);
+      m.position.copy(pos); m.quaternion.copy(q);
+      m.renderOrder = k.top ? 999 : 2;
+      m.userData.inst = k.c;
+      group.add(m); this.objs.push(m);
+      return;
+    }
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     const n = F.n, half = [b[3] / 2 + 0.012, b[4] / 2 + 0.012, b[5] / 2 + 0.012];
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...F.r), new THREE.Vector3(...F.u), new THREE.Vector3(...n))
@@ -1118,6 +1189,9 @@ const Inst = {
       over it) on one face of its part: lit as its part is, Color3 multiplying it */
   addDecal(b, k, pos, q, group) {
     if (k.tex === 'none' || k.tr >= 1) return;
+    const fc = instFaceOf(b, k.face);
+    if (fc === 'none') return;
+    if (fc) { this.addDecalOn(fc, k, pos, q, group); return; }
     const F = INST_FACES[k.face] || INST_FACES.F, w = b[F.w], h = b[F.h], t = this.threeTex(k.tex);
     if (!t || !(w > 0 && h > 0)) return;
     if (k.c === 'Texture') {
@@ -1133,6 +1207,23 @@ const Inst = {
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...F.r), new THREE.Vector3(...F.u), new THREE.Vector3(...n))
       .setPosition(n[0] * half[0], n[1] * half[1], n[2] * half[2]);
     new THREE.Matrix4().compose(pos, q, _iOne).multiply(basis).decompose(m.position, m.quaternion, m.scale);
+    m.renderOrder = 1;
+    m.userData.inst = k.c; m.userData.ownTex = true;
+    group.add(m); this.objs.push(m);
+  },
+  /** a Texture or a Decal on a face of a part that isn't a box (instFaceOf): on its own surface, a Texture from that face's
+      top left every StudsPerTile studs (along a slope, as far as it goes), a Decal stretched over all of it */
+  addDecalOn(fc, k, pos, q, group) {
+    const t = this.threeTex(k.tex);
+    if (!t) return;
+    const W = fc.s1 - fc.s0, H = fc.t1 - fc.t0;
+    let uv;
+    if (k.c === 'Texture') { t.wrapS = t.wrapT = THREE.RepeatWrapping; uv = (dl, dt) => [(dl * INST_STUD - k.ou) / k.su, (k.ov - dt * INST_STUD) / k.sv]; }
+    else uv = (dl, dt) => [dl / W, 1 - dt / H];
+    const mat = new THREE.MeshLambertMaterial({ map: t, color: new THREE.Color(k.col), transparent: true, opacity: 1 - k.tr, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 - clamp(k.z, -50, 50) * 0.02 });
+    const m = new THREE.Mesh(instFaceGeo(fc, 0.009 + clamp(k.z, -50, 50) * 0.0002, uv), mat);
+    m.position.copy(pos); m.quaternion.copy(q);
     m.renderOrder = 1;
     m.userData.inst = k.c; m.userData.ownTex = true;
     group.add(m); this.objs.push(m);
