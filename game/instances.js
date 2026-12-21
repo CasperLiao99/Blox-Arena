@@ -126,7 +126,7 @@ function instVal(v, ty, op, def) {
 /** the checker for schema S: clean(o, inside, ids, pack, cnt) an object as it's kept (pack: only what's not its default, as
     it's stored; else every property, as it's drawn), null if it can't go there; list(list, inside, pack) a list of them */
 function instCleanWith(S) {
-  const holds = c => S[c] && (S[c].t === 'gui' || S[c].t === 'obj');
+  const holds = c => S[c] && (S[c].t === 'gui' || S[c].t === 'obj' || S[c].h === 1);
   const same = (a, b) => (a !== null && typeof a === 'object' ? JSON.stringify(a) === JSON.stringify(b) : a === b);
   function clean(o, inside, ids, pack, cnt, depth) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
@@ -179,7 +179,7 @@ const INST_SCHEMA = instExpand(/*SCHEMA*/{
   },
   "SurfaceGui": { "t": "gui", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["li", "num", [0, 1, 2], 0], ["bri", "num", [0, 100, 2], 1], ["top", "bool", 0, false],
     ["sm", "enum", ["pps", "fixed"], "pps"], ["pps", "num", [1, 1000, 1], 50], ["cvs", "v2", [1, 4096, 0], [800, 600]], ["zib", "enum", ["sib", "glob"], "sib"], ["on", "bool", 0, true]] },
-  "BillboardGui": { "t": "gui", "in": ["part"], "p": [["sz", "v2", [0.1, 60, 3], [4, 1.5]], ["off", "v3", [-60, 60, 3], [0, 2, 0]], ["top", "bool", 0, false], ["far", "num", [0, 2000, 1], 0],
+  "BillboardGui": { "t": "gui", "in": ["part", "Attachment"], "p": [["sz", "v2", [0.1, 60, 3], [4, 1.5]], ["off", "v3", [-60, 60, 3], [0, 2, 0]], ["top", "bool", 0, false], ["far", "num", [0, 2000, 1], 0],
     ["li", "num", [0, 1, 2], 0], ["bri", "num", [0, 100, 2], 1], ["clip", "bool", 0, true], ["zib", "enum", ["sib", "glob"], "sib"], ["on", "bool", 0, true]] },
   "ScreenGui": { "t": "gui", "in": ["sgui"], "p": [["on", "bool", 0, true], ["dor", "num", [-999, 999, 0], 0], ["igi", "bool", 0, false], ["ros", "bool", 0, true],
     ["cds", "bool", 0, true], ["sin", "enum", ["core", "device", "none"], "core"], ["zib", "enum", ["sib", "glob"], "sib"]] },
@@ -220,13 +220,14 @@ const INST_SCHEMA = instExpand(/*SCHEMA*/{
   "UITextSizeConstraint": { "t": "mod", "in": ["@obj"], "p": [["mx", "num", [1, 200, 0], 100], ["mn", "num", [1, 200, 0], 1]] },
   "UIFlexItem": { "t": "mod", "in": ["@obj"], "p": [["fm", "enum", ["n", "grow", "shrink", "fill", "custom"], "n"], ["gr", "num", [0, 100, 2], 0], ["sr", "num", [0, 100, 2], 0],
     ["ila", "enum", ["auto", "start", "center", "end", "stretch"], "auto"]] },
-  "ProximityPrompt": { "t": "part", "in": ["part"], "p": [["at", "text", 40, "Interact"], ["ot", "text", 40, ""], ["act", "enum", ["none", "avatar", "range", "lobby", "tp", "msg", "page"], "none"], ["arg", "text", 120, ""],
+  "ProximityPrompt": { "t": "part", "in": ["part", "Attachment"], "p": [["at", "text", 40, "Interact"], ["ot", "text", 40, ""], ["act", "enum", ["none", "avatar", "range", "lobby", "tp", "msg", "page"], "none"], ["arg", "text", 120, ""],
     ["trig", "enum", ["key", "touch"], "key"], ["kc", "enum", ["use", "E", "F", "R", "Q", "G", "T", "X", "Z", "C", "V", "B"], "use"], ["hold", "num", [0, 10, 2], 0], ["dist", "num", [0.5, 60, 2], 5],
     ["rlos", "bool", 0, true], ["exc", "enum", ["one", "glob", "always"], "one"], ["cp", "bool", 0, true], ["sty", "enum", ["default", "custom"], "default"], ["uo", "v2", [-500, 500, 0], [0, 0]], ["on", "bool", 0, true]] },
   "Texture": { "t": "part", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["tex", "img", 0, "none"], ["col", "col", 0, "#ffffff"], ["tr", "num", [0, 1, 2], 0],
     ["ou", "num", [-10000, 10000, 3], 0], ["ov", "num", [-10000, 10000, 3], 0], ["su", "num", [0.01, 10000, 3], 2], ["sv", "num", [0.01, 10000, 3], 2], ["z", "num", [-1000, 1000, 0], 1]] },
   "Decal": { "t": "part", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["tex", "img", 0, "none"], ["col", "col", 0, "#ffffff"], ["tr", "num", [0, 1, 2], 0], ["z", "num", [-1000, 1000, 0], 1]] },
-  "PointLight": { "t": "part", "in": ["part"], "p": [["col", "col", 0, "#fff1d6"], ["br", "num", [0, 10, 2], 1], ["rg", "num", [0.5, 40, 2], 8], ["sh", "bool", 0, false], ["on", "bool", 0, true]] }
+  "PointLight": { "t": "part", "in": ["part", "Attachment"], "p": [["col", "col", 0, "#fff1d6"], ["br", "num", [0, 10, 2], 1], ["rg", "num", [0.5, 40, 2], 8], ["sh", "bool", 0, false], ["on", "bool", 0, true]] },
+  "Attachment": { "t": "part", "in": ["part"], "h": 1, "p": [["pos", "v3", [-2000, 2000, 3], [0, 0, 0]], ["ori", "v3", [-360, 360, 2], [0, 0, 0]], ["vis", "bool", 0, false]] }
 }/*END*/);
 const INST_K = instCleanWith(INST_SCHEMA);
 const INST_LIGHTS = 12;           // a map's PointLights that shine (each one costs every lit surface a little)
@@ -241,7 +242,7 @@ const INST_TEXTS = ['TextLabel', 'TextButton', 'TextBox'];
 const INST_IMGS = ['ImageLabel', 'ImageButton'];
 const INST_LAYOUTS = ['UIListLayout', 'UIGridLayout', 'UITableLayout', 'UIPageLayout'];
 /** what an object holds: a GUI, a GUI object */
-const instHolds = c => !!INST_SCHEMA[c] && (INST_SCHEMA[c].t === 'gui' || INST_SCHEMA[c].t === 'obj');
+const instHolds = c => !!INST_SCHEMA[c] && (INST_SCHEMA[c].t === 'gui' || INST_SCHEMA[c].t === 'obj' || INST_SCHEMA[c].h === 1);
 /** the game's own pictures for an ImageLabel's Image (there's no upload: Roblox's are asset ids), 24 x 24 */
 const INST_IMAGES = {
   star: 'M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 20.9l1.6-7L2 9.2l7.1-.6z',
@@ -387,13 +388,18 @@ const INST_UI = {
     tex: ['Texture', 'Appearance', 'A picture: one of the game\'s, or one you upload (the ▼, then Upload)'], col: ['Color3', 'Appearance', 'Multiplies the picture\'s colours (white: as it is)'],
     tr: ['Transparency', 'Appearance'], z: ['ZIndex', 'Appearance', 'Higher is drawn over lower on the same face'] } },
   PointLight: { ic: 'bulb', tip: 'A light at its part\'s middle', p: {
-    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs'], sh: ['Shadows', 'Appearance'], on: ['Enabled', 'Behavior'] } }
+    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs'], sh: ['Shadows', 'Appearance'], on: ['Enabled', 'Behavior'] } },
+  // (Roblox Studio's Attachment (their ask, 2026-12-21: "add attachment like roblox studio's attachment"): a point on its part,
+  // in its part's own frame; a ProximityPrompt, a PointLight or a BillboardGui in it is there instead of the part's middle)
+  Attachment: { ic: 'attach', tip: 'A point on its part, from its middle in its own frame: a ProximityPrompt, a PointLight or a BillboardGui in it is there', p: {
+    pos: ['Position', 'Data', 'From its part\'s middle, along its part\'s own X, Y and Z, in studs'], ori: ['Orientation', 'Data', 'Degrees round its part\'s X, Y and Z'],
+    vis: ['Visible', 'Appearance', 'A small ball where it is, in the game too'] } }
 };
 /** a property's label row: [label, group, tip, enum names] (the class's own, else the shared one) */
 const instLabel = (c, key) => (INST_UI[c] && INST_UI[c].p[key]) || (key === 'so' && INST_SCHEMA[c] && INST_SCHEMA[c].t === 'mod' ? INST_LBL.so2 : INST_LBL[key]) || [key, 'Data'];
 /** the properties that are lengths: kept in the game's units, shown and typed in studs (studio.js SD_STUD, their ask
     2026-12-21: "use studs instead of meters") */
-const INST_LEN = { BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'] };
+const INST_LEN = { BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'], Attachment: ['pos'] };
 /** what a prompt's Target is, by its Action (none: it has none) */
 const INST_ARG = { tp: ['Part Name', 'The Name of the part to land on'], msg: ['Message', 'Said in the chat, to whoever used it'], page: ['Page', 'A page of the website: /home, /my/avatar, /friends, /private-server, /account'] };
 /* a SurfaceGui's faces, as Roblox's (in its part's own frame): n out of it, r to the right and u up as you read it, its
@@ -922,6 +928,11 @@ function instText(g, o, r, S, ctx, X) {
 }
 
 const _iv = new THREE.Vector3(), _iw = new THREE.Vector3(), _iq = new THREE.Quaternion(), _ie = new THREE.Euler(), _iOne = new THREE.Vector3(1, 1, 1), _ip = new THREE.Vector3();
+/** an Attachment's point in the world: its Position in its part's own frame (part at pos, turned q) */
+function instAttPos(k, pos, q, out) {
+  const p = Array.isArray(k.pos) ? k.pos : [0, 0, 0];
+  return out.set(p[0], p[1], p[2]).applyQuaternion(q).add(pos);
+}
 /** a part's rotation (its Orientation, Roblox's order: y, then x, then z) */
 function instQuat(o, q) {
   q = q || new THREE.Quaternion();
@@ -933,6 +944,8 @@ const Inst = {
   objs: [],             // what's built for the map now (three.js objects in its group)
   prompts: [],          // { k (the ProximityPrompt), b (its part), c (its part's middle), q (its turn), armed (a touch one: out of it since), body (its part's, falling: physics.js) }
   doors: [],            // RangeDoors: { b, c, q, armed }
+  qpads: [],            // QueuePads (lobby.js plays them): { b, c, q, body, mode, team, link (its QueueScreen's qi) }
+  qscreens: [],         // QueueScreens: { b, c, qi, look, mesh, canvas, tex }
   bills: [],            // BillboardGuis with a Max Distance: { o, far }
   tex: new Map(),       // drawn GUIs: key -> { tex, canvas, draw, used }
   cur: null, hold: 0, needUp: false, had: false, tap: false, at: null,
@@ -961,9 +974,10 @@ const Inst = {
       if (o.parent) o.parent.remove(o);
       if (o.geometry) o.geometry.dispose();
       if (o.userData.ownTex && o.material.map) { const t = o.material.map; for (const e of this.imgs.values()) e.users.delete(t); t.dispose(); }
+      if (o.userData.qtex && o.material.map) o.material.map.dispose();
       if (o.material) o.material.dispose();
     }
-    this.objs = []; this.prompts = []; this.bills = []; this.doors = [];
+    this.objs = []; this.prompts = []; this.bills = []; this.doors = []; this.qpads = []; this.qscreens = [];
     this.cur = null; this.hold = 0;
   },
   /** every part's objects, drawn (boxes: the map's parts, as World.setBoxes has them; bodyOf(b): a falling part's body,
@@ -974,6 +988,8 @@ const Inst = {
     this.lights = 0;
     for (const b of boxes) this.buildPart(b, group, bodyOf ? bodyOf(b) : null);
     for (const [key, e] of this.tex) if (!e.used) { e.tex.dispose(); this.tex.delete(key); }
+    for (const s of this.qscreens) this.drawQueue(s);          // (their QueuePads known now: what each shows)
+    if (G.state === 'lobby' && typeof Lobby !== 'undefined' && Lobby.pads) Lobby.mapChanged();
   },
   buildPart(b, group, body) {
     const pr = b && b[12];
@@ -982,20 +998,75 @@ const Inst = {
     // (a RangeDoor (their ask, 2026-12-21: "Range Door shouldnt be activate by the proximityprompt it should be a new type of
     // part like ClassName == RangeDoor"): walked into, the Shooting Range)
     if (pr.cn === 'RangeDoor') this.doors.push({ b, c: pos.clone(), q: q.clone(), armed: true, body });
+    // (a QueuePad, a QueueScreen (their ask, 2026-12-21: "add QueuePad in the map studio and the queue screen which creator
+    // can link the queue pad to the screen and adjust the gamemode"): stood on in the lobby, it queues for its GameMode on
+    // its Team's side (lobby.js); a screen shows who's on the pad linked to it)
+    else if (pr.cn === 'QueuePad') this.qpads.push({ b, c: pos.clone(), q: q.clone(), body, mode: typeof stationOf === 'function' && stationOf(pr.qm) && pr.qm !== 'ffa' ? pr.qm : '1v1', team: pr.qt | 0, link: typeof pr.qs === 'string' ? pr.qs : '' });
+    else if (pr.cn === 'QueueScreen') this.addQueueScreen(b, pr, pos, q, into);
     if (!Array.isArray(pr.k) || !pr.k.length) return;
-    for (const k of instCleanList(pr.k)) {
-      if (!k.on) continue;
+    this.buildKids(b, instCleanList(pr.k), pos, q, into, body, pos);
+  },
+  /** a part's objects (list), at = where they are: its middle, or an Attachment's point (one in an Attachment: there) */
+  buildKids(b, list, pos, q, into, body, at) {
+    for (const k of list) {
+      if (k.c === 'Attachment') {
+        const p2 = instAttPos(k, pos, q, new THREE.Vector3());
+        if (k.vis) this.addAttBall(p2, into);
+        if (Array.isArray(k.k)) this.buildKids(b, k.k, pos, q, into, body, p2);
+        continue;
+      }
+      if (k.on === false) continue;
       if (k.c === 'SurfaceGui') this.addSurface(b, k, pos, q, into);
-      else if (k.c === 'BillboardGui') this.addBillboard(k, pos, into);
-      else if (k.c === 'ProximityPrompt') this.prompts.push({ k, b, c: pos.clone(), q: q.clone(), armed: true, body });
+      else if (k.c === 'BillboardGui') this.addBillboard(k, at, into);
+      else if (k.c === 'ProximityPrompt') this.prompts.push({ k, b, c: at.clone(), pc: pos.clone(), q: q.clone(), armed: true, body });
       else if (k.c === 'Texture' || k.c === 'Decal') this.addDecal(b, k, pos, q, into);
       else if (k.c === 'PointLight' && this.lights < INST_LIGHTS && k.br > 0) {
         this.lights++;
         const l = new THREE.PointLight(k.col, k.br, k.rg, 1.4);
-        l.position.copy(pos);
+        l.position.copy(at);
         into.add(l); this.objs.push(l);
       }
     }
+  },
+  /** a QueueScreen's picture on its Face (as a SurfaceGui is: drawn as the lobby's screens always were, lobby.js paintScreen) */
+  addQueueScreen(b, pr, pos, q, into) {
+    const F = INST_FACES[pr.qf] || INST_FACES.F, w = b[F.w], h = b[F.h];
+    if (!(w > 0.05 && h > 0.05)) return;
+    const ppu = Math.min(100, 1024 / Math.max(w, h)), cv = document.createElement('canvas');
+    cv.width = Math.max(8, Math.round(w * ppu)); cv.height = Math.max(8, Math.round(h * ppu));
+    const tex = new THREE.CanvasTexture(cv);
+    tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    const n = F.n, half = [b[3] / 2 + 0.012, b[4] / 2 + 0.012, b[5] / 2 + 0.012];
+    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...F.r), new THREE.Vector3(...F.u), new THREE.Vector3(...n)).setPosition(n[0] * half[0], n[1] * half[1], n[2] * half[2]);
+    new THREE.Matrix4().compose(pos, q, _iOne).multiply(basis).decompose(m.position, m.quaternion, m.scale);
+    m.userData.qtex = true; m.userData.inst = 'QueueScreen';
+    const hex = x => (typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x) ? x : '');
+    this.qscreens.push({ b, c: pos.clone(), qi: typeof pr.qi === 'string' ? pr.qi : '', look: { bg: hex(pr.qb) || '#0c1526', tc: hex(pr.qc) || '#ffffff', ac: hex(pr.qa), grid: pr.qg !== 0 }, mesh: m, canvas: cv, tex });
+    into.add(m); this.objs.push(m);
+  },
+  /** a QueueScreen drawn: info (lobby.js screenInfo: who's on its pad), or what it shows in the Map Studio (its pad, empty) */
+  drawQueue(scr, info) {
+    if (!info) {
+      const P = scr.qi ? this.qpads.find(p => p.link === scr.qi) : null, st = P && stationOf(P.mode);
+      info = st ? { label: st.label, team: P.team, size: st.teams[P.team] || 1, n: 0, people: [], mine: -1, startT: 0, color: PAD_COLORS[P.team] || '#3d8bff' } : { none: true };
+    }
+    if (typeof Lobby === 'undefined') return;
+    Lobby.paintScreen(scr.canvas.getContext('2d'), scr.canvas.width, scr.canvas.height, info, scr.look);
+    scr.tex.needsUpdate = true;
+  },
+  /** is someone (their feet at pos) on QueuePad P: over its top (a little round it), not far above it */
+  onQueuePad(P, pos) {
+    const c = _iv.copy(P.c), q = _iq.copy(P.q);
+    if (P.body) { c.applyQuaternion(P.body.grp.quaternion).add(P.body.grp.position); q.premultiply(P.body.grp.quaternion); }
+    const l = _iw.copy(pos).sub(c).applyQuaternion(q.invert()), b = P.b;
+    return Math.abs(l.x) <= b[3] / 2 + 0.25 && Math.abs(l.z) <= b[5] / 2 + 0.25 && l.y >= -b[4] / 2 - 0.3 && l.y <= b[4] / 2 + 1.2;
+  },
+  /** a Visible Attachment's ball (Roblox's: a small one where it is) */
+  addAttBall(p, into) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), new THREE.MeshBasicMaterial({ color: '#5fe08a', depthTest: false, transparent: true, opacity: 0.95 }));
+    m.position.copy(p); m.renderOrder = 998;
+    into.add(m); this.objs.push(m);
   },
   /** a GUI's size in its own pixels: a SurfaceGui's face (w x h units) at its PixelsPerStud, or its fixed CanvasSize; a
       BillboardGui's Size at 50 a stud */
@@ -1171,13 +1242,21 @@ const Inst = {
   /** where a prompt's part is now (one that falls: where it's got to) */
   centre(pr, out) {
     out.copy(pr.c);
-    if (pr.body) out.add(pr.body.grp.position);
+    if (pr.body) out.applyQuaternion(pr.body.grp.quaternion).add(pr.body.grp.position);
     return out;
   },
+  /** its part's middle (a prompt in an Attachment: not where it shows) */
+  partCentre(pr, out) {
+    out.copy(pr.pc || pr.c);
+    if (pr.body) out.applyQuaternion(pr.body.grp.quaternion).add(pr.body.grp.position);
+    return out;
+  },
+  /** its part's turn now */
+  quatOf(pr, out) { out.copy(pr.q); if (pr.body) out.premultiply(pr.body.grp.quaternion); return out; },
   /** is a body's middle (pos: its feet) inside a prompt's (a door's) part (a little round it)? */
   inside(pr, pos) {
-    const b = pr.b, c = this.centre(pr, _ip);
-    _iv.set(pos.x - c.x, pos.y + 0.6 - c.y, pos.z - c.z).applyQuaternion(_iq.copy(pr.q).invert());
+    const b = pr.b, c = this.partCentre(pr, _ip);
+    _iv.set(pos.x - c.x, pos.y + 0.6 - c.y, pos.z - c.z).applyQuaternion(this.quatOf(pr, _iq).invert());
     return Math.abs(_iv.x) <= b[3] / 2 + 0.3 && Math.abs(_iv.y) <= b[4] / 2 + 0.6 && Math.abs(_iv.z) <= b[5] / 2 + 0.3;
   },
   /** each frame you can walk (the lobby, the range, a test in the Map Studio): the nearest prompt in reach, what it shows
@@ -1241,7 +1320,7 @@ const Inst = {
   enterAt(pr, o, d) {
     // (its own vectors: tick1's eye is _iw)
     const T = this._ea || (this._ea = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Quaternion()]);
-    const b = pr.b, qi = T[3].copy(pr.q).invert(), c = this.centre(pr, T[0]);
+    const b = pr.b, qi = this.quatOf(pr, T[3]).invert(), c = this.partCentre(pr, T[0]);
     const lo = T[1].copy(o).sub(c).applyQuaternion(qi), ld = T[2].copy(d).applyQuaternion(qi);
     let t0 = 0, t1 = Infinity;
     for (const [p, v, h] of [[lo.x, ld.x, b[3] / 2], [lo.y, ld.y, b[4] / 2], [lo.z, ld.z, b[5] / 2]]) {

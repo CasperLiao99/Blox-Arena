@@ -148,7 +148,8 @@ const MapStore = {
       spawns: { a, b, ffa: ffa.length ? ffa : a.concat(b) }, exits: Array.isArray(d.exits) ? d.exits : [],
       waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.base || null,
       open: !!d.open,      // (a Studio map has no edge of its own: its builders' Invisible Walls are it. world.js load)
-      ui: Array.isArray(d.ui) ? d.ui : null, rigs: Array.isArray(d.rigs) ? d.rigs : null };     // (its ScreenGuis, its Rigs: instances.js, rigs.js)
+      ui: Array.isArray(d.ui) ? d.ui : null, rigs: Array.isArray(d.rigs) ? d.rigs : null,
+      pcam: d.pcam && typeof d.pcam === 'object' ? d.pcam : null };          // (the Studio's camera as it was published: its picture's, ui.js)     // (its ScreenGuis, its Rigs: instances.js, rigs.js)
     if (c.length) out.spawns.c = c;
     if (y.length) out.spawns.d = y;          // (yellow: a fourth side's start, from the Map Studio)
     return out;

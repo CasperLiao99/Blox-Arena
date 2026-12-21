@@ -92,8 +92,22 @@ const SD_INSERT = {
   btext: { n: 'Floating Text', g: 'Ready-made', ic: 'bgui', v: [0.5, 0.5, 0.5, '#ffffff', 'smooth', false, 0], p: { t: 1, cs: 0 },
     k: v => [Object.assign(Inst.make('BillboardGui', v), { sz: [4, 1.2], k: [Object.assign(Inst.make('TextLabel'), { t: 'Text', bt: 1, st: 0 })] })] },
   lamp: { n: 'Lamp', g: 'Ready-made', ic: 'bulb', v: [0.6, 0.6, 0.6, '#fff4c2', 'neon', false, 0], p: { s: 'ball' },
-    k: () => [Inst.make('PointLight')] }
+    k: () => [Inst.make('PointLight')] },
+  // (a QueuePad, a QueueScreen (their ask, 2026-12-21: "make the QueuePad as a new Class (which looks like a default part and
+  // customizable) also the queue screen (which also can be customizable)"): a QueuePad as Roblox's new Block, made bigger to
+  // stand on; its GameMode, its Team and its Screen in Properties. A QueueScreen a thin panel, its picture on its Front)
+  qpad: { n: 'QueuePad', g: 'Lobby', ic: 'qpad', v: [2, 0.5, 2, '#a3a2a5', 'stud', true, 0], p: { cn: 'QueuePad', qm: '1v1', qt: 0 } },
+  qscreen: { n: 'QueueScreen', g: 'Lobby', ic: 'qscreen', v: [2.2, 2.2, 0.06, '#0c1526', 'smooth', true, 0], p: { cn: 'QueueScreen', qf: 'F', cs: 0 } },
+  // (Roblox's ThumbnailCamera (their ask, 2026-12-21: "or add new thumbnail camera class for creator to use"): where the
+  // map's picture is taken from (Create's card, the vote's), looking along its Front. Put where the camera is now, facing
+  // the way it does; never drawn in the game, nothing collides with it)
+  tcam: { n: 'ThumbnailCamera', g: 'Map', ic: 'tcam', v: [0.5, 0.36, 0.6, '#2b2f38', 'smooth', false, 0], p: { cn: 'ThumbnailCamera', cs: 0 } }
 };
+/** the ClassNames a part can have (sdWithProps keeps no other): a Part (none), a RangeDoor, a QueuePad, a QueueScreen; and
+    each one's own properties (qm GameMode, qt Team, qs its QueueScreen's ScreenId; qi a screen's ScreenId, qf its Face,
+    qb its Background, qc its Text, qa its Accent ('' the pad's team's), qg 0: no grid) */
+const SD_CLASSES = { RangeDoor: [], QueuePad: ['qm', 'qt', 'qs'], QueueScreen: ['qi', 'qf', 'qb', 'qc', 'qa', 'qg'], ThumbnailCamera: ['fov'] };
+const SD_CLASS_KEYS = ['qm', 'qt', 'qs', 'qi', 'qf', 'qb', 'qc', 'qa', 'qg', 'fov'];
 /** a part's shape as the Studio names it: block, ball, cyl, wedge (a ramp) or cw */
 const sdShape = v => (sdIsPart(v) ? (v[12] && v[12].s) || (v[9] ? 'wedge' : 'block') : null);
 /** a Ball's three sizes are one, a Cylinder's two across it are (as Roblox's): n's sizes after its axis i (0-2) changed */
@@ -252,7 +266,12 @@ function sdWithProps(v, patch) {
   if (pr.cs === 1) delete pr.cs;
   if (!pr.l) delete pr.l;
   if (pr.a !== 0) delete pr.a;                 // (Anchored: the default; a: 0, it falls, physics.js)
-  if (pr.cn !== 'RangeDoor') delete pr.cn;     // (its ClassName: a Part, or a RangeDoor)
+  if (!SD_CLASSES[pr.cn]) delete pr.cn;         // (its ClassName: a Part, a RangeDoor, a QueuePad, a QueueScreen)
+  for (const k of SD_CLASS_KEYS) if (!pr.cn || !SD_CLASSES[pr.cn].includes(k)) delete pr[k];
+  if (pr.qt === 0) delete pr.qt;
+  if (pr.qg !== 0) delete pr.qg;
+  if (pr.qf === 'F') delete pr.qf;
+  if (pr.fov === 70) delete pr.fov;          // (a ThumbnailCamera's FieldOfView: Roblox's 70 the default)
   n[12] = pr;
   return sdPack(n);
 }
@@ -530,6 +549,19 @@ const Studio = {
     for (const w of m.who || []) if (w.id !== Net.id) this.addWho(w);
     StudioUI.render(); StudioUI.renderWho();
     if (this.who.size) Chat.system(`Editing with ${[...this.who.values()].map(w => w.name).join(', ')}.`);
+    const b = this.base && MapStore.built[this.base];
+    if (b) {
+      // (the game's own map it was made from, as items: the server keeps it for the website's History, Original: server.js
+      // sdOrigSnap. Once a session a map)
+      this.origSent = this.origSent || new Set();
+      if (!this.origSent.has(this.base)) { this.origSent.add(this.base); Net.send({ t: 'sd_origsnap', base: this.base, init: this.initFrom(b) }); }
+      // (History's Original on the website, when the server hadn't it yet: done here, as it asked)
+      if (typeof StudioPage !== 'undefined' && StudioPage.wantOrig) {
+        StudioPage.wantOrig = false;
+        Net.send({ t: 'sd_orig', init: this.initFrom(b) });
+        StudioUI.flash(`Restoring the original ${b.name}…`);
+      }
+    }
   },
   /** someone's changes came back from the server (yours too: then they're off your pending list) */
   onOp(m) {
@@ -708,7 +740,7 @@ const Studio = {
       else if (sdIsUi(v) && v.k) ui.push(...v.k);
     }
     const m = this.meta;
-    return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, boxes, spawns: { a: sp.a, b: sp.b, c: sp.c, d: sp.d, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]], rigs, ui };
+    return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, boxes, pcam: m.pcam || null, spawns: { a: sp.a, b: sp.b, c: sp.c, d: sp.d, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]], rigs, ui };
   },
   loadWorld() {
     const d = this.def();
@@ -796,6 +828,48 @@ const Studio = {
     // (what the pointer's on, thinner and paler, as Roblox Studio's hover; then yours, thicker)
     if (this.hover && !this.sel.includes(this.hover) && this.view.has(this.hover)) boxLines([this.hover], '#9fe0ff', 2, 0.9);
     boxLines(this.sel, '#2fb6ff', 3.2);
+    // (each ThumbnailCamera: what it sees, as lines out from it to a 16:9 frame, yellow; the selected one brighter)
+    for (const [id, v] of this.view) {
+      if (!sdIsPart(v) || sdProps(v).cn !== 'ThumbnailCamera') continue;
+      const q = sdQuat(v, new THREE.Quaternion()), c = new THREE.Vector3(v[0], v[1], v[2]), L = 2.2, f = (sdProps(v).fov || 70) * Math.PI / 360;
+      const hy = Math.tan(f) * L, hx = hy * 16 / 9, P = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => new THREE.Vector3(x, y, -L).applyQuaternion(q).add(c));
+      const pts = [];
+      for (let i = 0; i < 4; i++) { const a = P[i], b = P[(i + 1) % 4]; pts.push(c.x, c.y, c.z, a.x, a.y, a.z, a.x, a.y, a.z, b.x, b.y, b.z); }
+      const up = new THREE.Vector3(0, hy * 1.35, -L).applyQuaternion(q).add(c), u0 = new THREE.Vector3(-hx * 0.3, hy * 1.05, -L).applyQuaternion(q).add(c), u1 = new THREE.Vector3(hx * 0.3, hy * 1.05, -L).applyQuaternion(q).add(c);
+      pts.push(u0.x, u0.y, u0.z, up.x, up.y, up.z, up.x, up.y, up.z, u1.x, u1.y, u1.z);         // (its top: a little roof over the frame)
+      g.add(sdLines(pts, this.sel.includes(id) ? '#ffe066' : '#c9a43a', this.sel.includes(id) ? 2.5 : 1.5, this.sel.includes(id) ? 1 : 0.7));
+    }
+    // (Attachments (their ask, 2026-12-21): the selected part's as small green balls, through it; the one selected bigger, its
+    // Axis (its X) yellow and its SecondaryAxis (its Y) orange, as Roblox Studio's)
+    const atSel = this.attSel();
+    for (const id of this.sel) {
+      const v = val(id);
+      if (!sdIsPart(v)) continue;
+      const q = sdQuat(v, new THREE.Quaternion()), c = new THREE.Vector3(v[0], v[1], v[2]);
+      const walk = (list, path) => {
+        for (const k of list || []) {
+          if (k.c !== 'Attachment') continue;
+          const p = path.concat(k.i), on = atSel && atSel.id === id && atSel.path.join('/') === p.join('/');
+          const w = instAttPos(k, c, q, new THREE.Vector3());
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(on ? 0.13 : 0.09, 14, 10), new THREE.MeshBasicMaterial({ color: on ? '#7dffae' : '#3fcf6a', depthTest: false, transparent: true }));
+          ball.userData.own = true; ball.position.copy(w); ball.renderOrder = 998;
+          g.add(ball);
+          if (on) {
+            const qa = q.clone().multiply(instQuat(k.ori));
+            for (const [ax, col] of [[0, '#ffd84a'], [1, '#ff9a2e']]) {
+              const d = SD_AX[ax].clone().applyQuaternion(qa), e = w.clone().addScaledVector(d, 0.55);
+              g.add(sdLines([w.x, w.y, w.z, e.x, e.y, e.z], col, 3, 1));
+              const tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 10), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true }));
+              tip.userData.own = true; tip.renderOrder = 998; tip.position.copy(e);
+              tip.quaternion.setFromUnitVectors(SD_AX[1], d);
+              g.add(tip);
+            }
+          }
+          walk(k.k, p);
+        }
+      };
+      walk(Inst.kids(v), []);
+    }
     // Show Orientation (the Explorer's): its Front (-Z, Roblox's LookVector) a blue disc with an F on it, its Up a green cone
     for (const id of this.showOri) {
       const v = val(id);
@@ -964,6 +1038,8 @@ const Studio = {
     c.x += mv.x * sp; c.y += mv.y * sp; c.z += mv.z * sp;
     if (Input.mouse.wheel) { const d = -Input.mouse.wheel * 3.2 * this.speed; c.x += f.x * d; c.y += f.y * d; c.z += f.z * d; }
     const cam = World.camera;
+    // (looked through a ThumbnailCamera (tcamLook): its FieldOfView till you move or turn)
+    if (this.fovWas && (mv.lengthSq() > 0 || Input.mouse.wheel || (Input.locked && (Input.mouse.dx || Input.mouse.dy)))) { cam.fov = this.fovWas; this.fovWas = 0; cam.updateProjectionMatrix(); }
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, 0, 'YXZ');
     cam.updateMatrixWorld();
@@ -1208,6 +1284,15 @@ const Studio = {
     if (!g) return;
     const D = this.drag, vals = D && D.lift ? new Map([...this.view, ...D.lift]) : null;
     const q = D ? D.q : this.frame(this._gq);
+    const att = D ? D.att : this.tool === 'move' ? this.attSel() : null;
+    if (att) {
+      const at = D ? D.attNow : att.pos, k = Math.max(0.35, World.camera.position.distanceTo(at) * 0.075) * (this.touchUi() ? 1.45 : 1);
+      g.visible = true;
+      g.position.copy(at); g.quaternion.copy(q);
+      g.userData.move.visible = true; g.userData.rotate.visible = false; g.userData.scale.visible = false;
+      g.userData.move.scale.setScalar(k * 0.8);
+      return;
+    }
     const bx = this.sel.length && this.tool !== 'select' ? this.boxIn(D ? [...D.start.keys()] : this.leaves(), q, vals) : null;
     g.visible = !!bx;
     if (!bx) return;
@@ -1310,6 +1395,21 @@ const Studio = {
     this.dragTo(e.clientX, e.clientY, e);
   },
   startDrag(h, e) {
+    const at = h.h === 'move' ? this.attSel() : null;
+    if (at) {
+      // (an Attachment's Move handles: it moves on its part, its Position in its part's own frame)
+      const q = this.frame(new THREE.Quaternion()), A = SD_AX[h.a].clone().applyQuaternion(q), camDir = new THREE.Vector3();
+      this.drag = { h, q, A, att: at, attNow: at.pos.clone(), start: new Map([[at.id, at.v]]), lift: new Map([[at.id, at.v]]), c: at.pos.clone(), half: new THREE.Vector3(),
+        x0: e.clientX, y0: e.clientY, sentT: 0, ang: 0, free: !!e.shiftKey };
+      this.lastPtr = { x: e.clientX, y: e.clientY };
+      World.camera.getWorldDirection(camDir);
+      const n = camDir.clone().sub(A.clone().multiplyScalar(camDir.dot(A)));
+      if (n.lengthSq() < 1e-6) n.set(A.y, A.z, A.x);
+      this.drag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n.normalize(), at.pos);
+      this.drag.p0 = this.rayAt(e.clientX, e.clientY).intersectPlane(this.drag.plane, new THREE.Vector3());
+      this.rebuild();
+      return;
+    }
     const start = new Map(), ids = this.leaves();
     for (const id of ids) start.set(id, this.view.get(id));
     const q = this.frame(new THREE.Quaternion()), bx = this.boxIn(ids, q);
@@ -1356,6 +1456,12 @@ const Studio = {
         if (sdIsPart(v)) { const n = v.slice(); n[0] = sdR(v[0] + dx); n[1] = sdR(v[1] + dy); n[2] = sdR(v[2] + dz); lift.set(id, n); }
         else lift.set(id, Object.assign({}, v, { x: sdR(v.x + dx), y: sdR(v.y + dy), z: sdR(v.z + dz) }));
       }
+    } else if (h.h === 'move' && D.att) {
+      if (!D.p0) return;
+      const d = this.snapTo(p.clone().sub(D.p0).dot(D.A)), v = D.att.v, w = D.att.pos.clone().addScaledVector(D.A, d);
+      D.attNow.copy(w);
+      const loc = w.sub(new THREE.Vector3(v[0], v[1], v[2])).applyQuaternion(sdQuat(v, new THREE.Quaternion()).invert());
+      lift.set(D.att.id, Inst.withKid(v, D.att.path, k => { k.pos = [sdR(loc.x), sdR(loc.y), sdR(loc.z)]; return k; }));
     } else if (h.h === 'move') {
       if (!D.p0) return;
       const d = this.snapTo(p.clone().sub(D.p0).dot(D.A)), dx = D.A.x * d, dy = D.A.y * d, dz = D.A.z * d;
@@ -1420,6 +1526,10 @@ const Studio = {
         if (sc === 1) delete ng.sc; else ng.sc = sc;
         changed.push([id, ng]);
       }
+    }
+    if (changed.length && D.h.h === 'rotate' && D.ang) {
+      const qr = new THREE.Quaternion().setFromAxisAngle(D.A, D.ang);
+      for (const id of this.sel) { const g = this.view.get(id); if (sdIsGroup(g) && g.g === 'm') changed.push([id, this.groupOri(g, qr)]); }
     }
     if (changed.length) { this.put(changed, { before: D.start }); Sfx.play('click', 0.35); }
     else if (D.sent) this.put([...D.start], { noHist: true, quiet: true });
@@ -1510,6 +1620,70 @@ const Studio = {
     ch.push([id, ng]);
     this.put(ch);
   },
+  /** a Model's Orientation (Properties, as Roblox Studio's Model has; their ask, 2026-12-21: "model should also have
+      Orientation in the properties like roblox studio"): what's in it turned from the way it was to o ([x, y, z] degrees,
+      Roblox's order), round the middle of its box */
+  orientGroup(id, o) {
+    const g = this.view.get(id);
+    if (!sdIsGroup(g) || g.g !== 'm' || !Array.isArray(o) || o.length !== 3 || !o.every(Number.isFinite)) return;
+    const ids = this.leaves([id]), bx = this.boxOf(ids), was = g.o || [0, 0, 0];
+    const qd = instQuat(o).multiply(instQuat(was).invert()), ch = [];
+    if (qd.w < 0) { qd.x = -qd.x; qd.y = -qd.y; qd.z = -qd.z; qd.w = -qd.w; }
+    const ang = 2 * Math.acos(clamp(qd.w, -1, 1)), s = Math.sqrt(Math.max(0, 1 - qd.w * qd.w));
+    if (bx && ang > 1e-6 && s > 1e-9) ch.push(...this.turned(new Map(ids.map(c => [c, this.view.get(c)])), new THREE.Vector3(qd.x / s, qd.y / s, qd.z / s), ang, bx.c));
+    const ng = Object.assign({}, g), oo = o.map(x => Math.round(x * 100) / 100);
+    if (oo.every(x => x === 0)) delete ng.o; else ng.o = oo;
+    ch.push([id, ng]);
+    this.put(ch);
+  },
+  /** a Model (a copy) with its Orientation after it's been turned by qr */
+  groupOri(g, qr) {
+    const e = new THREE.Euler().setFromQuaternion(qr.clone().multiply(instQuat(g.o || [0, 0, 0])), 'YXZ'), D = 180 / Math.PI;
+    const o = [e.x * D, e.y * D, e.z * D].map(x => { const r = Math.round(x * 100) / 100; return Math.abs(r) < 0.005 ? 0 : r; }), ng = Object.assign({}, g);
+    if (o.every(x => x === 0)) delete ng.o; else ng.o = o;
+    return ng;
+  },
+  /** a ThumbnailCamera part (a copy) where the camera is now, facing the way it does */
+  tcamAtView(v) {
+    const C = World.camera, n = v.slice(), e = new THREE.Euler().setFromQuaternion(C.quaternion, 'YXZ'), D = 180 / Math.PI;
+    n[0] = sdR(C.position.x); n[1] = sdR(C.position.y); n[2] = sdR(C.position.z);
+    return sdWithOri(n, [e.x * D, e.y * D, e.z * D]);
+  },
+  /** the selected ThumbnailCamera put where the camera is now (Set From View) */
+  tcamSet(id) { const v = this.view.get(id); if (sdIsPart(v)) { this.put([[id, this.tcamAtView(v)]]); UI.toast('The ThumbnailCamera is where you\'re looking from now.'); } },
+  /** the camera put where a ThumbnailCamera is, looking its way (Look Through): what the map's picture shows */
+  tcamLook(id) {
+    const v = this.view.get(id);
+    if (!sdIsPart(v)) return;
+    const e = new THREE.Euler().setFromQuaternion(sdQuat(v, new THREE.Quaternion()), 'YXZ');
+    Object.assign(this.cam, { x: v[0], y: v[1], z: v[2], yaw: e.y, pitch: clamp(e.x, -1.55, 1.55) });
+    const f = sdProps(v).fov || 70;
+    if (World.camera.fov !== f) { this.fovWas = this.fovWas || World.camera.fov; World.camera.fov = f; World.camera.updateProjectionMatrix(); }
+    UI.toast('Looking through the ThumbnailCamera: this is the map\'s picture. Move to look round again.');
+  },
+  /** a ScreenId no QueueScreen has (nor any in also): screen1, screen2... */
+  freeScreenId(also) {
+    const used = new Set([...this.view.values()].filter(x => sdIsPart(x) && sdProps(x).cn === 'QueueScreen').map(x => sdProps(x).qi));
+    for (let i = 1; ; i++) if (!used.has('screen' + i) && !(also && also.has('screen' + i))) return 'screen' + i;
+  },
+  /** the QueueScreen selected renamed (its ScreenId): the QueuePads linked to it stay linked (as an ObjectValue does) */
+  renameScreen(id, qi) {
+    const v = this.view.get(id), old = sdIsPart(v) && sdProps(v).qi;
+    if (!old || old === qi) return true;
+    for (const [i, x] of this.view) if (i !== id && sdIsPart(x) && sdProps(x).cn === 'QueueScreen' && sdProps(x).qi === qi) return false;
+    const ch = [[id, sdWithProps(v, { qi })]];
+    for (const [i, x] of this.view) if (sdIsPart(x) && sdProps(x).cn === 'QueuePad' && sdProps(x).qs === old) ch.push([i, sdWithProps(x, { qs: qi })]);
+    this.put(ch);
+    return true;
+  },
+  /** the Attachment selected (in the Explorer): { id (its part), path, v (its part), k (it), pos (where it is), q (its part's turn) }, or null */
+  attSel() {
+    const ob = this.objNow();
+    if (!ob || !ob.kid || ob.kid.c !== 'Attachment' || !sdIsPart(ob.v)) return null;
+    const v = this.drag && this.drag.lift && this.drag.lift.get(this.obj.id) || ob.v, q = sdQuat(v, new THREE.Quaternion());
+    const f = Inst.find(v, this.obj.path), k = f ? instFull(f.kid) : instFull(ob.kid);
+    return { id: this.obj.id, path: this.obj.path.slice(), v, k, q, pos: instAttPos(k, new THREE.Vector3(v[0], v[1], v[2]), q, new THREE.Vector3()) };
+  },
   /** the Models and Folders selected, named n */
   renameGroup(n) {
     const ch = this.sel.filter(id => sdIsGroup(this.view.get(id)) && this.view.get(id).n !== n).map(id => [id, Object.assign({}, this.view.get(id), { n })]);
@@ -1532,7 +1706,8 @@ const Studio = {
     if (!this.sel.length) return;
     const ids = this.leaves(), vals = new Map(ids.map(id => [id, this.view.get(id)])), bx = this.boxOf(ids);
     if (!bx) return;
-    this.put([...this.turned(vals, SD_AX[a], Math.PI / 2, bx.c)]);
+    const qr = new THREE.Quaternion().setFromAxisAngle(SD_AX[a], Math.PI / 2), gs = this.sel.filter(id => sdIsGroup(this.view.get(id)) && this.view.get(id).g === 'm');
+    this.put([...this.turned(vals, SD_AX[a], Math.PI / 2, bx.c)].concat(gs.map(id => [id, this.groupOri(this.view.get(id), qr)])));
     Sfx.play('click', 0.4);
   },
 
@@ -1594,6 +1769,15 @@ const Studio = {
       v[10] = t.n;
       if (t.p) v = sdWithProps(v, t.p);
       if (t.k) v = sdWithProps(v, { k: t.k(v) });          // (a ready-made one's objects: a sign's SurfaceGui, the range door's prompt)
+      // (a new QueueScreen with its picture (its Front) toward you, square to the map)
+      if (kind === 'qscreen') { const y = Math.round(((this.cam.yaw + Math.PI) * 180 / Math.PI) / 90) * 90, yn = ((y % 360) + 540) % 360 - 180; v = sdWithProps(sdWithName(yn ? sdWithOri(v, [0, yn, 0]) : v, 'QueueScreen'), { qi: this.freeScreenId() }); }
+      else if (kind === 'tcam') v = this.tcamAtView(v);
+      else if (kind === 'qpad') {
+        // (a new pad linked to a screen no pad has yet, if there's one: the one you'd link it to)
+        const used = new Set([...this.view.values()].filter(x => sdIsPart(x) && sdProps(x).cn === 'QueuePad').map(x => sdProps(x).qs));
+        const free = [...this.view.values()].find(x => sdIsPart(x) && sdProps(x).cn === 'QueueScreen' && sdProps(x).qi && !used.has(sdProps(x).qi));
+        if (free) v = sdWithProps(v, { qs: sdProps(free).qi });
+      }
     }
     if (pid && sdIsGroup(this.view.get(pid))) { v = sdWithParent(v, pid); StudioUI.openTo(pid); }
     this.put([[id, v]]);
@@ -1637,9 +1821,17 @@ const Studio = {
     }
     // (new ids for all, what's in a copied Model in its copy; the copied things themselves where they were (dup) or in the Workspace)
     const ids = new Map(c.list.map(([id]) => [id, sdNewId()])), top = new Set(c.roots);
+    // (a QueueScreen's copy has a ScreenId of its own; a QueuePad copied with the screen it's linked to: linked to its copy)
+    const qmap = new Map(), taken = new Set();
+    for (const [, v] of c.list) if (sdIsPart(v) && sdProps(v).cn === 'QueueScreen' && sdProps(v).qi && !qmap.has(sdProps(v).qi)) { const n = this.freeScreenId(taken); taken.add(n); qmap.set(sdProps(v).qi, n); }
     const ch = c.list.map(([old, v]) => {
       let n;
-      if (sdIsPart(v)) { n = v.slice(); n[0] = sdR(n[0] + off.x); n[1] = sdR(n[1] + off.y); n[2] = sdR(n[2] + off.z); }
+      if (sdIsPart(v)) {
+        n = v.slice(); n[0] = sdR(n[0] + off.x); n[1] = sdR(n[1] + off.y); n[2] = sdR(n[2] + off.z);
+        const pr = sdProps(v);
+        if (pr.cn === 'QueueScreen' && qmap.has(pr.qi)) n = sdWithProps(n, { qi: qmap.get(pr.qi) });
+        else if (pr.cn === 'QueuePad' && qmap.has(pr.qs)) n = sdWithProps(n, { qs: qmap.get(pr.qs) });
+      }
       else if (sdIsSpot(v)) n = Object.assign({}, v, { x: sdR(v.x + off.x), y: sdR(v.y + off.y), z: sdR(v.z + off.z) });
       else n = Object.assign({}, v);
       const p = sdParent(v);
@@ -1763,7 +1955,7 @@ const Studio = {
     const t = this.objTarget(c, at);
     if (t.no) { UI.toast(t.no); Sfx.play('empty', 0.5); return; }
     const v = t.id ? this.view.get(t.id) : null, screen = t.make || sdIsUi(v);
-    this.putObj(t, Inst.make(c, sdIsPart(v) ? v : null, screen), `Inserted a ${c} in ${t.name}.`);
+    this.putObj(t, Inst.make(c, sdIsPart(v) ? v : null, screen), `Inserted ${/^[AEIOU]/.test(c) ? 'an' : 'a'} ${c} in ${t.name}.`);
   },
   /** o (a copy, given new ids) into t (objTarget's), selected */
   putObj(t, o, said) {
@@ -2102,6 +2294,10 @@ const Studio = {
     // (the lobby and the Shooting Range have no sides: mapstore.js place)
     if ((!a || !b) && !CMAP_PLACES.includes(this.id)) { UI.toast('Place at least one blue start and one red start first (Insert, Starts).'); Sfx.play('empty', 0.6); return; }
     World.setBoxes(this.def().boxes, false);
+    // (the camera as you publish: the map's picture is taken from there (their ask, 2026-12-21: "the last screen creator
+    // publish is going to be the camera position that show how the map look like"), unless it has a ThumbnailCamera)
+    const C = World.camera;
+    this.commit([['m', { pcam: { p: [sdR(C.position.x), sdR(C.position.y), sdR(C.position.z)], q: C.quaternion.toArray().map(x => Math.round(x * 1e4) / 1e4), f: Math.round(C.fov) } }]], 0);
     Net.send({ t: 'sd_pub', wp: this.waypoints() });
     this.dirty = true;
     StudioUI.flash('Publishing…');

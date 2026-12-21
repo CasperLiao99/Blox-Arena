@@ -168,15 +168,32 @@
     const line = e => {
       const base = e.base ? (built.find(m => m.id === e.base) || {}).name : null;
       const what = e.k === 'new' ? `${by(e.by)} started it${base ? ' from ' + esc(base) : ''}` : e.k === 'pub' ? `${by(e.by)} published it${e.rev ? ` (version ${e.rev})` : ''}`
-        : e.k === 'unpub' ? `${by(e.by)} took it out of the game` : e.k === 'restore' ? `${by(e.by)} restored it to how it was ${esc(when(e.toAt))}`
+        : e.k === 'unpub' ? `${by(e.by)} took it out of the game` : e.k === 'restore' ? (e.toK === 'orig' ? `${by(e.by)} restored it to the original` : `${by(e.by)} restored it to how it was ${esc(when(e.toAt))}`)
           : `${by(e.by)} changed it${e.n ? `: ${e.n} ${e.n === 1 ? 'change' : 'changes'}` : ''}`;
       const rs = e.pre ? `<button class="cr-rs" data-i="${e.i}" title="${esc(tip(e))}">Restore</button>` : '';
       return `<div class="cr-he ${esc(e.k)}"><i></i><div><div>${what}</div><span title="${esc(when(e.at))}">${ago(e.at)} · ${esc(when(e.at))}</span></div>${rs}</div>`;
     };
+    // (the original (their ask, 2026-12-21: "there should be a one more option and thats original and it lets you to restore
+    // the original one like other restore"): last, the game's own map it was made from)
+    const baseId = (d && d.base) || ((r.log || []).find(e => e.base) || {}).base || null, baseMap = baseId ? built.find(m => m.id === baseId) : null;
     const draw = log => {
       const L = (log || []).slice().reverse();
       const made = r.made && !(log || []).some(e => e.k === 'new') ? `<div class="cr-he new"><i></i><div><div>${by(r.made.by)} started it</div><span>${esc(when(r.made.at))}</span></div></div>` : '';
-      list.innerHTML = L.length || made ? L.map(line).join('') + made : '<div class="empty">Nothing yet: changes and publishes show here.</div>';
+      const orig = baseMap ? `<div class="cr-he orig"><i></i><div><div>The original: the game's own <b>${esc(baseMap.name)}</b></div><span>as the game has it now</span></div><button class="cr-rs cr-ro" title="Put the map back to the game's own ${esc(baseMap.name)}">Restore</button></div>` : '';
+      list.innerHTML = L.length || made || orig ? L.map(line).join('') + made + orig : '<div class="empty">Nothing yet: changes and publishes show here.</div>';
+      const ro = $('.cr-ro', list);
+      if (ro) ro.onclick = () => {
+        const ok = modal(`<h2>Restore the original?</h2><div class="sub">Put the map back to the game's own ${esc(baseMap.name)}. Anyone editing it sees that at once; it's not in the game till someone publishes it. The map as it is now stays in the history, to restore again.</div><div class="macts"><button class="btn dark" data-x>Cancel</button><button class="btn" data-go>Restore</button></div>`);
+        $('[data-x]', ok).onclick = () => ok.close();
+        $('[data-go]', ok).onclick = async ev => {
+          ev.target.disabled = true;
+          const rr = await call('maporig', { id });
+          ok.close();
+          // (the server hasn't the original yet (nobody's opened it in the Map Studio since): the Studio does it)
+          if (rr && rr.need === 'studio') { studio('map=' + encodeURIComponent(id) + '&orig=1'); toast('The Map Studio is opening in a new tab to restore the original.'); return; }
+          if (said(rr, 'Restored the original: open it in the Map Studio to see it.')) draw(rr.log);
+        };
+      };
       list.querySelectorAll('.cr-rs').forEach(b => {
         b.onclick = () => {
           const e = (log || []).find(x => x.i === +b.dataset.i);
@@ -363,7 +380,7 @@ const CREATE_CSS = `
   .cr-he.unpub > i { background: rgb(255,85,127); } .cr-he.new > i { background: rgb(255,200,60); }
   .cr-he span { font-size: 11px; color: var(--fg3); }
   .cr-he > div { flex: 1; min-width: 0; }
-  .cr-he.restore > i { background: rgb(192,132,252); box-shadow: 0 0 6px rgb(192,132,252); }
+  .cr-he.restore > i { background: rgb(192,132,252); box-shadow: 0 0 6px rgb(192,132,252); } .cr-he.orig > i { background: rgb(255,255,255); box-shadow: 0 0 6px rgba(255,255,255,.8); }
   .cr-rs { flex: none; align-self: center; height: 28px; padding: 0 10px; border: 2px solid var(--line); border-radius: 7px; background: var(--well); color: var(--fg);
     font: 800 12px Montserrat, sans-serif; cursor: pointer; text-shadow: var(--ts); transition: background .12s var(--sine); }
   .cr-rs:hover { background: var(--sel); }

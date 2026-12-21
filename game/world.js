@@ -47,6 +47,8 @@ function softSprite(mat) {
      cs: 0, casts no shadow (Roblox's CastShadow off). l: 1, Locked (the Map Studio won't select it in the 3D view).
    With it there, the 11th (name) and 12th (orientation) entries are '' and 0 when it has neither. */
 function partProps(b) { const p = b && b[12]; return p && typeof p === 'object' ? p : null; }
+/** a ThumbnailCamera (the Map Studio's: a part whose ClassName is that) */
+const isThumbCam = b => !!(b && b[12] && typeof b[12] === 'object' && b[12].cn === 'ThumbnailCamera');
 function partShape(b) { const p = partProps(b); return p && (p.s === 'ball' || p.s === 'cyl' || p.s === 'cw') ? p.s : null; }
 /** how see-through a part is: its Transparency; the old maps' glass (made before there was one, see-through by itself) 0.62 */
 function partTr(b, pr) {
@@ -581,6 +583,8 @@ const World = {
     for (const m of this.boxMeshes || []) { this.mapGroup.remove(m); m.geometry.dispose(); }
     this.colliders = []; this.grid.clear(); this.skins = []; this.skinGrid.clear();
     if (typeof Physics !== 'undefined') Physics.clear();
+    // (a ThumbnailCamera: the Map Studio's alone (where the map's picture is taken from: ui.js makeMapThumb), never in the game)
+    if (!(typeof Studio !== 'undefined' && Studio.on && !Studio.testing) && boxes.some(isThumbCam)) boxes = boxes.filter(b => !isThumbCam(b));
     let list = this.prepParts(boxes);
     // (a part that isn't Anchored (their ask, 2026-12-21): a body of its own that falls, physics.js. Not while the Map
     // Studio's editing the map: there, everything stays where it's put)

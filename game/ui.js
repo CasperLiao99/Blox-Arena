@@ -222,11 +222,25 @@ const UI = {
       const dl = new THREE.DirectionalLight(0xfff2e0, 1.2); dl.position.set(30, 50, 20); scene.add(dl);
       const ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(400, R * 3), Math.max(400, R * 3)), new THREE.MeshLambertMaterial({ color: m.theme.ground || '#7cb368' }));
       ground.rotation.x = -Math.PI / 2; scene.add(ground);
-      const geos = [];
-      for (const mesh of World.meshesFor(m.boxes)) { geos.push(mesh.geometry); scene.add(mesh); }
-      const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, Math.max(400, R * 4));      // (a big map from the Studio: all of it)
-      cam.position.set(R * 0.55, R * 0.62, R * 0.78);
-      cam.lookAt(0, 0, 0);
+      const geos = [], tc = m.boxes.find(isThumbCam);
+      for (const mesh of World.meshesFor(tc ? m.boxes.filter(b => !isThumbCam(b)) : m.boxes)) { geos.push(mesh.geometry); scene.add(mesh); }
+      const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, Math.max(400, R * 4));      // (a big map from the Studio: all of it)
+      // (where it's taken from (their ask, 2026-12-21): the map's ThumbnailCamera, else the Map Studio's camera as it was
+      // published (pcam), else from up over a corner)
+      const pc = m.pcam, okN = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
+      if (tc) {
+        cam.position.set(tc[0], tc[1], tc[2]);
+        const o = Array.isArray(tc[11]) ? tc[11] : [0, 0, 0];
+        cam.quaternion.setFromEuler(new THREE.Euler(o[0] * Math.PI / 180, o[1] * Math.PI / 180, o[2] * Math.PI / 180, 'YXZ'));
+        cam.fov = clamp(+tc[12].fov || 70, 1, 120);
+      } else if (pc && okN(pc.p, 3) && okN(pc.q, 4)) {
+        cam.position.fromArray(pc.p); cam.quaternion.fromArray(pc.q).normalize();
+        cam.fov = clamp(+pc.f || 70, 1, 120);
+      } else {
+        cam.position.set(R * 0.55, R * 0.62, R * 0.78);
+        cam.lookAt(0, 0, 0);
+      }
+      cam.updateProjectionMatrix();
       const url = this.renderToImage(scene, cam, w || 384, h || 216, false, false, type);
       if (!w) this.mapThumbs[m.id] = url;
       geos.forEach(g => g.dispose());

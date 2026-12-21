@@ -29,6 +29,7 @@ const StudioPage = {
     el.id = 'sd-gate'; el.className = 'hidden';
     document.body.appendChild(el);
     const q = new URLSearchParams(location.search), id = q.get('map'), nm = q.get('new');
+    this.wantOrig = !!(id && q.get('orig') === '1');          // (the website's History, Original: restored once it's open, studio.js onOpen)
     if (id && SP_ID.test(id)) this.want = { id };
     else if (nm && nm.trim()) this.want = { name: nm.trim().replace(/\s+/g, ' ').slice(0, 24) };
     // (changes not at the server yet: the browser asks first, as for any page with unsaved work)

@@ -198,11 +198,21 @@ function buildLobby() {
     b.push(B(cx, st.z, 11, 18, 0.5, ceil, 7.5, 'ceil', false), D(cx, st.z, 6, 0.3, 0.1, light, 7.4, 'ceilLight'));
     b.push(B(cx, st.z, 10.5, 16, 0.05, '#3f4652', 0, 'tile', false));
     b.push(D(s * 7.8, st.z, 0.3, 16, 0.06, st.ffa ? FFA_COLOR : yellow, 0, 'neon'));
+    // (the bay's pads and screens are parts since 2026-12-21 (their ask: "add QueuePad in the map studio and the queue screen
+    // which creator can link the queue pad to the screen and adjust the gamemode"): each pad's middle a QueuePad (its
+    // GameMode, its Team, the QueueScreen it's linked to), each screen a QueueScreen on the bay's back wall; the bay's sign a
+    // sign part over it. All of a bay's in a Model, "<mode> Queue". lobby.js plays them; one with none: the old ones)
+    const G = st.label + ' Queue', face = s > 0 ? 'L' : 'R', inG = p => { p[12] = Object.assign(p[12] || {}, { g: G }); return p; };
+    b.push(inG(signPart(st.label + ' Sign', s * 6.95, 8.75, st.z, 5.6, 1.9, face, st.ffa ? FFA_COLOR : '#ffd24a', st.label,
+      st.teams.reduce((a, n) => a + n, 0) + ' PLAYERS' + (st.teams.length > 2 ? ' · 3 TEAMS' : ''))));
     for (const p of st.pads) {
-      const w = p.half * 2;
-      b.push(B(p.x, p.z, w + 0.8, w + 0.8, 0.26, dark, 0, 'smooth'));
-      b.push(D(p.x, p.z, w, w, 0.3, p.color, 0, 'neon'), B(p.x, p.z, w - 0.5, w - 0.5, 0.32, shade(p.color, 0.35), 0, 'smooth'));
-      b.push(D(p.x, p.z, 1.2, 1.2, 0.02, p.color, 0.32, 'neon'));
+      const w = p.half * 2, side = 'ABC'[p.team], qi = (st.id + side).toLowerCase();
+      b.push(inG(withObjs(B(p.x, p.z, w + 0.8, w + 0.8, 0.26, dark, 0, 'smooth'), 'Pad Base')));
+      b.push(inG(withObjs(D(p.x, p.z, w, w, 0.3, p.color, 0, 'neon'), 'Pad Glow')));
+      b.push(inG(withObjs(B(p.x, p.z, w - 0.5, w - 0.5, 0.32, shade(p.color, 0.35), 0, 'smooth'), `Team ${side} Pad`, null, { cn: 'QueuePad', qm: st.id, qt: p.team, qs: qi })));
+      b.push(inG(withObjs(D(p.x, p.z, 1.2, 1.2, 0.02, p.color, 0.32, 'neon'), 'Pad Light')));
+      // (its screen: where the old one hung, over the pad on the back wall, its face toward the hall)
+      b.push(inG(withObjs([s * 17.97, 4.0, p.z, 0.06, 4.4, 4.4, '#0c1526', 'smooth', false, 0], `Team ${side} Screen`, null, { cn: 'QueueScreen', qi, qf: face, cs: 0 })));
     }
   }
   // the space between the bays (behind the hall wall) is solid

@@ -21,6 +21,14 @@
    ===================================================================== */
 'use strict';
 
+/** a part's ClassName: its Explorer icon, its tip */
+const SDU_CLASS_IC = { RangeDoor: 'door', QueuePad: 'qpad', QueueScreen: 'qscreen', ThumbnailCamera: 'tcam' };
+const SDU_CLASS_TIP = {
+  RangeDoor: 'A RangeDoor: walked into, in the lobby, it takes you to the Shooting Range',
+  QueuePad: 'A QueuePad: stood on in the lobby, it queues you for its GameMode on its Team\'s side; its Screen shows who\'s on it',
+  QueueScreen: 'A QueueScreen: shows who\'s on the QueuePads linked to it (their Screen is its ScreenId), the 3-2-1 as a match starts',
+  ThumbnailCamera: 'A ThumbnailCamera: the map\'s picture (Create\'s card, the vote\'s) is taken from it, looking along its Front. Never drawn in the game'
+};
 const SDU_ICONS = {
   select: 'M5 3l13 8.2-5.8 1.3 3.4 6.6-2.3 1.2-3.4-6.7L5 18z',
   move: 'M12 2l3.5 3.5h-2.3V11H19V8.7l3.5 3.3-3.5 3.3V13h-5.8v5.5h2.3L12 22l-3.5-3.5h2.3V13H5v2.3L1.5 12 5 8.7V11h5.8V5.5H8.5z',
@@ -104,6 +112,10 @@ const SDU_ICONS = {
   texture: 'M3 3h18v18H3zm2 2v14h14V5zM5 5h7v7H5zm7 7h7v7h-7z',
   decal: 'M4 3h11l5 5v13H4zm2 2v14h12V9h-4V5zm1 12 3-4 2 2.5 2.5-3L17 17z',
   door: 'M4 21V3h12v2H6v14h10v2zM13 4l7 2v14l-7 2zm2 7.5v2h1.5v-2z',
+  tcam: 'M4 7h11a2 2 0 0 1 2 2v1.5l4-2.5v8l-4-2.5V15a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm2 3v2h3v-2z',
+  qpad: 'M3 15l9-5 9 5-9 5zm9-13a3 3 0 1 1 0 6 3 3 0 0 1 0-6z',
+  qscreen: 'M3 4h18v12H3zm2 2v8h14V6zm3 12h8v2H8zm1-10h2v2H9zm4 0h2v2h-2zm-4 3h6v1H9z',
+  attach: 'M12 2a1 1 0 0 1 1 1v4.1a5 5 0 0 1 0 9.8V21a1 1 0 0 1-2 0v-4.1a5 5 0 0 1 0-9.8V3a1 1 0 0 1 1-1zm0 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   rig: 'M9 2h6v5H9zM7 8h10v7H7zM3 8h3v7H3zm15 0h3v7h-3zM7 16h4.5v6H7zm5.5 0H17v6h-4.5z',
   rigdps: 'M9 2h6v5H9zM7 8h10v7H7zm5 1.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 1.2a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6zM3 8h3v7H3zm15 0h3v7h-3zM7 16h4.5v6H7zm5.5 0H17v6h-4.5z',
   sgsvc: 'M3 4h18v16H3zm2 4v10h14V8zm2 2h6v2H7zm0 3h4v2H7z',
@@ -229,7 +241,7 @@ const StudioUI = {
       e.dataTransfer.effectAllowed = 'move';
       try { e.dataTransfer.setData('text/plain', 'sd'); } catch (err) { /* ignore */ }
     });
-    const dropAt = e => (this.dragIds ? e.target.closest('.sd-row.gr, .sd-fold.ws') : null);
+    const dropAt = e => (this.dragIds ? e.target.closest('.sd-row.gr, .sd-row.ws') : null);
     el.addEventListener('dragover', e => {
       const t = dropAt(e);
       if (this.dropEl && this.dropEl !== t) this.dropEl.classList.remove('drop');
@@ -287,7 +299,7 @@ const StudioUI = {
     if (j >= 0) this.log.splice(j, 1);
     else if (m.e.k === 'pub') this.out(`${m.e.by || 'Someone'} published it${m.e.rev ? ` (version ${m.e.rev})` : ''}: everyone has it now.`, 'ok');
     else if (m.e.k === 'unpub') this.out(`${m.e.by || 'Someone'} took it out of the game.`, 'warn');
-    else if (m.e.k === 'restore') this.out(`${m.e.by || 'Someone'} restored it to how it was ${sduWhen(m.e.toAt)}.`, 'warn');
+    else if (m.e.k === 'restore') this.out(m.e.toK === 'orig' ? `${m.e.by || 'Someone'} restored it to the original.` : `${m.e.by || 'Someone'} restored it to how it was ${sduWhen(m.e.toAt)}.`, 'warn');
     this.log.push(m.e);
     this.renderHist();
   },
@@ -305,7 +317,7 @@ const StudioUI = {
       const what = e.k === 'new' ? `${by(e.by)} started it${base ? ` from ${escapeHtml(base)}` : ''}`
         : e.k === 'pub' ? `${by(e.by)} published it${e.rev ? ` (version ${e.rev})` : ''}`
           : e.k === 'unpub' ? `${by(e.by)} took it out of the game`
-            : e.k === 'restore' ? `${by(e.by)} restored it to how it was ${escapeHtml(sduWhen(e.toAt))}`
+            : e.k === 'restore' ? (e.toK === 'orig' ? `${by(e.by)} restored it to the original` : `${by(e.by)} restored it to how it was ${escapeHtml(sduWhen(e.toAt))}`)
               : `${by(e.by)} changed it${e.n ? `: ${e.n} ${e.n === 1 ? 'change' : 'changes'}` : ''}`;
       const span = e.k === 'edit' && e.t0 && e.at - e.t0 > 90000 ? ` (over ${Math.round((e.at - e.t0) / 60000)} min)` : '';
       const rs = e.pre ? `<button class="sd-hr" data-sd="restore" data-i="${e.i}" title="${escapeHtml(sduRestoreTip(e))}">${sduSvg('reset')}Restore</button>` : '';
@@ -315,7 +327,12 @@ const StudioUI = {
     const L = log ? log.slice().reverse() : null;
     // (an older draft, from before the history: who made it isn't known, only what's happened since)
     const madeLine = made && !(log || []).some(e => e.k === 'new') ? `<div class="sd-he new"><i></i><div><div class="sd-hw">${by(made.by)} started it</div><div class="sd-ht">${escapeHtml(sduWhen(made.at))}</div></div></div>` : '';
-    return `<div class="sd-hl" data-keep-scroll>${!L ? '<div class="sd-hn">Loading…</div>' : L.length || madeLine ? L.map(line).join('') + madeLine : '<div class="sd-hn">Nothing yet: changes and publishes show here.</div>'}</div>`
+    // (the original (their ask, 2026-12-21: "there should be a one more option and thats original and it lets you to restore
+    // the original one like other restore"): last, under where it was started, the game's own map it was made from)
+    const b = Studio.base && MapStore.built[Studio.base];
+    const orig = b ? `<div class="sd-he orig"><i></i><div><div class="sd-hw">The original: the game's own <b>${escapeHtml(b.name)}</b></div><div class="sd-ht">as the game has it now</div></div>`
+      + `<button class="sd-hr" data-sd="rorig" title="Put the map back to the game's own ${escapeHtml(b.name)} (the map as it is now stays in the history)">${sduSvg('reset')}Restore</button></div>` : '';
+    return `<div class="sd-hl" data-keep-scroll>${!L ? '<div class="sd-hn">Loading…</div>' : L.length || madeLine || orig ? L.map(line).join('') + madeLine + orig : '<div class="sd-hn">Nothing yet: changes and publishes show here.</div>'}</div>`
       + '<div class="sd-hf">Who started it, who changed it and how much (as Undo counts them), who published it: the last 150. Restore puts the map back as it was then (for everyone editing); it\'s in the history too, so it can be undone the same way.</div>';
   },
   /** Restore on entry i: asked first */
@@ -327,10 +344,8 @@ const StudioUI = {
   /** the open map's, in its panel */
   renderHist() {
     if (!Studio.on || !this.P) return;
-    // (their ask, 2026-12-21: "restore the original to the map studio": the game's own map it was made from, back)
-    const b = Studio.base && MapStore.built[Studio.base];
-    this.P.hist.innerHTML = (b ? `<div class="sd-horig"><span>Made from the game's own <b>${escapeHtml(b.name)}</b></span><button class="sd-hr on" data-sd="rorig" title="Put the map back to the game's own ${escapeHtml(b.name)} (the map as it is now stays in the history)">${sduSvg('reset')}Restore Original</button></div>` : '')
-      + this.histHtml(this.log, this.made);
+    // (the game's own map it was made from: the history's last row, histHtml)
+    this.P.hist.innerHTML = this.histHtml(this.log, this.made);
   },
   // ---------------------------------------------------------------- the studio
   enter() {
@@ -658,6 +673,10 @@ const StudioUI = {
         break;
       }
       case 'iui': this.closeMenus(); Studio.insertUi(b.dataset.k); break;
+      case 'wsrow': if (this.mqEat) { this.mqEat = false; return; } Studio.select([]); return;
+      case 'tclook': Studio.tcamLook(b.dataset.id); return;
+      case 'tcset': Studio.tcamSet(b.dataset.id); return;
+      case 'qsel': { const k2 = b.dataset.k; for (const [i, v] of Studio.view) if (sdIsPart(v) && sdProps(v).cn === 'QueueScreen' && sdProps(v).qi === k2) { Studio.select([i]); StudioUI.openTo && StudioUI.openTo(i); return; } UI.toast('No QueueScreen is "' + k2 + '".'); return; }
       case 'fold': { const k2 = b.dataset.k, S = b.dataset.gr ? this.opened : this.shut; if (S.has(k2)) S.delete(k2); else S.add(k2); this.renderExplorer(); return; }
       case 'orow': if (this.mqEat) { this.mqEat = false; return; } if (e && e.target.closest('.sd-tw, .sd-add')) return; Studio.selectObj(b.dataset.id, b.dataset.p.split('/')); break;
       case 'sgnew': this.closeMenus(); Studio.insertObj('ScreenGui'); break;
@@ -762,6 +781,7 @@ const StudioUI = {
       if (Number.isFinite(n)) Studio.setSnap(f, n);
       this.renderRibbon(); this.status(); return;
     }
+    if (f === 'vec') { this.changeVec(t); return; }
     if (f === 'snapOn' || f === 'turnOn') { Studio.setSnap(f.slice(0, -2), null, t.checked); this.renderRibbon(); this.status(); return; }
     if (f === 'speed') { Studio.speed = +t.value; return; }
     if (f === 'colorPick') { this.setColor(t.value); return; }
@@ -777,6 +797,31 @@ const StudioUI = {
       return;
     }
     if (t.classList.contains('sd-upf')) { const file = t.files && t.files[0], m = t.closest('.sd-menu'), fk = m && m.dataset.f; t.value = ''; this.closeMenus(); this.uploadTex(file, fk); return; }
+    // (a QueuePad's, a QueueScreen's: queuePadProps, queueScreenProps)
+    if (f === 'qm' || f === 'qt' || f === 'qs') {
+      const x = f === 'qt' ? +t.value | 0 : t.value;
+      Studio.edit(v => {
+        if (!sdIsPart(v) || sdProps(v).cn !== 'QueuePad') return v;
+        const p = { [f]: x === '' ? null : x };
+        if (f === 'qm') { const st = stationOf(x); if (st && (sdProps(v).qt | 0) >= st.teams.length) p.qt = null; }      // (a side the mode hasn't: Team A)
+        return sdWithProps(v, p);
+      });
+      this.renderProps(true);
+      return;
+    }
+    if (f === 'qi') {
+      const id = Studio.sel.find(i => sdIsPart(Studio.view.get(i))), n = t.value.trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+      if (!n || !Studio.renameScreen(id, n)) { if (n) UI.toast(`Another QueueScreen is "${n}" already.`); }
+      this.renderProps(true);
+      return;
+    }
+    if (f === 'tfov') { const n = num(); if (n === null) { this.renderProps(true); return; } const x = Math.round(clamp(n, 1, 120)); Studio.edit(v => (sdIsPart(v) && sdProps(v).cn === 'ThumbnailCamera' ? sdWithProps(v, { fov: x }) : v)); this.renderProps(true); return; }
+    if (f === 'qf' || f === 'qb' || f === 'qc' || f === 'qa' || f === 'qat' || f === 'qg') {
+      const p = f === 'qat' ? { qa: t.checked ? null : '#3d8bff' } : f === 'qg' ? { qg: t.checked ? null : 0 } : { [f]: f === 'qf' ? t.value : t.value.toLowerCase() };
+      Studio.edit(v => (sdIsPart(v) && sdProps(v).cn === 'QueueScreen' ? sdWithProps(v, p) : v));
+      this.renderProps(true);
+      return;
+    }
     if (f === 'anch') { Studio.edit(v => (sdIsPart(v) ? sdWithProps(v, { a: t.checked ? null : 0 }) : v)); this.renderRibbon(); return; }
     if (f.startsWith('rg:')) { this.changeRig(f.slice(3), t, num); return; }
     if (f.startsWith('o:')) {         // (an object's: instances.js INST_SCHEMA; a length typed in studs)
@@ -791,7 +836,13 @@ const StudioUI = {
       const nums = s => (String(s).match(/-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/gi) || []).map(Number);
       let val;
       if (ty === 'bool') val = t.checked;
-      else if (ty === 'num' || ty === 'v2' || ty === 'v3' || ((ty === 'u2' || ty === 'ud') && ix !== undefined)) {
+      else if ((ty === 'v2' || ty === 'v3') && ix === undefined) {
+        // ("1, 2, 3" typed in one box: a "—" or nothing where one stays as it was)
+        const L = ty === 'v2' ? 2 : 3, bits = t.value.split(/[,;]/);
+        if (bits.length !== L) { this.renderProps(true); return; }
+        val = full[key].slice();
+        bits.forEach((b, i) => { const n = parseFloat(b); if (Number.isFinite(n)) val[i] = n / m; });
+      } else if (ty === 'num' || ty === 'v2' || ty === 'v3' || ((ty === 'u2' || ty === 'ud') && ix !== undefined)) {
         const n = num();
         if (n === null) { this.renderProps(true); return; }
         if (ty === 'num') val = n / m; else { val = full[key].slice(); val[+ix] = n / m; }
@@ -822,6 +873,7 @@ const StudioUI = {
     }
     if (f === 'gname') { const n = t.value.replace(/\s+/g, ' ').trim().slice(0, 32); if (n) Studio.renameGroup(n); else this.renderProps(true); return; }
     if (f === 'gsc') { const n = num(); if (n === null || !(n > 0)) { this.renderProps(true); return; } Studio.scaleGroup(Studio.sel[0], clamp(n, 0.01, 100)); return; }
+    { const g = /^go([xyz])$/.exec(f); if (g) { const n = num(), gm = Studio.view.get(Studio.sel[0]); if (n === null || !gm) { this.renderProps(true); return; } const o = (gm.o || [0, 0, 0]).slice(); o['xyz'.indexOf(g[1])] = n; Studio.orientGroup(Studio.sel[0], o); return; } }
     { const g = /^gp([xyz])$/.exec(f); if (g) { const n = num(); if (n === null) { this.renderProps(true); return; } Studio.moveGroup(Studio.sel[0], 'xyz'.indexOf(g[1]), n / SD_STUD); return; } }
     if (f === 'name') { const n = t.value.trim().slice(0, 32); Studio.edit(v => (sdIsPart(v) ? sdWithName(v, n) : v)); return; }
     if (f === 'collide') { Studio.edit(v => { if (sdIsPart(v)) v[8] = t.checked; return v; }); return; }
@@ -852,6 +904,29 @@ const StudioUI = {
       return;
     }
     if (f === 'yaw') { const n = num(); if (n !== null) Studio.edit(v => (sdIsPart(v) ? v : Object.assign(v, { yaw: n * Math.PI / 180 }))); }
+  },
+  /** a Vector3 typed as Roblox Studio's ("100, 5, 140": its fields data-fs, px,py,pz or sx,sy,sz or ox,oy,oz, or gpx..): every
+      number in one edit (one Undo); "—" or nothing for one: that stays as it is (the ones selected differ there) */
+  changeVec(t) {
+    const fs = (t.dataset.fs || '').split(','), bits = t.value.split(/[,;]/);
+    if (fs.length !== 3 || bits.length !== 3) { this.renderProps(true); return; }
+    const n = bits.map(b => { const x = parseFloat(b.trim()); return Number.isFinite(x) ? x : null; });
+    if (n.every(x => x === null)) { this.renderProps(true); return; }
+    if (/^go/.test(fs[0])) { const gm = Studio.view.get(Studio.sel[0]), o = ((gm && gm.o) || [0, 0, 0]).slice(); n.forEach((x, ax) => { if (x !== null) o[ax] = x; }); Studio.orientGroup(Studio.sel[0], o); return; }
+    const g = /^gp/.test(fs[0]);
+    if (g) { n.forEach((x, ax) => { if (x !== null) Studio.moveGroup(Studio.sel[0], ax, x / SD_STUD); }); return; }
+    const k = fs[0][0];
+    Studio.edit(v => {
+      if (k === 'o') { if (!sdIsPart(v)) return v; const o = (sdOri(v) || [0, 0, 0]).slice(); n.forEach((x, ax) => { if (x !== null) o[ax] = x; }); return sdWithOri(v, o); }
+      n.forEach((x, ax) => {
+        if (x === null) return;
+        const u = sdR(x / SD_STUD);
+        if (k === 'p') { if (sdIsPart(v)) v[ax] = u; else v['xyz'[ax]] = u; }
+        else if (k === 's' && sdIsPart(v)) { v[3 + ax] = Math.max(0.01, u); sdShapeSize(v, ax); }
+      });
+      return v;
+    });
+    this.renderProps(true);
   },
   /** Properties' Shape (Roblox's): a Ball's sizes made one (its smallest), a Cylinder's two across it; a Wedge is the old ramp */
   setShape(s) {
@@ -898,9 +973,9 @@ const StudioUI = {
       if (sdIsRig(v)) return v.n || SD_RIGS[v.rg].n;
       if (!sdIsPart(v)) return SD_SIDES[v.sp] ? SD_SIDES[v.sp].n : 'Start';
       const sh = sdShape(v);
-      return v[10] || (sdProps(v).cn === 'RangeDoor' ? 'RangeDoor' : sh === 'block' ? (MAT_BY[v[7]] ? MAT_BY[v[7]].n : 'Plastic') + ' part' : SDU_SHAPES.find(x => x[0] === sh)[1]);
+      return v[10] || (sdProps(v).cn ? sdProps(v).cn : sh === 'block' ? (MAT_BY[v[7]] ? MAT_BY[v[7]].n : 'Plastic') + ' part' : SDU_SHAPES.find(x => x[0] === sh)[1]);
     };
-    const iconOf = v => (sdIsGroup(v) ? SD_GROUPS[v.g].ic : sdIsRig(v) ? SD_RIGS[v.rg].ic : sdIsPart(v) ? (sdProps(v).cn === 'RangeDoor' ? 'door' : SDU_SHAPES.find(x => x[0] === sdShape(v))[2]) : 'start');
+    const iconOf = v => (sdIsGroup(v) ? SD_GROUPS[v.g].ic : sdIsRig(v) ? SD_RIGS[v.rg].ic : sdIsPart(v) ? (SDU_CLASS_IC[sdProps(v).cn] || SDU_SHAPES.find(x => x[0] === sdShape(v))[2]) : 'start');
     const C = Studio.childMap();
     // (filtering: a row shows if it or anything in it matches; what's in a Model shows under it)
     const hit = new Map();
@@ -931,7 +1006,10 @@ const StudioUI = {
       if (isG) { for (const c of inG) walk(c, d + 1); return; }
       objRows(id, kids, [], d + 1, !!q && !nameOf(v).toLowerCase().includes(q));
     };
-    for (const id of sorted(C.get('') || [])) walk(id, 1);
+    // (their ask, 2026-12-21: "new added ScreenGui should be look like under the StarterGui and not in the workspace": the
+    // Workspace a row of its own as Roblox Studio's, folding away, the services after it at its level, never in it)
+    const wsOpen = !this.shut.has('ws') || !!q;
+    if (wsOpen) for (const id of sorted(C.get('') || [])) walk(id, 1);
     let parts = 0;
     for (const v of Studio.view.values()) if (sdIsPart(v)) parts++;
     // (the services after the Workspace, as Roblox Studio lists them: Lighting (the map's: Properties), the StarterGui)
@@ -942,10 +1020,11 @@ const StudioUI = {
       svc.push(sg ? `<button class="sd-row svc${sel.has(sgId) && !(ob && ob.id === sgId) ? ' on' : ''}" data-sd="row" data-id="${sgId}" style="--d:0" title="What's in it is on every player's screen: ScreenGuis">`
         + `${sgKids.length ? fold(sgId, sgOpen) : '<i class="sd-tw none"></i>'}${sduSvg('sgsvc')}<span>StarterGui</span>${plus(sgId)}</button>`
         : `<button class="sd-row svc" data-sd="sgnew" style="--d:0" title="Click: a ScreenGui in it (on every player's screen)"><i class="sd-tw none"></i>${sduSvg('sgsvc')}<span>StarterGui</span>${plus('', '', true)}</button>`);
-      if (sg && sgOpen) objRows(sgId, sgKids, [], 1, !!q && !'startergui'.includes(q));
+      // (its ScreenGuis' rows under it: made in out as every object row is, then moved here, after the Workspace's)
+      if (sg && sgOpen) { const at0 = out.length; objRows(sgId, sgKids, [], 1, !!q && !'startergui'.includes(q)); svc.push(...out.splice(at0)); }
     }
     this.rowOrder = order;
-    box.innerHTML = `<div class="sd-fold ws" title="Drag a row here: out of every Model and Folder">${sduSvg('map')}Workspace <small>${parts} parts</small></div>${out.join('')}`
+    box.innerHTML = `<button class="sd-row svc ws" data-sd="wsrow" style="--d:0" title="The map: its parts, Models, Folders, rigs and starts. Drag a row here: out of every Model and Folder">${fold('ws', wsOpen)}${sduSvg('map')}<span>Workspace</span><small class="sd-wsn">${parts} parts</small></button>${out.join('')}`
       + (cut ? `<div class="sd-more">${cut} more: filter to find them</div>` : '') + (!out.length && q ? '<div class="sd-more">Nothing in the Workspace called that.</div>' : '')
       + svc.join('') + '<div class="sd-lpad"></div>';
     if (this.mq && this.mq.box) box.appendChild(this.mq.box);
@@ -1117,6 +1196,15 @@ const StudioUI = {
     const opt = (f, list, cur) => `<select class="sd-sel" data-f="${f}">${cur === '' ? '<option value="" selected>—</option>' : ''}${list.map(([v, n]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
     const stud = v => (v === '' ? '' : sdStud(v));          // (a length as it's shown: studs, their ask 2026-12-21)
     const same = (list, f) => { const a = list.map(f); return a.every(x => x === a[0]) ? a[0] : ''; };
+    // (a Vector3 as Roblox Studio shows it (their ask, 2026-12-21: "use comma like this 100, 5, 140 instead of each number
+    // each box so creator can copy and paste"): one box, "x, y, z" ("—" where the ones selected differ); its ▸, X, Y and Z
+    // each on its own row. fs: the fields each number is (px, py, pz...), vs: their values as shown)
+    const vec = (label, fs, vs, tip, names) => {
+      const ek = 'v:' + fs.join(','), open = this.uexp.has(ek), txt = vs.map(v => (v === '' ? '—' : sduNum(v))).join(', ');
+      let html = row(label, `<i class="sd-ux${open ? ' open' : ''}" data-sd="uexp" data-k="${ek}">${sduSvg('chevR')}</i><input class="sd-t sd-vec" data-f="vec" data-fs="${fs.join(',')}" value="${txt}" spellcheck="false">`, tip);
+      if (open) fs.forEach((f, i) => { html += `<div class="sdq-r sub"><span>${(names || 'XYZ')[i]}</span><div>${numIn(f, vs[i])}</div></div>`; });
+      return html;
+    };
     if (ob) { box.innerHTML = this.objProps(ob, { numIn, row, cat, ck, opt }); return; }
     if (vals.length === 1 && sdIsUi(vals[0])) {          // (the StarterGui: a service)
       const n = Inst.kids(vals[0]).length;
@@ -1150,12 +1238,12 @@ const StudioUI = {
       return;
     }
     const groups = vals.filter(sdIsGroup);
-    if (groups.length === vals.length) { box.innerHTML = this.groupProps(groups, gb, { numIn, row, cat, opt, same }); return; }
+    if (groups.length === vals.length) { box.innerHTML = this.groupProps(groups, gb, { numIn, row, cat, opt, same, vec }); return; }
     const items = vals.filter(v => !sdIsGroup(v) && !sdIsUi(v)), parts = items.filter(sdIsPart), starts = items.filter(sdIsStart), rigs = items.filter(sdIsRig);
-    if (rigs.length && rigs.length === items.length) { box.innerHTML = (groups.length ? `<div class="sd-hint">and ${groups.length} Models and Folders.</div>` : '') + this.rigProps(rigs, { numIn, row, cat, opt, same, stud }); return; }
-    const cls = parts.length && parts.every(v => sdProps(v).cn === 'RangeDoor') ? 'RangeDoor' : 'Part';
+    if (rigs.length && rigs.length === items.length) { box.innerHTML = (groups.length ? `<div class="sd-hint">and ${groups.length} Models and Folders.</div>` : '') + this.rigProps(rigs, { numIn, row, cat, opt, same, stud, vec }); return; }
+    const cls = parts.length ? same(parts, v => sdProps(v).cn || 'Part') : 'Part';
     const title = vals.length === 1 ? (parts.length ? cls : 'Start') : `${vals.length} selected`;
-    let html = `<div class="sdq-t">${sduSvg(parts.length ? 'part' : 'start')}${title}${vals.length === 1 && parts.length && parts[0][10] ? ` <small>${escapeHtml(parts[0][10])}</small>` : ''}</div>`;
+    let html = `<div class="sdq-t">${sduSvg(parts.length ? SDU_CLASS_IC[cls] || 'part' : 'start')}${title}${vals.length === 1 && parts.length && parts[0][10] ? ` <small>${escapeHtml(parts[0][10])}</small>` : ''}</div>`;
     if (groups.length) html += `<div class="sd-hint">and ${groups.length} ${groups.length === 1 ? 'Model or Folder' : 'Models and Folders'}: what's here is for the parts and starts selected.</div>`;
     const px = same(items, v => (sdIsPart(v) ? v[0] : v.x)), py = same(items, v => (sdIsPart(v) ? v[1] : v.y)), pz = same(items, v => (sdIsPart(v) ? v[2] : v.z));
     if (parts.length) {
@@ -1164,7 +1252,16 @@ const StudioUI = {
       const tr = sp(v => (typeof pr(v).t === 'number' ? pr(v).t : partTr(v, null))), refl = sp(v => pr(v).r || 0);
       const mb = MAT_BY[kind];
       html += cat('data', 'Data', row('Name', `<input class="sd-t" data-f="name" maxlength="32" value="${escapeHtml(sp(v => v[10] || ''))}" placeholder="${P.length > 1 ? '—' : 'Part'}">`)
-        + row('ClassName', `<span class="sdq-ro">${parts.some(v => sdProps(v).cn === 'RangeDoor') && cls !== 'RangeDoor' ? 'mixed' : cls}</span>`, cls === 'RangeDoor' ? 'A RangeDoor: walked into, in the lobby, it takes you to the Shooting Range' : ''));
+        + row('ClassName', `<span class="sdq-ro">${cls || 'mixed'}</span>`, SDU_CLASS_TIP[cls] || ''));
+      if (cls === 'QueuePad') html += this.queuePadProps(P, { row, cat, opt, same });
+      if (cls === 'QueueScreen') html += this.queueScreenProps(P, { row, cat, opt, same, ck });
+      if (cls === 'ThumbnailCamera') {
+        const id1 = P.length === 1 ? Studio.sel.find(i => sdIsPart(Studio.view.get(i))) : null;
+        html += cat('tcam', 'Camera', row('FieldOfView', numIn('tfov', same(P, v => sdProps(v).fov || 70)), 'How wide it sees, in degrees up and down (Roblox\'s: 70)')
+          + (id1 ? `<button class="sd-wide" data-sd="tclook" data-id="${id1}" title="The camera where it is: what the map's picture shows">${sduSvg('tcam')}Look Through</button>`
+            + `<button class="sd-wide" data-sd="tcset" data-id="${id1}" title="It where the camera is now, facing the way it does">${sduSvg('tcam')}Set From View</button>` : '')
+          + (P.length === 1 && [...Studio.view.values()].filter(v => sdIsPart(v) && sdProps(v).cn === 'ThumbnailCamera').length > 1 ? '<div class="sd-hint">There\'s more than one: the picture is taken from the first.</div>' : ''));
+      }
       html += cat('look', 'Appearance',
         row('Color', `<button class="sdq-col" data-sd="m-color" title="Pick a colour"><i style="background:${col || '#888'}"></i><span>${col || 'mixed'}</span></button>`)
         + row('Material', `<button class="sdq-mat" data-sd="m-mat" title="Pick a material">${mb ? `<img alt="" data-mk="${kind}"${this.matPics[kind] ? ` src="${this.matPics[kind]}"` : ''}>` : ''}<span>${mb ? escapeHtml(mb.n) : 'mixed'}</span>${sduSvg('chev')}</button>`)
@@ -1178,9 +1275,9 @@ const StudioUI = {
         + (shape === 'wedge' ? row('Rises Toward', opt('rise', [['+x', '+X'], ['-x', '-X'], ['+z', '+Z'], ['-z', '-Z']], ramp)) : ''));
       // (Roblox's Orientation: degrees round x, y and z, turned y first, then x, then z. Size and Position in studs)
       const ori = i => sp(v => (sdOri(v) || [0, 0, 0])[i]);
-      html += cat('xf', 'Transform', row('Size', `${numIn('sx', stud(sp(v => v[3])))}${numIn('sy', stud(sp(v => v[4])))}${numIn('sz', stud(sp(v => v[5])))}`, (shape === 'ball' ? 'A Ball is as big every way. ' : shape === 'cyl' ? 'A Cylinder lies along its X; Y and Z are how wide it is. ' : '') + 'In studs')
-        + row('Position', `${numIn('px', stud(px))}${numIn('py', stud(py))}${numIn('pz', stud(pz))}`, 'Its middle, in studs')
-        + row('Orientation', `${numIn('ox', ori(0))}${numIn('oy', ori(1))}${numIn('oz', ori(2))}`, 'Degrees round X, Y and Z')
+      html += cat('xf', 'Transform', vec('Size', ['sx', 'sy', 'sz'], [stud(sp(v => v[3])), stud(sp(v => v[4])), stud(sp(v => v[5]))], (shape === 'ball' ? 'A Ball is as big every way. ' : shape === 'cyl' ? 'A Cylinder lies along its X; Y and Z are how wide it is. ' : '') + 'In studs, X, Y, Z')
+        + vec('Position', ['px', 'py', 'pz'], [stud(px), stud(py), stud(pz)], 'Its middle, in studs: X, Y, Z')
+        + vec('Orientation', ['ox', 'oy', 'oz'], [ori(0), ori(1), ori(2)], 'Degrees round X, Y and Z')
         + row('Turn', `<button class="sd-tg ic" data-sd="turnY" title="A quarter turn round (Ctrl+R)">${sduSvg('turnY')}Round</button>`
           + `<button class="sd-tg ic" data-sd="tipX" title="Tipped over a quarter (Ctrl+T)">${sduSvg('tipX')}Tip</button>`
           + `<button class="sd-tg ic" data-sd="upright" title="Orientation 0, 0, 0">${sduSvg('upright')}Upright</button>`));
@@ -1195,17 +1292,42 @@ const StudioUI = {
       const team = same(starts, x => x.sp);
       const yaw = same(starts, x => Math.round(x.yaw * 180 / Math.PI));
       html += cat('start', 'Start', row('Team', opt('team', Object.entries(SD_SIDES).map(([k, x]) => [k, x.n]), team)) + row('Facing', `${numIn('yaw', yaw)}<b>°</b>`));
-      if (!parts.length) html += cat('xf', 'Transform', row('Position', `${numIn('px', stud(px))}${numIn('py', stud(py))}${numIn('pz', stud(pz))}`, 'In studs'));
+      if (!parts.length) html += cat('xf', 'Transform', vec('Position', ['px', 'py', 'pz'], [stud(px), stud(py), stud(pz)], 'In studs: X, Y, Z'));
     }
     html += `<div class="sd-hint">${this.touchOn ? 'Drag the handles (Move, Scale, Rotate), or type here. A part slopes at any angle: Orientation, or the Rotate rings.'
       : 'Drag the handles (Move, Scale, Rotate), or type here. Shift while dragging: no snapping; Ctrl on Scale: both sides at once. Ctrl+G groups them as a Model.'}</div>`;
     box.innerHTML = html;
     this.fillMatPics(box);
   },
+  /** a QueuePad's own: its GameMode, its Team (the mode's sides), the QueueScreen it's linked to (by its ScreenId) */
+  queuePadProps(P, h) {
+    const { row, cat, opt, same } = h, pr = v => sdProps(v), mode = same(P, v => pr(v).qm || '1v1'), st = stationOf(mode);
+    const screens = [...Studio.view.values()].filter(v => sdIsPart(v) && pr(v).cn === 'QueueScreen' && pr(v).qi);
+    const qs = same(P, v => pr(v).qs || '');
+    return cat('queue', 'Queue', row('GameMode', opt('qm', QUEUE_STATIONS.map(s => [s.id, s.label]), mode), 'Which match it queues for: its own queue, as the lobby\'s pads')
+      + row('Team', opt('qt', (st ? st.teams : [1, 1, 1]).map((n, t) => [String(t), `Team ${'ABC'[t]} (${['blue', 'red', 'green'][t]}, ${n})`]), String(same(P, v => pr(v).qt | 0))), 'Which side of the match standing on it puts you on. More than one pad for a side: one queue')
+      + row('Screen', opt('qs', [['', 'None']].concat(screens.map(v => [pr(v).qi, `${v[10] || 'QueueScreen'} (${pr(v).qi})`])).concat(qs && !screens.some(v => pr(v).qi === qs) ? [[qs, qs + ' (missing)']] : []), qs),
+        'The QueueScreen that shows who\'s on it (its ScreenId)')
+      + (qs ? `<button class="sd-wide" data-sd="qsel" data-k="${escapeHtml(qs)}" title="Select the QueueScreen it's linked to">${sduSvg('qscreen')}Select its screen</button>` : ''));
+  },
+  /** a QueueScreen's own: its ScreenId (a QueuePad's Screen), the face it's on, its colours, its grid */
+  queueScreenProps(P, h) {
+    const { row, cat, opt, same, ck } = h, pr = v => sdProps(v), one = P.length === 1 ? P[0] : null;
+    const pads = one ? [...Studio.view.values()].filter(v => sdIsPart(v) && pr(v).cn === 'QueuePad' && pr(v).qs === pr(one).qi).length : 0;
+    const qas = P.map(v => pr(v).qa || ''), qa = qas.every(x => x === qas[0]) ? qas[0] : null;          // (null: they differ)
+    return cat('qscr', 'Queue Screen', (one ? row('ScreenId', `<input class="sd-t" data-f="qi" maxlength="24" value="${escapeHtml(pr(one).qi || '')}">`, 'A QueuePad\'s Screen is this name. Letters, numbers, - and _') : '')
+      + (one ? row('Linked Pads', `<span class="sdq-ro">${pads}</span>`, 'The QueuePads that show on it (read-only)') : '')
+      + row('Face', opt('qf', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']], same(P, v => pr(v).qf || 'F')), 'Which face of it the picture is on')
+      + row('BackgroundColor3', `<input type="color" data-f="qb" value="${same(P, v => pr(v).qb || '#0c1526') || '#0c1526'}">`)
+      + row('TextColor3', `<input type="color" data-f="qc" value="${same(P, v => pr(v).qc || '#ffffff') || '#ffffff'}">`)
+      + row('Team Color', ck('qat', qa === '' ? true : qa === null ? '' : false, 'Yes'), 'Its edge and the TEAM line in the colour of its pad\'s side; off: AccentColor3')
+      + (qa ? row('AccentColor3', `<input type="color" data-f="qa" value="${qa}">`) : '')
+      + row('Grid', ck('qg', same(P, v => pr(v).qg !== 0), 'Yes'), 'The faint lines behind it'));
+  },
   /** Properties for Models and Folders (all that's selected): Name; a Model's Scale, its Position (the middle of the box
       round what's in it) and that box's Size, in studs, as Roblox Studio's Model has (Pivot, Scale) */
   groupProps(groups, bx, h) {
-    const { numIn, row, cat, same } = h, one = groups.length === 1 ? groups[0] : null, cls = same(groups, g => g.g);
+    const { numIn, row, cat, same, vec } = h, one = groups.length === 1 ? groups[0] : null, cls = same(groups, g => g.g);
     const leaves = Studio.leaves(), np = leaves.filter(id => sdIsPart(Studio.view.get(id))).length, ns = leaves.length - np;
     let html = `<div class="sdq-t">${sduSvg(SD_GROUPS[cls || 'm'].ic)}${one ? SD_GROUPS[one.g].n : `${groups.length} selected`}${one ? ` <small>${escapeHtml(one.n)}</small>` : ''}</div>`;
     html += cat('data', 'Data', row('Name', `<input class="sd-t" data-f="gname" maxlength="32" value="${escapeHtml(same(groups, g => g.n))}" placeholder="—">`)
@@ -1213,8 +1335,9 @@ const StudioUI = {
     if (one && one.g === 'm' && bx) {
       const sz = bx.hi.clone().sub(bx.lo);
       html += cat('xf', 'Transform', row('Scale', numIn('gsc', one.sc || 1), 'Everything in it, bigger or smaller every way at once round its middle (Roblox\'s Model Scale): 2 is twice as big as it was made')
-        + row('Position', `${numIn('gpx', sdStud(bx.c.x))}${numIn('gpy', sdStud(bx.c.y))}${numIn('gpz', sdStud(bx.c.z))}`, 'The middle of the box round what\'s in it, in studs: everything in it moves with it')
-        + row('Size', `<span class="sdq-ro">${sduNum(sdStud(sz.x))} × ${sduNum(sdStud(sz.y))} × ${sduNum(sdStud(sz.z))}</span>`, 'The box round what\'s in it, in studs'));
+        + vec('Position', ['gpx', 'gpy', 'gpz'], [sdStud(bx.c.x), sdStud(bx.c.y), sdStud(bx.c.z)], 'The middle of the box round what\'s in it, in studs (X, Y, Z): everything in it moves with it')
+        + vec('Orientation', ['gox', 'goy', 'goz'], (one.o || [0, 0, 0]).slice(), 'Degrees round X, Y and Z (Roblox\'s order): everything in it turns round its middle. The Rotate handles change it too')
+        + row('Size', `<span class="sdq-ro sd-sel-all">${sduNum(sdStud(sz.x))}, ${sduNum(sdStud(sz.y))}, ${sduNum(sdStud(sz.z))}</span>`, 'The box round what\'s in it, in studs (X, Y, Z)'));
     }
     html += cat('in', 'In it', `<div class="sd-info">${np} parts${ns ? ` · ${ns} starts` : ''}</div>`
       + `<button class="sd-wide" data-sd="ungroup" title="What's in it left where it is (Ctrl+U)">${sduSvg('ungroup')}Ungroup</button>`);
@@ -1269,6 +1392,12 @@ const StudioUI = {
         }).join('');
         push('Attributes', rows + `<div class="sd-aadd"><input class="sd-t sd-an" maxlength="50" placeholder="Name" spellcheck="false"><select class="sd-sel sd-aty"><option value="s">string</option><option value="n">number</option><option value="b">boolean</option><option value="c">Color3</option><option value="v">Vector3</option></select><button class="sd-tg" data-sd="attradd">${sduSvg('plus')}Add</button></div>`);
         continue;
+      } else if (ty === 'v2' || ty === 'v3') {
+        const ek = path + ':' + key, open = this.uexp.has(ek);
+        html = `<i class="sd-ux${open ? ' open' : ''}" data-sd="uexp" data-k="${ek}">${sduSvg('chevR')}</i><input class="sd-t sd-vec" data-f="${f}" value="${v.map(x => ns(x * m)).join(', ')}" spellcheck="false">`;
+        push(L[1], row(label, html, tip));
+        if (open) v.forEach((x, i) => push(L[1], `<div class="sdq-r sub"><span>${'XYZ'[i]}</span><div>${numIn(`${f}:${i}`, x * m)}</div></div>`));
+        continue;
       } else html = v.map((x, i) => numIn(`${f}:${i}`, x * m)).join('');
       push(L[1], row(label, html, tip));
     }
@@ -1283,6 +1412,15 @@ const StudioUI = {
         + row('TextBounds', ro((info.bounds || [0, 0]).map(x => Math.round(x)).join(', ')), 'How big the text is, in pixels (read-only)') + row('TextFits', ro(info.fits ? 'true' : 'false'), 'Read-only'));
     }
     if (S.t === 'obj') push('State', row('GuiState', ro('Idle'), 'Read-only (Idle, Hover, Press... as a player uses it)'));
+    // (an Attachment's read-only ones, as Roblox's: where it is in the world, which ways its Axis and SecondaryAxis point)
+    if (c === 'Attachment' && sdIsPart(ob.v)) {
+      const v = ob.v, q = sdQuat(v, new THREE.Quaternion()), w = instAttPos(k, new THREE.Vector3(v[0], v[1], v[2]), q, new THREE.Vector3()), qa = q.clone().multiply(instQuat(k.ori));
+      const e = new THREE.Euler().setFromQuaternion(qa, 'YXZ'), D = 180 / Math.PI, f3 = a => a.map(x => ns(Math.abs(x) < 5e-4 ? 0 : x)).join(', ');
+      push('Data', row('WorldPosition', `<span class="sdq-ro sd-sel-all">${f3([w.x, w.y, w.z].map(x => x * SD_STUD))}</span>`, 'Where it is in the world, in studs (read-only)')
+        + row('WorldOrientation', `<span class="sdq-ro sd-sel-all">${f3([e.x * D, e.y * D, e.z * D])}</span>`, 'Read-only')
+        + row('Axis', `<span class="sdq-ro sd-sel-all">${f3(SD_AX[0].clone().applyQuaternion(qa).toArray())}</span>`, 'Its X in the world (read-only)')
+        + row('SecondaryAxis', `<span class="sdq-ro sd-sel-all">${f3(SD_AX[1].clone().applyQuaternion(qa).toArray())}</span>`, 'Its Y in the world (read-only)'));
+    }
     const where = ob.gui ? ob.gui.n || ob.gui.c : sdIsUi(ob.v) ? 'StarterGui' : ob.v[10] || 'its part';
     let out = `<div class="sdq-t">${sduSvg(U.ic)}${escapeHtml(k.n || c)} <small>${c} in ${escapeHtml(where)}</small></div>`;
     const data = row('Name', `<input class="sd-t" data-f="o:n" maxlength="32" value="${escapeHtml(k.n || '')}" placeholder="${c}">`) + row('ClassName', ro(c)) + row('Parent', ro(where)) + (groups.Data || []).join('');
@@ -1298,7 +1436,7 @@ const StudioUI = {
   /** Properties for rigs (all that's selected): Roblox's Rig is a Model with a Humanoid: its Name, the Humanoid's DisplayName,
       Health and MaxHealth (a number, or "inf": their ask, 2026-12-21), RespawnTime, Body Colors, where it stands */
   rigProps(R, h) {
-    const { numIn, row, cat, opt, same, stud } = h, one = R.length === 1 ? R[0] : null, kind = same(R, r => r.rg);
+    const { numIn, row, cat, opt, same, stud, vec } = h, one = R.length === 1 ? R[0] : null, kind = same(R, r => r.rg);
     const hpOf = r => (r.hp !== undefined ? r.hp : SD_RIGS[r.rg].hp), mhpOf = r => (r.mhp !== undefined ? r.mhp : SD_RIGS[r.rg].mhp);
     const hpTxt = x => (x === '' ? '' : x === 'inf' ? 'inf' : sduNum(x)), col = i => same(R, r => (r.c || SD_RIGS[r.rg].c)[i]);
     const yaw = same(R, r => Math.round(r.yaw * 180 / Math.PI));
@@ -1312,7 +1450,7 @@ const StudioUI = {
       + row('RespawnTime', numIn('rg:rs', same(R, r => (r.rs !== undefined ? r.rs : SD_RIG_RS))), 'Seconds till it stands again, full, once it\'s down (0: it stays down)'));
     html += cat('look', 'Body Colors', row('Skin', `<input type="color" data-f="rg:c0" value="${col(0) || '#a3a2a5'}">`, 'HeadColor3, the arms')
       + row('Shirt', `<input type="color" data-f="rg:c1" value="${col(1) || '#a3a2a5'}">`, 'TorsoColor3') + row('Pants', `<input type="color" data-f="rg:c2" value="${col(2) || '#a3a2a5'}">`, 'LegColor3'));
-    html += cat('xf', 'Transform', row('Position', `${numIn('px', stud(same(R, r => r.x)))}${numIn('py', stud(same(R, r => r.y)))}${numIn('pz', stud(same(R, r => r.z)))}`, 'Where its feet are, in studs')
+    html += cat('xf', 'Transform', vec('Position', ['px', 'py', 'pz'], [stud(same(R, r => r.x)), stud(same(R, r => r.y)), stud(same(R, r => r.z))], 'Where its feet are, in studs: X, Y, Z')
       + row('Orientation', `${numIn('yaw', yaw)}<b>°</b>`, 'Which way it faces: degrees round Y'));
     html += `<div class="sd-hint">A rig to shoot at, in the lobby, the Shooting Range and a test (not in a match). Move and Rotate move it; it doesn't scale.</div>`;
     return html;

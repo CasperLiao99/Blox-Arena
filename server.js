@@ -1036,6 +1036,8 @@ function sdItem(v) {
     const o = { g: v.g, n: typeof v.n === 'string' && v.n.trim() ? v.n.trim().replace(/\s+/g, ' ').slice(0, 32) : v.g === 'm' ? 'Model' : 'Folder' };
     if (sdPid(v.p)) o.p = v.p;
     if (v.g === 'm' && sdNum(v.sc, 0.001, 1000) && v.sc !== 1) o.sc = Math.round(v.sc * 1000) / 1000;
+    // (its Orientation, degrees: their ask, 2026-12-21, "model should also have Orientation in the properties like roblox studio")
+    if (v.g === 'm' && Array.isArray(v.o) && v.o.length === 3 && v.o.every(n => sdNum(n, -3600, 3600)) && v.o.some(n => n !== 0)) o.o = v.o.map(n => Math.round(n * 100) / 100);
     return o;
   }
   if (Array.isArray(v)) {
@@ -1060,6 +1062,24 @@ function sdItem(v) {
       if (props.l === 1) pr.l = 1;
       if (props.a === 0) pr.a = 0;             // (Anchored off: it falls, game/physics.js)
       if (props.cn === 'RangeDoor') pr.cn = 'RangeDoor';      // (its ClassName: walked into, the Shooting Range)
+      // (a QueuePad (stood on in the lobby: its GameMode's queue, its Team's side, linked to a QueueScreen by its ScreenId)
+      // or a QueueScreen (who's on its pad): game/instances.js. Their ask, 2026-12-21)
+      const sid = x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(x), hex = x => typeof x === 'string' && /^#[0-9a-f]{6}$/.test(x);
+      if (props.cn === 'QueuePad') {
+        pr.cn = 'QueuePad';
+        pr.qm = Object.prototype.hasOwnProperty.call(STATIONS, props.qm) ? props.qm : '1v1';
+        if (Number.isInteger(props.qt) && props.qt > 0 && props.qt < STATIONS[pr.qm].length) pr.qt = props.qt;
+        if (sid(props.qs)) pr.qs = props.qs;
+      } else if (props.cn === 'QueueScreen') {
+        pr.cn = 'QueueScreen';
+        if (sid(props.qi)) pr.qi = props.qi;
+        if (['B', 'R', 'L', 'T', 'U'].includes(props.qf)) pr.qf = props.qf;
+        for (const k of ['qb', 'qc', 'qa']) if (hex(props[k])) pr[k] = props[k];
+        if (props.qg === 0) pr.qg = 0;
+      } else if (props.cn === 'ThumbnailCamera') {
+        pr.cn = 'ThumbnailCamera';
+        if (sdNum(props.fov, 1, 120) && props.fov !== 70) pr.fov = Math.round(props.fov);
+      }
       const kids = sdKids(props.k);           // (what's in it: SD_INST)
       if (kids.length) pr.k = kids;
       if (sdPid(props.p)) pr.p = props.p;      // (in a Model or a Folder)
@@ -1102,7 +1122,14 @@ const SD_THEME = { skyTop: 'col', skyHorizon: 'col', ground: 'col', fog: 'col', 
 function sdMeta(m, old) {
   const o = old || { name: 'New map', size: [80, 80], theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' } };
   const out = { name: o.name, size: o.size.slice(), theme: Object.assign({}, o.theme) };
+  if (o.pcam) out.pcam = o.pcam;
   if (!m || typeof m !== 'object') return out;
+  // (the Map Studio's camera as it was published: the map's picture is taken from there, unless it has a ThumbnailCamera.
+  // Their ask, 2026-12-21: game/ui.js makeMapThumb)
+  const pc = m.pcam;
+  if (pc && typeof pc === 'object' && Array.isArray(pc.p) && pc.p.length === 3 && pc.p.every(n => sdNum(n, -5000, 5000))
+    && Array.isArray(pc.q) && pc.q.length === 4 && pc.q.every(n => sdNum(n, -1, 1)) && sdNum(pc.f, 1, 120))
+    out.pcam = { p: pc.p.map(n => Math.round(n * 1000) / 1000), q: pc.q.map(n => Math.round(n * 1e4) / 1e4), f: Math.round(pc.f) };
   if (typeof m.name === 'string' && m.name.trim()) out.name = m.name.trim().replace(/\s+/g, ' ').slice(0, 24);
   if (Array.isArray(m.size) && m.size.length === 2 && m.size.every(n => sdNum(n, 20, 400))) out.size = m.size.map(n => Math.round(n));
   const th = m.theme;
@@ -1252,20 +1279,54 @@ function sdOrig(p, m) {
   if (!d.base) { p.conn.send({ t: 'sd_err', text: 'This map wasn\'t made from one of the game\'s own maps.' }); return; }
   if (!init || !Array.isArray(init.items)) return;
   if (limited('p:' + p.id, 'sdorig', 6, 60000)) { p.conn.send({ t: 'sd_err', text: 'Wait a moment before restoring again.' }); return; }
+  sdOrigApply(s, sdOrigItems(init.items), init.meta, p.dn || p.name);
+}
+/** a draft's Studio items from a game's (sdOrig's init.items: [[id, item]]), each checked */
+function sdOrigItems(list) {
   const items = [], seen = new Set();
-  for (const e of init.items.slice(0, SD_MAX)) {
+  for (const e of (Array.isArray(list) ? list : []).slice(0, SD_MAX)) {
     if (!Array.isArray(e) || typeof e[0] !== 'string' || !SD_IID.test(e[0]) || seen.has(e[0])) continue;
     const v = sdItem(e[1]);
     if (v) { items.push([e[0], v]); seen.add(e[0]); }
   }
-  const by = p.dn || p.name, pre = sdBody(s), at = Date.now();
+  return items;
+}
+/** draft s put back to its original (items, meta), by: in its history as a restore, with the map from before it */
+function sdOrigApply(s, items, meta, by) {
+  const d = s.d, pre = sdBody(s), at = Date.now();
   s.items = new Map(items);
-  d.meta = sdMeta(init.meta, null);
+  d.meta = sdMeta(meta, null);
   d.rev++; d.at = at; d.by = by;
   sdLog(s, { k: 'restore', by, at, toK: 'orig', base: d.base }, pre);
   sdSend(s, { t: 'sd_reset', id: d.id, items, meta: d.meta, rev: d.rev, by, when: 0, orig: d.base });
   sdSave(s);
   log(`${by} put map ${d.id} back to the game's own ${d.base}`);
+}
+/* the game's own maps as the Studio makes them into items (their ask, 2026-12-21: History's "original" row, on the website
+   too, "lets you restore the original one like other restore"). The website can't make them (the game's maps.js does, in
+   the game): a Studio that opens a draft made from one sends it ('sd_origsnap'), kept here (cmap:orig:<base>) till it
+   changes. The website's Original restores from it (maporig); none yet: it opens the Studio to do it there */
+const sdOrigs = new Map();          // base -> { items, meta, h } (null: looked for, none)
+async function sdOrigGet(base) {
+  if (sdOrigs.has(base)) return sdOrigs.get(base);
+  let v = null;
+  try { v = await Store.get('cmap:orig:' + base); } catch (e) { v = null; }
+  const o = v && Array.isArray(v.items) ? v : null;
+  sdOrigs.set(base, o);
+  return o;
+}
+async function sdOrigSnap(p, m) {
+  const base = typeof m.base === 'string' ? m.base : '', init = m.init && typeof m.init === 'object' ? m.init : null;
+  if (!isStaff(p) || !BUILT_MAPS.some(e => e.id === base) || !init) return;
+  if (limited('p:' + p.id, 'sdosnap', 10, 60000)) return;
+  const items = sdOrigItems(init.items);
+  if (!items.length) return;
+  const meta = sdMeta(init.meta, null), h = crypto.createHash('sha1').update(JSON.stringify([items, meta])).digest('hex').slice(0, 16);
+  const old = await sdOrigGet(base);
+  if (old && old.h === h) return;
+  const o = { items, meta, h, at: Date.now() };
+  sdOrigs.set(base, o);
+  await Store.set('cmap:orig:' + base, o);
 }
 /** a draft's history, for the Map Studio's list (game/studioui.js) */
 async function sdHist(p, m) {
@@ -1397,6 +1458,7 @@ function sdDef(s, m, rev, by, at) {
   const def = { id: d.id, name: d.meta.name, size, open: 1, theme: d.meta.theme, boxes,
     spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.d, sp.f) },
     exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by, at };
+  if (d.meta.pcam) def.pcam = d.meta.pcam;          // (its picture's camera, game/ui.js makeMapThumb)
   if (sp.c.length) def.spawns.c = sp.c;
   if (sp.d.length) def.spawns.d = sp.d;          // (yellow: a fourth side's, their ask 2026-12-17)
   if (rigs.length) def.rigs = rigs.slice(0, 200);
@@ -1851,7 +1913,8 @@ function onMessage(p, text) {
     case 'sd_unpub': if (isStaff(p)) sdUnpublish(p, m).catch(e => log('unpublish: ' + e.message)); break;
     case 'sd_hist': if (isStaff(p)) sdHist(p, m).catch(e => log('map history: ' + e.message)); break;
     case 'sd_del': if (p.role === 'owner') sdDelete(p, m).catch(e => log('map delete: ' + e.message)); break;
-    case 'sd_orig': sdOrig(p, m); break;     // (the open map put back to the game's own it was made from)
+    case 'sd_orig': sdOrig(p, m); break;
+    case 'sd_origsnap': sdOrigSnap(p, m).catch(e => log('studio orig: ' + e.message)); break;     // (a game's own map as items, for the website's Original)     // (the open map put back to the game's own it was made from)
     case 'sd_export': sdExport(p, m); break;     // the open map put back to the game's own it was made from
     case 'sd_restore': {   // the open map put back to how it was at its history's entry m.i (sdRestore)
       const s = isStaff(p) && sdOf(p);
@@ -3150,6 +3213,21 @@ const SOCIAL = {
     const err = await sdRestore(s, m.i | 0, shownName(me));
     if (!s.members.size) { if (s.saveT) sdSave(s, true); sdLater(s); }
     return err ? no(err) : { ok: true, log: s.d.log || [] };
+  },
+  /** a map's draft put back to the game's own map it was made from ({id}: History's Original row; their ask, 2026-12-21).
+      need: 'studio': no copy of that map here yet, so the website opens the Studio to do it there */
+  async maporig(me, m) {
+    if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
+    const id = typeof m.id === 'string' && SD_ID.test(m.id) ? m.id : null;
+    const s = id && await sdLoad(id);
+    if (!s) return no('No such map.');
+    if (!s.d.base) return no('This map wasn\'t made from one of the game\'s own maps.');
+    if (limited('a:' + me.id, 'sdorig', 6, 60000)) return no('Wait a moment before restoring again.');
+    const o = await sdOrigGet(s.d.base);
+    if (!o) { if (!s.members.size) sdLater(s); return { ok: false, need: 'studio' }; }
+    sdOrigApply(s, o.items, o.meta, shownName(me));
+    if (!s.members.size) { if (s.saveT) sdSave(s, true); sdLater(s); }
+    return { ok: true, log: s.d.log || [] };
   },
   /** a published map out of the game ({id}; a game's own map: the original back) */
   async mapunpub(me, m) {
