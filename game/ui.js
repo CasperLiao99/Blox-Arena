@@ -443,7 +443,7 @@ const UI = {
   renderHotbar() {
     const p = G.player;
     this.el.hotbar.innerHTML = p.loadout.map((id, i) => `<div class="slot" data-s="${i}"><img src="${Progress.wrapIcon(id, Progress.wearOf(id), 'hot') || this.icons[id]}" alt=""><span class="c"></span><span class="clip"><span class="cd"></span></span></div>`).join('');
-    this.el.hotbar.querySelectorAll('.slot').forEach(s => s.onclick = () => G.player.equip(+s.dataset.s));
+    this.el.hotbar.querySelectorAll('.slot').forEach(s => s.onclick = () => G.player.choose(+s.dataset.s));
     if (typeof Mobile !== 'undefined') Mobile.placeSlots();         // (touch: a slot your Button Layout moved)
     // (the ammo box sits right beside the hotbar however many slots it has (their call, 2026-12-14, with a picture:
     // with an admin's one spawned weapon in the lobby it had stayed where four slots end): moved over by the slots
@@ -1436,6 +1436,8 @@ const UI = {
       their distance */
   tagHtml(a) {
     const hp = '<div class="hp"><i></i></div>';
+    // (a DPS Rig (rigs.js, their video): its damage a second, big, the damage it's taken under it, a thin health bar)
+    if (a.rigKind === 'd') return `<div class="tg dps"><div class="tg-dps">DPS: <b>0.0</b></div><div class="tg-tot">Total: <b>0.0</b></div><div class="hp"><i></i></div></div>`;
     if (a.kind === 'dummy') return `<div class="tg dummy"><div class="tg-n">${escapeHtml(a.name)}</div>${hp}</div>`;
     if (G.state !== 'lobby') return `<div class="tg"><div class="tg-n" style="color:${this.teamColor(a)}">${escapeHtml(a.name)}</div>${a.kind === 'npc' ? '' : hp}</div>`;
     const pid = a.isPlayer ? Settings.data.paint : a.paint, paint = pid && PAINT_BY_ID[pid], u = this.userOf(a);
@@ -1486,7 +1488,8 @@ const UI = {
       const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
       // smaller with distance, as a sign in the world would be: full size at TAG_NEAR metres (within TAG_K). The
       // range's dummies stay full size (their tags are signs: how far they are)
-      const k = a.kind === 'dummy' ? 1 : clamp(TAG_NEAR / Math.max(dist, 0.1), TAG_K[0], self ? 1 : TAG_K[1]);     // (yours: never bigger than full size, the camera's close)
+      // (a DPS Rig's numbers: a sign over it as big as it is in the world (their video's BillboardGui), nearer bigger)
+      const k = a.rigKind === 'd' ? clamp(9 / Math.max(dist, 0.1), 0.3, 2.4) : a.kind === 'dummy' ? 1 : clamp(TAG_NEAR / Math.max(dist, 0.1), TAG_K[0], self ? 1 : TAG_K[1]);     // (yours: never bigger than full size, the camera's close)
       let top = y;                 // (where the bubbles sit: on the tag, else on the head)
       if (!self || selfTag) {
         // in a match you see your teammates' tags only, never an enemy's (their ask, 2026-12-09); none past TAG_FAR
@@ -1504,6 +1507,7 @@ const UI = {
           a.tagEl.innerHTML = this.tagHtml(a);
           this.el.nametags.appendChild(a.tagEl);
           a.tagHp = a.tagEl.querySelector('.hp i');
+          if (a.rigKind === 'd') { const b = a.tagEl.querySelectorAll('b'); a.tagDps = b[0]; a.tagTot = b[1]; a.tagNums = ''; }
           a.tagH = a.tagEl.firstChild.offsetHeight;
           a.tagShown = false; a.tagKey = '';
         }
@@ -1517,9 +1521,14 @@ const UI = {
         }
         if (show) {
           top = y - (a.tagH + 3) * k;
+          if (a.tagDps) {
+            const n = Rigs.numbers(a), t = n.dps.toFixed(1) + '|' + n.total.toFixed(1);
+            if (t !== a.tagNums) { a.tagNums = t; a.tagDps.textContent = n.dps.toFixed(1); a.tagTot.textContent = n.total.toFixed(1); }
+          }
           if (a.tagHp) {
-            const w = Math.round((a.hp / a.maxHp) * 100);
-            if (w !== a.tagHpW) { a.tagHp.style.width = w + '%'; a.tagHp.style.background = w > 50 ? '#41d67a' : w > 25 ? '#ffd24a' : '#ff5a52'; a.tagHpW = w; }
+            // (Health "inf" (a Rig's, rigs.js): always full)
+            const f = a.hp / a.maxHp, w = Number.isFinite(f) ? Math.round(clamp(f, 0, 1) * 100) : 100;
+            if (w !== a.tagHpW) { a.tagHp.style.width = w + '%'; if (!a.tagDps) a.tagHp.style.background = w > 50 ? '#41d67a' : w > 25 ? '#ffd24a' : '#ff5a52'; a.tagHpW = w; }
           }
         }
       }

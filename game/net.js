@@ -199,7 +199,7 @@ const Net = {
       // (the Map Studio, and the maps made in it: studio.js, mapstore.js)
       case 'cmaps': MapStore.onList(m.l, m); break;
       case 'cmap': MapStore.onMap(m); break;
-      case 'sd_list': case 'sd_open': case 'sd_op': case 'sd_cam': case 'sd_sel': case 'sd_who': case 'sd_saved': case 'sd_err': case 'sd_gone': case 'sd_hist': case 'sd_chat': case 'sd_reset': Studio.onNet(m); break;
+      case 'sd_list': case 'sd_open': case 'sd_op': case 'sd_cam': case 'sd_sel': case 'sd_who': case 'sd_saved': case 'sd_err': case 'sd_gone': case 'sd_hist': case 'sd_chat': case 'sd_reset': case 'sd_export': Studio.onNet(m); break;
       case 'pinvs': Party.onSays(m); break;
       case 'pin': Party.onInvite(m); break;
       case 'pinx': Party.onGone(m); break;

@@ -1015,48 +1015,18 @@ const sdDeg = n => { let a = ((n % 360) + 360) % 360; if (a > 180) a -= 360; a =
    its properties' k. Checked by game/instances.js's own schema, read from it (between its SCHEMA marks), so the two never
    differ: each property its type's (a number in its range, a colour, one of an enum's), its default when it's no good */
 const SD_INST = (() => {
+  // (their ask, 2026-12-21: every UI object Roblox Studio has, in each other: checked by game/instances.js's own code (between
+  // its SHARED marks), the same code the game runs, so the two can never differ)
   try {
     const src = fs.readFileSync(path.join(ROOT, 'game', 'instances.js'), 'utf8');
-    const m = /\/\*SCHEMA\*\/([\s\S]*?)\/\*END\*\//.exec(src), mx = /const INST_MAX = (\d+)/.exec(src);
-    return { S: JSON.parse(m[1]), max: mx ? +mx[1] : 16 };
-  } catch (e) { console.log('game/instances.js: its schema could not be read, so parts hold nothing:', e.message); return { S: {}, max: 0 }; }
+    const m = /\/\*SCHEMA\*\/([\s\S]*?)\/\*END\*\//.exec(src), sh = /\/\*SHARED\*\/([\s\S]*?)\/\*SHAREDEND\*\//.exec(src);
+    const api = new Function(sh[1] + '\nreturn { instExpand, instCleanWith, INST_MAX };')();
+    const S = api.instExpand(JSON.parse(m[1]));
+    return { S, K: api.instCleanWith(S), max: api.INST_MAX };
+  } catch (e) { console.log('game/instances.js: its schema could not be read, so parts hold nothing:', e.message); return { S: {}, K: { list: () => [] }, max: 0 }; }
 })();
-const SD_GUIS = new Set(['SurfaceGui', 'BillboardGui']);
-const sdINum = (v, o) => { const p = 10 ** o[2]; return Math.round((v < o[0] ? o[0] : v > o[1] ? o[1] : v) * p) / p; };
-function sdIVal(v, ty, op, def) {
-  switch (ty) {
-    case 'num': return typeof v === 'number' && Number.isFinite(v) ? sdINum(v, op) : def;
-    case 'bool': return typeof v === 'boolean' ? v : v === 1 ? true : v === 0 ? false : def;
-    case 'col': return typeof v === 'string' && SD_HEX.test(v) ? v.toLowerCase() : def;
-    case 'enum': return op.includes(v) ? v : def;
-    case 'text': return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, op) : def;
-    case 'v2': case 'v3': {
-      const n = ty === 'v2' ? 2 : 3;
-      return Array.isArray(v) && v.length === n && v.every(x => typeof x === 'number' && Number.isFinite(x)) ? v.map(x => sdINum(x, op)) : def.slice();
-    }
-  }
-  return def;
-}
-/** one object as it's kept (inside: what it's in, 'part' or a GUI's class; ids: those taken there), or null */
-function sdKid(o, inside, ids) {
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
-  const S = SD_INST.S[o.c];
-  if (!S || !S.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,10}$/i.test(o.i) || ids.has(o.i)) return null;
-  ids.add(o.i);
-  const out = { i: o.i, c: o.c };
-  if (typeof o.n === 'string') { const n = o.n.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 32); if (n) out.n = n; }
-  for (const [k, ty, op, def] of S.p) out[k] = sdIVal(o[k], ty, op, Array.isArray(def) ? def.slice() : def);
-  if (SD_GUIS.has(o.c) && Array.isArray(o.k)) {
-    const mine = new Set(), kids = o.k.slice(0, SD_INST.max).map(x => sdKid(x, o.c, mine)).filter(Boolean);
-    if (kids.length) out.k = kids;
-  }
-  return out;
-}
-/** a part's objects, each as it's kept */
-function sdKids(list) {
-  const ids = new Set();
-  return Array.isArray(list) ? list.slice(0, SD_INST.max).map(x => sdKid(x, 'part', ids)).filter(Boolean) : [];
-}
+/** a part's objects (inside 'part'), or the StarterGui's ScreenGuis ('sgui'), each as it's kept: only what's not its default */
+function sdKids(list, inside) { return SD_INST.K.list(list, inside || 'part', true); }
 /** what it's in (a Model's or a Folder's id: game/studio.js sdParent), checked */
 const sdPid = p => (typeof p === 'string' && SD_IID.test(p) ? p : null);
 /** a part, a start, a Model or a Folder as the game sent it, checked (null: no good) */
@@ -1088,6 +1058,8 @@ function sdItem(v) {
       if (sdNum(props.r, 0, 1) && props.r > 0) pr.r = Math.round(props.r * 1000) / 1000;
       if (props.cs === 0) pr.cs = 0;
       if (props.l === 1) pr.l = 1;
+      if (props.a === 0) pr.a = 0;             // (Anchored off: it falls, game/physics.js)
+      if (props.cn === 'RangeDoor') pr.cn = 'RangeDoor';      // (its ClassName: walked into, the Shooting Range)
       const kids = sdKids(props.k);           // (what's in it: SD_INST)
       if (kids.length) pr.k = kids;
       if (sdPid(props.p)) pr.p = props.p;      // (in a Model or a Folder)
@@ -1097,6 +1069,26 @@ function sdItem(v) {
   }
   if (v && typeof v === 'object' && ['a', 'b', 'c', 'd', 'f'].includes(v.sp) && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10)) {
     const o = { sp: v.sp, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
+    if (sdPid(v.p)) o.p = v.p;
+    return o;
+  }
+  // (the StarterGui (their ask, 2026-12-21: every UI Roblox Studio has): the map's ScreenGuis, on the players' screens)
+  if (v && typeof v === 'object' && !Array.isArray(v) && v.u === 'sgui') {
+    const o = { u: 'sgui' }, k = sdKids(v.k, 'sgui');
+    if (k.length) o.k = k;
+    return o;
+  }
+  // (a Rig (their ask, 2026-12-21: Roblox Studio's Rig, a DPS one and a normal one, its Health set, "inf" too): where it
+  // stands, its names, Health and MaxHealth (a number, or 'inf'), its colours, how long till it's back once it's down)
+  if (v && typeof v === 'object' && (v.rg === 'd' || v.rg === 'n') && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10)) {
+    const o = { rg: v.rg, x: v.x, y: v.y, z: v.z, yaw: v.yaw }, nm = s => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 32) : '');
+    const hp = x => (x === 'inf' ? 'inf' : sdNum(x, 0, 1e6) ? Math.round(x * 100) / 100 : undefined);
+    if (nm(v.n)) o.n = nm(v.n);
+    if (nm(v.dn)) o.dn = nm(v.dn);
+    if (hp(v.mhp) !== undefined) o.mhp = hp(v.mhp);
+    if (hp(v.hp) !== undefined) o.hp = hp(v.hp);
+    if (Array.isArray(v.c) && v.c.length === 3 && v.c.every(c => typeof c === 'string' && SD_HEX.test(c))) o.c = v.c.map(c => c.toLowerCase());
+    if (sdNum(v.rs, 0, 60)) o.rs = Math.round(v.rs * 100) / 100;
     if (sdPid(v.p)) o.p = v.p;
     return o;
   }
@@ -1250,6 +1242,31 @@ async function sdRestore(s, i, by) {
   log(`${by} restored map ${d.id} to how it was at ${new Date(when).toISOString()}`);
   return null;
 }
+/** the draft put back to the game's own map it was made from (their ask, 2026-12-21: "restore the original"; m.init: that
+    map as the game has it, made into the Studio's items by game/studio.js initFrom). In the history as a restore (toK
+    'orig'), with the map from before it, so that can be restored again */
+function sdOrig(p, m) {
+  const s = sdOf(p);
+  if (!s || !isStaff(p)) return;
+  const d = s.d, init = m.init && typeof m.init === 'object' ? m.init : null;
+  if (!d.base) { p.conn.send({ t: 'sd_err', text: 'This map wasn\'t made from one of the game\'s own maps.' }); return; }
+  if (!init || !Array.isArray(init.items)) return;
+  if (limited('p:' + p.id, 'sdorig', 6, 60000)) { p.conn.send({ t: 'sd_err', text: 'Wait a moment before restoring again.' }); return; }
+  const items = [], seen = new Set();
+  for (const e of init.items.slice(0, SD_MAX)) {
+    if (!Array.isArray(e) || typeof e[0] !== 'string' || !SD_IID.test(e[0]) || seen.has(e[0])) continue;
+    const v = sdItem(e[1]);
+    if (v) { items.push([e[0], v]); seen.add(e[0]); }
+  }
+  const by = p.dn || p.name, pre = sdBody(s), at = Date.now();
+  s.items = new Map(items);
+  d.meta = sdMeta(init.meta, null);
+  d.rev++; d.at = at; d.by = by;
+  sdLog(s, { k: 'restore', by, at, toK: 'orig', base: d.base }, pre);
+  sdSend(s, { t: 'sd_reset', id: d.id, items, meta: d.meta, rev: d.rev, by, when: 0, orig: d.base });
+  sdSave(s);
+  log(`${by} put map ${d.id} back to the game's own ${d.base}`);
+}
 /** a draft's history, for the Map Studio's list (game/studioui.js) */
 async function sdHist(p, m) {
   const id = typeof m.id === 'string' && SD_ID.test(m.id) ? m.id : null;
@@ -1338,9 +1355,9 @@ function cmapsTell(extra) {
   for (const c of conns) c.send(t);
 }
 /** Publish: the draft p has open is the map people play now. m.wp: where bots wander on it (the game works them out) */
-async function sdPublish(p, m) {
-  const s = sdOf(p);
-  if (!s) return;
+/** a draft made into a map the game plays (what Publish sends every game, what Export saves into the game's maps folder):
+    { def } or { err }. rev, by, at: its version, who and when */
+function sdDef(s, m, rev, by, at) {
   const d = s.d, boxes = [], sp = { a: [], b: [], c: [], d: [], f: [] };
   // (the lobby and the Shooting Range: places, not arenas. Theirs: no sides' starts needed, and the game keeps its own
   // of the place (where the lobby's walkers go, the range's firing line): game/mapstore.js place)
@@ -1349,7 +1366,16 @@ async function sdPublish(p, m) {
   const tpTo = new Set();
   for (const v of s.items.values()) for (const k of (Array.isArray(v) && v[12] && v[12].k) || []) if (k.c === 'ProximityPrompt' && k.act === 'tp' && k.arg) tpTo.add(k.arg.trim());
   let mx = 10, mz = 10;            // (how far out it reaches: its size, for its picture, its ground and its bots. No edge: open)
+  const rigs = [], ui = [];        // (its Rigs; its StarterGui's ScreenGuis: game/rigs.js, game/instances.js)
   for (const v of s.items.values()) {
+    if (v && v.u === 'sgui') { if (Array.isArray(v.k)) ui.push(...v.k); continue; }
+    if (v && (v.rg === 'd' || v.rg === 'n')) {
+      const r = { t: v.rg, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
+      for (const k of ['n', 'dn', 'hp', 'mhp', 'c', 'rs']) if (v[k] !== undefined) r[k] = v[k];
+      rigs.push(r);
+      mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2);
+      continue;
+    }
     if (Array.isArray(v)) {
       // (no names but those; a turned part's orientation, its other properties (not what Model or Folder it's in: the
       // Studio's alone))
@@ -1365,19 +1391,30 @@ async function sdPublish(p, m) {
     } else if (v && sp[v.sp]) { sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw }); mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
   }
   const size = [Math.ceil(mx * 2 + 4), Math.ceil(mz * 2 + 4)];
-  if (!place && (!sp.a.length || !sp.b.length)) { p.conn.send({ t: 'sd_err', text: 'Place a blue and a red start first.' }); return; }
+  if (!place && (!sp.a.length || !sp.b.length)) return { err: 'Place a blue and a red start first.' };
   const hx = size[0] / 2 + 50, hz = size[1] / 2 + 50;
   const wp = Array.isArray(m.wp) ? m.wp.filter(w => Array.isArray(w) && sdNum(w[0], -hx, hx) && sdNum(w[1], -hz, hz)).slice(0, 80).map(w => [w[0], w[1]]) : [];
+  const def = { id: d.id, name: d.meta.name, size, open: 1, theme: d.meta.theme, boxes,
+    spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.d, sp.f) },
+    exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by, at };
+  if (sp.c.length) def.spawns.c = sp.c;
+  if (sp.d.length) def.spawns.d = sp.d;          // (yellow: a fourth side's, their ask 2026-12-17)
+  if (rigs.length) def.rigs = rigs.slice(0, 200);
+  if (ui.length) def.ui = sdKids(ui, 'sgui');
+  // (a place: where people appear is its first start, of any colour; none, the place's own)
+  if (place) { def.place = place; def.starts = sp.f.concat(sp.a, sp.b, sp.c, sp.d).slice(0, 1); }
+  return { def, n: boxes.length };
+}
+async function sdPublish(p, m) {
+  const s = sdOf(p);
+  if (!s) return;
+  const d = s.d;
+  const chk = sdDef(s, m, 0, '', 0);
+  if (!chk.def) { p.conn.send({ t: 'sd_err', text: chk.err }); return; }
   // (the version never goes back, not even after an Unpublish: a game that kept the last one fetches this one. d.pubs: the last)
   const old = cmapList.find(e => e.id === d.id), rev = Math.max(old ? old.rev : 0, d.pubs | 0) + 1, at = Date.now();
   d.pubs = rev;
-  const def = { id: d.id, name: d.meta.name, size, open: 1, theme: d.meta.theme, boxes,
-    spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.d, sp.f) },
-    exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by: p.dn || p.name, at };
-  if (sp.c.length) def.spawns.c = sp.c;
-  if (sp.d.length) def.spawns.d = sp.d;          // (yellow: a fourth side's, their ask 2026-12-17)
-  // (a place: where people appear is its first start, of any colour; none, the place's own)
-  if (place) { def.place = place; def.starts = sp.f.concat(sp.a, sp.b, sp.c, sp.d).slice(0, 1); }
+  const { def, n } = sdDef(s, m, rev, p.dn || p.name, at), boxes = { length: n };
   await Store.set('cmap:l:' + d.id, def);
   cmapCache.set(d.id, def);
   cmapList = cmapList.filter(e => e.id !== d.id).concat({ id: d.id, name: def.name, rev, by: def.by, at, base: def.base });
@@ -1386,6 +1423,19 @@ async function sdPublish(p, m) {
   sdLog(s, { k: 'pub', by: def.by, at, rev, n: boxes.length }, sdBody(s));          // (the version published, to restore)
   sdSave(s);
   log(`${p.name} published map ${d.id} (${def.name}: ${boxes.length} parts)`);
+}
+/** Export (their ask, 2026-12-21: "the map be able to be export and then save into original in the Web Rivals folder and
+    update the game's map"): the open draft as a map file, for game/studio.js to save as game/maps/<id>.json in the game's
+    folder. server.js reads that folder when it starts (MAP_FILES): a game's own map with its id is that one from then on */
+function sdExport(p, m) {
+  const s = sdOf(p);
+  if (!s || !isStaff(p)) return;
+  const d = s.d, at = Date.now(), r = sdDef(s, m, 0, p.dn || p.name, at);
+  if (!r.def) { p.conn.send({ t: 'sd_err', text: r.err }); return; }
+  delete r.def.custom; delete r.def.rev;
+  const file = { v: 1, id: d.id, name: d.meta.name, base: d.base || null, by: p.dn || p.name, at, def: r.def, studio: { items: [...s.items], meta: d.meta } };
+  p.conn.send({ t: 'sd_export', id: d.id, file });
+  log(`${p.name} exported map ${d.id}`);
 }
 async function sdUnpublish(p, m) {
   const id = typeof m.id === 'string' ? m.id : '';
@@ -1424,8 +1474,36 @@ async function sdDelete(p, m) {
    hello as a studio (studioHello), so it joins no server, nobody sees it in one, and the account's game somewhere else
    isn't taken over by it (one game per account is for playing). Each map's picture (Create's cards, Maps for Each Mode) is
    drawn by the Studio's page and kept here (mpic:<id>; mpic:idx: when each was drawn) */
+/* the maps folder (their ask, 2026-12-21: a map exported from the Map Studio "save into original in the Web Rivals folder
+   and update the game's map"): game/maps/<id>.json, each a map the Studio's Export made (sdExport). One with a game's own map's
+   id (lobby, range, arena...) is that map from then on; any other is a new map of the game's. Read when the server starts,
+   and again when the folder changes; the game gets them as /game/mapfiles.js (MAP_FILES, game/mapstore.js) */
+const MAPS_DIR = path.join(ROOT, 'game', 'maps');      // (in game: Publish.bat sends game\ up)
+let mapFiles = {}, mapFilesJs = 'const MAP_FILES = {};\n';
+function mapFilesRead() {
+  const out = {};
+  let names = [];
+  try { names = fs.readdirSync(MAPS_DIR).filter(n => /^[a-z0-9_-]{1,24}\.json$/.test(n)).sort(); } catch (e) { names = []; }
+  for (const n of names) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(MAPS_DIR, n), 'utf8')), id = n.slice(0, -5);
+      if (!j || typeof j !== 'object' || !j.def || !Array.isArray(j.def.boxes)) { console.log(`maps/${n}: not a map the Studio exported, skipped`); continue; }
+      j.def.id = id;
+      out[id] = { id, name: typeof j.name === 'string' ? j.name.slice(0, 40) : id, at: +j.at || 0, by: typeof j.by === 'string' ? j.by.slice(0, 40) : '', def: j.def, studio: j.studio || null };
+    } catch (e) { console.log(`maps/${n}: couldn't be read (${e.message}), skipped`); }
+  }
+  mapFiles = out;
+  mapFilesJs = '/* the maps folder (server.js mapFilesRead): the maps exported from the Map Studio */\nconst MAP_FILES = ' + JSON.stringify(out).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029') + ';\n';
+  if (names.length) console.log(`maps folder: ${Object.keys(out).length} map${Object.keys(out).length === 1 ? '' : 's'} (${Object.keys(out).join(', ')})`);
+}
+mapFilesRead();
+try { let t = null; fs.watch(MAPS_DIR, () => { clearTimeout(t); t = setTimeout(mapFilesRead, 400); }); } catch (e) { /* no folder yet: read again at the next start */ }
 const BUILT_MAPS = (() => {          // (the game's own maps, game/maps.js: their ids and names)
-  try { return [...fs.readFileSync(path.join(ROOT, 'game', 'maps.js'), 'utf8').matchAll(/id: '([a-z0-9_-]+)', name: '([^']+)'/g)].map(m => ({ id: m[1], name: m[2] })); } catch (e) { return []; }
+  try {
+    const l = [...fs.readFileSync(path.join(ROOT, 'game', 'maps.js'), 'utf8').matchAll(/id: '([a-z0-9_-]+)', name: '([^']+)'/g)].map(m => ({ id: m[1], name: m[2] }));
+    for (const e of Object.values(mapFiles)) { const o = l.find(x => x.id === e.id); if (o) o.name = e.name; else if (e.id !== 'lobby' && e.id !== 'range') l.push({ id: e.id, name: e.name }); }
+    return l;
+  } catch (e) { return []; }
 })();
 const MODE_DEFAULTS = (() => {       // (game/modemaps.js MODE_MAP_DEFAULTS: a mode's maps till an admin says otherwise)
   const out = {};
@@ -1485,6 +1563,20 @@ async function mpicFile(req, res, id) {
   const buf = Buffer.from(String(e.d).split(',')[1] || '', 'base64');
   const v = new URL(req.url, 'http://x').searchParams.get('v');
   res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': v ? 'public, max-age=604800, immutable' : 'no-cache' });
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+// ------------------------------------------------------------------ textures (uploaded in the Map Studio: SOCIAL.texup)
+const TEX_MAX = 640 * 1024;          // bytes a texture can be (its base64 under the database's 1 MB a request: Upstash's)
+const TEX_LIST = 600;                // textures kept in the list
+let texIdx = [];                     // [{ id, n (its name), by, at, w, h }], the newest first
+const texCache = new Map();
+/** /tex/<id>: an uploaded texture's picture (anyone's game draws them: a published map's) */
+async function texFile(req, res, id) {
+  let e = texCache.get(id);
+  if (!e) { e = await Store.get('tex:' + id).catch(() => null); if (e) { texCache.set(id, e); if (texCache.size > 80) texCache.delete(texCache.keys().next().value); } }
+  if (!e) { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end(); return; }
+  const buf = Buffer.from(e.d, 'base64');
+  res.writeHead(200, { 'Content-Type': 'image/' + e.t, 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
 /** a published map, for a game that hasn't got it (or has an older one) */
@@ -1759,6 +1851,8 @@ function onMessage(p, text) {
     case 'sd_unpub': if (isStaff(p)) sdUnpublish(p, m).catch(e => log('unpublish: ' + e.message)); break;
     case 'sd_hist': if (isStaff(p)) sdHist(p, m).catch(e => log('map history: ' + e.message)); break;
     case 'sd_del': if (p.role === 'owner') sdDelete(p, m).catch(e => log('map delete: ' + e.message)); break;
+    case 'sd_orig': sdOrig(p, m); break;     // (the open map put back to the game's own it was made from)
+    case 'sd_export': sdExport(p, m); break;     // the open map put back to the game's own it was made from
     case 'sd_restore': {   // the open map put back to how it was at its history's entry m.i (sdRestore)
       const s = isStaff(p) && sdOf(p);
       if (s) sdRestore(s, m.i | 0, p.dn || p.name).then(err => { if (err && !p.conn.dead) p.conn.send({ t: 'sd_err', text: err }); }, e => log('map restore: ' + e.message));
@@ -2344,7 +2438,7 @@ async function api(req, res, name) {
     return sendJson(res, 200, { ok: true, accounts: Store.on, db: Store.on ? Store.ok : false, dbWhy: Store.on && Store.ok === false ? Store.why : undefined, store: storeInfo() });
   }
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only.' });
-  const raw = await readBody(req, name === 'pic' ? 320 * 1024 : MAX_SAVE + 4096);
+  const raw = await readBody(req, name === 'pic' ? 320 * 1024 : name === 'texup' ? Math.ceil(TEX_MAX * 4 / 3) + 8192 : MAX_SAVE + 4096);
   if (!raw) return sendJson(res, 413, { ok: false, error: 'Too big.' });
   let m = null;
   try { m = JSON.parse(raw.toString('utf8')); } catch (e) { /* bad body */ }
@@ -2486,6 +2580,13 @@ async function handle(req, res) {
     // a map's picture (/mappic/<id>.jpg; ?v=: when it was drawn, kept a week): the Studio's page draws them (mpicPut)
     const mq = /^\/mappic\/([a-z0-9_-]{1,24})\.jpg$/.exec(p);
     if (mq && (req.method === 'GET' || req.method === 'HEAD')) { await mpicFile(req, res, mq[1]); return; }
+    if (p === '/game/mapfiles.js' && (req.method === 'GET' || req.method === 'HEAD')) {
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(req.method === 'HEAD' ? undefined : mapFilesJs);
+      return;
+    }
+    const tq = /^\/tex\/([a-f0-9]{16})$/.exec(p);
+    if (tq && (req.method === 'GET' || req.method === 'HEAD')) { await texFile(req, res, tq[1]); return; }
     if ((req.method === 'GET' || req.method === 'HEAD') && SITE.test(p)) { sitePage(req, res); return; }
     // a profile's address is Roblox's, by User ID: /users/<id>/profile (their ask, 2026-12-09). The
     // one by username (older links) goes there
@@ -3542,6 +3643,42 @@ const SOCIAL = {
     return { ok: true };
   },
   /** your avatar's pictures for the website ({head, body}: PNG data URLs that the game drew) */
+  /** a picture uploaded in the Map Studio (their ask, 2026-12-21: "add Textures ... so I can upload my own textures"):
+      { d: a PNG, JPEG or WebP data URL (the Studio makes it at most 1024 pixels a side), n: its name }. Kept by what's in it
+      (its id: the first 16 of its SHA-1), so the same picture twice is one; a Texture's, Decal's or ImageLabel's Image */
+  async texup(me, m) {
+    if (!roleOf(me)) return no('Uploading textures is for the Owner and admins.', 403);
+    const mt = typeof m.d === 'string' ? /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(m.d) : null;
+    if (!mt) return no('That isn\'t a PNG, JPEG or WebP picture.');
+    const buf = Buffer.from(mt[2], 'base64');
+    if (!buf.length || buf.length > TEX_MAX) return no(`A texture can be at most ${TEX_MAX >> 10} KB.`);
+    const magic = { png: [0x89, 0x50, 0x4e, 0x47], jpeg: [0xff, 0xd8, 0xff], webp: [0x52, 0x49, 0x46, 0x46] }[mt[1]];
+    if (!magic.every((b, i) => buf[i] === b) || (mt[1] === 'webp' && buf.toString('latin1', 8, 12) !== 'WEBP')) return no('That picture is damaged.');
+    if (limited('acct:' + me.key, 'texup', 60, 3600000)) return no('Too many uploads: try again later.', 429);
+    const id = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16), at = Date.now();
+    const n = (typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\.[a-z0-9]{2,5}$/i, '').trim().slice(0, 40) : '') || 'Texture';
+    const w = Math.max(0, Math.min(4096, m.w | 0)), h = Math.max(0, Math.min(4096, m.h | 0));
+    if (!texIdx.some(e => e.id === id)) {
+      await Store.set('tex:' + id, { t: mt[1], d: mt[2], at });
+      texIdx.unshift({ id, n, by: shownName(me), at, w, h });
+      if (texIdx.length > TEX_LIST) for (const e of texIdx.splice(TEX_LIST)) { Store.del('tex:' + e.id).catch(() => {}); texCache.delete(e.id); }
+      await Store.set('tex:idx', texIdx);
+      log(`${me.name} uploaded texture ${id} (${n}, ${buf.length >> 10} KB)`);
+    }
+    return { ok: true, id, list: texIdx };
+  },
+  /** the textures uploaded (the Map Studio's) */
+  async texlist(me) {
+    if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
+    return { ok: true, list: texIdx };
+  },
+  /** an uploaded texture taken out of the list (its picture stays for the maps that use it) */
+  async texdel(me, m) {
+    if (!roleOf(me)) return no('Making maps is for the Owner and admins.', 403);
+    const i = texIdx.findIndex(e => e.id === m.id);
+    if (i >= 0) { texIdx.splice(i, 1); await Store.set('tex:idx', texIdx); }
+    return { ok: true, list: texIdx };
+  },
   async pic(me, m) {
     const good = v => typeof v === 'string' && v.length < 160000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v);
     if (!good(m.head) || !good(m.body)) return no('Bad picture.');
@@ -3647,6 +3784,7 @@ server.listen(PORT, () => {
   Store.get('cmap:list').then(v => { if (Array.isArray(v)) cmapList = v; if (cmapList.length) log(`Published maps: ${cmapList.length}.`); }, () => {});
   Store.get('cmap:drafts').then(v => { if (Array.isArray(v)) sdIdx = v; }, () => {});
   Store.get('cfg:modemaps').then(v => { modeMaps = cleanModeMaps(v); if (modeMaps) log('Maps for each mode: the admins\' lists.'); }, () => {});
+  Store.get('tex:idx').then(v => { if (Array.isArray(v)) texIdx = v.filter(e => e && typeof e.id === 'string'); }, () => {});
   Store.get('mpic:idx').then(v => { if (v && typeof v === 'object' && !Array.isArray(v)) mpicIdx = Object.assign(v, mpicIdx); }, () => {});
   if (lan.length) console.log(`Friends on the same Wi-Fi: ${lan.map(a => `http://${a}:${PORT}`).join('  or  ')}`);
   console.log('Close this window (or press Ctrl+C) to stop it.');

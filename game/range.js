@@ -45,12 +45,16 @@ const Range = {
       this.dummies.push(a);
       G.agents.push(a);
     }
+    Rigs.spawn(MAPS.range);               // (a Rig an admin put in the range: rigs.js)
+    Inst.setScreen(MAPS.range.ui);
     UI.enterRange();
     Chat.system('Shooting range: ' + Binds.label('leave') + ' = back to the lobby, ' + Binds.label('weapons') + ' = change weapons.');     // (yours: Hotkeys)
     UI.openPicker({ mode: 'range' });
   },
 
   exit() {
+    Rigs.clear();
+    Inst.setScreen(null);
     for (const d of this.dummies) d.destroy();
     this.dummies = [];
     FX.clearAll();
@@ -72,6 +76,7 @@ const Range = {
     PlayerCtl.update(dt);
     p.update(dt, !!G.uiOpen);
     for (const d of this.dummies) Bots.updateDummy(d, dt);
+    Rigs.update(dt);
     if (!p.alive && p.deadT > 1.5) { p.spawn(MAPS.range.spawn); G.cam.yaw = 0; UI.onAmmo(); }
     Inst.tickUi(dt, p);                 // (any ProximityPrompt an admin put in the range: instances.js)
     if (G.state !== 'range') return;    // (one took you back to the lobby)

@@ -523,7 +523,9 @@ const World = {
     this.skins = [];
     this.skinGrid.clear();
     this.boxMeshes = [];
+    if (typeof Physics !== 'undefined') Physics.clear();
   },
+  dyn: [],              // the colliders of the parts that fall (physics.js): in every query's answer
 
   /** def: {boxes:[[x,y,z,sx,sy,sz,color,kind,collide]], sky, ground, size, ...} */
   load(def) {
@@ -561,6 +563,7 @@ const World = {
     this.ground = ground;
     ground.userData.follow = !!def.open;
     this.setBoxes(def.boxes, !!th.roofShadow);
+    if (typeof Inst !== 'undefined') Inst.setScreen(def.ui);      // (its ScreenGuis, the Map Studio's StarterGui: instances.js)
     if (def.extras) def.extras(this.mapGroup);
     this.softTag(this.mapGroup);
   },
@@ -577,7 +580,16 @@ const World = {
   setBoxes(boxes, roofShadow) {
     for (const m of this.boxMeshes || []) { this.mapGroup.remove(m); m.geometry.dispose(); }
     this.colliders = []; this.grid.clear(); this.skins = []; this.skinGrid.clear();
-    const list = this.prepParts(boxes);
+    if (typeof Physics !== 'undefined') Physics.clear();
+    let list = this.prepParts(boxes);
+    // (a part that isn't Anchored (their ask, 2026-12-21): a body of its own that falls, physics.js. Not while the Map
+    // Studio's editing the map: there, everything stays where it's put)
+    const still = typeof Studio !== 'undefined' && Studio.on && !Studio.testing;
+    let dyn = null;
+    if (!still && typeof Physics !== 'undefined') {
+      const d = list.filter(b => b.pr && b.pr.a === 0);
+      if (d.length) { dyn = d.slice(0, PHYS_MAX); const ds = new Set(dyn); list = list.filter(b => !ds.has(b)); }
+    }
     for (const b of list) {
       const [x, y, z, sx, sy, sz, , , collide, shape] = b;
       const solid = partSolid(b, b.pr || null);
@@ -588,8 +600,9 @@ const World = {
     }
     this.boxMeshes = this.meshesFor(list, roofShadow, true);
     for (const m of this.boxMeshes) this.mapGroup.add(m);
-    // (what's in the parts: SurfaceGuis, BillboardGuis, ProximityPrompts, PointLights: instances.js)
-    if (typeof Inst !== 'undefined') Inst.build(boxes, this.mapGroup);
+    if (dyn) for (const t of dyn) Physics.add(t, this.mapGroup);
+    // (what's in the parts: SurfaceGuis, BillboardGuis, ProximityPrompts, PointLights: instances.js; a falling part's go with it)
+    if (typeof Inst !== 'undefined') Inst.build(boxes, this.mapGroup, dyn ? b => Physics.bodyOf(b) : null);
   },
   /** the parts as the map is built from them: one turned only in quarter turns as the plain box it is (axisPart), one at
       an angle with its rotation on it (.rm); the rest as they are. (The same list back when nothing's turned) */
@@ -605,7 +618,7 @@ const World = {
       if (sh) { t = b.slice(0, 10); t.rm = m || PART_ID; }
       else if (!m) t = b.slice(0, 10);
       else { t = this.axisPart(b, m); if (!t) { t = b.slice(0, 10); t.rm = m; } }
-      t.pr = pr; t.sh = sh;
+      t.pr = pr; t.sh = sh; t.src = b;
       out.push(t);
     }
     return out || boxes;
@@ -1341,7 +1354,8 @@ const World = {
     const c = this.cell, g = grid || this.grid;
     const st = ++this.stamp;
     const gx0 = Math.floor(minX / c), gx1 = Math.floor(maxX / c), gz0 = Math.floor(minZ / c), gz1 = Math.floor(maxZ / c);
-    if ((gx1 - gx0 + 1) * (gz1 - gz0 + 1) > 400) { for (const b of (all || this.colliders)) out.push(b); return out; }
+    const dyn = !grid && this.dyn.length ? this.dyn : null;       // (the parts that fall: physics.js)
+    if ((gx1 - gx0 + 1) * (gz1 - gz0 + 1) > 400) { for (const b of (all || this.colliders)) out.push(b); if (dyn) for (const b of dyn) out.push(b); return out; }
     for (let gx = gx0; gx <= gx1; gx++) {
       for (let gz = gz0; gz <= gz1; gz++) {
         const list = g.get(gx * 4096 + gz);
@@ -1349,6 +1363,7 @@ const World = {
         for (const b of list) { if (b.s !== st) { b.s = st; out.push(b); } }
       }
     }
+    if (dyn) for (const b of dyn) if (b.maxX >= minX && b.minX <= maxX && b.maxZ >= minZ && b.minZ <= maxZ) out.push(b);
     return out;
   },
 

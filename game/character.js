@@ -327,7 +327,10 @@ class Agent {
     if (this.isPlayer) { UI.onWeaponChanged(); if (!instant) Sfx.playTag('wpn' + this.id, 'equip', 0.7); }
   }
 
-  quickSwitch() { this.equip(this.lastSlot); }
+  quickSwitch() { if (this.lastSlot !== this.slot) this.equip(this.lastSlot); }
+  /** a slot the player picked (its key, a tap or a click on the hotbar): the weapon that's out already stays out, as it is
+      (their ask, 2026-12-21: pressing its key again over and over took it out again each time, its draw played again) */
+  choose(slot) { if (slot !== this.slot || this.dupLoose) this.equip(slot); }
   /** the four ids with an admin's spawned weapons after them (admin.js Equip Weapon; most have none) */
   kit(ids) { return this.extra && this.extra.length ? ids.slice(0, 4).concat(this.extra) : ids.slice(); }
   /** where your melee (2) or your utility (3) is on your hotbar (-1: not there). The usual four: slots 2 and 3;
@@ -1321,6 +1324,7 @@ const Combat = {
     if (b.kind === 'npc') return false;
     // (the lobby: online, your weapons there (an admin's: admin.js) hurt the others in it, the server keeping
     // everyone's health (server.js lobbyHit); offline, its people can't be hurt)
+    if (b.mapRig) return true;              // (a map's Rig, from the Map Studio: anyone can shoot it, the lobby too. rigs.js)
     if (G.state === 'lobby') return !!Net.online && a === G.player && b.kind === 'remote' && b.ctx === 'lobby';
     if (b.kind === 'dummy') return true;
     if (this.ffa) return true;
@@ -1370,7 +1374,7 @@ const Combat = {
   damage(victim, amount, attacker, head, hitPos, weaponId, dir, tag) {
     if (!victim.alive || amount <= 0) return;
     if (victim.isPlayer && AdminTools.get('god')) return;                          // (Invincibility: admin.js)
-    if (attacker && attacker.isPlayer && victim !== attacker && AdminTools.get('ohko')) amount = Math.max(amount, ADM_OHKO, victim.hp || 0);   // (OHKO: 999)
+    if (attacker && attacker.isPlayer && victim !== attacker && AdminTools.get('ohko')) amount = Math.max(amount, ADM_OHKO, Number.isFinite(victim.hp) ? victim.hp || 0 : 0);   // (OHKO: 999)
     // a critical hit (its number, marker and sound): a headshot, a backstab, an RPG's rocket right on them (their
     // ask, 2026-12-14: "RPG body shot is always critical shot so it should show like critical shot damage number")
     const crit = head || tag === 'backstab' || tag === 'direct';

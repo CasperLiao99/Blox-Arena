@@ -28,48 +28,48 @@ const MAT_LIST = [
   { k: 'tile', n: 'Panels', c: '#e6e8ec', u: 0.125, S: 512, sh: 26, sp: 0.06, nk: 2.4, g: 'Game' },
   // Roblox's
   { k: 'asphalt', n: 'Asphalt', c: '#505454', u: 0.25, sh: 8, sp: 0.03, nk: 2.6 },
-  { k: 'basalt', n: 'Basalt', c: '#4b4a4a', u: 0.125, sh: 12, sp: 0.05, nk: 3 },
+  { k: 'basalt', n: 'Basalt', c: '#4b4a4a', u: 0.25, sh: 12, sp: 0.05, nk: 2.4 },
   { k: 'brick', n: 'Brick', c: '#8a6149', u: 0.25, S: 512, sh: 8, sp: 0.02, nk: 3.4 },
-  { k: 'cardboard', n: 'Cardboard', c: '#cfa877', u: 0.25, sh: 5, sp: 0.01, nk: 1.6 },
+  { k: 'cardboard', n: 'Cardboard', c: '#cfa877', u: 0.25, sh: 5, sp: 0.01, nk: 1.1 },
   { k: 'carpet', n: 'Carpet', c: '#a3a2a5', u: 0.5, sh: 3, sp: 0, nk: 2.2 },
   { k: 'ceramic', n: 'Ceramic Tiles', c: '#b5ad9c', u: 0.25, S: 512, sh: 90, sp: 0.3, rf: 0.06, nk: 3 },
   { k: 'clay', n: 'Clay Roof Tiles', c: '#c9714a', u: 0.25, sh: 24, sp: 0.08, nk: 4 },
   { k: 'cobble', n: 'Cobblestone', c: '#868676', u: 0.25, S: 512, sh: 10, sp: 0.04, nk: 4 },
-  { k: 'concrete', n: 'Concrete', c: '#989898', u: 0.125, sh: 8, sp: 0.02, nk: 1.8 },
-  { k: 'rust', n: 'Corroded Metal', c: '#688cad', u: 0.25, sh: 30, sp: 0.2, rf: 0.06, nk: 2.6 },
-  { k: 'lava', n: 'Cracked Lava', c: '#ff1843', u: 0.125, sh: 14, sp: 0.05, nk: 3.4 },
+  { k: 'concrete', n: 'Concrete', c: '#989898', u: 0.25, sh: 8, sp: 0.02, nk: 1.3 },
+  { k: 'rust', n: 'Corroded Metal', c: '#688cad', u: 0.25, sh: 30, sp: 0.2, rf: 0.06, nk: 1.6 },
+  { k: 'lava', n: 'Cracked Lava', c: '#ff6a20', u: 0.25, sh: 14, sp: 0.05, nk: 3.4 },
   { k: 'diamond', n: 'Diamond Plate', c: '#a8afb0', u: 0.5, sh: 70, sp: 0.5, rf: 0.22, nk: 4 },
   { k: 'fabric', n: 'Fabric', c: '#c2c1a8', u: 1, sh: 4, sp: 0.01, nk: 2.2 },
   { k: 'foil', n: 'Foil', c: '#a8afb0', u: 0.5, sh: 90, sp: 0.7, rf: 0.32, nk: 3.2 },
   { k: 'field', n: 'Force Field', c: '#a3a2a5', u: 0.25 },
-  { k: 'glacier', n: 'Glacier', c: '#dde4e5', u: 0.125, sh: 90, sp: 0.42, rf: 0.1, nk: 2.6 },
+  { k: 'glacier', n: 'Glacier', c: '#dde4e5', u: 0.25, sh: 90, sp: 0.42, rf: 0.1, nk: 1.6 },
   { k: 'glass', n: 'Glass', c: '#8aa7a8', u: 0.125, sh: 140, sp: 0.85, rf: 0.28, nk: 0 },
   { k: 'granite', n: 'Granite', c: '#95928b', u: 0.25, sh: 60, sp: 0.22, rf: 0.04, nk: 1.2 },
   { k: 'grass', n: 'Grass', c: '#6f7e3e', u: 0.25, sh: 6, sp: 0.02, nk: 3.6 },
-  { k: 'ground', n: 'Ground', c: '#8c8268', u: 0.25, sh: 6, sp: 0.02, nk: 3 },
-  { k: 'ice', n: 'Ice', c: '#ccd2df', u: 0.125, sh: 100, sp: 0.5, rf: 0.14, nk: 1.4 },
+  { k: 'ground', n: 'Ground', c: '#8c8268', u: 0.25, sh: 6, sp: 0.02, nk: 2.4 },
+  { k: 'ice', n: 'Ice', c: '#ccd2df', u: 0.25, sh: 100, sp: 0.5, rf: 0.14, nk: 1.4 },
   { k: 'leafy', n: 'Leafy Grass', c: '#6a8640', u: 0.25, sh: 10, sp: 0.04, nk: 3.6 },
-  { k: 'leather', n: 'Leather', c: '#6e4935', u: 0.5, sh: 30, sp: 0.12, nk: 2.4 },
-  { k: 'limestone', n: 'Limestone', c: '#e6dcb0', u: 0.125, sh: 8, sp: 0.03, nk: 2.2 },
+  { k: 'leather', n: 'Leather', c: '#6e4935', u: 0.5, sh: 30, sp: 0.12, nk: 1.8 },
+  { k: 'limestone', n: 'Limestone', c: '#e6dcb0', u: 0.25, sh: 8, sp: 0.03, nk: 1.5 },
   { k: 'marble', n: 'Marble', c: '#7a7a7a', u: 0.125, S: 512, sh: 80, sp: 0.32, rf: 0.07, nk: 0.6 },
   { k: 'metal', n: 'Metal', c: '#a8afb0', u: 0.25, sh: 60, sp: 0.45, rf: 0.18, nk: 2.6 },
-  { k: 'mud', n: 'Mud', c: '#797062', u: 0.25, sh: 40, sp: 0.12, nk: 3 },
+  { k: 'mud', n: 'Mud', c: '#797062', u: 0.25, sh: 40, sp: 0.12, nk: 2.2 },
   { k: 'neon', n: 'Neon', c: '#a3a2a5', u: 0 },
-  { k: 'pavement', n: 'Pavement', c: '#8f9087', u: 0.125, sh: 8, sp: 0.03, nk: 2.4 },
+  { k: 'pavement', n: 'Pavement', c: '#8f9087', u: 0.25, sh: 8, sp: 0.03, nk: 2.4 },
   { k: 'pebble', n: 'Pebble', c: '#7a7a76', u: 0.5, sh: 24, sp: 0.1, nk: 4 },
-  { k: 'plaster', n: 'Plaster', c: '#cc8e69', u: 0.125, sh: 6, sp: 0.02, nk: 1.6 },
+  { k: 'plaster', n: 'Plaster', c: '#cc8e69', u: 0.25, sh: 6, sp: 0.02, nk: 1.6 },
   { k: 'stud', n: 'Plastic', c: '#a3a2a5', u: 0, sh: 28, sp: 0.05 },
-  { k: 'rock', n: 'Rock', c: '#636466', u: 0.125, sh: 8, sp: 0.03, nk: 4.4 },
+  { k: 'rock', n: 'Rock', c: '#636466', u: 0.25, sh: 8, sp: 0.03, nk: 3.2 },
   { k: 'shingles', n: 'Roof Shingles', c: '#424242', u: 0.25, sh: 6, sp: 0.03, nk: 3.6 },
   { k: 'rubber', n: 'Rubber', c: '#202020', u: 0.25, sh: 12, sp: 0.04, nk: 1 },
-  { k: 'salt', n: 'Salt', c: '#eeeeec', u: 0.125, sh: 24, sp: 0.1, nk: 3 },
-  { k: 'sand', n: 'Sand', c: '#cfcba7', u: 0.125, sh: 6, sp: 0.02, nk: 2.6 },
-  { k: 'sandstone', n: 'Sandstone', c: '#947c5f', u: 0.125, sh: 6, sp: 0.02, nk: 2.6 },
-  { k: 'slate', n: 'Slate', c: '#585956', u: 0.25, sh: 14, sp: 0.06, nk: 3.4 },
+  { k: 'salt', n: 'Salt', c: '#eeeeec', u: 0.25, sh: 24, sp: 0.1, nk: 2 },
+  { k: 'sand', n: 'Sand', c: '#cfcba7', u: 0.25, sh: 6, sp: 0.02, nk: 2 },
+  { k: 'sandstone', n: 'Sandstone', c: '#947c5f', u: 0.25, sh: 6, sp: 0.02, nk: 2 },
+  { k: 'slate', n: 'Slate', c: '#585956', u: 0.25, sh: 14, sp: 0.06, nk: 2.6 },
   { k: 'smooth', n: 'Smooth Plastic', c: '#a3a2a5', u: 0, sh: 40, sp: 0.1 },
-  { k: 'snow', n: 'Snow', c: '#ebfdff', u: 0.125, sh: 18, sp: 0.06, nk: 2 },
-  { k: 'wood', n: 'Wood', c: '#ac946c', u: 0.25, S: 512, sh: 16, sp: 0.04, nk: 1.8 },
-  { k: 'planks', n: 'Wood Planks', c: '#ac946c', u: 0.25, S: 512, sh: 16, sp: 0.04, nk: 2.6 },
+  { k: 'snow', n: 'Snow', c: '#ebfdff', u: 0.25, sh: 18, sp: 0.06, nk: 2 },
+  { k: 'wood', n: 'Wood', c: '#ac946c', u: 0.25, S: 512, sh: 16, sp: 0.04, nk: 1.1 },
+  { k: 'planks', n: 'Wood Planks', c: '#ac946c', u: 0.25, S: 512, sh: 16, sp: 0.04, nk: 1.8 },
   // the old maps' own (kept so they look as they did): a roof that casts no shadow, a light on a ceiling
   { k: 'ceil', n: 'Roof', c: '#d8dade', u: 0, sh: 40, sp: 0.1, g: 'Old maps' },
   { k: 'ceilLight', n: 'Ceiling Light', c: '#fff4c2', u: 0, g: 'Old maps' }
@@ -173,35 +173,28 @@ const MAT_GEN = {
     });
   },
   wood(g) {
-    // grain: rings running along it, wavy, late wood darker and a touch lower, fine fibres, a couple of knots
-    const warp = g.fbm(2, 5, 4), fib = g.noise(3, 110), fib2 = g.noise(2, 220), knots = [];
-    for (let k = 0; k < 3; k++) knots.push([g.rnd(), g.rnd(), 0.018 + g.rnd() * 0.016]);
+    // straight grain along it (Roblox's: fine, faint), late wood a thin darker line, fibres, no knots
+    const warp = g.fbm(2, 6, 4), fib = g.noise(3, 120), fib2 = g.noise(2, 240), broad = g.fbm(2, 3, 3);
     g.each((i, u, v) => {
-      let t = v * 12 + warp(u, v) * 3.4, kn = 0;
-      for (const [kx, ky, kr] of knots) {
-        let dx = u - kx, dy = v - ky; dx -= Math.round(dx); dy -= Math.round(dy);
-        const d = Math.sqrt(dx * dx * 0.08 + dy * dy) / kr;
-        if (d < 3) { t += (3 - d) * 0.9 * (dy < 0 ? -1 : 1); kn = Math.max(kn, MG.cl(1.2 - d)); }
-      }
-      const r = t - Math.floor(t), late = MG.ss((r - 0.55) / 0.3) * (1 - MG.ss((r - 0.93) / 0.07)), f = fib(u, v), f2 = fib2(u, v);
-      g.A[i] = (0.93 - 0.17 * late - 0.07 * (f - 0.5) - 0.04 * (f2 - 0.5)) * (1 - 0.35 * kn);
-      g.H[i] = 0.62 - 0.3 * late + 0.14 * f + 0.06 * f2 - 0.2 * kn;
+      const t = v * 22 + warp(u, v) * 1.3, r = t - Math.floor(t);
+      const late = MG.ss((r - 0.7) / 0.16) * (1 - MG.ss((r - 0.93) / 0.07)), f = fib(u, v), f2 = fib2(u, v);
+      g.A[i] = 0.95 - 0.09 * late - 0.05 * (f - 0.5) - 0.03 * (f2 - 0.5) + 0.04 * (broad(u, v) - 0.5);
+      g.H[i] = 0.55 - 0.12 * late + 0.1 * f + 0.04 * f2;
     });
   },
   planks(g) {
-    // four planks across a picture (each a unit: two studs), each its own shade and grain, a seam between them and an end
-    // joint somewhere along each, staggered
-    const S = g.S, rows = 4, warp = g.fbm(2, 6, 4), fib = g.noise(3, 120), seam = S / 512 * 2.2, bev = S / 512 * 5;
-    g.each((i, u, v, x, y) => {
+    // six planks across a picture (each about 1.3 studs), each its own shade, straight fine grain, a thin seam between
+    // them and an end joint along each, staggered
+    const S = g.S, rows = 6, warp = g.fbm(2, 8, 4), fib = g.noise(3, 140), seam = S / 512 * 2.2, bev = S / 512 * 4;
+    g.each((i, u, v) => {
       const j = Math.floor(v * rows), lv = v * rows - j, uj = MG.hash(j, 7, 1), du = u - uj - Math.floor(u - uj);
-      const piece = du < 0.5 ? 0 : 1, sh = 0.82 + 0.16 * MG.hash(j, piece, 2);
-      const t = lv * 3 + warp(u + MG.hash(j, piece, 4), v) * 2.6 + MG.hash(j, piece, 5) * 5, r = t - Math.floor(t);
-      const late = MG.ss((r - 0.6) / 0.28) * (1 - MG.ss((r - 0.94) / 0.06)), f = fib(u, v);
-      const e = Math.min(Math.min(lv, 1 - lv) * S / rows, Math.min(du, 1 - du) * S, Math.abs(du - 0.5) * S + (piece ? 99 : 99));
-      let a = sh * (0.95 - 0.16 * late - 0.07 * (f - 0.5)), h = 0.7 - 0.22 * late + 0.1 * f;
+      const sh = 0.86 + 0.13 * MG.hash(j, 0, 2);
+      const t = lv * 4 + warp(u + MG.hash(j, 0, 4), v) * 1.1 + MG.hash(j, 0, 5) * 5, r = t - Math.floor(t);
+      const late = MG.ss((r - 0.7) / 0.16) * (1 - MG.ss((r - 0.93) / 0.07)), f = fib(u, v);
+      let a = sh * (0.97 - 0.09 * late - 0.05 * (f - 0.5)), h = 0.7 - 0.1 * late + 0.08 * f;
       const ej = Math.min(Math.min(lv, 1 - lv) * S / rows, Math.min(du, 1 - du) * S);
-      if (ej < seam) { a *= 0.5; h = 0; } else if (ej < seam + bev) { const k = (ej - seam) / bev; h *= MG.ss(k) * 0.6 + 0.4; a *= 0.85 + 0.15 * k; }
-      g.A[i] = a; g.H[i] = h + 0 * e;
+      if (ej < seam) { a *= 0.62; h = 0.1; } else if (ej < seam + bev) { const k = (ej - seam) / bev; h *= MG.ss(k) * 0.4 + 0.6; a *= 0.9 + 0.1 * k; }
+      g.A[i] = a; g.H[i] = h;
     });
   },
   brick(g) {
@@ -229,9 +222,10 @@ const MAT_GEN = {
     });
   },
   concrete(g) {
-    const m = g.fbm(4, 4, 5), fine = g.noise(128, 128);
-    g.each((i, u, v) => { const a = m(u, v), f = fine(u, v); g.A[i] = 0.86 + 0.1 * a + 0.06 * (f - 0.5); g.H[i] = 0.5 + 0.12 * a + 0.1 * f; });
-    g.pits(700, 0.6, 2.2, 0.35, 0.72);
+    // smooth, a soft mottle, fine grit and a few tiny pores (not holes)
+    const m = g.fbm(4, 4, 5), fine = g.noise(128, 128), fine2 = g.noise(220, 220);
+    g.each((i, u, v) => { const a = m(u, v), f = fine(u, v); g.A[i] = 0.9 + 0.08 * a + 0.04 * (f - 0.5) + 0.02 * (fine2(u, v) - 0.5); g.H[i] = 0.5 + 0.1 * a + 0.08 * f; });
+    g.pits(240, 0.4, 1.1, 0.16, 0.9);
   },
   ceramic(g) {
     // 4 x 4 glazed tiles a picture, thin matte grout
@@ -273,15 +267,15 @@ const MAT_GEN = {
     });
   },
   rust(g) {
-    // corroded metal: the brushed steel under patches of rust (colours of its own), rough and pitted where it's rusted
+    // corroded metal: steel under rust that spreads in soft, speckled patches (colours of its own), rougher where it's rusted
     g.color();
-    const b1 = g.noise(2, 160), m = g.fbm(4, 4, 5), m2 = g.fbm(20, 20, 3), fine = g.noise(96, 96), pit = g.noise(48, 48);
+    const b1 = g.noise(2, 160), m = g.fbm(7, 7, 4), m2 = g.fbm(28, 28, 3), fine = g.noise(110, 110), sp = g.noise(90, 90);
     g.each((i, u, v) => {
-      const b = b1(u, v), f = fine(u, v), mk = MG.ss((m(u, v) + 0.3 * (m2(u, v) - 0.5) - 0.47) / 0.12);
-      const steel = 0.74 + 0.1 * b + 0.04 * f, r = 0.7 + 0.3 * f;
-      g.C[i * 3] = steel + (1.05 * r - steel) * mk; g.C[i * 3 + 1] = steel + (0.58 * r - steel) * mk; g.C[i * 3 + 2] = steel + (0.34 * r - steel) * mk;
-      g.H[i] = 0.45 + 0.04 * b + mk * (0.25 + 0.3 * f) - 0.25 * MG.ss((pit(u, v) - 0.72) / 0.08) * mk;
-      g.P[i] = 1 - 0.85 * mk;
+      const b = b1(u, v), f = fine(u, v), mk = MG.cl(MG.ss((m(u, v) + 0.55 * (m2(u, v) - 0.5) - 0.47) / 0.16) + 0.6 * MG.ss((sp(u, v) - 0.7) / 0.1));
+      const steel = 0.8 + 0.08 * b + 0.04 * f, r = 0.78 + 0.22 * f;
+      g.C[i * 3] = steel + (0.98 * r - steel) * mk; g.C[i * 3 + 1] = steel + (0.62 * r - steel) * mk; g.C[i * 3 + 2] = steel + (0.44 * r - steel) * mk;
+      g.H[i] = 0.45 + 0.03 * b + mk * (0.08 + 0.14 * f);
+      g.P[i] = 1 - 0.8 * mk;
     });
   },
   foil(g) {
@@ -314,39 +308,39 @@ const MAT_GEN = {
     });
   },
   slate(g) {
-    // flaking layers: plates a step apart, split along their edges
-    const layers = g.fbm(2, 9, 5), C = g.cells(4, g.rnd, 0.9), o = {}, fine = g.noise(90, 90);
+    // flaking layers: flat plates a step above one another (terraces of a slow noise), each step's edge chipped
+    const L = g.fbm(3, 3, 5), chip = g.noise(48, 48), fine = g.noise(120, 120), streak = g.noise(4, 60);
     g.each((i, u, v) => {
-      C(u, v, o);
-      const st = Math.floor(MG.hash(o.id, 4, 4) * 3) / 3, l = layers(u, v), e = (o.d2 - o.d1) * 4;
-      let a = 0.78 + 0.14 * l + 0.06 * MG.hash(o.id, 5, 4) + 0.03 * fine(u, v), h = 0.25 + 0.4 * st + 0.3 * l;
-      if (e < 0.03) { a *= 0.62; h = 0; }
-      g.A[i] = a; g.H[i] = h;
+      const t = L(u, v) * 6 + 0.25 * (chip(u, v) - 0.5), st = Math.floor(t), fr = t - st, f = fine(u, v);
+      g.H[i] = (st + MG.ss(fr / 0.14)) / 6 + 0.03 * f;
+      g.A[i] = (0.84 + 0.07 * MG.hash(st, 3, 4) + 0.04 * (f - 0.5) + 0.04 * (streak(u, v) - 0.5)) * (fr < 0.1 ? 0.92 + 0.8 * fr : 1);
     });
   },
   basalt(g) {
-    const r = g.fbm(6, 6, 5), C = g.cells(6, g.rnd, 0.9), o = {};
+    // dark, rough and grainy, a few thin fissures
+    const rd = g.ridge(6, 6, 4, g.rnd), m = g.fbm(4, 4, 4), sp = g.noise(140, 140), C = g.cells(4, g.rnd, 0.9), o = {};
     g.each((i, u, v) => {
       C(u, v, o);
-      const a = r(u, v), e = (o.d2 - o.d1) * 6;
-      g.A[i] = (0.8 + 0.16 * a) * (e < 0.05 ? 0.62 : 1); g.H[i] = e < 0.05 ? 0.1 : 0.45 + 0.35 * a;
+      const e = (o.d2 - o.d1) * 4, crack = e < 0.02 ? 1 - e / 0.02 : 0, r = rd(u, v), s2 = sp(u, v);
+      g.A[i] = (0.84 + 0.08 * m(u, v) + 0.1 * (s2 - 0.5) + 0.06 * r) * (1 - 0.16 * crack);
+      g.H[i] = 0.3 + 0.4 * r + 0.15 * m(u, v) + 0.08 * s2 - 0.22 * crack;
     });
-    g.pits(320, 0.8, 2.6, 0.5, 0.6);
   },
   rock(g) {
-    // rough rock: ridged crags, cracks between, the low places darker
-    const rd = g.ridge(4, 4, 5, g.rnd), m = g.fbm(3, 3, 4), C = g.cells(3, g.rnd, 0.9), o = {};
+    // craggy rock: ridged relief, the low places a touch darker, a few thin cracks (no outlines)
+    const rd = g.ridge(5, 5, 5, g.rnd), m = g.fbm(3, 3, 4), fine = g.noise(110, 110), C = g.cells(4, g.rnd, 0.9), o = {};
     g.each((i, u, v) => {
       C(u, v, o);
-      const e = (o.d2 - o.d1) * 3, crack = e < 0.035 ? 1 - e / 0.035 : 0;
-      const h = 0.25 + 0.6 * rd(u, v) + 0.15 * m(u, v) - 0.5 * crack;
-      g.H[i] = h; g.A[i] = (0.66 + 0.34 * MG.cl(h)) * (1 - 0.3 * crack);
+      const e = (o.d2 - o.d1) * 4, crack = e < 0.018 ? 1 - e / 0.018 : 0, f = fine(u, v);
+      const h = 0.2 + 0.55 * rd(u, v) + 0.2 * m(u, v) + 0.05 * f - 0.2 * crack;
+      g.H[i] = h; g.A[i] = (0.8 + 0.18 * MG.cl(h) + 0.04 * (f - 0.5)) * (1 - 0.14 * crack);
     });
   },
   limestone(g) {
-    const m = g.fbm(4, 4, 5), w = g.fbm(3, 3, 3);
-    g.each((i, u, v) => { const a = m(u, v), b = Math.sin(2 * Math.PI * (v * 6 + 0.7 * w(u, v))); g.A[i] = 0.9 + 0.06 * a + 0.025 * b; g.H[i] = 0.5 + 0.12 * a + 0.04 * b; });
-    g.pits(1100, 0.5, 1.8, 0.3, 0.8);
+    // pale, soft clouds, faint beds, fine pores
+    const m = g.fbm(4, 4, 5), w = g.fbm(3, 3, 3), fine = g.noise(150, 150);
+    g.each((i, u, v) => { const a = m(u, v), b = Math.sin(2 * Math.PI * (v * 5 + 0.7 * w(u, v))), f = fine(u, v); g.A[i] = 0.92 + 0.05 * a + 0.02 * b + 0.03 * (f - 0.5); g.H[i] = 0.5 + 0.1 * a + 0.03 * b + 0.07 * f; });
+    g.pits(320, 0.4, 1.2, 0.14, 0.9);
   },
   sandstone(g) {
     // strata along it, a little wavy, gritty
@@ -354,7 +348,7 @@ const MAT_GEN = {
     g.each((i, u, v) => {
       const t = v * 9 + w(u, v) * 1.7, band = Math.sin(2 * Math.PI * t), band2 = Math.sin(2 * Math.PI * t * 3), f = grain(u, v);
       g.A[i] = 0.84 + 0.07 * band + 0.03 * band2 + 0.08 * (f - 0.5) + 0.04 * (grain2(u, v) - 0.5);
-      g.H[i] = 0.5 + 0.14 * band + 0.04 * band2 + 0.12 * f;
+      g.H[i] = 0.5 + 0.07 * band + 0.03 * band2 + 0.12 * f;
     });
   },
   pebble(g) {
@@ -401,8 +395,8 @@ const MAT_GEN = {
     const grain = g.noise(160, 160), grain2 = g.noise(80, 80), w = g.fbm(2, 4, 4);
     g.each((i, u, v) => {
       const t = v * 7 + w(u, v) * 1.5 + 0.12 * Math.sin(2 * Math.PI * u * 2), r = t - Math.floor(t), prof = r < 0.72 ? r / 0.72 : (1 - r) / 0.28, f = grain(u, v);
-      g.A[i] = 0.9 + 0.05 * prof + 0.08 * (f - 0.5) + 0.04 * (grain2(u, v) - 0.5);
-      g.H[i] = 0.35 * MG.ss(prof) + 0.14 * f;
+      g.A[i] = 0.92 + 0.025 * prof + 0.08 * (f - 0.5) + 0.04 * (grain2(u, v) - 0.5);
+      g.H[i] = 0.14 * MG.ss(prof) + 0.16 * f;
     });
   },
   snow(g) {
@@ -418,38 +412,39 @@ const MAT_GEN = {
     });
   },
   glacier(g) {
+    // smooth glossy ice, a soft cloud in it, thin cracks
     const C = g.cells(3, g.rnd, 0.9), o = {}, m = g.fbm(3, 3, 5), fine = g.noise(64, 64);
     g.each((i, u, v) => {
       C(u, v, o);
-      const e = (o.d2 - o.d1) * 3, crack = e < 0.04 ? 1 - e / 0.04 : 0, a = m(u, v);
-      g.A[i] = (0.84 + 0.14 * a + 0.03 * fine(u, v)) * (1 - 0.32 * crack); g.H[i] = 0.5 + 0.22 * a - 0.45 * crack;
-      g.P[i] = 1 - 0.5 * crack;
+      const e = (o.d2 - o.d1) * 3, crack = e < 0.016 ? 1 - e / 0.016 : 0, a = m(u, v);
+      g.A[i] = (0.9 + 0.08 * a + 0.02 * fine(u, v)) * (1 - 0.14 * crack); g.H[i] = 0.5 + 0.12 * a - 0.22 * crack;
+      g.P[i] = 1 - 0.4 * crack;
     });
   },
   mud(g) {
-    // lumps, with wet, smooth puddles between them
-    const m = g.fbm(4, 4, 5), lumps = g.fbm(10, 10, 3);
+    // soft lumps, with wet, smooth puddles between them (a little darker, shinier)
+    const m = g.fbm(4, 4, 5), lumps = g.fbm(10, 10, 3), fine = g.noise(90, 90);
     g.each((i, u, v) => {
-      const pu = MG.ss((m(u, v) - 0.56) / 0.08), l = lumps(u, v);
-      g.A[i] = (0.78 + 0.14 * l) * (1 - 0.2 * pu); g.H[i] = 0.35 + (0.4 * l + 0.25) * (1 - pu); g.P[i] = 0.25 + 0.75 * pu;
+      const pu = MG.ss((m(u, v) - 0.56) / 0.14), l = lumps(u, v);
+      g.A[i] = (0.86 + 0.1 * l + 0.03 * (fine(u, v) - 0.5)) * (1 - 0.1 * pu); g.H[i] = 0.42 + (0.3 * l + 0.08 * fine(u, v)) * (1 - pu); g.P[i] = 0.25 + 0.75 * pu;
     });
   },
   ground(g) {
-    const m = g.fbm(4, 4, 5), grit = g.noise(100, 100), C = g.cells(5, g.rnd, 0.9), o = {};
+    // dirt: a soft mottle, grit, small stones
+    const m = g.fbm(4, 4, 5), grit = g.noise(110, 110), grit2 = g.noise(220, 220);
     g.each((i, u, v) => {
-      C(u, v, o);
-      const e = (o.d2 - o.d1) * 5, crack = e < 0.025 ? 1 - e / 0.025 : 0, a = m(u, v);
-      g.A[i] = (0.8 + 0.13 * a + 0.07 * (grit(u, v) - 0.5)) * (1 - 0.25 * crack); g.H[i] = 0.4 + 0.25 * a + 0.1 * grit(u, v) - 0.3 * crack;
+      const a = m(u, v), gr = grit(u, v);
+      g.A[i] = 0.84 + 0.1 * a + 0.07 * (gr - 0.5) + 0.03 * (grit2(u, v) - 0.5); g.H[i] = 0.4 + 0.22 * a + 0.12 * gr;
     });
-    g.stones(130, 1.4, 3.4, 0.9, 1.06, 0.6);
+    g.stones(110, 0.8, 2.2, 0.9, 1.06, 0.4);
   },
   salt(g) {
-    // a dry crust: flat plates with ridges thrown up along their edges
-    const C = g.cells(5, g.rnd, 0.9), o = {}, fine = g.noise(90, 90);
+    // a dry crust: flat plates, thin ridges thrown up along their edges, crystalline grit
+    const C = g.cells(5, g.rnd, 0.9), o = {}, fine = g.noise(110, 110), m = g.fbm(3, 3, 3);
     g.each((i, u, v) => {
       C(u, v, o);
-      const e = (o.d2 - o.d1) * 5, rg = MG.ss(1 - e / 0.12), f = fine(u, v);
-      g.A[i] = 0.93 + 0.05 * f + 0.04 * rg; g.H[i] = 0.3 + 0.65 * rg + 0.08 * f;
+      const e = (o.d2 - o.d1) * 5, rg = MG.ss(1 - e / 0.06), f = fine(u, v);
+      g.A[i] = 0.95 + 0.03 * f + 0.03 * rg + 0.02 * (m(u, v) - 0.5); g.H[i] = 0.4 + 0.32 * rg + 0.1 * f;
     });
   },
   plaster(g) {
@@ -471,12 +466,12 @@ const MAT_GEN = {
   },
   leather(g) {
     // pebbled grain, and a few creases
-    const C = g.cells(26, g.rnd, 0.95), o = {}, cr = g.fbm(3, 5, 4);
+    const C = g.cells(40, g.rnd, 0.95), o = {}, cr = g.fbm(3, 5, 4);
     g.each((i, u, v) => {
       C(u, v, o);
-      const e = (o.d2 - o.d1) * 26, n = cr(u, v), crease = MG.ss((0.035 - Math.abs(n - 0.5)) / 0.035);
-      g.H[i] = MG.ss(e / 0.5) * 0.6 + 0.4 - 0.45 * crease;
-      g.A[i] = (0.84 + 0.08 * MG.hash(o.id, 8, 1)) * (1 - 0.22 * crease) * (0.94 + 0.06 * MG.ss(e / 0.5));
+      const e = (o.d2 - o.d1) * 40, n = cr(u, v), crease = MG.ss((0.02 - Math.abs(n - 0.5)) / 0.02);
+      g.H[i] = MG.ss(e / 0.5) * 0.5 + 0.5 - 0.15 * crease;
+      g.A[i] = (0.9 + 0.05 * MG.hash(o.id, 8, 1)) * (1 - 0.06 * crease) * (0.95 + 0.05 * MG.ss(e / 0.5));
     });
   },
   rubber(g) {
@@ -514,10 +509,10 @@ const MAT_GEN = {
   },
   lava(g) {
     // dark rock plates, the cracks between them glowing (g.E)
-    const C = g.cells(4, g.rnd, 0.9), o = {}, rock = g.fbm(8, 8, 5), fl = g.noise(32, 32);
+    const C = g.cells(3, g.rnd, 0.9), o = {}, rock = g.fbm(8, 8, 5), fl = g.noise(32, 32);
     g.each((i, u, v) => {
       C(u, v, o);
-      const e = (o.d2 - o.d1) * 4, cr = MG.ss(1 - e / 0.1), r = rock(u, v);
+      const e = (o.d2 - o.d1) * 4, cr = MG.ss(1 - e / 0.055), r = rock(u, v);
       g.A[i] = 0.24 + 0.16 * r + 0.75 * cr; g.H[i] = (1 - cr) * (0.55 + 0.35 * r);
       g.E[i] = Math.pow(cr, 1.4) * (0.75 + 0.25 * fl(u, v));
     });

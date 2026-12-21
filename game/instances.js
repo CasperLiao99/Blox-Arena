@@ -1,70 +1,396 @@
 /* =====================================================================
    instances.js — Roblox Studio's objects inside a part (their ask,
    2026-12-18: "add BillboardGui and SurfaceGui or like proximityprompt any
-   other like roblox studio so I can edit lobby or any other map"). A part
+   other like roblox studio so I can edit lobby or any other map"), and
+   every UI object Roblox Studio has (their ask, 2026-12-21: "add every UI
+   roblox studio have ... ZIndex, size with Scale and Offset", the
+   TextLabel's and the Frame's properties as their screenshots). A part
    keeps them in its properties (its 13th entry's k: a list), so they move,
    copy, paste, undo, go to everyone editing and get published with it
-   (studio.js; server.js sdKids checks them the same way, from the schema
-   below). Each: { i: its id, c: its class, n: its Name, its properties };
-   a GUI's TextLabels and Frames in its own k.
-     SurfaceGui       drawn on one face of its part. Light Influence 0: it
-                      glows (as the lobby's signs), 1: lit as its part is
-     BillboardGui     over its part, turned to the camera: Size and Offset in
-                      studs (the Studio's units), Always On Top, Max Distance
-     TextLabel        in a GUI: its text always fits its box, wrapped at the
-                      spaces (Roblox's TextScaled); Position and Size as
-                      Roblox's Scale (0 to 1 of the GUI); background, outline
-     Frame            in a GUI: a box of colour
-     ProximityPrompt  near its part, the use key (E; on a phone, a tap on it)
-                      does its Action. There are no scripts here, so the
-                      Action is one of the game's: the Avatar Editor, the
-                      Shooting Range, back to the Lobby, a Teleport onto a part
-                      by its Name, a Message, a page of the website. Trigger:
-                      the key, or walking into the part (the range door's)
+   (studio.js); the map's ScreenGuis are kept in its StarterGui (an item of
+   its own: studio.js sdIsUi). Each: { i: its id, c: its class, n: its
+   Name, its properties (only those not at their default), k: what's in it }.
+     SurfaceGui       drawn on one face of its part (Pixels Per Stud: how
+                      big a pixel of it is; Light Influence 0: it glows)
+     BillboardGui     over its part, turned to the camera (Size in studs)
+     ScreenGui        on the player's screen (in the StarterGui)
+     GUI objects      Frame, TextLabel, TextButton, TextBox, ImageLabel,
+                      ImageButton, ScrollingFrame, CanvasGroup,
+                      ViewportFrame, VideoFrame: in a GUI or in each other,
+                      laid out as Roblox's (UDim2 Position and Size: Scale
+                      of what they're in and Offset in pixels; AnchorPoint,
+                      Rotation, ZIndex, Visible, ClipsDescendants...)
+     UI modifiers     UICorner, UIStroke, UIGradient, UIPadding, UIScale,
+                      UIListLayout, UIGridLayout, UITableLayout,
+                      UIPageLayout, UIAspectRatioConstraint,
+                      UISizeConstraint, UITextSizeConstraint, UIFlexItem
+     ProximityPrompt  near its part, its key does its Action (the game's
+                      own: there are no scripts), shown on the part as
+                      Roblox's is
      PointLight       a light at its part's middle (the first 12 of a map)
+   server.js checks them with this file's own code (between the SHARED
+   marks) and schema (between the SCHEMA marks), read from here.
    ===================================================================== */
 'use strict';
 
-/* each class: in (what it goes in: a part, or those GUIs), p: [key, type, options, default] (num and v2/v3: [min, max,
-   decimal places]; text: its longest; enum: its values). Kept plain JSON between the marks: server.js reads it */
-const INST_SCHEMA = /*SCHEMA*/{
-  "SurfaceGui": { "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["li", "num", [0, 1, 2], 0], ["on", "bool", 0, true]] },
-  "BillboardGui": { "in": ["part"], "p": [["sz", "v2", [0.1, 60, 3], [4, 1.5]], ["off", "v3", [-60, 60, 3], [0, 2, 0]], ["top", "bool", 0, false], ["far", "num", [0, 2000, 1], 0], ["on", "bool", 0, true]] },
-  "TextLabel": { "in": ["SurfaceGui", "BillboardGui"], "p": [["t", "text", 200, "Label"], ["tc", "col", 0, "#ffffff"], ["f", "enum", ["fredoka", "montserrat", "inter"], "fredoka"], ["b", "bool", 0, true], ["xa", "enum", ["c", "l", "r"], "c"], ["sc", "col", 0, "#000000"], ["st", "num", [0, 1, 2], 1], ["bg", "col", 0, "#151a24"], ["bt", "num", [0, 1, 2], 0], ["pos", "v2", [-1, 2, 3], [0, 0]], ["size", "v2", [0, 2, 3], [1, 1]], ["on", "bool", 0, true]] },
-  "Frame": { "in": ["SurfaceGui", "BillboardGui"], "p": [["bg", "col", 0, "#151a24"], ["bt", "num", [0, 1, 2], 0], ["pos", "v2", [-1, 2, 3], [0, 0]], ["size", "v2", [0, 2, 3], [1, 1]], ["on", "bool", 0, true]] },
-  "ProximityPrompt": { "in": ["part"], "p": [["at", "text", 40, "Interact"], ["ot", "text", 40, ""], ["act", "enum", ["none", "avatar", "range", "lobby", "tp", "msg", "page"], "none"], ["arg", "text", 120, ""], ["trig", "enum", ["key", "touch"], "key"], ["hold", "num", [0, 10, 2], 0], ["dist", "num", [0.5, 60, 2], 5], ["on", "bool", 0, true]] },
-  "PointLight": { "in": ["part"], "p": [["col", "col", 0, "#fff1d6"], ["br", "num", [0, 10, 2], 1], ["rg", "num", [0.5, 40, 2], 8], ["on", "bool", 0, true]] }
-}/*END*/;
-const INST_MAX = 16;            // objects in a part, or in a GUI
-const INST_LIGHTS = 12;         // a map's PointLights that shine (each one costs every lit surface a little)
-const INST_PPU = 100;           // a GUI's pixels a unit (two studs; fewer on a big one)
-const INST_FONTS = { fredoka: 'Fredoka, Inter, sans-serif', montserrat: 'Montserrat, Inter, sans-serif', inter: 'Inter, sans-serif' };
-const INST_GUIS = ['SurfaceGui', 'BillboardGui'];
-/* how the Studio shows them: the icon (studioui.js SDU_ICONS), what it's for, each property's label, its group (Roblox's
-   Data, Appearance, Text, Behavior, Transform), a tip, an enum's names */
-const INST_UI = {
-  SurfaceGui: { ic: 'sgui', tip: 'Drawn on one face of its part: put TextLabels and Frames in it', p: {
-    face: ['Face', 'Data', 'Which side of the part it\'s on', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]],
-    li: ['Light Influence', 'Appearance', '0: it glows, as the lobby\'s signs; 1: lit as its part is'], on: ['Enabled', 'Behavior'] } },
-  BillboardGui: { ic: 'bgui', tip: 'Floats over its part, turned to the camera: put TextLabels and Frames in it', p: {
-    sz: ['Size', 'Data', 'How wide and tall, in studs'], off: ['Offset', 'Data', 'From the middle of its part, in studs (X, Y, Z)'],
-    top: ['Always On Top', 'Behavior', 'Seen through walls'], far: ['Max Distance', 'Behavior', 'Not seen from further away than this many studs (0: from anywhere)'], on: ['Enabled', 'Behavior'] } },
-  TextLabel: { ic: 'tlabel', tip: 'Text in a GUI: it always fits its box', p: {
-    t: ['Text', 'Text'], tc: ['Text Color', 'Text'], f: ['Font', 'Text', '', [['fredoka', 'Fredoka'], ['montserrat', 'Montserrat'], ['inter', 'Inter']]], b: ['Bold', 'Text'],
-    xa: ['Text X Alignment', 'Text', '', [['c', 'Center'], ['l', 'Left'], ['r', 'Right']]], sc: ['Text Stroke Color', 'Text', 'The outline round the letters'],
-    st: ['Text Stroke Transparency', 'Text', '1: no outline, 0: a solid one'], bg: ['Background Color', 'Appearance'], bt: ['Background Transparency', 'Appearance', '1: no background'],
-    pos: ['Position', 'Transform', 'Where its top-left corner is: 0 to 1 of the GUI (X, Y)'], size: ['Size', 'Transform', '0 to 1 of the GUI (X, Y)'], on: ['Visible', 'Behavior'] } },
-  Frame: { ic: 'frame', tip: 'A box of colour in a GUI (a stripe, a plate)', p: {
-    bg: ['Background Color', 'Appearance'], bt: ['Background Transparency', 'Appearance'], pos: ['Position', 'Transform', 'Its top-left corner: 0 to 1 of the GUI (X, Y)'],
-    size: ['Size', 'Transform', '0 to 1 of the GUI (X, Y)'], on: ['Visible', 'Behavior'] } },
-  ProximityPrompt: { ic: 'prompt', tip: 'Near its part, the use key (E) does its Action', p: {
-    at: ['Action Text', 'Data', 'What the prompt says it does'], ot: ['Object Text', 'Data', 'What it\'s on (shown smaller)'],
-    act: ['Action', 'Behavior', 'What it does (there are no scripts: the game\'s own)', [['none', 'Nothing'], ['avatar', 'Avatar Editor'], ['range', 'Shooting Range'], ['lobby', 'Back to the Lobby'], ['tp', 'Teleport'], ['msg', 'Message'], ['page', 'Website page']]],
-    arg: ['Target', 'Behavior'], trig: ['Trigger', 'Behavior', '', [['key', 'The use key (E)'], ['touch', 'Walking into the part']]],
-    hold: ['Hold Duration', 'Behavior', 'Seconds the key is held (0: a press)'], dist: ['Max Activation Distance', 'Behavior', 'How near, in studs, from the middle of its part'], on: ['Enabled', 'Behavior'] } },
-  PointLight: { ic: 'bulb', tip: 'A light at its part\'s middle', p: {
-    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs'], on: ['Enabled', 'Behavior'] } }
+/*SHARED*/
+const INST_MAX = 50;              // objects in one part, one GUI or one GUI object (its own, not deeper)
+const INST_ALL = 400;             // objects in one part (or the StarterGui), however deep
+const INST_DEPTH = 12;            // how deep they go in each other
+/** an Image (an ImageLabel's, a Texture's, a Decal's): one of the game's pictures by name, or one uploaded in the Map Studio by
+    its id (server.js texup: 16 hex), as Roblox's asset ids */
+const INST_IMG_BUILTIN = ['none', 'star', 'heart', 'cube', 'skull', 'arrow', 'check', 'cross', 'circle', 'square', 'gear', 'trophy', 'coin', 'play', 'home', 'user', 'lock', 'bolt', 'flag', 'crown'];
+/** the schema made whole: each class's bases (b) put in, its own properties over them, the common ones (Tags, Attributes)
+    on every class, "@gui" / "@obj" in its "in" made the class names of that kind (t) */
+function instExpand(S) {
+  const B = S.$ || {};
+  delete S.$;
+  const put = (p, e) => { const i = p.findIndex(x => x[0] === e[0]); if (i >= 0) p[i] = e; else p.push(e); };
+  for (const c of Object.keys(S)) {
+    const s = S[c], p = [];
+    for (const b of (s.b || []).concat('all')) for (const e of B[b] || []) put(p, e);
+    for (const e of s.p || []) put(p, e);
+    s.p = p;
+  }
+  const of = t => Object.keys(S).filter(c => S[c].t === t);
+  for (const c of Object.keys(S)) S[c].in = [].concat(...S[c].in.map(x => (x[0] === '@' ? of(x.slice(1)) : [x])));
+  return S;
+}
+const instNum = (v, o) => { const p = 10 ** o[2]; return Math.round((v < o[0] ? o[0] : v > o[1] ? o[1] : v) * p) / p; };
+const instOff = v => Math.round(v < -1e5 ? -1e5 : v > 1e5 ? 1e5 : v);
+const instTxt = (v, n) => v.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').slice(0, n);
+/** a sequence (Roblox's ColorSequence, NumberSequence): [[time 0-1, value]...], time 0 first and 1 last */
+function instSeq(v, ok, def) {
+  if (!Array.isArray(v) || v.length < 2 || v.length > 20) return def.map(x => x.slice());
+  const out = [];
+  for (const e of v) {
+    if (!Array.isArray(e) || e.length !== 2 || typeof e[0] !== 'number' || !Number.isFinite(e[0])) return def.map(x => x.slice());
+    const val = ok(e[1]);
+    if (val === undefined) return def.map(x => x.slice());
+    out.push([instNum(e[0], [0, 1, 3]), val]);
+  }
+  out.sort((a, b) => a[0] - b[0]);
+  out[0][0] = 0; out[out.length - 1][0] = 1;
+  return out;
+}
+/** one property as it's kept: v if it's good, else its default */
+function instVal(v, ty, op, def) {
+  switch (ty) {
+    case 'num': return typeof v === 'number' && Number.isFinite(v) ? instNum(v, op) : def;
+    case 'bool': return typeof v === 'boolean' ? v : v === 1 ? true : v === 0 ? false : def;
+    case 'col': return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : def;
+    case 'enum': return op.includes(v) ? v : def;
+    case 'text': return typeof v === 'string' ? instTxt(v, op) : def;
+    case 'img': return typeof v === 'string' && (INST_IMG_BUILTIN.includes(v) || /^[a-f0-9]{16}$/.test(v)) ? v : def;
+    case 'v2': case 'v3': {
+      const n = ty === 'v2' ? 2 : 3;
+      return Array.isArray(v) && v.length === n && v.every(x => typeof x === 'number' && Number.isFinite(x)) ? v.map(x => instNum(x, op)) : def.slice();
+    }
+    // (UDim2: X Scale, X Offset, Y Scale, Y Offset, the offsets whole pixels. One kept as two numbers, before 2026-12-21: its
+    // Scales, no Offset)
+    case 'u2': {
+      if (!Array.isArray(v) || !v.every(x => typeof x === 'number' && Number.isFinite(x))) return def.slice();
+      if (v.length === 2) return [instNum(v[0], op), 0, instNum(v[1], op), 0];
+      return v.length === 4 ? [instNum(v[0], op), instOff(v[1]), instNum(v[2], op), instOff(v[3])] : def.slice();
+    }
+    case 'ud': return Array.isArray(v) && v.length === 2 && v.every(x => typeof x === 'number' && Number.isFinite(x)) ? [instNum(v[0], op), instOff(v[1])] : def.slice();
+    case 'tags': {
+      if (!Array.isArray(v)) return def.slice();
+      const out = [];
+      for (const t of v) { if (typeof t !== 'string') continue; const s = instTxt(t, 50).trim(); if (s && !out.includes(s) && out.length < 20) out.push(s); }
+      return out;
+    }
+    // (Attributes: a name each (letters, digits, _; not RBX...), a string, a number, true / false, a Color3 { c } or a Vector3 { v })
+    case 'attrs': {
+      const out = {};
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+      let n = 0;
+      for (const [k, x] of Object.entries(v)) {
+        if (n >= 32 || !/^[A-Za-z_][A-Za-z0-9_]{0,49}$/.test(k) || /^RBX/i.test(k)) continue;
+        let y;
+        if (typeof x === 'string') y = instTxt(x, 200);
+        else if (typeof x === 'number' && Number.isFinite(x)) y = x;
+        else if (typeof x === 'boolean') y = x;
+        else if (x && typeof x === 'object' && typeof x.c === 'string' && /^#[0-9a-f]{6}$/i.test(x.c)) y = { c: x.c.toLowerCase() };
+        else if (x && typeof x === 'object' && Array.isArray(x.v) && x.v.length === 3 && x.v.every(q => typeof q === 'number' && Number.isFinite(q))) y = { v: x.v.slice() };
+        else continue;
+        out[k] = y; n++;
+      }
+      return out;
+    }
+    case 'cseq': return instSeq(v, c => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : undefined), def);
+    case 'nseq': return instSeq(v, x => (typeof x === 'number' && Number.isFinite(x) ? instNum(x, [0, 1, 3]) : undefined), def);
+  }
+  return def;
+}
+/** the checker for schema S: clean(o, inside, ids, pack, cnt) an object as it's kept (pack: only what's not its default, as
+    it's stored; else every property, as it's drawn), null if it can't go there; list(list, inside, pack) a list of them */
+function instCleanWith(S) {
+  const holds = c => S[c] && (S[c].t === 'gui' || S[c].t === 'obj');
+  const same = (a, b) => (a !== null && typeof a === 'object' ? JSON.stringify(a) === JSON.stringify(b) : a === b);
+  function clean(o, inside, ids, pack, cnt, depth) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    const s = S[o.c];
+    if (!s || !s.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,10}$/i.test(o.i) || (ids && ids.has(o.i))) return null;
+    if (cnt) { if (cnt.n >= INST_ALL) return null; cnt.n++; }
+    if (ids) ids.add(o.i);
+    const out = { i: o.i, c: o.c };
+    if (typeof o.n === 'string') { const n = instTxt(o.n, 32).trim(); if (n) out.n = n; }
+    for (const [k, ty, op, def] of s.p) {
+      const d = Array.isArray(def) ? def.slice() : def && typeof def === 'object' ? {} : def, v = instVal(o[k], ty, op, d);
+      if (!pack || !same(v, def)) out[k] = v;
+    }
+    if (holds(o.c) && Array.isArray(o.k) && (depth || 0) < INST_DEPTH) {
+      const mine = new Set(), kids = o.k.slice(0, INST_MAX).map(x => clean(x, o.c, mine, pack, cnt, (depth || 0) + 1)).filter(Boolean);
+      if (kids.length) out.k = kids;
+    }
+    return out;
+  }
+  function list(l, inside, pack) {
+    const ids = new Set(), cnt = { n: 0 };
+    return Array.isArray(l) ? l.slice(0, INST_MAX).map(x => clean(x, inside || 'part', ids, pack, cnt, 0)).filter(Boolean) : [];
+  }
+  return { clean, list };
+}
+/*SHAREDEND*/
+
+/* each class: t its kind (gui: holds GUI objects; obj: a GUI object; mod: a UI modifier; part: in a part), in: what it goes
+   in ('part', 'sgui' the StarterGui, a class, "@gui" / "@obj" any of that kind), b: the bases it has, p: [key, type,
+   options, default] (num, v2, v3: [min, max, decimal places]; u2 (UDim2), ud (UDim): its Scale's; text: its longest; enum:
+   its values). Kept plain JSON between the marks: server.js reads it */
+const INST_SCHEMA = instExpand(/*SCHEMA*/{
+  "$": {
+    "all": [["tags", "tags", 0, []], ["attrs", "attrs", 0, {}]],
+    "gui": [["bg", "col", 0, "#151a24"], ["bt", "num", [0, 1, 2], 0], ["bc", "col", 0, "#1b2a35"], ["bm", "enum", ["o", "m", "i"], "o"], ["bs", "num", [0, 100, 0], 0],
+      ["sio", "text", 40, ""], ["on", "bool", 0, true], ["z", "num", [-1000, 1000, 0], 1], ["lo", "num", [-99999, 99999, 0], 0],
+      ["act", "bool", 0, false], ["clip", "bool", 0, false], ["ia", "bool", 0, true], ["al", "bool", 0, true], ["rlt", "text", 60, ""],
+      ["nsd", "text", 40, ""], ["nsl", "text", 40, ""], ["nsr", "text", 40, ""], ["nsu", "text", 40, ""], ["sel", "bool", 0, false], ["sg", "bool", 0, false], ["so", "num", [-99999, 99999, 0], 0],
+      ["ap", "v2", [0, 1, 3], [0, 0]], ["as", "enum", ["n", "x", "y", "xy"], "n"], ["pos", "u2", [-10, 10, 3], [0, 0, 0, 0]], ["rot", "num", [-360, 360, 2], 0],
+      ["size", "u2", [-10, 10, 3], [1, 0, 1, 0]], ["sct", "enum", ["xy", "xx", "yy"], "xy"]],
+    "txt": [["t", "text", 1000, "Label"], ["tc", "col", 0, "#ffffff"], ["f", "enum", ["fredoka", "montserrat", "inter", "arial", "garamond", "code", "cartoon"], "fredoka"], ["b", "bool", 0, true],
+      ["it", "bool", 0, false], ["lh", "num", [0.1, 3, 2], 1], ["mvg", "num", [-1, 100000, 0], -1], ["rt", "bool", 0, false], ["tsz", "num", [1, 200, 0], 14],
+      ["ts", "bool", 0, true], ["sc", "col", 0, "#000000"], ["st", "num", [0, 1, 2], 1], ["tt", "num", [0, 1, 2], 0], ["tr", "enum", ["n", "e", "w"], "n"],
+      ["tw", "bool", 0, true], ["xa", "enum", ["c", "l", "r"], "c"], ["ya", "enum", ["c", "t", "b"], "c"]],
+    "img": [["img", "img", 0, "none"],
+      ["ic", "col", 0, "#ffffff"], ["itr", "num", [0, 1, 2], 0], ["stp", "enum", ["stretch", "fit", "crop", "tile", "slice"], "stretch"], ["tls", "u2", [0, 10, 3], [1, 0, 1, 0]],
+      ["ssc", "num", [0.01, 100, 2], 1], ["rof", "v2", [0, 4096, 0], [0, 0]], ["rsz", "v2", [0, 4096, 0], [0, 0]], ["rsm", "enum", ["default", "pixelated"], "default"]],
+    "btn": [["abc", "bool", 0, true], ["mod", "bool", 0, false], ["sld", "bool", 0, false], ["sel", "bool", 0, true], ["act", "bool", 0, true]],
+    "lay": [["so", "enum", ["lo", "name"], "lo"], ["ha", "enum", ["l", "c", "r"], "l"], ["va", "enum", ["t", "c", "b"], "t"]]
+  },
+  "SurfaceGui": { "t": "gui", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["li", "num", [0, 1, 2], 0], ["bri", "num", [0, 100, 2], 1], ["top", "bool", 0, false],
+    ["sm", "enum", ["pps", "fixed"], "pps"], ["pps", "num", [1, 1000, 1], 50], ["cvs", "v2", [1, 4096, 0], [800, 600]], ["zib", "enum", ["sib", "glob"], "sib"], ["on", "bool", 0, true]] },
+  "BillboardGui": { "t": "gui", "in": ["part"], "p": [["sz", "v2", [0.1, 60, 3], [4, 1.5]], ["off", "v3", [-60, 60, 3], [0, 2, 0]], ["top", "bool", 0, false], ["far", "num", [0, 2000, 1], 0],
+    ["li", "num", [0, 1, 2], 0], ["bri", "num", [0, 100, 2], 1], ["clip", "bool", 0, true], ["zib", "enum", ["sib", "glob"], "sib"], ["on", "bool", 0, true]] },
+  "ScreenGui": { "t": "gui", "in": ["sgui"], "p": [["on", "bool", 0, true], ["dor", "num", [-999, 999, 0], 0], ["igi", "bool", 0, false], ["ros", "bool", 0, true],
+    ["cds", "bool", 0, true], ["sin", "enum", ["core", "device", "none"], "core"], ["zib", "enum", ["sib", "glob"], "sib"]] },
+  "Frame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [] },
+  "TextLabel": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "txt"], "p": [] },
+  "TextButton": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "txt", "btn"], "p": [["t", "text", 1000, "Button"]] },
+  "TextBox": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "txt"], "p": [["t", "text", 1000, ""], ["ph", "text", 200, ""], ["phc", "col", 0, "#b2b2b2"], ["ctf", "bool", 0, true],
+    ["ml", "bool", 0, false], ["te", "bool", 0, true], ["sel", "bool", 0, true], ["act", "bool", 0, true]] },
+  "ImageLabel": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "img"], "p": [] },
+  "ImageButton": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "img", "btn"], "p": [["hi", "img", 0, "none"],
+    ["pi", "img", 0, "none"]] },
+  "ScrollingFrame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["clip", "bool", 0, true], ["sel", "bool", 0, true], ["act", "bool", 0, true],
+    ["cvsz", "u2", [0, 100, 3], [0, 0, 2, 0]], ["cvp", "v2", [0, 100000, 0], [0, 0]], ["acs", "enum", ["n", "x", "y", "xy"], "n"], ["sdir", "enum", ["xy", "x", "y"], "xy"],
+    ["se", "bool", 0, true], ["sbt", "num", [0, 100, 0], 12], ["sbc", "col", 0, "#000000"], ["sbtr", "num", [0, 1, 2], 0], ["vsp", "enum", ["r", "l"], "r"], ["eb", "enum", ["wl", "al", "nv"], "wl"]] },
+  "CanvasGroup": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["gc", "col", 0, "#ffffff"], ["gt", "num", [0, 1, 2], 0]] },
+  "ViewportFrame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["amb", "col", 0, "#c8c8c8"], ["lc", "col", 0, "#8c8c8c"], ["ld", "v3", [-1, 1, 3], [-1, -1, -1]],
+    ["ic", "col", 0, "#ffffff"], ["itr", "num", [0, 1, 2], 0]] },
+  "VideoFrame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["vid", "text", 200, ""], ["lp", "bool", 0, false], ["pl", "bool", 0, false], ["vol", "num", [0, 10, 2], 1]] },
+  "UICorner": { "t": "mod", "in": ["@obj"], "p": [["cr", "ud", [0, 1, 3], [0, 8]]] },
+  "UIStroke": { "t": "mod", "in": ["@obj"], "p": [["asm", "enum", ["ctx", "border"], "ctx"], ["col", "col", 0, "#000000"], ["lj", "enum", ["round", "bevel", "miter"], "round"],
+    ["th", "num", [0, 100, 1], 1], ["tr", "num", [0, 1, 2], 0], ["on", "bool", 0, true]] },
+  "UIGradient": { "t": "mod", "in": ["@obj"], "p": [["cs", "cseq", 0, [[0, "#ffffff"], [1, "#ffffff"]]], ["off", "v2", [-1, 1, 3], [0, 0]], ["rot", "num", [-360, 360, 2], 0],
+    ["ns", "nseq", 0, [[0, 0], [1, 0]]], ["on", "bool", 0, true]] },
+  "UIPadding": { "t": "mod", "in": ["@gui", "@obj"], "p": [["pb", "ud", [-1, 1, 3], [0, 0]], ["pl", "ud", [-1, 1, 3], [0, 0]], ["pr", "ud", [-1, 1, 3], [0, 0]], ["pt", "ud", [-1, 1, 3], [0, 0]]] },
+  "UIScale": { "t": "mod", "in": ["@gui", "@obj"], "p": [["s", "num", [0, 100, 3], 1]] },
+  "UIListLayout": { "t": "mod", "in": ["@gui", "@obj"], "b": ["lay"], "p": [["fd", "enum", ["v", "h"], "v"], ["pad", "ud", [-1, 1, 3], [0, 0]], ["wr", "bool", 0, false],
+    ["hf", "enum", ["n", "fill", "sa", "sb", "se"], "n"], ["vf", "enum", ["n", "fill", "sa", "sb", "se"], "n"], ["ila", "enum", ["auto", "start", "center", "end", "stretch"], "auto"]] },
+  "UIGridLayout": { "t": "mod", "in": ["@gui", "@obj"], "b": ["lay"], "p": [["cs", "u2", [0, 10, 3], [0, 100, 0, 100]], ["cp", "u2", [0, 10, 3], [0, 5, 0, 5]], ["fd", "enum", ["h", "v"], "h"],
+    ["mc", "num", [0, 1000, 0], 0], ["sco", "enum", ["tl", "tr", "bl", "br"], "tl"]] },
+  "UITableLayout": { "t": "mod", "in": ["@gui", "@obj"], "b": ["lay"], "p": [["fd", "enum", ["v", "h"], "v"], ["fec", "bool", 0, false], ["fer", "bool", 0, false], ["ma", "enum", ["row", "col"], "row"],
+    ["pad", "u2", [0, 10, 3], [0, 0, 0, 0]]] },
+  "UIPageLayout": { "t": "mod", "in": ["@gui", "@obj"], "b": ["lay"], "p": [["ha", "enum", ["l", "c", "r"], "c"], ["va", "enum", ["t", "c", "b"], "c"], ["fd", "enum", ["h", "v"], "h"],
+    ["pad", "ud", [-1, 1, 3], [0, 0]], ["anim", "bool", 0, true], ["circ", "bool", 0, false], ["ed", "enum", ["out", "in", "inout"], "out"],
+    ["es", "enum", ["quad", "linear", "sine", "back", "quart", "quint", "bounce", "elastic", "exponential", "circular", "cubic"], "quad"], ["tt", "num", [0, 10, 2], 1],
+    ["gie", "bool", 0, true], ["swe", "bool", 0, true], ["tie", "bool", 0, true]] },
+  "UIAspectRatioConstraint": { "t": "mod", "in": ["@obj"], "p": [["ar", "num", [0.001, 1000, 3], 1], ["at", "enum", ["fit", "scale"], "fit"], ["da", "enum", ["w", "h"], "w"]] },
+  "UISizeConstraint": { "t": "mod", "in": ["@obj"], "p": [["mx", "v2", [0, 100000, 0], [100000, 100000]], ["mn", "v2", [0, 100000, 0], [0, 0]]] },
+  "UITextSizeConstraint": { "t": "mod", "in": ["@obj"], "p": [["mx", "num", [1, 200, 0], 100], ["mn", "num", [1, 200, 0], 1]] },
+  "UIFlexItem": { "t": "mod", "in": ["@obj"], "p": [["fm", "enum", ["n", "grow", "shrink", "fill", "custom"], "n"], ["gr", "num", [0, 100, 2], 0], ["sr", "num", [0, 100, 2], 0],
+    ["ila", "enum", ["auto", "start", "center", "end", "stretch"], "auto"]] },
+  "ProximityPrompt": { "t": "part", "in": ["part"], "p": [["at", "text", 40, "Interact"], ["ot", "text", 40, ""], ["act", "enum", ["none", "avatar", "range", "lobby", "tp", "msg", "page"], "none"], ["arg", "text", 120, ""],
+    ["trig", "enum", ["key", "touch"], "key"], ["kc", "enum", ["use", "E", "F", "R", "Q", "G", "T", "X", "Z", "C", "V", "B"], "use"], ["hold", "num", [0, 10, 2], 0], ["dist", "num", [0.5, 60, 2], 5],
+    ["rlos", "bool", 0, true], ["exc", "enum", ["one", "glob", "always"], "one"], ["cp", "bool", 0, true], ["sty", "enum", ["default", "custom"], "default"], ["uo", "v2", [-500, 500, 0], [0, 0]], ["on", "bool", 0, true]] },
+  "Texture": { "t": "part", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["tex", "img", 0, "none"], ["col", "col", 0, "#ffffff"], ["tr", "num", [0, 1, 2], 0],
+    ["ou", "num", [-10000, 10000, 3], 0], ["ov", "num", [-10000, 10000, 3], 0], ["su", "num", [0.01, 10000, 3], 2], ["sv", "num", [0.01, 10000, 3], 2], ["z", "num", [-1000, 1000, 0], 1]] },
+  "Decal": { "t": "part", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["tex", "img", 0, "none"], ["col", "col", 0, "#ffffff"], ["tr", "num", [0, 1, 2], 0], ["z", "num", [-1000, 1000, 0], 1]] },
+  "PointLight": { "t": "part", "in": ["part"], "p": [["col", "col", 0, "#fff1d6"], ["br", "num", [0, 10, 2], 1], ["rg", "num", [0.5, 40, 2], 8], ["sh", "bool", 0, false], ["on", "bool", 0, true]] }
+}/*END*/);
+const INST_K = instCleanWith(INST_SCHEMA);
+const INST_LIGHTS = 12;           // a map's PointLights that shine (each one costs every lit surface a little)
+const INST_PPU = 100;             // a GUI's canvas pixels a unit (two studs; fewer on a big one)
+const INST_STUD = 2;              // studs a unit (studio.js SD_STUD)
+const INST_FONTS = { fredoka: 'Fredoka, Inter, sans-serif', montserrat: 'Montserrat, Inter, sans-serif', inter: 'Inter, sans-serif', arial: 'Arial, Helvetica, sans-serif',
+  garamond: 'Garamond, Georgia, "Times New Roman", serif', code: 'Consolas, "Courier New", monospace', cartoon: '"Comic Sans MS", "Comic Neue", "Chalkboard SE", cursive' };
+const INST_GUIS = Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].t === 'gui');
+const INST_OBJS = Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].t === 'obj');
+const INST_MODS = Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].t === 'mod');
+const INST_TEXTS = ['TextLabel', 'TextButton', 'TextBox'];
+const INST_IMGS = ['ImageLabel', 'ImageButton'];
+const INST_LAYOUTS = ['UIListLayout', 'UIGridLayout', 'UITableLayout', 'UIPageLayout'];
+/** what an object holds: a GUI, a GUI object */
+const instHolds = c => !!INST_SCHEMA[c] && (INST_SCHEMA[c].t === 'gui' || INST_SCHEMA[c].t === 'obj');
+/** the game's own pictures for an ImageLabel's Image (there's no upload: Roblox's are asset ids), 24 x 24 */
+const INST_IMAGES = {
+  star: 'M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 20.9l1.6-7L2 9.2l7.1-.6z',
+  heart: 'M12 21s-8-5.2-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.8-8 11-8 11z',
+  cube: 'M12 2 3 7v10l9 5 9-5V7zm0 2.3L18.7 8 12 11.7 5.3 8zM5 9.7l6 3.3v6.7l-6-3.3zm8 10V13l6-3.3v6.7z',
+  skull: 'M12 2a9 9 0 0 0-9 9c0 3 1.5 5.2 4 6.4V21h3v-2h1v2h2v-2h1v2h3v-3.6c2.5-1.2 4-3.4 4-6.4a9 9 0 0 0-9-9zm-3.5 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
+  arrow: 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4z',
+  check: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
+  cross: 'M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z',
+  circle: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20z',
+  square: 'M3 3h18v18H3z',
+  gear: 'M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z',
+  trophy: 'M6 3h12v2h3v3a5 5 0 0 1-5 5h-.3A6 6 0 0 1 13 15.9V19h4v2H7v-2h4v-3.1A6 6 0 0 1 8.3 13H8a5 5 0 0 1-5-5V5h3zm0 4H5v1a3 3 0 0 0 1.3 2.5zm12 0v3.5A3 3 0 0 0 19 8V7z',
+  coin: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm-1 2h2v1.1a3 3 0 0 1 2 2.4h-2a1 1 0 0 0-2 .5c0 .5.4.8 1.2 1l.9.2c1.8.4 2.9 1.3 2.9 2.8a3 3 0 0 1-2 2.8V17h-2v-1.1A3 3 0 0 1 9 13.4h2a1 1 0 0 0 2-.4c0-.5-.4-.8-1.3-1l-.9-.2C9.1 11.4 8.1 10.5 8.1 9a2.9 2.9 0 0 1 2-2.8z',
+  play: 'M7 4v16l13-8z',
+  home: 'M12 3 2 11h3v9h5v-6h4v6h5v-9h3z',
+  user: 'M12 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 12c5 0 9 2.5 9 6v2H3v-2c0-3.5 4-6 9-6z',
+  lock: 'M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z',
+  bolt: 'M13 2 4 14h6l-1 8 9-12h-6z',
+  flag: 'M5 2h2v20H5zm3 1h11l-2.5 4.5L19 12H8z',
+  crown: 'M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z'
 };
+const INST_IMG_NAMES = Object.keys(INST_IMAGES);
+/* how the Studio shows them: the icon (studioui.js SDU_ICONS), what it's for, each property's label, its group (Roblox's
+   Data, Appearance, Text, Image, Behavior, Localization, Selection, Transform...), a tip, an enum's names. INST_LBL: the
+   GUI objects' shared ones (a class's own over them) */
+const INST_ENUM = {
+  img: [['none', 'None']].concat(INST_IMG_NAMES.map(k => [k, k[0].toUpperCase() + k.slice(1)])),
+  al3: [['l', 'Left'], ['c', 'Center'], ['r', 'Right']], va3: [['t', 'Top'], ['c', 'Center'], ['b', 'Bottom']],
+  auto: [['n', 'None'], ['x', 'X'], ['y', 'Y'], ['xy', 'XY']], so: [['lo', 'LayoutOrder'], ['name', 'Name']],
+  flex: [['n', 'None'], ['fill', 'Fill'], ['sa', 'SpaceAround'], ['sb', 'SpaceBetween'], ['se', 'SpaceEvenly']],
+  ila: [['auto', 'Automatic'], ['start', 'Start'], ['center', 'Center'], ['end', 'End'], ['stretch', 'Stretch']],
+  zib: [['sib', 'Sibling'], ['glob', 'Global']]
+};
+const INST_LBL = {
+  bg: ['BackgroundColor3', 'Appearance'], bt: ['BackgroundTransparency', 'Appearance', '1: no background'], bc: ['BorderColor3', 'Appearance'],
+  bm: ['BorderMode', 'Appearance', 'Where the border goes: round the outside, on the edge, or inside', [['o', 'Outline'], ['m', 'Middle'], ['i', 'Inset']]],
+  bs: ['BorderSizePixel', 'Appearance', 'How thick the border is, in pixels (0: none)'], sio: ['SelectionImageObject', 'Appearance', 'What shows round it when a controller selects it (an object\'s Name)'],
+  on: ['Visible', 'Appearance'], z: ['ZIndex', 'Appearance', 'Higher is drawn over lower, among what\'s in the same GUI object'],
+  lo: ['LayoutOrder', 'Data', 'Its place in a UIListLayout, a UIGridLayout... (lower first)'],
+  act: ['Active', 'Behavior'], clip: ['ClipsDescendants', 'Behavior', 'What\'s in it is cut off at its edges'], ia: ['Interactable', 'Behavior'],
+  al: ['AutoLocalize', 'Localization'], rlt: ['RootLocalizationTable', 'Localization'],
+  nsd: ['NextSelectionDown', 'Selection'], nsl: ['NextSelectionLeft', 'Selection'], nsr: ['NextSelectionRight', 'Selection'], nsu: ['NextSelectionUp', 'Selection'],
+  sel: ['Selectable', 'Selection'], sg: ['SelectionGroup', 'Selection'], so: ['SelectionOrder', 'Selection'],
+  ap: ['AnchorPoint', 'Transform', 'The point of it that Position puts (0, 0: its top left; 0.5, 0.5: its middle)'],
+  as: ['AutomaticSize', 'Transform', 'It grows to fit its text and what\'s in it', INST_ENUM.auto],
+  pos: ['Position', 'Transform', 'Where it is in what it\'s in: Scale (0 to 1 of it) and Offset (pixels), X then Y'],
+  rot: ['Rotation', 'Transform', 'Degrees, round its middle'], size: ['Size', 'Transform', 'Scale (0 to 1 of what it\'s in) and Offset (pixels), X then Y'],
+  sct: ['SizeConstraint', 'Transform', 'What its Scale is of', [['xy', 'RelativeXY'], ['xx', 'RelativeXX'], ['yy', 'RelativeYY']]],
+  t: ['Text', 'Text'], tc: ['TextColor3', 'Text'], f: ['Font', 'Text', '', [['fredoka', 'FredokaOne'], ['montserrat', 'Montserrat'], ['inter', 'Inter'], ['arial', 'Arial'], ['garamond', 'Garamond'], ['code', 'Code'], ['cartoon', 'Cartoon']]],
+  b: ['Bold', 'Text'], it: ['Italic', 'Text'], lh: ['LineHeight', 'Text', 'Times the usual space between lines'],
+  mvg: ['MaxVisibleGraphemes', 'Text', 'Only this many letters show (-1: all of them)'], rt: ['RichText', 'Text', 'Tags in the text: <b>, <i>, <u>, <s>, <font color="#ff0000" size="20">, <stroke>, <br/>'],
+  tsz: ['TextSize', 'Text', 'In pixels (TextScaled off)'], ts: ['TextScaled', 'Text', 'The biggest that fits its box'], sc: ['TextStrokeColor3', 'Text', 'The outline round the letters'],
+  st: ['TextStrokeTransparency', 'Text', '1: no outline, 0: a solid one'], tt: ['TextTransparency', 'Text'],
+  tr: ['TextTruncate', 'Text', 'Text that doesn\'t fit ends in …', [['n', 'None'], ['e', 'AtEnd'], ['w', 'SplitWord']]], tw: ['TextWrapped', 'Text', 'Onto more lines at the spaces'],
+  xa: ['TextXAlignment', 'Text', '', INST_ENUM.al3], ya: ['TextYAlignment', 'Text', '', INST_ENUM.va3],
+  img: ['Image', 'Image', 'One of the game\'s pictures', INST_ENUM.img], ic: ['ImageColor3', 'Image'], itr: ['ImageTransparency', 'Image'],
+  stp: ['ScaleType', 'Image', '', [['stretch', 'Stretch'], ['fit', 'Fit'], ['crop', 'Crop'], ['tile', 'Tile'], ['slice', 'Slice']]], tls: ['TileSize', 'Image', 'ScaleType Tile: one tile\'s size'],
+  ssc: ['SliceScale', 'Image'], rof: ['ImageRectOffset', 'Image'], rsz: ['ImageRectSize', 'Image'], rsm: ['ResampleMode', 'Image', '', [['default', 'Default'], ['pixelated', 'Pixelated']]],
+  abc: ['AutoButtonColor', 'Interaction'], mod: ['Modal', 'Interaction'], sld: ['Selected', 'Interaction'],
+  so2: ['SortOrder', 'Data'], ha: ['HorizontalAlignment', 'Data', '', INST_ENUM.al3], va: ['VerticalAlignment', 'Data', '', INST_ENUM.va3],
+  tags: ['Tags', 'Tags'], attrs: ['Attributes', 'Attributes']
+};
+const INST_UI = {
+  SurfaceGui: { ic: 'sgui', tip: 'Drawn on one face of its part: put GUI objects (a TextLabel, a Frame...) in it', p: {
+    face: ['Face', 'Data', 'Which side of the part it\'s on', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]],
+    li: ['LightInfluence', 'Appearance', '0: it glows, as the lobby\'s signs; 1: lit as its part is'], bri: ['Brightness', 'Appearance'], top: ['AlwaysOnTop', 'Behavior', 'Seen through walls'],
+    sm: ['SizingMode', 'Sizing', '', [['pps', 'PixelsPerStud'], ['fixed', 'FixedSize']]], pps: ['PixelsPerStud', 'Sizing', 'How many of its pixels a stud is (an Offset of 50: one stud)'],
+    cvs: ['CanvasSize', 'Sizing', 'SizingMode FixedSize: how many pixels it is, across and down'], zib: ['ZIndexBehavior', 'Behavior', '', INST_ENUM.zib], on: ['Enabled', 'Behavior'] } },
+  BillboardGui: { ic: 'bgui', tip: 'Floats over its part, turned to the camera: put GUI objects in it', p: {
+    sz: ['Size', 'Data', 'How wide and tall, in studs'], off: ['StudsOffset', 'Data', 'From the middle of its part, in studs (X, Y, Z)'],
+    top: ['AlwaysOnTop', 'Behavior', 'Seen through walls'], far: ['MaxDistance', 'Behavior', 'Not seen from further away than this many studs (0: from anywhere)'],
+    li: ['LightInfluence', 'Appearance'], bri: ['Brightness', 'Appearance'], clip: ['ClipsDescendants', 'Behavior'], zib: ['ZIndexBehavior', 'Behavior', '', INST_ENUM.zib], on: ['Enabled', 'Behavior'] } },
+  ScreenGui: { ic: 'screen', tip: 'On every player\'s screen: put GUI objects in it (it goes in the StarterGui)', p: {
+    on: ['Enabled', 'Behavior'], dor: ['DisplayOrder', 'Behavior', 'A higher one is drawn over a lower one'], igi: ['IgnoreGuiInset', 'Behavior', 'From the very top of the screen, under the top bar'],
+    ros: ['ResetOnSpawn', 'Behavior'], cds: ['ClipToDeviceSafeArea', 'Behavior'], sin: ['ScreenInsets', 'Behavior', '', [['core', 'CoreUISafeInsets'], ['device', 'DeviceSafeInsets'], ['none', 'None']]],
+    zib: ['ZIndexBehavior', 'Behavior', '', INST_ENUM.zib] } },
+  Frame: { ic: 'frame', tip: 'A box of colour (a stripe, a plate); put others in it', p: {} },
+  TextLabel: { ic: 'tlabel', tip: 'Text', p: {} },
+  TextButton: { ic: 'tbtn', tip: 'A button with text (no scripts here: it does nothing yet)', p: {} },
+  TextBox: { ic: 'tbox2', tip: 'A box to type in (its PlaceholderText shows while it\'s empty)', p: {
+    ph: ['PlaceholderText', 'Text'], phc: ['PlaceholderColor3', 'Text'], ctf: ['ClearTextOnFocus', 'Behavior'], ml: ['MultiLine', 'Behavior'], te: ['TextEditable', 'Behavior'] } },
+  ImageLabel: { ic: 'image', tip: 'A picture (one of the game\'s)', p: {} },
+  ImageButton: { ic: 'ibtn', tip: 'A button with a picture', p: { hi: ['HoverImage', 'Image', '', INST_ENUM.img], pi: ['PressedImage', 'Image', '', INST_ENUM.img] } },
+  ScrollingFrame: { ic: 'scroll', tip: 'A frame whose inside is bigger (its CanvasSize), scrolled to CanvasPosition', p: {
+    cvsz: ['CanvasSize', 'Scrolling', 'How big its inside is: Scale of it and Offset'], cvp: ['CanvasPosition', 'Scrolling', 'How far it\'s scrolled, in pixels (X, Y)'],
+    acs: ['AutomaticCanvasSize', 'Scrolling', '', INST_ENUM.auto], sdir: ['ScrollingDirection', 'Scrolling', '', [['xy', 'XY'], ['x', 'X'], ['y', 'Y']]], se: ['ScrollingEnabled', 'Scrolling'],
+    sbt: ['ScrollBarThickness', 'Scrolling'], sbc: ['ScrollBarImageColor3', 'Scrolling'], sbtr: ['ScrollBarImageTransparency', 'Scrolling'],
+    vsp: ['VerticalScrollBarPosition', 'Scrolling', '', [['r', 'Right'], ['l', 'Left']]], eb: ['ElasticBehavior', 'Scrolling', '', [['wl', 'WhenScrollable'], ['al', 'Always'], ['nv', 'Never']]] } },
+  CanvasGroup: { ic: 'cgroup', tip: 'What\'s in it drawn as one picture: GroupTransparency fades it all at once', p: {
+    gc: ['GroupColor3', 'Appearance'], gt: ['GroupTransparency', 'Appearance'] } },
+  ViewportFrame: { ic: 'viewport', tip: 'Roblox draws 3D objects in it; here it shows its background', p: {
+    amb: ['Ambient', 'Appearance'], lc: ['LightColor', 'Appearance'], ld: ['LightDirection', 'Appearance'], ic: ['ImageColor3', 'Appearance'], itr: ['ImageTransparency', 'Appearance'] } },
+  VideoFrame: { ic: 'video', tip: 'Roblox plays a video in it; here it shows its background and a play mark', p: {
+    vid: ['Video', 'Data'], lp: ['Looped', 'Data'], pl: ['Playing', 'Data'], vol: ['Volume', 'Data'] } },
+  UICorner: { ic: 'uicorner', tip: 'Rounds the corners of what it\'s in', p: { cr: ['CornerRadius', 'Appearance', 'Scale (of its shorter side) and Offset (pixels)'] } },
+  UIStroke: { ic: 'uistroke', tip: 'An outline round what it\'s in (its text, or its edge)', p: {
+    asm: ['ApplyStrokeMode', 'Data', 'Contextual: round a text\'s letters; Border: round its edge', [['ctx', 'Contextual'], ['border', 'Border']]], col: ['Color', 'Appearance'],
+    lj: ['LineJoinMode', 'Appearance', '', [['round', 'Round'], ['bevel', 'Bevel'], ['miter', 'Miter']]], th: ['Thickness', 'Appearance', 'In pixels'], tr: ['Transparency', 'Appearance'], on: ['Enabled', 'Behavior'] } },
+  UIGradient: { ic: 'uigrad', tip: 'Colours and fades what it\'s in across it', p: {
+    cs: ['Color', 'Appearance', 'A ColorSequence: time (0 to 1) and colour, e.g. 0 #ffffff, 1 #3d8bff'], off: ['Offset', 'Appearance'], rot: ['Rotation', 'Appearance', 'Degrees (0: left to right)'],
+    ns: ['Transparency', 'Appearance', 'A NumberSequence: time and transparency, e.g. 0 0, 1 1'], on: ['Enabled', 'Behavior'] } },
+  UIPadding: { ic: 'uipad', tip: 'Room inside the edges of what it\'s in, for what\'s in that', p: {
+    pb: ['PaddingBottom', 'Data'], pl: ['PaddingLeft', 'Data'], pr: ['PaddingRight', 'Data'], pt: ['PaddingTop', 'Data'] } },
+  UIScale: { ic: 'uiscale', tip: 'What it\'s in, and all in that, bigger or smaller', p: { s: ['Scale', 'Data'] } },
+  UIListLayout: { ic: 'uilist', tip: 'What\'s beside it lined up, one after another', p: {
+    fd: ['FillDirection', 'Data', '', [['v', 'Vertical'], ['h', 'Horizontal']]], pad: ['Padding', 'Data', 'The gap between them'], wr: ['Wraps', 'Data', 'Onto another line when they don\'t fit'],
+    hf: ['HorizontalFlex', 'Data', '', INST_ENUM.flex], vf: ['VerticalFlex', 'Data', '', INST_ENUM.flex], ila: ['ItemLineAlignment', 'Data', '', INST_ENUM.ila],
+    so: ['SortOrder', 'Data', '', INST_ENUM.so] } },
+  UIGridLayout: { ic: 'uigrid', tip: 'What\'s beside it in a grid of cells', p: {
+    cs: ['CellSize', 'Data'], cp: ['CellPadding', 'Data'], fd: ['FillDirection', 'Data', '', [['h', 'Horizontal'], ['v', 'Vertical']]], mc: ['FillDirectionMaxCells', 'Data', '0: as many as fit'],
+    sco: ['StartCorner', 'Data', '', [['tl', 'TopLeft'], ['tr', 'TopRight'], ['bl', 'BottomLeft'], ['br', 'BottomRight']]], so: ['SortOrder', 'Data', '', INST_ENUM.so] } },
+  UITableLayout: { ic: 'uitable', tip: 'What\'s beside it as the rows of a table, what\'s in each as its cells', p: {
+    fd: ['FillDirection', 'Data', '', [['v', 'Vertical'], ['h', 'Horizontal']]], fec: ['FillEmptySpaceColumns', 'Data'], fer: ['FillEmptySpaceRows', 'Data'],
+    ma: ['MajorAxis', 'Data', '', [['row', 'RowMajor'], ['col', 'ColumnMajor']]], pad: ['Padding', 'Data'], so: ['SortOrder', 'Data', '', INST_ENUM.so] } },
+  UIPageLayout: { ic: 'uipage', tip: 'What\'s beside it as pages, the first one showing', p: {
+    fd: ['FillDirection', 'Data', '', [['h', 'Horizontal'], ['v', 'Vertical']]], pad: ['Padding', 'Data'], anim: ['Animated', 'Data'], circ: ['Circular', 'Data'],
+    ed: ['EasingDirection', 'Data', '', [['out', 'Out'], ['in', 'In'], ['inout', 'InOut']]], es: ['EasingStyle', 'Data'], tt: ['TweenTime', 'Data'],
+    gie: ['GamepadInputEnabled', 'Behavior'], swe: ['ScrollWheelInputEnabled', 'Behavior'], tie: ['TouchInputEnabled', 'Behavior'], so: ['SortOrder', 'Data', '', INST_ENUM.so] } },
+  UIAspectRatioConstraint: { ic: 'uiaspect', tip: 'Keeps what it\'s in as wide as tall times this', p: {
+    ar: ['AspectRatio', 'Data', 'Width over height'], at: ['AspectType', 'Data', '', [['fit', 'FitWithinMaxSize'], ['scale', 'ScaleWithParentSize']]], da: ['DominantAxis', 'Data', '', [['w', 'Width'], ['h', 'Height']]] } },
+  UISizeConstraint: { ic: 'uisize', tip: 'Never smaller or bigger than these, in pixels', p: { mx: ['MaxSize', 'Data', '100000: no most (inf)'], mn: ['MinSize', 'Data'] } },
+  UITextSizeConstraint: { ic: 'uitsize', tip: 'TextScaled text never smaller or bigger than these', p: { mx: ['MaxTextSize', 'Data'], mn: ['MinTextSize', 'Data'] } },
+  UIFlexItem: { ic: 'uiflex', tip: 'How it grows or shrinks in a UIListLayout', p: {
+    fm: ['FlexMode', 'Data', '', [['n', 'None'], ['grow', 'Grow'], ['shrink', 'Shrink'], ['fill', 'Fill'], ['custom', 'Custom']]], gr: ['GrowRatio', 'Data'], sr: ['ShrinkRatio', 'Data'],
+    ila: ['ItemLineAlignment', 'Data', '', INST_ENUM.ila] } },
+  ProximityPrompt: { ic: 'prompt', tip: 'Near its part, its key does its Action (shown on the part)', p: {
+    at: ['ActionText', 'Data', 'What the prompt says it does'], ot: ['ObjectText', 'Data', 'What it\'s on (shown smaller)'],
+    act: ['Action', 'Behavior', 'What it does (there are no scripts: the game\'s own)', [['none', 'Nothing'], ['avatar', 'Avatar Editor'], ['range', 'Shooting Range'], ['lobby', 'Back to the Lobby'], ['tp', 'Teleport'], ['msg', 'Message'], ['page', 'Website page']]],
+    arg: ['Target', 'Behavior'], trig: ['Trigger', 'Behavior', '', [['key', 'Its key'], ['touch', 'Walking into the part']]],
+    kc: ['KeyboardKeyCode', 'Input', 'use: the player\'s own use key (E unless they changed it)', [['use', 'Use key'], ['E', 'E'], ['F', 'F'], ['R', 'R'], ['Q', 'Q'], ['G', 'G'], ['T', 'T'], ['X', 'X'], ['Z', 'Z'], ['C', 'C'], ['V', 'V'], ['B', 'B']]],
+    hold: ['HoldDuration', 'Behavior', 'Seconds the key is held (0: a press)'], dist: ['MaxActivationDistance', 'Behavior', 'How near, in studs, from the middle of its part'],
+    rlos: ['RequiresLineOfSight', 'Behavior', 'Not shown with a wall between'], exc: ['Exclusivity', 'Behavior', '', [['one', 'OnePerButton'], ['glob', 'OneGlobally'], ['always', 'AlwaysShow']]],
+    cp: ['ClickablePrompt', 'Behavior', 'A click or tap on it works as its key'], sty: ['Style', 'Appearance', '', [['default', 'Default'], ['custom', 'Custom']]],
+    uo: ['UIOffset', 'Appearance', 'Moves it on the screen, in pixels (X, Y)'], on: ['Enabled', 'Behavior'] } },
+  Texture: { ic: 'texture', tip: 'A picture repeated across one face of its part (StudsPerTile: how big one is)', p: {
+    face: ['Face', 'Data', 'Which side of the part it\'s on', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]],
+    tex: ['Texture', 'Appearance', 'A picture: one of the game\'s, or one you upload (the ▼, then Upload)'], col: ['Color3', 'Appearance', 'Multiplies the picture\'s colours (white: as it is)'],
+    tr: ['Transparency', 'Appearance'], ou: ['OffsetStudsU', 'Appearance', 'Moves it across, in studs'], ov: ['OffsetStudsV', 'Appearance', 'Moves it up, in studs'],
+    su: ['StudsPerTileU', 'Appearance', 'How wide one picture is, in studs'], sv: ['StudsPerTileV', 'Appearance', 'How tall one picture is, in studs'], z: ['ZIndex', 'Appearance', 'Higher is drawn over lower on the same face'] } },
+  Decal: { ic: 'decal', tip: 'A picture stretched over one face of its part', p: {
+    face: ['Face', 'Data', 'Which side of the part it\'s on', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]],
+    tex: ['Texture', 'Appearance', 'A picture: one of the game\'s, or one you upload (the ▼, then Upload)'], col: ['Color3', 'Appearance', 'Multiplies the picture\'s colours (white: as it is)'],
+    tr: ['Transparency', 'Appearance'], z: ['ZIndex', 'Appearance', 'Higher is drawn over lower on the same face'] } },
+  PointLight: { ic: 'bulb', tip: 'A light at its part\'s middle', p: {
+    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs'], sh: ['Shadows', 'Appearance'], on: ['Enabled', 'Behavior'] } }
+};
+/** a property's label row: [label, group, tip, enum names] (the class's own, else the shared one) */
+const instLabel = (c, key) => (INST_UI[c] && INST_UI[c].p[key]) || (key === 'so' && INST_SCHEMA[c] && INST_SCHEMA[c].t === 'mod' ? INST_LBL.so2 : INST_LBL[key]) || [key, 'Data'];
 /** the properties that are lengths: kept in the game's units, shown and typed in studs (studio.js SD_STUD, their ask
     2026-12-21: "use studs instead of meters") */
 const INST_LEN = { BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'] };
@@ -78,36 +404,12 @@ const INST_FACES = {
   T: { n: [0, 1, 0], r: [1, 0, 0], u: [0, 0, -1], w: 3, h: 5 }, U: { n: [0, -1, 0], r: [1, 0, 0], u: [0, 0, 1], w: 3, h: 5 }
 };
 const instId = () => Math.random().toString(36).slice(2, 8);
-const instNum = (v, o) => { const p = 10 ** o[2]; return Math.round((v < o[0] ? o[0] : v > o[1] ? o[1] : v) * p) / p; };
-/** one property as it's kept: v if it's good, else its default */
-function instVal(v, ty, op, def) {
-  switch (ty) {
-    case 'num': return typeof v === 'number' && Number.isFinite(v) ? instNum(v, op) : def;
-    case 'bool': return typeof v === 'boolean' ? v : v === 1 ? true : v === 0 ? false : def;
-    case 'col': return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : def;
-    case 'enum': return op.includes(v) ? v : def;
-    case 'text': return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, op) : def;
-    case 'v2': case 'v3': {
-      const n = ty === 'v2' ? 2 : 3;
-      return Array.isArray(v) && v.length === n && v.every(x => typeof x === 'number' && Number.isFinite(x)) ? v.map(x => instNum(x, op)) : def.slice();
-    }
-  }
-  return def;
-}
-/** an object as it's kept (in: the class of what it's in, 'part' for a part; ids: those taken there): every property, the
-    good ones as they are; null if it can't go there */
-function instClean(o, inside, ids) {
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
-  const S = INST_SCHEMA[o.c];
-  if (!S || !S.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,10}$/i.test(o.i) || (ids && ids.has(o.i))) return null;
-  if (ids) ids.add(o.i);
-  const out = { i: o.i, c: o.c };
-  if (typeof o.n === 'string') { const n = o.n.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 32); if (n) out.n = n; }
-  for (const [k, ty, op, def] of S.p) out[k] = instVal(o[k], ty, op, Array.isArray(def) ? def.slice() : def);
-  if (INST_GUIS.includes(o.c)) {
-    const mine = new Set(), kids = Array.isArray(o.k) ? o.k.slice(0, INST_MAX).map(x => instClean(x, o.c, mine)).filter(Boolean) : [];
-    if (kids.length) out.k = kids;
-  }
+/** an object (kept or packed) with every property: its defaults where it hasn't one (what's in it: as it is) */
+function instFull(o) {
+  const s = INST_SCHEMA[o.c], out = { i: o.i, c: o.c };
+  if (o.n) out.n = o.n;
+  if (s) for (const [k, ty, op, def] of s.p) out[k] = instVal(o[k], ty, op, Array.isArray(def) ? def.slice() : def && typeof def === 'object' ? {} : def);
+  if (o.k) out.k = o.k;
   return out;
 }
 /** a copy of an object with new ids (its kids' too): pasted, duplicated */
@@ -117,65 +419,509 @@ function instFresh(o) {
   if (Array.isArray(n.k)) n.k = n.k.map(instFresh);
   return n;
 }
-/** a part's list of objects, each as it's kept */
-function instCleanList(list) {
-  const ids = new Set();
-  return Array.isArray(list) ? list.slice(0, INST_MAX).map(x => instClean(x, 'part', ids)).filter(Boolean) : [];
+/** a part's list of objects (or the StarterGui's: inside 'sgui'), each with every property (drawn) */
+function instCleanList(list, inside) { return INST_K.list(list, inside || 'part', false); }
+/** the same, each with only what's not at its default (kept: what the server keeps too) */
+function instPackList(list, inside) { return INST_K.list(list, inside || 'part', true); }
+
+// ---------------------------------------------------------------- a GUI's picture (their ask, 2026-12-21: as Roblox's)
+/* Laid out as Roblox lays out GUI objects: each one's Size (Scale of what it's in, after its UIPadding, plus Offset pixels,
+   times the UIScales it's in), its constraints (UISizeConstraint, UIAspectRatioConstraint), then its place: its Position
+   less AnchorPoint times its size, or a layout's (a UIListLayout, UIGridLayout, UITableLayout or UIPageLayout beside it).
+   Drawn in ZIndex order among those in the same thing (ZIndexBehavior Sibling; the last on top when they're the same),
+   each turned round its middle by Rotation, its background (UICorner rounds it), its border, its picture or text, its
+   UIStroke and UIGradient, what's in it after (cut at its edges if ClipsDescendants; a ScrollingFrame's scrolled). A
+   CanvasGroup is drawn as one picture, faded by its GroupTransparency */
+const instUd = (u, len, S) => u[0] * len + u[1] * S;
+const instMod = (o, c) => (o.k || []).find(x => x.c === c && x.on !== false);
+const instAlign = (a, space) => (a === 'c' || a === 'center' ? space / 2 : a === 'r' || a === 'b' || a === 'end' ? space : 0);
+const _instOv = new WeakMap();      // (a UITableLayout's cells: where their row puts them)
+/** draw a GUI (full: instCleanList's) on a canvas W x H; kx, ky: the canvas's pixels a GUI pixel. probe: { i (an object's
+    id) } gets its AbsolutePosition, AbsoluteSize, text bounds... back (the Studio's Properties) */
+function instDraw(g, W, H, gui, kx, ky, probe) {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.setTransform(kx, 0, 0, ky, 0, 0);
+  const X = { kx, ky, probe: probe || null };
+  const us = instMod(gui, 'UIScale');
+  instKids(g, gui, { x: 0, y: 0, w: W / kx, h: H / ky }, us ? us.s : 1, X, 0);
+}
+/** what's in par (a GUI or a GUI object), in R (its rect, GUI pixels), S: the UIScales it's in */
+function instKids(g, par, R, S, X, depth) {
+  const kids = par.k;
+  if (!kids || !kids.length || depth > INST_DEPTH) return;
+  const pad = instMod(par, 'UIPadding');
+  let C = R;
+  if (pad) {
+    const l = instUd(pad.pl, R.w, S), r = instUd(pad.pr, R.w, S), t = instUd(pad.pt, R.h, S), b = instUd(pad.pb, R.h, S);
+    C = { x: R.x + l, y: R.y + t, w: Math.max(0, R.w - l - r), h: Math.max(0, R.h - t - b) };
+  }
+  const objs = kids.filter(o => INST_SCHEMA[o.c] && INST_SCHEMA[o.c].t === 'obj' && o.on !== false);
+  if (!objs.length) return;
+  const L = instLayout(g, par, objs, C, S, X);
+  const order = objs.slice().sort((a, b) => a.z - b.z);
+  for (const o of order) instObj(g, o, L.get(o), S, X, depth);
+}
+/** an object's size in container C (its constraints and UIScale on it): { w, h, own (its UIScale) } */
+function instSize(g, o, C, S, X) {
+  const bw = o.sct === 'yy' ? C.h : C.w, bh = o.sct === 'xx' ? C.w : C.h;
+  let w = o.size[0] * bw + o.size[1] * S, h = o.size[2] * bh + o.size[3] * S;
+  if (o.as !== 'n') {
+    const fit = instContent(g, o, S, X);
+    if (o.as.includes('x')) w = Math.max(w, fit.w);
+    if (o.as.includes('y')) h = Math.max(h, fit.h);
+  }
+  const sc = instMod(o, 'UISizeConstraint');
+  if (sc) {
+    w = Math.max(sc.mn[0] * S, Math.min(sc.mx[0] >= 100000 ? Infinity : sc.mx[0] * S, w));
+    h = Math.max(sc.mn[1] * S, Math.min(sc.mx[1] >= 100000 ? Infinity : sc.mx[1] * S, h));
+  }
+  const ar = instMod(o, 'UIAspectRatioConstraint');
+  if (ar && ar.ar > 0 && w > 0 && h > 0) {
+    if (ar.at === 'fit') { if (w / h > ar.ar) w = h * ar.ar; else h = w / ar.ar; }
+    else if (ar.da === 'w') h = w / ar.ar; else w = h * ar.ar;
+  }
+  const us = instMod(o, 'UIScale'), own = us ? us.s : 1;
+  return { w: Math.max(0, w) * own, h: Math.max(0, h) * own, own };
+}
+/** AutomaticSize's: how big its text, or what's in it, needs it to be */
+function instContent(g, o, S, X) {
+  let w = 0, h = 0;
+  if (INST_TEXTS.includes(o.c)) { const m = instTextMeasure(g, o, S); w = m.w; h = m.h; }
+  for (const k of o.k || []) {
+    if (!INST_SCHEMA[k.c] || INST_SCHEMA[k.c].t !== 'obj' || k.on === false) continue;
+    w = Math.max(w, k.pos[1] * S + k.size[1] * S);
+    h = Math.max(h, k.pos[3] * S + k.size[3] * S);
+  }
+  const pad = instMod(o, 'UIPadding');
+  if (pad) { w += pad.pl[1] * S + pad.pr[1] * S; h += pad.pt[1] * S + pad.pb[1] * S; }
+  return { w, h };
+}
+/** where each of objs goes in C: a Map of them to { x, y, w, h, own } */
+function instLayout(g, par, objs, C, S, X) {
+  const L = new Map(), Z = new Map(objs.map(o => [o, instSize(g, o, C, S, X)]));
+  const lay = (par.k || []).find(x => INST_LAYOUTS.includes(x.c));
+  const free = o => {
+    const z = Z.get(o), ov = _instOv.get(o);
+    if (ov) return Object.assign({ own: z.own }, ov);
+    return { x: C.x + o.pos[0] * C.w + o.pos[1] * S - o.ap[0] * z.w, y: C.y + o.pos[2] * C.h + o.pos[3] * S - o.ap[1] * z.h, w: z.w, h: z.h, own: z.own };
+  };
+  if (!lay) { for (const o of objs) L.set(o, free(o)); return L; }
+  const sorted = objs.slice().sort(lay.so === 'name' ? (a, b) => (a.n || a.c).localeCompare(b.n || b.c) : (a, b) => a.lo - b.lo);
+  const put = (o, x, y, w, h) => L.set(o, { x, y, w, h, own: Z.get(o).own });
+  if (lay.c === 'UIListLayout' || lay.c === 'UIPageLayout') {
+    const V = lay.fd === 'v', main = V ? C.h : C.w, cross = V ? C.w : C.h, gap = instUd(lay.pad, main, S);
+    const ms = o => (V ? Z.get(o).h : Z.get(o).w), cs = o => (V ? Z.get(o).w : Z.get(o).h);
+    // (Wraps: onto another line where the next one doesn't fit)
+    const lines = [];
+    let cur = [], used = 0;
+    for (const o of sorted) {
+      if (lay.c === 'UIListLayout' && lay.wr && cur.length && used + gap + ms(o) > main + 0.01) { lines.push(cur); cur = []; used = 0; }
+      used += (cur.length ? gap : 0) + ms(o); cur.push(o);
+    }
+    if (cur.length) lines.push(cur);
+    let along = 0;
+    const flexA = V ? lay.vf : lay.hf;
+    for (const line of lines) {
+      const sizes = line.map(ms);
+      let total = sizes.reduce((a, b) => a + b, 0) + gap * (line.length - 1), spare = main - total;
+      // (UIFlexItem: Grow and Fill share what's spare, Shrink gives back what's over; the layout's own Fill: all of them)
+      if (lay.c === 'UIListLayout') {
+        const wt = line.map(o => { const f = instMod(o, 'UIFlexItem'); return f ? (f.fm === 'fill' ? 1 : f.fm === 'grow' || f.fm === 'custom' ? f.gr || (f.fm === 'grow' ? 1 : 0) : 0) : flexA === 'fill' ? 1 : 0; });
+        const sw = line.map(o => { const f = instMod(o, 'UIFlexItem'); return f ? (f.fm === 'fill' || f.fm === 'shrink' ? 1 : f.fm === 'custom' ? f.sr : 0) : 0; });
+        const W1 = wt.reduce((a, b) => a + b, 0), W2 = sw.reduce((a, b) => a + b, 0);
+        if (spare > 0 && W1 > 0) { line.forEach((o, i) => { sizes[i] += spare * wt[i] / W1; }); total = main; spare = 0; }
+        else if (spare < 0 && W2 > 0) { line.forEach((o, i) => { sizes[i] = Math.max(0, sizes[i] + spare * sw[i] / W2); }); total = main; spare = 0; }
+      }
+      let start = instAlign(V ? lay.va : lay.ha, Math.max(spare, lay.c === 'UIPageLayout' ? main - sizes[0] : spare)), step = gap;
+      if (lay.c === 'UIPageLayout') start = instAlign(V ? lay.va : lay.ha, main - sizes[0]);
+      else if (spare > 0 && (flexA === 'sa' || flexA === 'sb' || flexA === 'se')) {
+        const n = line.length;
+        if (flexA === 'sb' && n > 1) { start = 0; step = gap + spare / (n - 1); }
+        else if (flexA === 'sa') { step = gap + spare / n; start = step / 2 - gap / 2; }
+        else if (flexA === 'se') { step = gap + spare / (n + 1); start = step - gap; }
+      }
+      const lineCross = Math.max(...line.map(cs));
+      let at = start;
+      line.forEach((o, i) => {
+        const f = instMod(o, 'UIFlexItem'), ila = f && f.ila !== 'auto' ? f.ila : lay.c === 'UIListLayout' ? lay.ila : 'auto';
+        const crossSpace = lines.length > 1 ? lineCross : cross;
+        let c = cs(o), off;
+        if (ila === 'stretch') { c = crossSpace; off = 0; }
+        else if (ila === 'start') off = 0;
+        else if (ila === 'center') off = (crossSpace - c) / 2;
+        else if (ila === 'end') off = crossSpace - c;
+        else off = instAlign(V ? lay.ha : lay.va, crossSpace - c);
+        const a = along + off;
+        if (V) put(o, C.x + a, C.y + at, c, sizes[i]); else put(o, C.x + at, C.y + a, sizes[i], c);
+        at += sizes[i] + step;
+      });
+      along += lineCross + gap;
+    }
+    return L;
+  }
+  if (lay.c === 'UIGridLayout') {
+    const cw = instUd([lay.cs[0], lay.cs[1]], C.w, S), ch = instUd([lay.cs[2], lay.cs[3]], C.h, S), px = instUd([lay.cp[0], lay.cp[1]], C.w, S), py = instUd([lay.cp[2], lay.cp[3]], C.h, S);
+    const Hz = lay.fd === 'h', n = sorted.length;
+    let per = lay.mc > 0 ? lay.mc : Math.max(1, Math.floor((Hz ? C.w + px : C.h + py) / Math.max(1e-6, Hz ? cw + px : ch + py)));
+    per = Math.max(1, Math.min(per, n));
+    const cols = Hz ? per : Math.ceil(n / per), rows = Hz ? Math.ceil(n / per) : per;
+    const gw = cols * cw + (cols - 1) * px, gh = rows * ch + (rows - 1) * py;
+    const ox = C.x + instAlign(lay.ha, C.w - gw), oy = C.y + instAlign(lay.va, C.h - gh);
+    sorted.forEach((o, i) => {
+      let col = Hz ? i % per : Math.floor(i / per), row = Hz ? Math.floor(i / per) : i % per;
+      if (lay.sco === 'tr' || lay.sco === 'br') col = cols - 1 - col;
+      if (lay.sco === 'bl' || lay.sco === 'br') row = rows - 1 - row;
+      put(o, ox + col * (cw + px), oy + row * (ch + py), cw, ch);
+    });
+    return L;
+  }
+  // UITableLayout: each one beside it a row (ColumnMajor: a column), the GUI objects in each its cells
+  const byRow = lay.ma !== 'col', px = instUd([lay.pad[0], lay.pad[1]], C.w, S), py = instUd([lay.pad[2], lay.pad[3]], C.h, S);
+  const cellsOf = r => (r.k || []).filter(o => INST_SCHEMA[o.c] && INST_SCHEMA[o.c].t === 'obj' && o.on !== false);
+  const lines = sorted.map(r => ({ r, cells: cellsOf(r) }));
+  const nc = Math.max(1, ...lines.map(l => l.cells.length));
+  const colW = new Array(nc).fill(0), rowH = lines.map(() => 0);
+  lines.forEach((l, i) => {
+    const own = Z.get(l.r);
+    if (!l.cells.length) rowH[i] = byRow ? own.h : own.w;
+    l.cells.forEach((c, j) => { const z = instSize(g, c, C, S, X); colW[j] = Math.max(colW[j], byRow ? z.w : z.h); rowH[i] = Math.max(rowH[i], byRow ? z.h : z.w); });
+  });
+  const mainLen = byRow ? C.w : C.h, crossLen = byRow ? C.h : C.w, gm = byRow ? px : py, gc = byRow ? py : px;
+  if (lay.fec) { const sum = colW.reduce((a, b) => a + b, 0) + gm * (nc - 1), sp = mainLen - sum; if (sp > 0) for (let j = 0; j < nc; j++) colW[j] += sp / nc; }
+  if (lay.fer) { const sum = rowH.reduce((a, b) => a + b, 0) + gc * (lines.length - 1), sp = crossLen - sum; if (sp > 0) for (let i = 0; i < rowH.length; i++) rowH[i] += sp / rowH.length; }
+  const tw = colW.reduce((a, b) => a + b, 0) + gm * (nc - 1), th = rowH.reduce((a, b) => a + b, 0) + gc * (lines.length - 1);
+  const ox = C.x + instAlign(lay.ha, C.w - (byRow ? tw : th)), oy = C.y + instAlign(lay.va, C.h - (byRow ? th : tw));
+  let at = 0;
+  lines.forEach((l, i) => {
+    const rx = byRow ? ox : ox + at, ry = byRow ? oy + at : oy, rw = byRow ? tw : rowH[i], rh = byRow ? rowH[i] : tw;
+    put(l.r, rx, ry, rw, rh);
+    let c0 = 0;
+    l.cells.forEach((c, j) => {
+      _instOv.set(c, byRow ? { x: rx + c0, y: ry, w: colW[j], h: rowH[i] } : { x: rx, y: ry + c0, w: rowH[i], h: colW[j] });
+      c0 += colW[j] + gm;
+    });
+    at += rowH[i] + gc;
+  });
+  return L;
+}
+/** a rounded box's path (r: its corners) */
+function instPath(g, x, y, w, h, r) {
+  g.beginPath();
+  r = Math.max(0, Math.min(r || 0, w / 2, h / 2));
+  if (!(r > 0)) { g.rect(x, y, w, h); return; }
+  g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.arcTo(x + w, y, x + w, y + r, r);
+  g.lineTo(x + w, y + h - r); g.arcTo(x + w, y + h, x + w - r, y + h, r);
+  g.lineTo(x + r, y + h); g.arcTo(x, y + h, x, y + h - r, r);
+  g.lineTo(x, y + r); g.arcTo(x, y, x + r, y, r);
+  g.closePath();
+}
+/** a canvas for drawing r (GUI pixels) on its own, at the GUI's resolution: { cv, g } */
+function instOffscreen(r, X) {
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.min(4096, Math.ceil(r.w * X.kx))); cv.height = Math.max(1, Math.min(4096, Math.ceil(r.h * X.ky)));
+  const g = cv.getContext('2d');
+  g.setTransform(cv.width / Math.max(1e-6, r.w), 0, 0, cv.height / Math.max(1e-6, r.h), -r.x * cv.width / Math.max(1e-6, r.w), -r.y * cv.height / Math.max(1e-6, r.h));
+  return { cv, g };
+}
+/** one GUI object at r, and what's in it */
+function instObj(g, o, r, S, X, depth) {
+  if (!r) return;
+  const S2 = S * (r.own || 1);
+  if (X.probe && X.probe.i === o.i) X.probe.r = { x: r.x, y: r.y, w: r.w, h: r.h, rot: o.rot };
+  if (!(r.w > 0.01 && r.h > 0.01) && !(o.k && o.k.length)) return;
+  g.save();
+  if (o.rot) { const cx = r.x + r.w / 2, cy = r.y + r.h / 2; g.translate(cx, cy); g.rotate(o.rot * Math.PI / 180); g.translate(-cx, -cy); }
+  const corner = instMod(o, 'UICorner'), rad = corner ? instUd(corner.cr, Math.min(r.w, r.h), S2) : 0;
+  const grad = instMod(o, 'UIGradient'), group = o.c === 'CanvasGroup';
+  // (a CanvasGroup: it and all in it on a canvas of its own, put down faded as one)
+  let cgOff = null, tg = g;
+  if (group && r.w >= 1 && r.h >= 1) { cgOff = instOffscreen(r, X); tg = cgOff.g; }
+  if (grad && r.w >= 1 && r.h >= 1) {
+    const off = instOffscreen(r, X);
+    instSelf(off.g, o, r, S2, rad, X);
+    instGrad(off, grad, r);
+    tg.drawImage(off.cv, r.x, r.y, r.w, r.h);
+  } else instSelf(tg, o, r, S2, rad, X);
+  // what's in it: cut at its edges (ClipsDescendants; a ScrollingFrame always), a ScrollingFrame's moved by how far it's scrolled
+  const clip = o.clip || o.c === 'ScrollingFrame';
+  if (clip) { tg.save(); instPath(tg, r.x, r.y, r.w, r.h, rad); tg.clip(); }
+  let CR = r, bars = null;
+  if (o.c === 'ScrollingFrame') {
+    let cw = instUd([o.cvsz[0], o.cvsz[1]], r.w, S2), ch = instUd([o.cvsz[2], o.cvsz[3]], r.h, S2);
+    if (o.acs !== 'n') { const f = instContent(tg, Object.assign({}, o, { c: 'Frame' }), S2, X); if (o.acs.includes('x')) cw = Math.max(cw, f.w); if (o.acs.includes('y')) ch = Math.max(ch, f.h); }
+    cw = Math.max(cw, r.w); ch = Math.max(ch, r.h);
+    const sx = Math.min(o.cvp[0] * S2, cw - r.w), sy = Math.min(o.cvp[1] * S2, ch - r.h);
+    CR = { x: r.x - sx, y: r.y - sy, w: cw, h: ch };
+    bars = { cw, ch, sx, sy };
+  }
+  instKids(tg, o, CR, S2, X, depth + 1);
+  if (clip) tg.restore();
+  if (bars && o.sbt > 0 && o.sbtr < 1) {
+    const t = o.sbt * S2;
+    tg.globalAlpha = 1 - o.sbtr; tg.fillStyle = o.sbc;
+    if (bars.ch > r.h + 0.5 && o.sdir !== 'x') { const h = r.h * r.h / bars.ch, y = r.y + (r.h - h) * (bars.sy / Math.max(1e-6, bars.ch - r.h)); tg.fillRect(o.vsp === 'l' ? r.x : r.x + r.w - t, y, t, h); }
+    if (bars.cw > r.w + 0.5 && o.sdir !== 'y') { const w = r.w * r.w / bars.cw, x = r.x + (r.w - w) * (bars.sx / Math.max(1e-6, bars.cw - r.w)); tg.fillRect(x, r.y + r.h - t, w, t); }
+    tg.globalAlpha = 1;
+  }
+  if (cgOff) {
+    if (o.gc !== '#ffffff') { const c = cgOff.g; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'multiply'; c.fillStyle = o.gc; c.fillRect(0, 0, cgOff.cv.width, cgOff.cv.height); c.globalCompositeOperation = 'destination-in'; c.restore(); }
+    g.globalAlpha = 1 - o.gt;
+    g.drawImage(cgOff.cv, r.x, r.y, r.w, r.h);
+    g.globalAlpha = 1;
+  }
+  g.restore();
+}
+/** an object's own look: its background, border, picture or text, UIStroke */
+function instSelf(g, o, r, S, rad, X) {
+  if (o.bt < 1) { g.globalAlpha = 1 - o.bt; g.fillStyle = o.bg; instPath(g, r.x, r.y, r.w, r.h, rad); g.fill(); g.globalAlpha = 1; }
+  if (o.bs > 0 && o.bt < 1 && !(rad > 0)) {
+    const b = o.bs * S, e = o.bm === 'o' ? b / 2 : o.bm === 'i' ? -b / 2 : 0;
+    g.globalAlpha = 1 - o.bt; g.strokeStyle = o.bc; g.lineWidth = b; g.lineJoin = 'miter';
+    g.strokeRect(r.x - e, r.y - e, r.w + 2 * e, r.h + 2 * e); g.globalAlpha = 1;
+  }
+  if (INST_IMGS.includes(o.c)) instImage(g, o.img, o, r, S);
+  else if (o.c === 'ViewportFrame') instImage(g, 'cube', { ic: o.ic, itr: Math.max(o.itr, 0.75), stp: 'fit', tls: [1, 0, 1, 0] }, r, S);
+  else if (o.c === 'VideoFrame') instImage(g, 'play', { ic: '#ffffff', itr: 0.35, stp: 'fit', tls: [1, 0, 1, 0] }, { x: r.x + r.w * 0.35, y: r.y + r.h * 0.35, w: r.w * 0.3, h: r.h * 0.3 }, S);
+  const stroke = instMod(o, 'UIStroke'), isText = INST_TEXTS.includes(o.c);
+  if (isText) instText(g, o, r, S, stroke && stroke.asm === 'ctx' ? stroke : null, X);
+  if (stroke && stroke.th > 0 && stroke.tr < 1 && (stroke.asm === 'border' || !isText)) {
+    const t = stroke.th * S;
+    g.globalAlpha = 1 - stroke.tr; g.strokeStyle = stroke.col; g.lineWidth = t; g.lineJoin = stroke.lj;
+    instPath(g, r.x - t / 2, r.y - t / 2, r.w + t, r.h + t, rad > 0 ? rad + t / 2 : 0); g.stroke(); g.globalAlpha = 1;
+  }
+}
+/** a UIGradient on what's drawn on off (r: where): its colours multiplied in, its transparency taken out, along Rotation */
+function instGrad(off, gr, r) {
+  const c = off.g, a = gr.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const cx = r.x + r.w / 2 + gr.off[0] * r.w, cy = r.y + r.h / 2 + gr.off[1] * r.h, hl = Math.abs(ca) * r.w / 2 + Math.abs(sa) * r.h / 2;
+  const line = () => c.createLinearGradient(cx - ca * hl, cy - sa * hl, cx + ca * hl, cy + sa * hl);
+  if (gr.cs.some(e => e[1] !== '#ffffff')) {
+    const mask = document.createElement('canvas');
+    mask.width = off.cv.width; mask.height = off.cv.height;
+    mask.getContext('2d').drawImage(off.cv, 0, 0);
+    const lg = line();
+    for (const [t, col] of gr.cs) lg.addColorStop(t, col);
+    c.save(); c.globalCompositeOperation = 'multiply'; c.fillStyle = lg; c.fillRect(r.x, r.y, r.w, r.h);
+    c.globalCompositeOperation = 'destination-in'; c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(mask, 0, 0); c.restore();
+  }
+  if (gr.ns.some(e => e[1] > 0)) {
+    const lg = line();
+    for (const [t, v] of gr.ns) lg.addColorStop(t, `rgba(0,0,0,${1 - v})`);
+    c.save(); c.globalCompositeOperation = 'destination-in'; c.fillStyle = lg; c.fillRect(r.x, r.y, r.w, r.h); c.restore();
+  }
+}
+/** one of the game's pictures (INST_IMAGES) in r as ScaleType says, ImageColor3, ImageTransparency */
+function instImage(g, name, o, r, S) {
+  if (o.itr >= 1 || !(r.w > 0 && r.h > 0)) return;
+  if (/^[a-f0-9]{16}$/.test(name)) { instUpload(g, name, o, r, S); return; }
+  const d = INST_IMAGES[name];
+  if (!d) return;
+  const p = instImage.cache[name] || (instImage.cache[name] = new Path2D(d));
+  g.save();
+  g.globalAlpha *= 1 - o.itr; g.fillStyle = o.ic;
+  g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.clip();
+  const one = (x, y, w, h) => { g.save(); g.translate(x, y); g.scale(w / 24, h / 24); g.fill(p); g.restore(); };
+  if (o.stp === 'fit' || o.stp === 'crop') {
+    const s = o.stp === 'fit' ? Math.min(r.w, r.h) : Math.max(r.w, r.h);
+    one(r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, s, s);
+  } else if (o.stp === 'tile') {
+    const tw = Math.max(2, instUd([o.tls[0], o.tls[1]], r.w, S)), th = Math.max(2, instUd([o.tls[2], o.tls[3]], r.h, S));
+    for (let y = r.y, n = 0; y < r.y + r.h && n < 4000; y += th) for (let x = r.x; x < r.x + r.w && n < 4000; x += tw, n++) one(x, y, tw, th);
+  } else one(r.x, r.y, r.w, r.h);
+  g.restore();
+}
+instImage.cache = {};
+/** an uploaded picture (Inst.image: drawn once it's loaded) in r, as instImage: tinted by ImageColor3 (multiplied, its own
+    see-through kept), ImageRectOffset / ImageRectSize its part of it */
+function instUpload(g, id, o, r, S) {
+  const im = Inst.image(id);
+  if (!im) return;
+  const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  if (!(iw > 0 && ih > 0)) return;
+  let sx = 0, sy = 0, sw = iw, sh = ih;
+  if (o.rsz && o.rsz[0] > 0 && o.rsz[1] > 0) { sx = Math.min(iw - 1, o.rof[0]); sy = Math.min(ih - 1, o.rof[1]); sw = Math.min(iw - sx, o.rsz[0]); sh = Math.min(ih - sy, o.rsz[1]); }
+  let src = im;
+  if ((o.ic || '#ffffff').toLowerCase() !== '#ffffff') {
+    const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+    const x = c.getContext('2d');
+    x.drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh);
+    x.globalCompositeOperation = 'multiply'; x.fillStyle = o.ic; x.fillRect(0, 0, sw, sh);
+    x.globalCompositeOperation = 'destination-in'; x.drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh);
+    src = c; sx = 0; sy = 0;
+  }
+  g.save();
+  g.globalAlpha *= 1 - o.itr;
+  g.imageSmoothingEnabled = o.rsm !== 'pixelated';
+  g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.clip();
+  if (o.stp === 'fit' || o.stp === 'crop') {
+    const k = o.stp === 'fit' ? Math.min(r.w / sw, r.h / sh) : Math.max(r.w / sw, r.h / sh), w = sw * k, h = sh * k;
+    g.drawImage(src, sx, sy, sw, sh, r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
+  } else if (o.stp === 'tile') {
+    const tw = Math.max(2, instUd([o.tls[0], o.tls[1]], r.w, S)), th = Math.max(2, instUd([o.tls[2], o.tls[3]], r.h, S));
+    for (let y = r.y, n = 0; y < r.y + r.h && n < 4000; y += th) for (let x = r.x; x < r.x + r.w && n < 4000; x += tw, n++) g.drawImage(src, sx, sy, sw, sh, x, y, tw, th);
+  } else g.drawImage(src, sx, sy, sw, sh, r.x, r.y, r.w, r.h);
+  g.restore();
 }
 
-// ---------------------------------------------------------------- a GUI's picture
-/** a GUI's TextLabels and Frames, in order (the last on top), on a canvas W x H */
-function instDraw(g, W, H, kids) {
-  g.clearRect(0, 0, W, H);
-  for (const k of kids) {
-    if (k.on === false) continue;
-    const x = k.pos[0] * W, y = k.pos[1] * H, w = k.size[0] * W, h = k.size[1] * H;
-    if (!(w > 0.5 && h > 0.5)) continue;
-    if (k.bt < 1) { g.globalAlpha = 1 - k.bt; g.fillStyle = k.bg; g.fillRect(x, y, w, h); g.globalAlpha = 1; }
-    if (k.c === 'TextLabel' && k.t.trim()) instText(g, k, x, y, w, h);
+// ---------------------------------------------------------------- text (TextScaled, TextSize, wrapping, RichText...)
+/** RichText's tags as runs of text, each with its own look: [{ t, b, i, u, s, col, size, face, stroke, mark, up }] */
+function instRich(text) {
+  const runs = [], st = [{}];
+  const ent = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, '\'').replace(/&amp;/g, '&');
+  const attr = (s, k) => { const m = new RegExp(k + '\\s*=\\s*["\']([^"\']*)["\']', 'i').exec(s); return m ? m[1] : null; };
+  const col = s => {
+    if (!s) return null;
+    if (/^#[0-9a-f]{6}$/i.test(s)) return s;
+    const m = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(s);
+    return m ? `rgb(${m[1]},${m[2]},${m[3]})` : null;
+  };
+  const re = /<!--[\s\S]*?-->|<\/?([a-z]+)([^>]*)>/gi;
+  let at = 0, m;
+  const push = t => { if (t) runs.push(Object.assign({ t: ent(t) }, st[st.length - 1])); };
+  while ((m = re.exec(text))) {
+    push(text.slice(at, m.index));
+    at = re.lastIndex;
+    if (!m[1]) continue;
+    const tag = m[1].toLowerCase(), close = m[0][1] === '/', top = st[st.length - 1];
+    if (tag === 'br') { runs.push(Object.assign({ t: '\n' }, top)); continue; }
+    if (close) { if (st.length > 1) st.pop(); continue; }
+    const n = Object.assign({}, top), a = m[2];
+    if (tag === 'b') n.b = true;
+    else if (tag === 'i') n.i = true;
+    else if (tag === 'u') n.u = true;
+    else if (tag === 's') n.s = true;
+    else if (tag === 'uc' || tag === 'uppercase') n.up = true;
+    else if (tag === 'font') {
+      const c = col(attr(a, 'color')), sz = parseFloat(attr(a, 'size')), w = attr(a, 'weight'), tr = parseFloat(attr(a, 'transparency'));
+      if (c) n.col = c;
+      if (sz > 0) n.size = Math.min(200, sz);
+      if (w && /bold|heavy|black|semibold|[6-9]00/i.test(w)) n.b = true;
+      if (tr >= 0 && tr <= 1) n.tr = tr;
+    } else if (tag === 'stroke') n.stroke = { col: col(attr(a, 'color')) || '#000000', th: Math.min(20, parseFloat(attr(a, 'thickness')) || 1), tr: Math.max(0, Math.min(1, parseFloat(attr(a, 'transparency')) || 0)) };
+    else if (tag === 'mark') n.mark = { col: col(attr(a, 'color')) || '#ffff00', tr: Math.max(0, Math.min(1, parseFloat(attr(a, 'transparency')) || 0)) };
+    st.push(n);
   }
+  push(text.slice(at));
+  for (const r of runs) if (r.up) r.t = r.t.toUpperCase();
+  return runs;
 }
-/** a TextLabel's text: the biggest size that fits its box, wrapped at the spaces (Roblox's TextScaled) */
-function instText(g, k, x, y, w, h) {
-  const font = s => `${k.b ? 700 : 500} ${s}px ${INST_FONTS[k.f] || INST_FONTS.fredoka}`;
-  const pad = Math.min(w * 0.04, h * 0.25), maxW = Math.max(1, w - pad * 2), words = k.t.trim().split(/\s+/);
-  let lo = 2, hi = Math.max(2, Math.floor(h * 0.86)), best = null;
-  while (lo <= hi) {
-    const s = (lo + hi) >> 1;
-    g.font = font(s);
-    const lines = instWrap(g, words, maxW);
-    if (lines && lines.length * s * 1.14 <= h * 0.94) { best = { s, lines }; lo = s + 1; } else hi = s - 1;
+/** a text object's runs (RichText's, or one plain one), MaxVisibleGraphemes kept to; TextBox: its placeholder when empty */
+function instRuns(o) {
+  let runs;
+  if (o.c === 'TextBox' && !o.t) runs = o.ph ? [{ t: o.ph, col: o.phc }] : [];
+  else runs = o.rt ? instRich(o.t) : [{ t: o.t }];
+  if (o.mvg >= 0) {
+    let left = o.mvg;
+    runs = runs.map(r => { const ch = Array.from(r.t), t = ch.slice(0, Math.max(0, left)).join(''); left -= ch.length; return Object.assign({}, r, { t }); }).filter(r => r.t);
   }
-  if (!best) return;
-  const { s, lines } = best, lh = s * 1.14, ax = k.xa === 'l' ? x + pad : k.xa === 'r' ? x + w - pad : x + w / 2;
-  g.font = font(s);
-  g.textAlign = k.xa === 'l' ? 'left' : k.xa === 'r' ? 'right' : 'center';
-  g.textBaseline = 'middle';
-  let ty = y + (h - lines.length * lh) / 2 + lh / 2 + s * 0.04;
-  for (const line of lines) {
-    if (k.st < 1) {
-      g.lineJoin = 'round'; g.lineWidth = Math.max(1.5, s * 0.08);
-      g.globalAlpha = 1 - k.st; g.strokeStyle = k.sc; g.strokeText(line, ax, ty); g.globalAlpha = 1;
+  return runs;
+}
+const instFont = (o, s, r) => `${(r && r.i) || o.it ? 'italic ' : ''}${(r && r.b) || o.b ? 700 : 500} ${s}px ${INST_FONTS[o.f] || INST_FONTS.fredoka}`;
+/** runs in lines no wider than maxW (wrap: at the spaces; a word wider than it on its own, by letters unless strict: then
+    null) at base size s: [{ toks: [{ t, r, w, s }], w, h }] */
+function instLines(g, o, runs, s, maxW, wrap, strict) {
+  const lines = [], lh = k => k * 1.14 * o.lh;
+  let line = { toks: [], w: 0, h: lh(s) };
+  const flush = () => { while (line.toks.length && /^\s+$/.test(line.toks[line.toks.length - 1].t)) { line.w -= line.toks.pop().w; } lines.push(line); line = { toks: [], w: 0, h: lh(s) }; };
+  for (const r of runs) {
+    const size = r.size || s;
+    g.font = instFont(o, size, r);
+    for (const part of r.t.split(/(\n|\s+)/)) {
+      if (!part) continue;
+      if (part === '\n') { flush(); continue; }
+      const w = g.measureText(part).width, sp = /^\s+$/.test(part);
+      if (sp && !line.toks.length && lines.length && wrap) continue;
+      if (wrap && !sp && line.w + w > maxW + 0.01 && line.toks.length) flush();
+      if (wrap && !sp && w > maxW + 0.01) {
+        if (strict) return null;
+        let cur = '';
+        for (const ch of Array.from(part)) {
+          const t = cur + ch;
+          if (g.measureText(t).width > maxW && cur) { line.toks.push({ t: cur, r, w: g.measureText(cur).width, s: size }); line.w += g.measureText(cur).width; line.h = Math.max(line.h, lh(size)); flush(); cur = ch; } else cur = t;
+        }
+        if (cur) { const cw = g.measureText(cur).width; line.toks.push({ t: cur, r, w: cw, s: size }); line.w += cw; line.h = Math.max(line.h, lh(size)); }
+        continue;
+      }
+      line.toks.push({ t: part, r, w, s: size }); line.w += w; line.h = Math.max(line.h, lh(size));
     }
-    g.fillStyle = k.tc; g.fillText(line, ax, ty);
-    ty += lh;
   }
-}
-/** words in lines no wider than maxW at the canvas's font (null: one word is wider by itself) */
-function instWrap(g, words, maxW) {
-  const lines = [];
-  let line = '';
-  for (const wd of words) {
-    if (g.measureText(wd).width > maxW) return null;
-    const t = line ? line + ' ' + wd : wd;
-    if (g.measureText(t).width <= maxW) line = t;
-    else { lines.push(line); line = wd; }
-  }
-  if (line) lines.push(line);
+  if (line.toks.length || !lines.length) flush();
   return lines;
 }
+/** the text's size: TextScaled the biggest that fits (UITextSizeConstraint's least and most), else TextSize */
+function instTextSize(g, o, runs, w, h, S, pad) {
+  if (!o.ts) return { s: o.tsz * S, lines: instLines(g, o, runs, o.tsz * S, w, o.tw, false) };
+  const c = instMod(o, 'UITextSizeConstraint'), mn = c ? c.mn * S : 1, mx = Math.min(c ? c.mx * S : Infinity, 100 * S);
+  const maxW = Math.max(1, w - pad * 2);
+  let lo = Math.max(1, Math.ceil(mn)), hi = Math.max(lo, Math.floor(Math.min(mx, h * 0.86))), best = null;
+  while (lo <= hi) {
+    const s = (lo + hi) >> 1, lines = instLines(g, o, runs, s, maxW, o.tw, true);
+    if (lines && lines.reduce((a, l) => a + l.h, 0) <= h * 0.94 && (o.tw || lines.every(l => l.w <= maxW + 0.5))) { best = { s, lines }; lo = s + 1; } else hi = s - 1;
+  }
+  return best || { s: Math.max(1, mn), lines: instLines(g, o, runs, Math.max(1, mn), maxW, o.tw, false) };
+}
+/** AutomaticSize's: the text's own size at its TextSize, on one line or wrapped at its own breaks */
+function instTextMeasure(g, o, S) {
+  const lines = instLines(g, o, instRuns(o), o.tsz * S, Infinity, false, false);
+  return { w: Math.max(0, ...lines.map(l => l.w)), h: lines.reduce((a, l) => a + l.h, 0) };
+}
+/** a TextLabel's (TextButton's, TextBox's) text in r. ctx: a UIStroke round its letters (Contextual) */
+function instText(g, o, r, S, ctx, X) {
+  const runs = instRuns(o);
+  const probe = X && X.probe && X.probe.i === o.i ? X.probe : null;
+  if (probe) probe.content = runs.map(x => x.t).join('');
+  if (!runs.length || !runs.some(x => x.t.trim())) { if (probe) { probe.bounds = [0, 0]; probe.fits = true; } return; }
+  const pad = o.ts ? Math.min(r.w * 0.04, r.h * 0.25) : 0;
+  let { lines } = instTextSize(g, o, runs, r.w, r.h, S, pad);
+  const maxW = Math.max(1, r.w - pad * 2), totalH = () => lines.reduce((a, l) => a + l.h, 0);
+  const fits = totalH() <= r.h + 0.5 && lines.every(l => l.w <= maxW + 0.5);
+  if (probe) { probe.bounds = [Math.max(...lines.map(l => l.w)), totalH()]; probe.fits = fits; }
+  // (TextTruncate: what doesn't fit ends in …, at a letter (AtEnd) or a word (SplitWord))
+  if (o.tr !== 'n' && !fits) {
+    while (lines.length > 1 && totalH() > r.h + 0.5) lines.pop();
+    const last = lines[lines.length - 1];
+    if (last) {
+      const all = last.toks.map(t => t.t).join(''), ell = '…';
+      g.font = instFont(o, last.toks[0] ? last.toks[0].s : o.tsz * S, last.toks[0] && last.toks[0].r);
+      let t = all;
+      if (g.measureText(t).width > maxW || lines.length < instTextSize(g, o, runs, r.w, Infinity, S, pad).lines.length) {
+        if (o.tr === 'w') { const words = all.split(' '); while (words.length > 1 && g.measureText(words.join(' ') + ell).width > maxW) words.pop(); t = words.join(' ') + ell; }
+        else { const ch = Array.from(all); while (ch.length && g.measureText(ch.join('') + ell).width > maxW) ch.pop(); t = ch.join('') + ell; }
+        const t0 = last.toks[0];
+        last.toks = [{ t, r: t0 ? t0.r : {}, w: g.measureText(t).width, s: t0 ? t0.s : o.tsz * S }];
+        last.w = last.toks[0].w;
+      }
+    }
+  }
+  const H = totalH();
+  let y = r.y + (o.ya === 't' ? 0 : o.ya === 'b' ? r.h - H : (r.h - H) / 2);
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  const alpha = 1 - o.tt;
+  for (const l of lines) {
+    let x = o.xa === 'l' ? r.x + pad : o.xa === 'r' ? r.x + r.w - pad - l.w : r.x + (r.w - l.w) / 2;
+    const cy = y + l.h / 2 + l.h * 0.035;
+    for (const t of l.toks) {
+      const R = t.r || {};
+      g.font = instFont(o, t.s, R);
+      if (R.mark && R.mark.tr < 1) { g.globalAlpha = 1 - R.mark.tr; g.fillStyle = R.mark.col; g.fillRect(x, y, t.w, l.h); }
+      if (!/^\s+$/.test(t.t)) {
+        if (ctx && ctx.th > 0 && ctx.tr < 1) { g.globalAlpha = (1 - ctx.tr) * alpha; g.lineJoin = ctx.lj; g.lineWidth = ctx.th * S * 2; g.strokeStyle = ctx.col; g.strokeText(t.t, x, cy); }
+        if (R.stroke && R.stroke.tr < 1) { g.globalAlpha = (1 - R.stroke.tr) * alpha; g.lineJoin = 'round'; g.lineWidth = R.stroke.th * S * 2; g.strokeStyle = R.stroke.col; g.strokeText(t.t, x, cy); }
+        else if (o.st < 1) { g.globalAlpha = (1 - o.st) * alpha; g.lineJoin = 'round'; g.lineWidth = Math.max(1.5, t.s * 0.08); g.strokeStyle = o.sc; g.strokeText(t.t, x, cy); }
+      }
+      g.globalAlpha = alpha * (R.tr !== undefined ? 1 - R.tr : 1);
+      g.fillStyle = R.col || o.tc;
+      g.fillText(t.t, x, cy);
+      if (R.u || R.s) { const th = Math.max(1, t.s * 0.07); g.fillRect(x, R.u ? cy + t.s * 0.42 : cy - th / 2, t.w, th); }
+      x += t.w;
+    }
+    y += l.h;
+  }
+  g.globalAlpha = 1;
+}
 
-const _iv = new THREE.Vector3(), _iw = new THREE.Vector3(), _iq = new THREE.Quaternion(), _ie = new THREE.Euler(), _iOne = new THREE.Vector3(1, 1, 1);
+const _iv = new THREE.Vector3(), _iw = new THREE.Vector3(), _iq = new THREE.Quaternion(), _ie = new THREE.Euler(), _iOne = new THREE.Vector3(1, 1, 1), _ip = new THREE.Vector3();
 /** a part's rotation (its Orientation, Roblox's order: y, then x, then z) */
 function instQuat(o, q) {
   q = q || new THREE.Quaternion();
@@ -185,17 +931,19 @@ function instQuat(o, q) {
 
 const Inst = {
   objs: [],             // what's built for the map now (three.js objects in its group)
-  prompts: [],          // { k (the ProximityPrompt), b (its part), c (its part's middle), q (its turn), armed (a touch one: out of it since) }
+  prompts: [],          // { k (the ProximityPrompt), b (its part), c (its part's middle), q (its turn), armed (a touch one: out of it since), body (its part's, falling: physics.js) }
+  doors: [],            // RangeDoors: { b, c, q, armed }
   bills: [],            // BillboardGuis with a Max Distance: { o, far }
   tex: new Map(),       // drawn GUIs: key -> { tex, canvas, draw, used }
-  cur: null, hold: 0, needUp: false, had: false, tap: false,
+  cur: null, hold: 0, needUp: false, had: false, tap: false, at: null,
 
   init() {
-    // (a phone: a tap on the prompt is the key; held, for one with a Hold Duration. Only the prompt it's showing: CSS #prompt.tap)
+    // (a phone: a tap on the prompt is the key; held, for one with a Hold Duration. A mouse: a click on it, ClickablePrompt)
     const el = document.getElementById('prompt');
     if (el) {
       el.addEventListener('pointerdown', e => {
         if (!this.cur || this.cur.k.trig !== 'key' || G.uiOpen || !this.html || UI.promptHtml !== this.html) return;
+        if (Input.scheme !== 'touch' && !this.cur.k.cp) return;
         e.preventDefault(); e.stopPropagation();
         this.tap = true;
         if (!(this.cur.k.hold > 0)) { const pr = this.cur; this.cur = null; this.fire(pr); }
@@ -203,7 +951,8 @@ const Inst = {
       for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, () => { this.tap = false; });
     }
     // (the fonts the signs use may come after the map's drawn: drawn again then)
-    if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => { for (const e of this.tex.values()) { e.draw(); e.tex.needsUpdate = true; } });
+    if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => { for (const e of this.tex.values()) { e.draw(); e.tex.needsUpdate = true; } this.screenDirty = true; });
+    addEventListener('resize', () => { this.screenDirty = true; });
   },
 
   // ---------------------------------------------------------------- built with the map (World.setBoxes)
@@ -211,49 +960,63 @@ const Inst = {
     for (const o of this.objs) {
       if (o.parent) o.parent.remove(o);
       if (o.geometry) o.geometry.dispose();
+      if (o.userData.ownTex && o.material.map) { const t = o.material.map; for (const e of this.imgs.values()) e.users.delete(t); t.dispose(); }
       if (o.material) o.material.dispose();
     }
-    this.objs = []; this.prompts = []; this.bills = [];
+    this.objs = []; this.prompts = []; this.bills = []; this.doors = [];
     this.cur = null; this.hold = 0;
   },
-  /** every part's objects, drawn (boxes: the map's parts, as World.setBoxes has them) */
-  build(boxes, group) {
+  /** every part's objects, drawn (boxes: the map's parts, as World.setBoxes has them; bodyOf(b): a falling part's body,
+      whose objects go with it: physics.js) */
+  build(boxes, group, bodyOf) {
     this.clear();
     for (const e of this.tex.values()) e.used = false;
-    let lights = 0;
-    for (const b of boxes) {
-      const pr = b && b[12];
-      if (!pr || !Array.isArray(pr.k) || !pr.k.length) continue;
-      const pos = new THREE.Vector3(b[0], b[1], b[2]), q = instQuat(b[11]);
-      for (const k of instCleanList(pr.k)) {
-        if (!k.on) continue;
-        if (k.c === 'SurfaceGui') this.addSurface(b, k, pos, q, group);
-        else if (k.c === 'BillboardGui') this.addBillboard(k, pos, group);
-        else if (k.c === 'ProximityPrompt') this.prompts.push({ k, b, c: pos.clone(), q: q.clone(), armed: true });
-        else if (k.c === 'PointLight' && lights < INST_LIGHTS && k.br > 0) {
-          lights++;
-          const l = new THREE.PointLight(k.col, k.br, k.rg, 1.4);
-          l.position.copy(pos);
-          group.add(l); this.objs.push(l);
-        }
+    this.lights = 0;
+    for (const b of boxes) this.buildPart(b, group, bodyOf ? bodyOf(b) : null);
+    for (const [key, e] of this.tex) if (!e.used) { e.tex.dispose(); this.tex.delete(key); }
+  },
+  buildPart(b, group, body) {
+    const pr = b && b[12];
+    if (!pr || typeof pr !== 'object') return;
+    const pos = new THREE.Vector3(b[0], b[1], b[2]), q = instQuat(b[11]), into = body ? body.grp : group;
+    // (a RangeDoor (their ask, 2026-12-21: "Range Door shouldnt be activate by the proximityprompt it should be a new type of
+    // part like ClassName == RangeDoor"): walked into, the Shooting Range)
+    if (pr.cn === 'RangeDoor') this.doors.push({ b, c: pos.clone(), q: q.clone(), armed: true, body });
+    if (!Array.isArray(pr.k) || !pr.k.length) return;
+    for (const k of instCleanList(pr.k)) {
+      if (!k.on) continue;
+      if (k.c === 'SurfaceGui') this.addSurface(b, k, pos, q, into);
+      else if (k.c === 'BillboardGui') this.addBillboard(k, pos, into);
+      else if (k.c === 'ProximityPrompt') this.prompts.push({ k, b, c: pos.clone(), q: q.clone(), armed: true, body });
+      else if (k.c === 'Texture' || k.c === 'Decal') this.addDecal(b, k, pos, q, into);
+      else if (k.c === 'PointLight' && this.lights < INST_LIGHTS && k.br > 0) {
+        this.lights++;
+        const l = new THREE.PointLight(k.col, k.br, k.rg, 1.4);
+        l.position.copy(pos);
+        into.add(l); this.objs.push(l);
       }
     }
-    for (const [key, e] of this.tex) if (!e.used) { e.tex.dispose(); this.tex.delete(key); }
+  },
+  /** a GUI's size in its own pixels: a SurfaceGui's face (w x h units) at its PixelsPerStud, or its fixed CanvasSize; a
+      BillboardGui's Size at 50 a stud */
+  guiPx(gui, w, h) {
+    if (gui.c === 'SurfaceGui') return gui.sm === 'fixed' ? [gui.cvs[0], gui.cvs[1]] : [w * INST_STUD * gui.pps, h * INST_STUD * gui.pps];
+    return [w * INST_STUD * 50, h * INST_STUD * 50];
   },
   /** a GUI's picture, w x h units: drawn, or the same one again */
   texFor(gui, w, h) {
-    const kids = (gui.k || []).filter(x => x.on);
+    const kids = (gui.k || []).filter(x => x.on !== false);
     if (!kids.length || !(w > 0 && h > 0)) return null;
     const cap = gui.c === 'BillboardGui' ? 1024 : 2048;
     let ppu = Math.min(INST_PPU, cap / Math.max(w, h));
     if (w * h * ppu * ppu > 2.2e6) ppu = Math.sqrt(2.2e6 / (w * h));
-    const W = Math.max(4, Math.round(w * ppu)), H = Math.max(4, Math.round(h * ppu));
-    const key = JSON.stringify([W, H, kids]);
+    const W = Math.max(4, Math.round(w * ppu)), H = Math.max(4, Math.round(h * ppu)), [gw, gh] = this.guiPx(gui, w, h);
+    const key = JSON.stringify([W, H, gw, gh, gui.k]);
     let e = this.tex.get(key);
     if (!e) {
       const cv = document.createElement('canvas');
       cv.width = W; cv.height = H;
-      const draw = () => instDraw(cv.getContext('2d'), W, H, kids);
+      const draw = () => instDraw(cv.getContext('2d'), W, H, gui, W / gw, H / gh);
       draw();
       const t = new THREE.CanvasTexture(cv);
       t.encoding = THREE.sRGBEncoding;
@@ -267,23 +1030,92 @@ const Inst = {
   addSurface(b, k, pos, q, group) {
     const F = INST_FACES[k.face] || INST_FACES.F, w = b[F.w], h = b[F.h], tx = this.texFor(k, w, h);
     if (!tx) return;
-    const li = k.li, off = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, depthWrite: false };
+    const li = k.li, br = Math.max(0, k.bri), off = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, depthWrite: false, depthTest: !k.top };
     const mat = li > 0
-      ? new THREE.MeshLambertMaterial(Object.assign({ map: tx, color: new THREE.Color(li, li, li), emissiveMap: tx, emissive: new THREE.Color(1 - li, 1 - li, 1 - li) }, off))
-      : new THREE.MeshBasicMaterial(Object.assign({ map: tx, toneMapped: false }, off));
+      ? new THREE.MeshLambertMaterial(Object.assign({ map: tx, color: new THREE.Color(li, li, li), emissiveMap: tx, emissive: new THREE.Color(1 - li, 1 - li, 1 - li).multiplyScalar(br) }, off))
+      : new THREE.MeshBasicMaterial(Object.assign({ map: tx, toneMapped: false, color: new THREE.Color(br, br, br) }, off));
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     const n = F.n, half = [b[3] / 2 + 0.012, b[4] / 2 + 0.012, b[5] / 2 + 0.012];
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...F.r), new THREE.Vector3(...F.u), new THREE.Vector3(...n))
       .setPosition(n[0] * half[0], n[1] * half[1], n[2] * half[2]);
     new THREE.Matrix4().compose(pos, q, _iOne).multiply(basis).decompose(m.position, m.quaternion, m.scale);
-    m.renderOrder = 2;
+    m.renderOrder = k.top ? 999 : 2;
     m.userData.inst = k.c;
     group.add(m); this.objs.push(m);
+  },
+  /** a Texture (repeated every StudsPerTile studs across its face, from its top left, as Roblox's) or a Decal (stretched
+      over it) on one face of its part: lit as its part is, Color3 multiplying it */
+  addDecal(b, k, pos, q, group) {
+    if (k.tex === 'none' || k.tr >= 1) return;
+    const F = INST_FACES[k.face] || INST_FACES.F, w = b[F.w], h = b[F.h], t = this.threeTex(k.tex);
+    if (!t || !(w > 0 && h > 0)) return;
+    if (k.c === 'Texture') {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      const ru = w * INST_STUD / k.su, rv = h * INST_STUD / k.sv;
+      t.repeat.set(ru, rv);
+      t.offset.set(-k.ou / k.su, -rv + k.ov / k.sv);
+    }
+    const mat = new THREE.MeshLambertMaterial({ map: t, color: new THREE.Color(k.col), transparent: true, opacity: 1 - k.tr, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 - clamp(k.z, -50, 50) * 0.02 });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    const n = F.n, e = 0.006 + clamp(k.z, -50, 50) * 0.0002 + 0.003, half = [b[3] / 2 + e, b[4] / 2 + e, b[5] / 2 + e];
+    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...F.r), new THREE.Vector3(...F.u), new THREE.Vector3(...n))
+      .setPosition(n[0] * half[0], n[1] * half[1], n[2] * half[2]);
+    new THREE.Matrix4().compose(pos, q, _iOne).multiply(basis).decompose(m.position, m.quaternion, m.scale);
+    m.renderOrder = 1;
+    m.userData.inst = k.c; m.userData.ownTex = true;
+    group.add(m); this.objs.push(m);
+  },
+  // ---------------------------------------------------------------- pictures (an Image: the game's own, or uploaded)
+  imgs: new Map(),      // an uploaded one's id -> { im (an <img>), ok (loaded), users (the three.js textures drawing it) }
+  /** an uploaded picture (server.js /tex/<id>): its <img> once it's loaded; null till then (asked for the first time: it's
+      fetched, and everything using it drawn again when it comes) */
+  image(id) {
+    let e = this.imgs.get(id);
+    if (!e) {
+      const im = new Image();
+      e = { im, ok: false, users: new Set() };
+      this.imgs.set(id, e);
+      im.onload = () => {
+        e.ok = true;
+        for (const t of e.users) t.needsUpdate = true;
+        for (const x of this.tex.values()) { x.draw(); x.tex.needsUpdate = true; }
+        this.screenDirty = true;
+        if (typeof StudioUI !== 'undefined' && StudioUI.onImage) StudioUI.onImage(id);
+      };
+      im.onerror = () => { e.bad = true; };
+      if (location.protocol !== 'file:') im.src = '/tex/' + id;
+    }
+    return e.ok ? e.im : null;
+  },
+  /** a three.js texture of an Image, its own (its repeat, its offset): a built-in one drawn white on clear (Color3 tints it) */
+  threeTex(id) {
+    if (INST_IMAGES[id]) {
+      const bt = this.builtTex || (this.builtTex = {});
+      if (!bt[id]) {
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 256;
+        const g = cv.getContext('2d');
+        g.translate(16, 16); g.scale(224 / 24, 224 / 24); g.fillStyle = '#ffffff'; g.fill(new Path2D(INST_IMAGES[id]));
+        bt[id] = cv;
+      }
+      const t = new THREE.CanvasTexture(bt[id]);
+      t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
+      return t;
+    }
+    if (!/^[a-f0-9]{16}$/.test(id)) return null;
+    this.image(id);
+    const e = this.imgs.get(id), t = new THREE.Texture(e.im);
+    t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
+    if (e.ok) t.needsUpdate = true;
+    e.users.add(t);
+    return t;
   },
   addBillboard(k, pos, group) {
     const [w, h] = k.sz, tx = this.texFor(k, w, h);
     if (!tx) return;
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthWrite: false, depthTest: !k.top, toneMapped: false, fog: false }));
+    const br = Math.max(0, k.bri);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthWrite: false, depthTest: !k.top, toneMapped: false, fog: false, color: new THREE.Color(br, br, br) }));
     s.scale.set(w, h, 1);
     s.position.set(pos.x + k.off[0], pos.y + k.off[1], pos.z + k.off[2]);
     if (k.top) s.renderOrder = 999;
@@ -291,31 +1123,82 @@ const Inst = {
     group.add(s); this.objs.push(s);
     if (k.far > 0) this.bills.push({ o: s, far: k.far });
   },
-  /** every frame: a BillboardGui further off than its Max Distance isn't seen */
+  /** every frame: a BillboardGui further off than its Max Distance isn't seen; the prompt sits on its part; the ScreenGuis */
   frame(cam) {
-    for (const e of this.bills) e.o.visible = cam.position.distanceTo(e.o.position) <= e.far;
+    for (const e of this.bills) e.o.visible = cam.position.distanceTo(e.o.getWorldPosition(_ip)) <= e.far;
+    this.placePrompt(cam);
+    this.drawScreen();
   },
 
-  // ---------------------------------------------------------------- ProximityPrompts
-  /** is a body's middle (pos: its feet) inside a prompt's part (a little round it)? */
+  // ---------------------------------------------------------------- ScreenGuis (the map's StarterGui: on the player's screen)
+  /** the map's ScreenGuis (null: none): drawn over the 3D view, under the game's own HUD */
+  setScreen(list) {
+    const l = Array.isArray(list) ? instCleanList(list, 'sgui') : [];
+    const key = JSON.stringify(l);
+    if (key === this.screenKey) return;
+    this.screenKey = key; this.screen = l; this.screenDirty = true;
+  },
+  drawScreen() {
+    let cv = this.screenCv;
+    const want = this.screen && this.screen.some(s => s.on && s.k && s.k.length) && G.state !== 'menu';
+    if (!want) { if (cv && !cv.hidden) { cv.hidden = true; } return; }
+    if (!cv) {
+      cv = this.screenCv = document.createElement('canvas');
+      cv.id = 'screengui';
+      const at = document.getElementById('nametags');
+      (at ? at.parentNode : document.body).insertBefore(cv, at ? at.nextSibling : null);
+      this.screenDirty = true;
+    }
+    cv.hidden = false;
+    const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; this.screenDirty = true; }
+    if (!this.screenDirty) return;
+    this.screenDirty = false;
+    // (laid out in the game's own layout pixels (1366 x 768, zoomed to the window: ui.js UI.scale), as its HUD is)
+    const z = UI.scale || 1, k = z * dpr, g = cv.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
+    const top = document.getElementById('topbar'), inset = top ? top.getBoundingClientRect().bottom / z : 0;
+    for (const s of this.screen.slice().sort((a, b) => a.dor - b.dor)) {
+      if (!s.on || !s.k) continue;
+      const y0 = s.igi ? 0 : inset;
+      g.setTransform(k, 0, 0, k, 0, y0 * k);
+      const us = instMod(s, 'UIScale');
+      instKids(g, s, { x: 0, y: 0, w: W / k, h: H / k - y0 }, us ? us.s : 1, { kx: k, ky: k, probe: null }, 0);
+    }
+  },
+
+  // ---------------------------------------------------------------- ProximityPrompts and RangeDoors
+  /** where a prompt's part is now (one that falls: where it's got to) */
+  centre(pr, out) {
+    out.copy(pr.c);
+    if (pr.body) out.add(pr.body.grp.position);
+    return out;
+  },
+  /** is a body's middle (pos: its feet) inside a prompt's (a door's) part (a little round it)? */
   inside(pr, pos) {
-    const b = pr.b;
-    _iv.set(pos.x - pr.c.x, pos.y + 0.6 - pr.c.y, pos.z - pr.c.z).applyQuaternion(_iq.copy(pr.q).invert());
+    const b = pr.b, c = this.centre(pr, _ip);
+    _iv.set(pos.x - c.x, pos.y + 0.6 - c.y, pos.z - c.z).applyQuaternion(_iq.copy(pr.q).invert());
     return Math.abs(_iv.x) <= b[3] / 2 + 0.3 && Math.abs(_iv.y) <= b[4] / 2 + 0.6 && Math.abs(_iv.z) <= b[5] / 2 + 0.3;
   },
   /** each frame you can walk (the lobby, the range, a test in the Map Studio): the nearest prompt in reach, what it shows
-      (null: none), its key or tap and hold; a touch one that's walked into, done. The caller shows what it returns */
+      (null: none), its key or tap and hold; a touch one or a RangeDoor that's walked into, done. The caller shows what it
+      returns (on its part: placePrompt) */
   tick(dt, p) {
     const h = this.tick1(dt, p);
     this.html = h;
     const el = document.getElementById('prompt');
-    if (el) el.classList.toggle('tap', !!h && Input.scheme === 'touch');
+    if (el) el.classList.toggle('tap', !!h && (Input.scheme === 'touch' || !!(this.cur && this.cur.k.cp)));
     return h;
   },
   tick1(dt, p) {
     if (!p || !p.alive || G.uiOpen || Chat.isTyping()) { this.cur = null; this.hold = 0; return null; }
+    for (const d of this.doors) {
+      const on = this.inside(d, p.pos);
+      if (on && d.armed) { d.armed = false; this.door(); return null; }
+      if (!on) d.armed = true;
+    }
     let best = null, bd = Infinity;
-    const eye = _iw.set(p.pos.x, p.pos.y + 1, p.pos.z);
+    const eye = _iw.set(p.pos.x, p.pos.y + 1, p.pos.z), c = new THREE.Vector3();
     for (const pr of this.prompts) {
       if (pr.k.trig === 'touch') {
         // (walked into: done once, then not again until you've come out of it)
@@ -324,22 +1207,50 @@ const Inst = {
         if (!on) pr.armed = true;
         continue;
       }
-      const d = eye.distanceTo(pr.c);
-      if (d <= pr.k.dist && d < bd) { bd = d; best = pr; }
+      const d = eye.distanceTo(this.centre(pr, c));
+      if (d > pr.k.dist || d >= bd) continue;
+      // (RequiresLineOfSight: not through a wall; the part itself doesn't count)
+      if (pr.k.rlos) {
+        const dir = c.clone().sub(eye), L = dir.length();
+        if (L > 0.05) {
+          dir.multiplyScalar(1 / L);
+          const into = this.enterAt(pr, eye, dir);
+          if (into > 0.05 && World.raycast(eye, dir, into) < into - 0.05) continue;
+        }
+      }
+      bd = d; best = pr;
     }
-    if (best !== this.cur) { this.cur = best; this.hold = 0; this.needUp = Input.down('Act:use'); }
+    const code = best && best.k.kc && best.k.kc !== 'use' ? 'Key' + best.k.kc : 'Act:use';
+    if (best !== this.cur) { this.cur = best; this.hold = 0; this.needUp = Input.down(code); }
     if (!best) return null;
-    const k = best.k, held = Input.down('Act:use') || this.tap;
+    const k = best.k, held = Input.down(code) || this.tap;
     if (!held) this.needUp = false;
     if (k.hold > 0) {
       if (held && !this.needUp) {
         this.hold += dt;
         if (this.hold >= k.hold) { this.hold = 0; this.needUp = true; this.fire(best); return null; }
       } else this.hold = 0;
-    } else if (Input.pressed('Act:use') && !this.needUp) { this.fire(best); return null; }
-    const touch = Input.scheme === 'touch', key = touch ? 'Tap' : escapeHtml(Binds.label('use'));
-    return `<b>${key}</b> ${escapeHtml(k.at || 'Interact')}${k.ot ? ` <small class="pp-ot">${escapeHtml(k.ot)}</small>` : ''}`
-      + (k.hold > 0 ? `<i class="pp-bar"><i style="width:${Math.round(Math.min(1, this.hold / k.hold) * 100)}%"></i></i>` : '');
+    } else if (Input.pressed(code) && !this.needUp) { this.fire(best); return null; }
+    const touch = Input.scheme === 'touch', key = touch ? 'Tap' : escapeHtml(k.kc && k.kc !== 'use' ? k.kc : Binds.label('use'));
+    // (as Roblox's: the key in its box on the left, its hold filling round it; ObjectText small over the ActionText)
+    const f = k.hold > 0 ? Math.min(1, this.hold / k.hold) : 0;
+    return `<span class="pp-k${k.hold > 0 ? ' hold' : ''}" style="--pp:${Math.round(f * 100)}%"><b>${key}</b></span><span class="pp-t">`
+      + `${k.ot ? `<small class="pp-ot">${escapeHtml(k.ot)}</small>` : ''}<span class="pp-at">${escapeHtml(k.at || 'Interact')}</span></span>`;
+  },
+  /** how far along a ray (from o, the way d) it gets into a prompt's part (its own turned box): 0 from inside it */
+  enterAt(pr, o, d) {
+    // (its own vectors: tick1's eye is _iw)
+    const T = this._ea || (this._ea = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Quaternion()]);
+    const b = pr.b, qi = T[3].copy(pr.q).invert(), c = this.centre(pr, T[0]);
+    const lo = T[1].copy(o).sub(c).applyQuaternion(qi), ld = T[2].copy(d).applyQuaternion(qi);
+    let t0 = 0, t1 = Infinity;
+    for (const [p, v, h] of [[lo.x, ld.x, b[3] / 2], [lo.y, ld.y, b[4] / 2], [lo.z, ld.z, b[5] / 2]]) {
+      if (Math.abs(v) < 1e-9) { if (Math.abs(p) > h) return Infinity; continue; }
+      let a = (-h - p) / v, z = (h - p) / v;
+      if (a > z) { const t = a; a = z; z = t; }
+      t0 = Math.max(t0, a); t1 = Math.min(t1, z);
+    }
+    return t0 <= t1 ? t0 : Infinity;
   },
   /** tick, for a place where nothing else uses the prompt: shows it (and takes it away once it's gone) */
   tickUi(dt, p) {
@@ -347,12 +1258,37 @@ const Inst = {
     if (h || this.had) UI.prompt(h);
     this.had = !!h;
   },
+  /** the prompt showing (ours, not the lobby's own words in the same spot): on its part, as Roblox's is (their ask,
+      2026-12-21: "it should be like on the part like roblox studio's proximity prompt") */
+  placePrompt(cam) {
+    const el = document.getElementById('prompt');
+    if (!el) return;
+    const mine = !!(this.cur && this.html && UI.promptHtml === this.html);
+    if (!mine) { if (el.classList.contains('world')) { el.classList.remove('world'); el.style.transform = ''; } return; }
+    const c = this.centre(this.cur, _iv);
+    c.project(cam);
+    const z = UI.scale || 1, on = c.z < 1 && Math.abs(c.x) <= 1.05 && Math.abs(c.y) <= 1.05;
+    el.classList.add('world');
+    el.classList.toggle('off', !on);
+    if (!on) return;
+    const uo = this.cur.k.uo || [0, 0];
+    // (from what it's laid out in: the HUD, which a gamepad's padding (padhud) moves in from the edges)
+    const par = el.offsetParent, pr = par ? par.getBoundingClientRect() : null;
+    const x = (c.x + 1) / 2 * innerWidth / z + uo[0] - (pr ? pr.left / z : 0), y = (1 - c.y) / 2 * innerHeight / z + uo[1] - (pr ? pr.top / z : 0);
+    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+  },
   /** out of a place that ticked (a test stopped): no prompt left up */
   stop() {
     if (this.had || this.html) UI.prompt(null);
     this.had = false; this.html = null; this.cur = null; this.hold = 0; this.tap = false;
     const el = document.getElementById('prompt');
-    if (el) el.classList.remove('tap');
+    if (el) { el.classList.remove('tap', 'world', 'off'); el.style.transform = ''; }
+  },
+  /** a RangeDoor walked into: the Shooting Range (from the lobby) */
+  door() {
+    const testing = typeof Studio !== 'undefined' && Studio.on && Studio.testing;
+    if (testing) { UI.toast('A RangeDoor: in the game, walking into it goes to the Shooting Range.'); return; }
+    if (G.state === 'lobby') { Sfx.play('click', 0.6); Range.enter(); }
   },
   /** a prompt used: its Action */
   fire(pr) {
@@ -389,57 +1325,102 @@ const Inst = {
   },
 
   // ---------------------------------------------------------------- the Map Studio's (studio.js, studioui.js)
-  /** a new one of class c, its properties at their defaults (v: the part it goes in). A new GUI has a TextLabel in it
-      (an empty one shows nothing) */
-  make(c, v) {
+  /** a new one of class c, its properties at their defaults (v: the part it goes in; screen: it goes in a ScreenGui, where
+      new ones are as Roblox Studio's: black text on white, 14 pixels, their own size in pixels). A new SurfaceGui or
+      BillboardGui has a TextLabel in it (an empty one shows nothing) */
+  make(c, v, screen) {
     const S = INST_SCHEMA[c];
     if (!S) return null;
     const o = { i: instId(), c };
-    for (const [k, , , d] of S.p) o[k] = Array.isArray(d) ? d.slice() : d;
+    for (const [k, , , d] of S.p) o[k] = Array.isArray(d) ? d.slice() : d && typeof d === 'object' ? {} : d;
     if (c === 'BillboardGui' && v) o.off = [0, Math.round((v[4] / 2 + o.sz[1] / 2 + 0.3) * 1000) / 1000, 0];
     if (c === 'ProximityPrompt' && v && v[10]) o.ot = String(v[10]).slice(0, 40);
-    if (INST_GUIS.includes(c)) o.k = [this.make('TextLabel')];
+    if (c === 'SurfaceGui' || c === 'BillboardGui') o.k = [this.make('TextLabel')];
+    if (screen && S.t === 'obj') {
+      Object.assign(o, { bg: '#ffffff', tc: '#000000', ts: false, tw: false, f: 'inter', b: false });
+      o.size = INST_TEXTS.includes(c) ? [0, 200, 0, 50] : [0, 100, 0, 100];
+      if (c === 'ScrollingFrame') o.size = [0, 200, 0, 200];
+    }
+    if (c === 'ImageLabel' || c === 'ImageButton') o.img = 'star';
+    if (c === 'TextBox' && !screen) o.ph = 'Type here';
     return o;
   },
-  /** a part's objects */
-  kids(v) { const p = v && v[12]; return p && Array.isArray(p.k) ? p.k : []; },
-  /** one in part v by its path ([id] in the part, [id, id] in a GUI in it): { kid, gui (the GUI it's in, or null) } */
+  /** what's in it: a part's objects (its properties' k), or the StarterGui's ScreenGuis */
+  kids(v) {
+    if (Array.isArray(v)) { const p = v[12]; return p && Array.isArray(p.k) ? p.k : []; }
+    return v && v.u === 'sgui' && Array.isArray(v.k) ? v.k : [];
+  },
+  /** what the top of what's in v goes in: 'part' or 'sgui' */
+  rootOf(v) { return Array.isArray(v) ? 'part' : 'sgui'; },
+  /** one in v by its path (its id and those it's in, outermost first): { kid, gui (what it's in, or null), chain (all of
+      them, outermost first) } */
   find(v, path) {
     if (!path || !path.length) return null;
-    const a = this.kids(v).find(x => x.i === path[0]);
-    if (!a) return null;
-    if (path.length === 1) return { kid: a, gui: null };
-    const b = (a.k || []).find(x => x.i === path[1]);
-    return b ? { kid: b, gui: a } : null;
+    let list = this.kids(v), kid = null;
+    const chain = [];
+    for (const id of path) {
+      kid = list.find(x => x.i === id);
+      if (!kid) return null;
+      chain.push(kid);
+      list = kid.k || [];
+    }
+    return { kid, gui: chain.length > 1 ? chain[chain.length - 2] : null, chain };
   },
-  /** part v (a copy) with the one at path changed by fn (its copy in, the new one out; null: taken out) */
+  /** v (a copy) with what's in it as list (packed, as the server keeps it) */
+  withList(v, list) {
+    const l = instPackList(list, this.rootOf(v));
+    if (Array.isArray(v)) return sdWithProps(v, { k: l.length ? l : null });
+    const n = Object.assign({}, v);
+    if (l.length) n.k = l; else delete n.k;
+    return n;
+  },
+  /** v (a copy) with the one at path changed by fn (its copy in, the new one out; null: taken out) */
   withKid(v, path, fn) {
     const list = JSON.parse(JSON.stringify(this.kids(v)));
-    const at = list.findIndex(x => x.i === path[0]);
-    if (at < 0) return v;
-    if (path.length === 1) { const n = fn(list[at]); if (n) list[at] = n; else list.splice(at, 1); }
-    else {
-      const sub = list[at].k || [], j = sub.findIndex(x => x.i === path[1]);
-      if (j < 0) return v;
-      const n = fn(sub[j]);
-      if (n) sub[j] = n; else sub.splice(j, 1);
-      list[at].k = sub;
+    let arr = list;
+    for (let d = 0; d < path.length; d++) {
+      const at = arr.findIndex(x => x.i === path[d]);
+      if (at < 0) return v;
+      if (d === path.length - 1) { const n = fn(arr[at]); if (n) arr[at] = n; else arr.splice(at, 1); break; }
+      arr = arr[at].k = arr[at].k || [];
     }
-    return sdWithProps(v, { k: list.length ? list : null });
+    return this.withList(v, list);
   },
-  /** part v (a copy) with o put in (gi: the GUI's id to put it in; none: the part) */
-  withAdded(v, gi, o) {
+  /** v (a copy) with o put in what's at path (none: v itself); null if it's full */
+  withAdded(v, path, o) {
     const list = JSON.parse(JSON.stringify(this.kids(v)));
-    if (gi) {
-      const g = list.find(x => x.i === gi);
-      if (!g || (g.k || []).length >= INST_MAX) return null;
-      (g.k = g.k || []).push(o);
-    } else {
-      if (list.length >= INST_MAX) return null;
-      list.push(o);
+    let arr = list;
+    for (const id of path || []) {
+      const x = arr.find(y => y.i === id);
+      if (!x) return null;
+      arr = x.k = x.k || [];
     }
-    return sdWithProps(v, { k: list });
+    if (arr.length >= INST_MAX || this.count(list) + this.count([o]) > INST_ALL) return null;
+    arr.push(o);
+    return this.withList(v, list);
   },
-  /** what can go in a part ('part') or in one of these classes */
-  canHold(inside) { return Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].in.includes(inside)); }
+  /** how many objects, however deep */
+  count(list) { let n = 0; for (const o of list || []) n += 1 + this.count(o.k); return n; },
+  /** what can go in a part ('part'), the StarterGui ('sgui') or one of these classes */
+  canHold(inside) { return Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].in.includes(inside)); },
+  /** what the Properties panel shows of an object that isn't kept (Roblox's read-only ones): its AbsolutePosition,
+      AbsoluteSize, AbsoluteRotation; a text's ContentText, TextBounds, TextFits. v: its part (or the StarterGui), path */
+  info(v, path) {
+    const f = this.find(v, path);
+    if (!f) return null;
+    const top = f.chain[0];
+    if (!INST_GUIS.includes(top.c) || f.kid === top) return null;
+    // (the GUI, every property, drawn on a canvas of its own size in pixels, to see where it all goes)
+    const gui = instCleanList([top], this.rootOf(v))[0];
+    if (!gui) return null;
+    let gw, gh;
+    if (top.c === 'ScreenGui') { const z = UI.scale || 1; gw = innerWidth / z; gh = innerHeight / z; }
+    else if (top.c === 'SurfaceGui' && Array.isArray(v)) { const F = INST_FACES[gui.face] || INST_FACES.F; [gw, gh] = this.guiPx(gui, v[F.w], v[F.h]); }
+    else [gw, gh] = this.guiPx(gui, gui.sz ? gui.sz[0] : 1, gui.sz ? gui.sz[1] : 1);
+    const cv = this._icv || (this._icv = document.createElement('canvas'));
+    cv.width = Math.max(1, Math.min(2048, Math.round(gw))); cv.height = Math.max(1, Math.min(2048, Math.round(gh)));
+    const probe = { i: f.kid.i };
+    instDraw(cv.getContext('2d'), cv.width, cv.height, gui, cv.width / gw, cv.height / gh, probe);
+    return probe;
+  }
 };

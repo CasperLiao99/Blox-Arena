@@ -113,6 +113,8 @@ const Lobby = {
       G.agents.push(n);
     }
     this.myPad = null;
+    Rigs.spawn(MAPS.lobby);               // (the lobby's Rigs, from the Map Studio: rigs.js)
+    Inst.setScreen(MAPS.lobby.ui);         // (its ScreenGuis: instances.js)
     if (Net.online) this.onNetPads();     // a station may be counting down already
     UI.enterLobby();
   },
@@ -293,6 +295,8 @@ const Lobby = {
   },
 
   exit() {
+    Rigs.clear();
+    Inst.setScreen(null);
     for (const n of this.npcs) { Bots.release(n.name); n.destroy(); }
     this.npcs = [];
     for (const pad of this.pads) pad.members.length = 0;
@@ -447,6 +451,7 @@ const Lobby = {
         n.update(dt, false);
       } else Bots.updateNPC(n, dt);
     }
+    Rigs.update(dt);
     if (!p.alive && p.deadT > 2) { p.spawn(MAPS.lobby.spawn); if (Net.online) Net.send({ t: 'lup' }); }     // (online: server.js, full health again)
     if (G.state !== 'lobby') return;
     if (!G.uiOpen) this.updateQueue(dt, p);

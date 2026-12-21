@@ -115,7 +115,7 @@ const Mobile = {
     $('hotbar').addEventListener('pointerdown', e => {
       const s = e.target.closest('.slot'), p = G.player;
       if (!s || Input.scheme !== 'touch' || !p || !p.alive || p.unarmed || G.uiOpen) return;
-      p.equip(+s.dataset.s);
+      p.choose(+s.dataset.s);
     });
     $('keystrip').addEventListener('pointerdown', e => {
       const s = e.target.closest('[data-hk]'), a = s && BIND_BY[s.dataset.hk];

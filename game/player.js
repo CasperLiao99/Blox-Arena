@@ -175,7 +175,7 @@ const PlayerCtl = {
         const ms = p.slotOf(2);
         for (let i = 0; i < Math.min(9, p.loadout.length); i++) if (Input.pressed('Digit' + (i + 1))) {
           if (i === ms && p.slot !== ms && Settings.data.easyQuick && !hold) p.quickMelee(lookDir(c.yaw, c.pitch, this._dir));
-          else p.equip(i);
+          else p.choose(i);
         }
         if (Input.pressed('KeyQ')) p.quickSwitch();
         if (Input.pressed('KeyV')) p.inspect();

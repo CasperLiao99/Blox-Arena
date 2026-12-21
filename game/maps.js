@@ -142,8 +142,9 @@ function rangeEntrance(x, z) {
   const names = ['Entrance Side', 'Entrance Side', 'Entrance Back', 'Entrance Ceiling', 'Range Portal', 'Doorway Light', 'Doorway Light', 'Doorway Light', 'Floor Light'];
   out.forEach((p, i) => withObjs(p, names[i], null, { g: G }));
   // (walked into: the range. Where the old door's line was, a step into the doorway)
-  out.push(withObjs([x + 1.6, 1.5, z, 4.2, 3, 5.2, cyan, 'smooth', false, 0], 'Range Door',
-    [OBJ('ProximityPrompt', { at: 'Shooting Range', act: 'range', trig: 'touch' })], { t: 1, cs: 0, g: G }));
+  // (a RangeDoor (their ask, 2026-12-21: "a new type of part like ClassName == RangeDoor"): walked into, the Shooting Range.
+  // instances.js; it was an invisible part with a ProximityPrompt that went off as it was touched)
+  out.push(withObjs([x + 1.6, 1.5, z, 4.2, 3, 5.2, cyan, 'smooth', false, 0], 'Range Door', null, { t: 1, cs: 0, g: G, cn: 'RangeDoor' }));
   return out;
 }
 
