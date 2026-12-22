@@ -274,6 +274,8 @@ const Mobile = {
     try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* (gone) */ }
     const f = { id: e.pointerId, b: id, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t0: performance.now(), moved: false };
     if (this.editing) { this.editDown(f, e); this.fingers.set(e.pointerId, f); return; }
+    // (on a map's button, text box or ScrollingFrame: its. guis.js)
+    if (!id && Guis.down(e.clientX, e.clientY, e.pointerId, true)) { f.gui = true; this.fingers.set(e.pointerId, f); return; }
     if (id) {
       // a button: what it does, held while the finger's down
       const b = MOB_BY_ID[id];
@@ -308,6 +310,7 @@ const Mobile = {
     f.x = e.clientX; f.y = e.clientY;
     if (Math.hypot(f.x - f.x0, f.y - f.y0) > 8) f.moved = true;
     if (this.editing) { this.editMove(f); return; }
+    if (f.gui) { Guis.move(f.x, f.y, e.pointerId); return; }
     // two fingers on the empty screen: pinching them together or apart zooms the camera out or in, and doesn't turn
     // it (their ask, 2026-12-16; the Weapons menu's own pinch: armory.js)
     if (f.look && G.cam.mode !== 'fp' && !PlayerCtl.tpFight) {           // (where the wheel zooms: third person, not a fight's)
@@ -334,6 +337,7 @@ const Mobile = {
     this.fingers.delete(e.pointerId);
     this.pinchD = 0;
     if (this.editing) { this.editUp(f); return; }
+    if (f.gui) { Guis.up(e.clientX, e.clientY, e.pointerId, e.type === 'pointercancel'); return; }
     this.endFinger(f);
     // a quick tap on the empty screen: the first of a double tap
     if (f.look && !f.moved && performance.now() - f.t0 < 250) { this.tapT = performance.now(); this.tapAt = { x: f.x, y: f.y }; Profile.tap(f.x, f.y); }      // (on someone in the lobby: their profile, profile.js)

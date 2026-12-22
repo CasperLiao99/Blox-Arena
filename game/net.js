@@ -144,6 +144,7 @@ const Net = {
         FFA.onWelcome(m.ffa);                         // (an FFA server or not: ffa.js)
         if (this.ps) Chat.system('Private server: every weapon is yours to use here, and nothing counts toward your stats, level, tasks or contracts.');
         this.showCount();
+        RbxGame.rehome();                             // (the lobby's scripts: this server's now: rbx_game.js)
         break;
       }
       // (the Map Studio's page: let in, or not: studiopage.js)
@@ -214,7 +215,8 @@ const Net = {
       case 'rep': GameMenu.onReported(m); break;          // (a report you sent: gamemenu.js)
       case 'mdmg': if (Spec.on) Spec.netDamage(m); else Match.netDamage(m); break;
       case 'mkill': if (Spec.on) Spec.netKill(m); else Match.netKill(m); break;
-      case 'mspawn': if (Spec.on) Spec.netSpawn(+m.id); else Match.netSpawn(+m.id); break;     // (FFA: back up, behind a shield)
+      case 'mspawn': if (Spec.on) Spec.netSpawn(+m.id); else Match.netSpawn(+m.id, !!m.f); break;     // (FFA: back up, behind a shield)
+      case 'rx': RbxGame.net(m); break;            // (a map's scripts, running on the server)
       // (the FFA server, ffa.js: what it's doing, its match to watch, someone joining it, a shield down, a pack taken,
       // how many watch whom)
       case 'ffa': FFA.onState(m); break;
@@ -256,6 +258,7 @@ const Net = {
     if (Spec.on) Spec.stop(true);                 // nor watching a match
     if (this.match) Match.netLost(!!this.kicked); // a match can't go on without the server
     this.clear();
+    RbxGame.rehome();                             // (and the lobby's scripts, this page's own from here)
     this.info(this.kicked ? 'Disconnected' : 'Singleplayer');
     if (G.uiOpen === 'servers') UI.closeServers();
     if (this.kicked) { this.kickScreen(); return; }   // (back on top of the lobby the match left for)
@@ -441,7 +444,8 @@ const Net = {
       this.sendT = Math.max(this.sendT + NET_SEND, NET_SEND * 0.5);
       // (watching the FFA server's match, ffa.js: a spectator, not in its arena: hidden there till you Join)
       // (4: in the Map Studio, studio.js)
-      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : G.state === 'studio' ? 4 : G.state === 'spec' || (G.state === 'match' && Match.watching) ? 3 : 2, d: this.state(), ts: Math.round(performance.now()) });
+      this.send({ t: 's', w: G.state === 'lobby' ? 0 : G.state === 'range' ? 1 : G.state === 'studio' ? 4 : G.state === 'spec' || (G.state === 'match' && Match.watching) ? 3 : 2, d: this.state(), ts: Math.round(performance.now()),
+        l: G.player.lives | 0, n: RbxGame.puts || undefined });          // (which body of yours it's of, how often a script on the server has moved it: server.js rbRow)
     }
     // each one drawn behind their newest update, on their own clock (snap), as far as their updates
     // have needed lately (p.want), eased there: a jump would hurry them along or hold them still
@@ -649,5 +653,6 @@ const Net = {
     Chat.add(name, text, col);
     if (mine) G.player.say(text);
     else if (p && p.agent && G.agents.includes(p.agent)) p.agent.say(text);
+    if (!mine) RbxGame.chatOf(m.id, text);
   }
 };

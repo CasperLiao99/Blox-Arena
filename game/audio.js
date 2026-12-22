@@ -233,6 +233,42 @@ const Sfx = {
     } catch (e) { /* audio context hiccup */ }
   },
 
+  /** a map's Sound playing (rbx_game.js): one of its own, changed as it goes. v: how loud (Settings' SFX Volume over it), rate: how fast,
+      loop: over and over, at: from how many seconds in. { len: how long it is, loops: it goes round by itself, set(v, pan, rate, loop),
+      stop() }; null: there's no sound here (the page hasn't been clicked yet) */
+  voice(type, v, pan, rate, loop, at) {
+    const c = this.ctx, S = Settings.data, kv = S.sfxVolume >= 0 ? S.sfxVolume : 1;
+    if (!c) return null;
+    let spec = SOUND_TABLE[type];
+    if (spec && spec.pick) { const l = spec.pick.filter(n => this.buf(n)); spec = l.length ? pick(l) : undefined; }
+    const b = typeof spec === 'string' ? this.buf(spec) : null;
+    if (!b) {
+      // (some files one after another, or a synth sound: as the game plays it, a time at a time)
+      let len = 0.4;
+      if (spec && spec.seq) { len = Math.max(...spec.seq.map(([x, d]) => { const q = this.buf(x); return d + (q ? q.duration : 0.1); })); if (v * kv > 0) this.playSpec(spec, v * kv, pan, 0); }
+      else if (spec !== null && v * kv > 0) this.synth(type.indexOf(':') > 0 ? type.split(':')[1] : type, v * kv);
+      return { len, loops: false, set() {}, stop() {} };
+    }
+    const gain = (SOUND_GAIN[spec.slice(spec.lastIndexOf('/') + 1)] || 1) * kv, src = c.createBufferSource(), g = c.createGain(), p = c.createStereoPanner ? c.createStereoPanner() : null;
+    let last = [v, pan, rate, loop];
+    src.buffer = b; src.loop = !!loop; src.playbackRate.value = rate; g.gain.value = v * gain;
+    src.connect(g);
+    if (p) { p.pan.value = pan; g.connect(p); p.connect(this.master); } else g.connect(this.master);
+    src.start(c.currentTime, (at || 0) % b.duration);
+    return {
+      len: b.duration, loops: true,
+      set(v2, pan2, rate2, loop2) {
+        const t = c.currentTime;
+        if (v2 !== last[0]) g.gain.setTargetAtTime(v2 * gain, t, 0.02);
+        if (p && pan2 !== last[1]) p.pan.setTargetAtTime(pan2, t, 0.02);
+        if (rate2 !== last[2]) src.playbackRate.value = rate2;
+        if (loop2 !== last[3]) src.loop = !!loop2;
+        last = [v2, pan2, rate2, loop2];
+      },
+      stop() { const t = c.currentTime; try { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0.0001, t, 0.012); src.stop(t + 0.06); } catch (e) { /* it's over already */ } }
+    };
+  },
+
   // ------------------------------------------------------------------ synth
   _noise(now, dur, vol, type, f0, f1, q) {
     const c = this.ctx;

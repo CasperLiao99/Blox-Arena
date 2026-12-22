@@ -12,7 +12,8 @@
 const PAD_TURN = 520;          // the right stick all the way over: mouse pixels a second (sensitivity 1; about 260° a second)
 
 const Pad = {
-  idx: -1, was: [], on: [], cr: [], held: false,
+  idx: -1, was: [], on: [], cr: [], held: false, gui: -1,          // (gui: the button that's holding a sign's button)
+  here: false, val: [], ax: [0, 0, 0, 0],          // is there one; how far each button's pressed, its sticks as they are (a map's scripts: rbx_game.js)
 
   init() {
     addEventListener('gamepadconnected', e => { if (this.idx < 0) this.idx = e.gamepad.index; });
@@ -24,7 +25,8 @@ const Pad = {
     const list = navigator.getGamepads ? navigator.getGamepads() : [];
     let gp = this.idx >= 0 ? list[this.idx] : null;
     if (!gp || !gp.connected) { gp = null; for (const g of list) if (g && g.connected) { gp = g; this.idx = g.index; break; } }
-    if (!gp) { if (this.held) this.release(); return; }
+    this.here = !!gp;
+    if (!gp) { if (this.held) this.release(); if (this.was.length) { this.was = []; this.val = []; this.ax = [0, 0, 0, 0]; } return; }
     const S = Settings.data, dz = clamp(S.padDead, 0, 0.6), n = Math.min(gp.buttons.length, 17);
     const ax = i => { const v = gp.axes[i] || 0, a = Math.abs(v); return a < dz ? 0 : Math.sign(v) * Math.min(1, (a - dz) / (1 - dz)); };
     const btn = i => { const b = gp.buttons[i]; return !!b && (b.pressed || b.value > 0.4); };
@@ -62,7 +64,15 @@ const Pad = {
       const b = btn(i);
       if (b === !!this.on[i]) continue;
       this.on[i] = b;
-      for (const g of Binds.of('Pad' + i)) {
+      const c = 'Pad' + i, to = Binds.of(c), at = Guis.at();
+      if (b) { Input.codes.add(c); Input.codesHit.add(c); } else Input.codes.delete(c);
+      // (Shoot with the crosshair on a sign's button presses that, no shot; and a map's script may keep a button to itself: both
+      // as the mouse's and the keys' (core.js))
+      if (!b && this.gui === i) { this.gui = -1; Guis.up(at[0], at[1], 'p'); }
+      const gui = b && to.includes('lmb') && Guis.down(at[0], at[1], 'p', false, 0);
+      if (gui) this.gui = i;
+      if ((Input.ears && Input.ears(c, b, gui)) || gui) continue;
+      for (const g of to) {
         if (g !== 'KeyC') { Input.src(g, 'Pad' + i, b); continue; }
         if (b) this.cr[i] = Mobile.crouchKey();
         if (this.cr[i]) Input.src(this.cr[i], 'Pad' + i, b);
@@ -71,7 +81,10 @@ const Pad = {
     }
     this.keep(gp, btn);
   },
-  keep(gp, btn) { for (let i = 0; i < gp.buttons.length; i++) this.was[i] = btn(i); },
+  keep(gp, btn) {
+    for (let i = 0; i < gp.buttons.length; i++) { this.was[i] = btn(i); this.val[i] = gp.buttons[i].value; }
+    for (let i = 0; i < 4; i++) this.ax[i] = gp.axes[i] || 0;
+  },
   /** let go of everything it held (it's put down, a menu opened, the mouse took over) */
   release() {
     this.held = false;
@@ -79,6 +92,8 @@ const Pad = {
     for (let i = 0; i < this.on.length; i++) {
       if (!this.on[i]) continue;
       this.on[i] = false;
+      Input.codes.delete('Pad' + i);
+      if (this.gui === i) { this.gui = -1; Guis.up(0, 0, 'p', true); }
       for (const g of Binds.of('Pad' + i)) Input.src(g === 'KeyC' && this.cr[i] ? this.cr[i] : g, 'Pad' + i, false);
       this.cr[i] = null;
     }

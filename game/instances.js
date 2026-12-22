@@ -25,23 +25,38 @@
                       UIPageLayout, UIAspectRatioConstraint,
                       UISizeConstraint, UITextSizeConstraint, UIFlexItem
      ProximityPrompt  near its part, its key does its Action (the game's
-                      own: there are no scripts), shown on the part as
-                      Roblox's is
-     PointLight       a light at its part's middle (the first 12 of a map)
+                      own, or none: a script's, by its Triggered), shown on
+                      the part as Roblox's is
+     PointLight       a light at its part's middle, SpotLight a cone of it out
+                      of one side, SurfaceLight off a whole side (lighting.js
+                      draws them, the nearest 24)
+     Part, Camera     (and Model, Folder, WorldModel): the 3D in a ViewportFrame
+                      (their ask, 2026-12-22): view3d.js
+     Lighting         the map's light (their ask, 2026-12-22), a service as the
+                      StarterGui is: Sky, Atmosphere, Clouds and the screen
+                      effects go in it (lighting.js, postfx.js)
+     Script, LocalScript, ModuleScript, RemoteEvents, values, a
+                      Sound, a ClickDetector (their ask, 2026-12-22: "add
+                      LocalScript and Script and ModuleScript and other
+                      Services like ServerScriptService ReplicatedStorage
+                      ServerStorage"): in the services, the Workspace, a
+                      Model, a part, a GUI... Run by rbx.js and the rest
+                      (rbx_game.js), written in studiocode.js
    server.js checks them with this file's own code (between the SHARED
    marks) and schema (between the SCHEMA marks), read from here.
    ===================================================================== */
 'use strict';
 
 /*SHARED*/
-const INST_MAX = 50;              // objects in one part, one GUI or one GUI object (its own, not deeper)
-const INST_ALL = 400;             // objects in one part (or the StarterGui), however deep
+const INST_MAX = 500;             // objects in one part, one GUI or one GUI object (its own, not deeper)
+const INST_ALL = 2000;            // objects in one part (or the StarterGui), however deep
 const INST_DEPTH = 12;            // how deep they go in each other
 /** an Image (an ImageLabel's, a Texture's, a Decal's): one of the game's pictures by name, or one uploaded in the Map Studio by
     its id (server.js texup: 16 hex), as Roblox's asset ids */
 const INST_IMG_BUILTIN = ['none', 'star', 'heart', 'cube', 'skull', 'arrow', 'check', 'cross', 'circle', 'square', 'gear', 'trophy', 'coin', 'play', 'home', 'user', 'lock', 'bolt', 'flag', 'crown'];
+const INST_SCRIPTS = ['Script', 'LocalScript', 'ModuleScript'];
 /** the schema made whole: each class's bases (b) put in, its own properties over them, the common ones (Tags, Attributes)
-    on every class, "@gui" / "@obj" in its "in" made the class names of that kind (t) */
+    on every class, "@gui" / "@obj" in its "in" made the class names of that kind (t), "@box" / "@keep" the lists of that name in $ */
 function instExpand(S) {
   const B = S.$ || {};
   delete S.$;
@@ -52,13 +67,18 @@ function instExpand(S) {
     for (const e of s.p || []) put(p, e);
     s.p = p;
   }
-  const of = t => Object.keys(S).filter(c => S[c].t === t);
-  for (const c of Object.keys(S)) S[c].in = [].concat(...S[c].in.map(x => (x[0] === '@' ? of(x.slice(1)) : [x])));
+  const of = x => (x[0] !== '@' ? [x] : B[x] ? [].concat(...B[x].map(of)) : Object.keys(S).filter(c => S[c].t === x.slice(1)));
+  for (const c of Object.keys(S)) S[c].in = [...new Set([].concat(...S[c].in.map(of)))];
+  // (what goes in a part goes in a Part that's an object too: one in a ViewportFrame, in ReplicatedStorage; what goes in a Model or
+  // a Folder of the Workspace ('grp') goes in one that's an object)
+  if (S.Part) for (const c of Object.keys(S)) { const l = S[c].in; if (l.includes('part') && !l.includes('Part')) l.push('Part'); if (l.includes('grp')) for (const m of ['Model', 'Folder']) if (!l.includes(m)) l.push(m); }
   return S;
 }
 const instNum = (v, o) => { const p = 10 ** o[2]; return Math.round((v < o[0] ? o[0] : v > o[1] ? o[1] : v) * p) / p; };
 const instOff = v => Math.round(v < -1e5 ? -1e5 : v > 1e5 ? 1e5 : v);
 const instTxt = (v, n) => v.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').slice(0, n);
+/** a script's text (its Source): its tabs kept, its lines ended one way */
+const instSrc = (v, n) => v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, n);
 /** a sequence (Roblox's ColorSequence, NumberSequence): [[time 0-1, value]...], time 0 first and 1 last */
 function instSeq(v, ok, def) {
   if (!Array.isArray(v) || v.length < 2 || v.length > 20) return def.map(x => x.slice());
@@ -81,7 +101,12 @@ function instVal(v, ty, op, def) {
     case 'col': return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : def;
     case 'enum': return op.includes(v) ? v : def;
     case 'text': return typeof v === 'string' ? instTxt(v, op) : def;
+    case 'src': return typeof v === 'string' ? instSrc(v, op) : def;
     case 'img': return typeof v === 'string' && (INST_IMG_BUILTIN.includes(v) || /^[a-f0-9]{16}$/.test(v)) ? v : def;
+    // (another thing, by its id: a weld's Part0; '': none)
+    case 'ref': return typeof v === 'string' && /^[a-z0-9]{0,16}$/i.test(v) ? v : def;
+    // (a Material: matlib.js's names. One it hasn't is drawn as Plastic)
+    case 'mat': return typeof v === 'string' && /^[a-z]{1,20}$/i.test(v) ? v : def;
     case 'v2': case 'v3': {
       const n = ty === 'v2' ? 2 : 3;
       return Array.isArray(v) && v.length === n && v.every(x => typeof x === 'number' && Number.isFinite(x)) ? v.map(x => instNum(x, op)) : def.slice();
@@ -131,11 +156,11 @@ function instCleanWith(S) {
   function clean(o, inside, ids, pack, cnt, depth) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
     const s = S[o.c];
-    if (!s || !s.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,10}$/i.test(o.i) || (ids && ids.has(o.i))) return null;
+    if (!s || !s.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,16}$/i.test(o.i) || (ids && ids.has(o.i))) return null;
     if (cnt) { if (cnt.n >= INST_ALL) return null; cnt.n++; }
     if (ids) ids.add(o.i);
     const out = { i: o.i, c: o.c };
-    if (typeof o.n === 'string') { const n = instTxt(o.n, 32).trim(); if (n) out.n = n; }
+    if (typeof o.n === 'string') { const n = instTxt(o.n, 64).trim(); if (n) out.n = n; }
     for (const [k, ty, op, def] of s.p) {
       const d = Array.isArray(def) ? def.slice() : def && typeof def === 'object' ? {} : def, v = instVal(o[k], ty, op, d);
       if (!pack || !same(v, def)) out[k] = v;
@@ -150,16 +175,85 @@ function instCleanWith(S) {
     const ids = new Set(), cnt = { n: 0 };
     return Array.isArray(l) ? l.slice(0, INST_MAX).map(x => clean(x, inside || 'part', ids, pack, cnt, 0)).filter(Boolean) : [];
   }
-  return { clean, list };
+  /** a service (t: svc; u its key, what's in it goes "in" that): { u, its properties, k } */
+  const svcs = {};
+  for (const c of Object.keys(S)) if (S[c].t === 'svc') svcs[S[c].u] = c;
+  function svc(v, pack) {
+    const c = v && svcs[v.u];
+    if (!c) return null;
+    const out = { u: v.u };
+    for (const [k, ty, op, def] of S[c].p) {
+      const x = instVal(v[k], ty, op, Array.isArray(def) ? def.slice() : def && typeof def === 'object' ? {} : def);
+      if (!pack || !same(x, def)) out[k] = x;
+    }
+    const kids = list(v.k, v.u, pack);
+    if (kids.length) out.k = kids;
+    return out;
+  }
+  /** item v (a copy) with one property of the object at path in it changed, null if it isn't there: a script's Source as it's typed
+      (studiocode.js), so that nobody else's changes to the same service go */
+  function set(v, path, key, val) {
+    const n = JSON.parse(JSON.stringify(v));
+    let l = Array.isArray(n) ? n[12] && n[12].k : n && n.k, o = null;
+    for (const i of path) { o = (l || []).find(x => x.i === i); if (!o) return null; l = o.k; }
+    const e = o && S[o.c] && S[o.c].p.find(p => p[0] === key);
+    if (!e) return null;
+    const x = instVal(val, e[1], e[2], e[3]);
+    if (same(x, e[3])) delete o[key]; else o[key] = x;
+    return n;
+  }
+  return { clean, list, svc, svcs, set };
+}
+/** is there a script in these objects, however deep */
+function instScripted(l) { return (l || []).some(o => INST_SCRIPTS.includes(o.c) || instScripted(o.k)); }
+/** a text's fingerprint: which version of a script something's been typed on */
+function instSum(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + '.' + s.length; }
+/** two people have typed in the same script, o, at the same time: a has made that of it, b that: both. Each is one change, from the first letter
+    that's different to the last; where they've changed the same words, b's (the later) stays */
+function instMerge(o, a, b) {
+  if (a === o || a === b) return b;
+  if (b === o) return a;
+  const cut = x => { const n = Math.min(o.length, x.length); let i = 0, j = 0; while (i < n && o[i] === x[i]) i++; while (j < n - i && o[o.length - 1 - j] === x[x.length - 1 - j]) j++; return [i, o.length - j, x.slice(i, x.length - j)]; };
+  const [a0, a1, A] = cut(a), [b0, b1, B] = cut(b);
+  if (a1 <= b0) return o.slice(0, a0) + A + o.slice(a1, b0) + B + o.slice(b1);
+  if (b1 <= a0) return o.slice(0, b0) + B + o.slice(b1, a0) + A + o.slice(a1);
+  return b;
+}
+/** Tags and Attributes of a thing that isn't an object of the schema's (a part, a Model, a Folder, a Rig), as they're kept: from's put in to, no
+    key where there are none (a script's CollectionService and GetAttribute find them there, as Roblox's) */
+function instMarks(from, to) {
+  const t = instVal(from.tags, 'tags', 0, []), a = instVal(from.attrs, 'attrs', 0, {});
+  if (t.length) to.tags = t; else delete to.tags;
+  if (Object.keys(a).length) to.attrs = a; else delete to.attrs;
+  return to;
+}
+/** what a map's scripts need of it that the game alone doesn't: null if it has none. items: its items (a Map by id); parts, cams, rigs:
+    the ids of those published, in their order. { n, p: each part's Name and what it's in (0: none, the Workspace), g: its Models and
+    Folders [id, item], c, r: the Cameras' and the rigs' [id, Name, what it's in, what's in it, its Tags and Attributes], s: its services,
+    with what's in them } */
+function instTree(items, parts, cams, rigs) {
+  const kidsOf = v => (Array.isArray(v) ? v[12] && v[12].k : v && v.k) || [];
+  let any = false;
+  for (const v of items.values()) if (instScripted(kidsOf(v))) { any = true; break; }
+  if (!any) return null;
+  const up = v => (Array.isArray(v) ? (v[12] && v[12].p) || 0 : v.p || 0), row = id => { const v = items.get(id), k = kidsOf(v), m = instMarks((Array.isArray(v) ? v[12] : v) || {}, {}), r = [id, (Array.isArray(v) ? v[10] : v.n) || 0, up(v)]; if (m.tags || m.attrs) r.push(k.length ? k : 0, m); else if (k.length) r.push(k); return r; };
+  const t = { n: parts.map(id => items.get(id)[10] || 0), p: parts.map(id => up(items.get(id))), g: [], c: cams.map(row), r: rigs.map(row), s: [] };
+  for (const [id, v] of items) { if (v && (v.g === 'm' || v.g === 'f')) t.g.push([id, v]); else if (v && typeof v.u === 'string' && v.u !== 'light' && v.u !== 'sgui') t.s.push(v); }
+  return t;
 }
 /*SHAREDEND*/
 
-/* each class: t its kind (gui: holds GUI objects; obj: a GUI object; mod: a UI modifier; part: in a part), in: what it goes
-   in ('part', 'sgui' the StarterGui, a class, "@gui" / "@obj" any of that kind), b: the bases it has, p: [key, type,
+/* each class: t its kind (gui: holds GUI objects; obj: a GUI object; mod: a UI modifier; part: in a part; script, net, val), in: what it
+   goes in ('part', 'grp' a Model, a Folder or a rig of the Workspace, a service's u ('sgui' the StarterGui, 'light' Lighting), a class, "@gui"
+   / "@obj" any of that kind, "@box" anywhere a script goes, "@keep" the storages, "@hold" those and a Model or a Folder), b: the bases it has, p: [key, type,
    options, default] (num, v2, v3: [min, max, decimal places]; u2 (UDim2), ud (UDim): its Scale's; text: its longest; enum:
    its values). Kept plain JSON between the marks: server.js reads it */
 const INST_SCHEMA = instExpand(/*SCHEMA*/{
   "$": {
+    "@box": ["part", "grp", "ws", "sgui", "@keep", "sss", "sps", "scs", "snd", "Attachment", "Configuration", "@gui", "@obj", "@script"],
+    "@keep": ["rstore", "sstore", "rfirst", "spack", "Folder"],
+    "@hold": ["@keep", "grp"],
+    "val": [["v", "text", 2000, ""]],
     "all": [["tags", "tags", 0, []], ["attrs", "attrs", 0, {}]],
     "gui": [["bg", "col", 0, "#151a24"], ["bt", "num", [0, 1, 2], 0], ["bc", "col", 0, "#1b2a35"], ["bm", "enum", ["o", "m", "i"], "o"], ["bs", "num", [0, 100, 0], 0],
       ["sio", "text", 40, ""], ["on", "bool", 0, true], ["z", "num", [-1000, 1000, 0], 1], ["lo", "num", [-99999, 99999, 0], 0],
@@ -177,26 +271,33 @@ const INST_SCHEMA = instExpand(/*SCHEMA*/{
     "btn": [["abc", "bool", 0, true], ["mod", "bool", 0, false], ["sld", "bool", 0, false], ["sel", "bool", 0, true], ["act", "bool", 0, true]],
     "lay": [["so", "enum", ["lo", "name"], "lo"], ["ha", "enum", ["l", "c", "r"], "l"], ["va", "enum", ["t", "c", "b"], "t"]]
   },
-  "SurfaceGui": { "t": "gui", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["li", "num", [0, 1, 2], 0], ["bri", "num", [0, 100, 2], 1], ["top", "bool", 0, false],
+  "SurfaceGui": { "t": "gui", "in": ["part", "sgui", "@hold"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["li", "num", [0, 1, 2], 0], ["bri", "num", [0, 100, 2], 1], ["top", "bool", 0, false],
     ["sm", "enum", ["pps", "fixed"], "pps"], ["pps", "num", [1, 1000, 1], 50], ["cvs", "v2", [1, 4096, 0], [800, 600]], ["zib", "enum", ["sib", "glob"], "sib"], ["on", "bool", 0, true]] },
-  "BillboardGui": { "t": "gui", "in": ["part", "Attachment"], "p": [["sz", "v2", [0.1, 60, 3], [4, 1.5]], ["off", "v3", [-60, 60, 3], [0, 2, 0]], ["top", "bool", 0, false], ["far", "num", [0, 2000, 1], 0],
+  "BillboardGui": { "t": "gui", "in": ["part", "Attachment", "sgui", "@hold"], "p": [["sz", "v2", [0.1, 60, 3], [4, 1.5]], ["off", "v3", [-60, 60, 3], [0, 2, 0]], ["top", "bool", 0, false], ["far", "num", [0, 2000, 1], 0],
     ["li", "num", [0, 1, 2], 0], ["bri", "num", [0, 100, 2], 1], ["clip", "bool", 0, true], ["zib", "enum", ["sib", "glob"], "sib"], ["on", "bool", 0, true]] },
-  "ScreenGui": { "t": "gui", "in": ["sgui"], "p": [["on", "bool", 0, true], ["dor", "num", [-999, 999, 0], 0], ["igi", "bool", 0, false], ["ros", "bool", 0, true],
+  "ScreenGui": { "t": "gui", "in": ["sgui", "@hold"], "p": [["on", "bool", 0, true], ["dor", "num", [-999, 999, 0], 0], ["igi", "bool", 0, false], ["ros", "bool", 0, true],
     ["cds", "bool", 0, true], ["sin", "enum", ["core", "device", "none"], "core"], ["zib", "enum", ["sib", "glob"], "sib"]] },
-  "Frame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [] },
-  "TextLabel": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "txt"], "p": [] },
-  "TextButton": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "txt", "btn"], "p": [["t", "text", 1000, "Button"]] },
-  "TextBox": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "txt"], "p": [["t", "text", 1000, ""], ["ph", "text", 200, ""], ["phc", "col", 0, "#b2b2b2"], ["ctf", "bool", 0, true],
+  "Frame": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui"], "p": [] },
+  "TextLabel": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui", "txt"], "p": [] },
+  "TextButton": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui", "txt", "btn"], "p": [["t", "text", 1000, "Button"]] },
+  "TextBox": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui", "txt"], "p": [["t", "text", 1000, ""], ["ph", "text", 200, ""], ["phc", "col", 0, "#b2b2b2"], ["ctf", "bool", 0, true],
     ["ml", "bool", 0, false], ["te", "bool", 0, true], ["sel", "bool", 0, true], ["act", "bool", 0, true]] },
-  "ImageLabel": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "img"], "p": [] },
-  "ImageButton": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui", "img", "btn"], "p": [["hi", "img", 0, "none"],
+  "ImageLabel": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui", "img"], "p": [] },
+  "ImageButton": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui", "img", "btn"], "p": [["hi", "img", 0, "none"],
     ["pi", "img", 0, "none"]] },
-  "ScrollingFrame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["clip", "bool", 0, true], ["sel", "bool", 0, true], ["act", "bool", 0, true],
+  "ScrollingFrame": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui"], "p": [["clip", "bool", 0, true], ["sel", "bool", 0, true], ["act", "bool", 0, true],
     ["cvsz", "u2", [0, 100, 3], [0, 0, 2, 0]], ["cvp", "v2", [0, 100000, 0], [0, 0]], ["acs", "enum", ["n", "x", "y", "xy"], "n"], ["sdir", "enum", ["xy", "x", "y"], "xy"],
     ["se", "bool", 0, true], ["sbt", "num", [0, 100, 0], 12], ["sbc", "col", 0, "#000000"], ["sbtr", "num", [0, 1, 2], 0], ["vsp", "enum", ["r", "l"], "r"], ["eb", "enum", ["wl", "al", "nv"], "wl"]] },
-  "CanvasGroup": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["gc", "col", 0, "#ffffff"], ["gt", "num", [0, 1, 2], 0]] },
-  "ViewportFrame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["amb", "col", 0, "#c8c8c8"], ["lc", "col", 0, "#8c8c8c"], ["ld", "v3", [-1, 1, 3], [-1, -1, -1]],
-    ["ic", "col", 0, "#ffffff"], ["itr", "num", [0, 1, 2], 0]] },
+  "CanvasGroup": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui"], "p": [["gc", "col", 0, "#ffffff"], ["gt", "num", [0, 1, 2], 0]] },
+  "ViewportFrame": { "t": "obj", "in": ["@gui", "@obj", "@hold"], "b": ["gui"], "p": [["amb", "col", 0, "#c8c8c8"], ["lc", "col", 0, "#8c8c8c"], ["ld", "v3", [-1, 1, 3], [-1, -1, -1]],
+    ["ic", "col", 0, "#ffffff"], ["itr", "num", [0, 1, 2], 0], ["cam", "ref", 0, ""]] },
+  "Camera": { "t": "3d", "in": ["ViewportFrame", "WorldModel", "Model", "Folder"], "p": [["pos", "v3", [-5000, 5000, 3], [0, 0, 0]], ["ori", "v3", [-360, 360, 2], [0, 0, 0]], ["fov", "num", [1, 120, 1], 70]] },
+  "Part": { "t": "3d", "h": 1, "in": ["ViewportFrame", "WorldModel", "Model", "Folder", "@keep"], "p": [["pos", "v3", [-5000, 5000, 3], [0, 0, 0]], ["ori", "v3", [-360, 360, 3], [0, 0, 0]], ["sz", "v3", [0.01, 1024, 3], [2, 0.5, 1]],
+    ["shp", "enum", ["block", "ball", "cyl", "+z", "-z", "+x", "-x", "cw"], "block"], ["col", "col", 0, "#a3a2a5"], ["mat", "mat", 0, "stud"], ["tr", "num", [0, 1, 3], 0], ["rf", "num", [0, 1, 3], 0], ["cs", "bool", 0, true],
+    ["anc", "bool", 0, true], ["cc", "bool", 0, true], ["lk", "bool", 0, false]] },
+  "Model": { "t": "3d", "h": 1, "in": ["ViewportFrame", "WorldModel", "Model", "Folder", "@keep"], "p": [["pp", "ref", 0, ""], ["sc", "num", [0.001, 1000, 3], 1], ["ori", "v3", [-360, 360, 2], [0, 0, 0]]] },
+  "Folder": { "t": "3d", "h": 1, "in": ["ViewportFrame", "WorldModel", "Model", "Folder", "@keep", "sss", "sps", "scs", "snd", "@script", "Configuration"], "p": [] },
+  "WorldModel": { "t": "3d", "h": 1, "in": ["ViewportFrame"], "p": [] },
   "VideoFrame": { "t": "obj", "in": ["@gui", "@obj"], "b": ["gui"], "p": [["vid", "text", 200, ""], ["lp", "bool", 0, false], ["pl", "bool", 0, false], ["vol", "num", [0, 10, 2], 1]] },
   "UICorner": { "t": "mod", "in": ["@obj"], "p": [["cr", "ud", [0, 1, 3], [0, 8]]] },
   "UIStroke": { "t": "mod", "in": ["@obj"], "p": [["asm", "enum", ["ctx", "border"], "ctx"], ["col", "col", 0, "#000000"], ["lj", "enum", ["round", "bevel", "miter"], "round"],
@@ -220,17 +321,67 @@ const INST_SCHEMA = instExpand(/*SCHEMA*/{
   "UITextSizeConstraint": { "t": "mod", "in": ["@obj"], "p": [["mx", "num", [1, 200, 0], 100], ["mn", "num", [1, 200, 0], 1]] },
   "UIFlexItem": { "t": "mod", "in": ["@obj"], "p": [["fm", "enum", ["n", "grow", "shrink", "fill", "custom"], "n"], ["gr", "num", [0, 100, 2], 0], ["sr", "num", [0, 100, 2], 0],
     ["ila", "enum", ["auto", "start", "center", "end", "stretch"], "auto"]] },
-  "ProximityPrompt": { "t": "part", "in": ["part", "Attachment"], "p": [["at", "text", 40, "Interact"], ["ot", "text", 40, ""], ["act", "enum", ["none", "avatar", "range", "lobby", "tp", "msg", "page"], "none"], ["arg", "text", 120, ""],
+  "ProximityPrompt": { "t": "part", "in": ["part", "Attachment", "@hold"], "p": [["at", "text", 40, "Interact"], ["ot", "text", 40, ""], ["act", "enum", ["none", "avatar", "range", "lobby", "tp", "msg", "page"], "none"], ["arg", "text", 120, ""],
     ["trig", "enum", ["key", "touch"], "key"], ["kc", "enum", ["use", "E", "F", "R", "Q", "G", "T", "X", "Z", "C", "V", "B"], "use"], ["hold", "num", [0, 10, 2], 0], ["dist", "num", [0.5, 60, 2], 5],
     ["rlos", "bool", 0, true], ["exc", "enum", ["one", "glob", "always"], "one"], ["cp", "bool", 0, true], ["sty", "enum", ["default", "custom"], "default"], ["uo", "v2", [-500, 500, 0], [0, 0]], ["on", "bool", 0, true]] },
   "Texture": { "t": "part", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["tex", "img", 0, "none"], ["col", "col", 0, "#ffffff"], ["tr", "num", [0, 1, 2], 0],
     ["ou", "num", [-10000, 10000, 3], 0], ["ov", "num", [-10000, 10000, 3], 0], ["su", "num", [0.01, 10000, 3], 2], ["sv", "num", [0.01, 10000, 3], 2], ["z", "num", [-1000, 1000, 0], 1]] },
   "Decal": { "t": "part", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["tex", "img", 0, "none"], ["col", "col", 0, "#ffffff"], ["tr", "num", [0, 1, 2], 0], ["z", "num", [-1000, 1000, 0], 1]] },
-  "PointLight": { "t": "part", "in": ["part", "Attachment"], "p": [["col", "col", 0, "#fff1d6"], ["br", "num", [0, 10, 2], 1], ["rg", "num", [0.5, 40, 2], 8], ["sh", "bool", 0, false], ["on", "bool", 0, true]] },
-  "Attachment": { "t": "part", "in": ["part"], "h": 1, "p": [["pos", "v3", [-2000, 2000, 3], [0, 0, 0]], ["ori", "v3", [-360, 360, 2], [0, 0, 0]], ["vis", "bool", 0, false]] }
+  "PointLight": { "t": "part", "in": ["part", "Attachment"], "p": [["col", "col", 0, "#fff1d6"], ["br", "num", [0, 100, 2], 1], ["rg", "num", [0, 60, 2], 8], ["sh", "bool", 0, false], ["on", "bool", 0, true]] },
+  "SpotLight": { "t": "part", "in": ["part", "Attachment"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["an", "num", [0, 180, 1], 90], ["col", "col", 0, "#ffffff"], ["br", "num", [0, 100, 2], 1], ["rg", "num", [0, 60, 2], 8], ["sh", "bool", 0, false], ["on", "bool", 0, true]] },
+  "SurfaceLight": { "t": "part", "in": ["part", "Attachment"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["an", "num", [0, 180, 1], 90], ["col", "col", 0, "#ffffff"], ["br", "num", [0, 100, 2], 1], ["rg", "num", [0, 60, 2], 8], ["sh", "bool", 0, false], ["on", "bool", 0, true]] },
+  "Weld": { "t": "weld", "in": ["part"], "p": [["p0", "ref", 0, ""], ["p1", "ref", 0, ""], ["c0", "v3", [-5000, 5000, 3], [0, 0, 0]], ["r0", "v3", [-360, 360, 2], [0, 0, 0]],
+    ["c1", "v3", [-5000, 5000, 3], [0, 0, 0]], ["r1", "v3", [-360, 360, 2], [0, 0, 0]], ["on", "bool", 0, true]] },
+  "WeldConstraint": { "t": "weld", "in": ["part"], "p": [["p0", "ref", 0, ""], ["p1", "ref", 0, ""], ["on", "bool", 0, true]] },
+  "StarterGui": { "t": "svc", "u": "sgui", "in": [], "h": 1, "p": [] },
+  "Lighting": { "t": "svc", "u": "light", "in": [], "h": 1, "p": [["am", "col", 0, "#464646"], ["br", "num", [0, 10, 3], 3], ["cb", "col", 0, "#000000"], ["ct", "col", 0, "#000000"], ["ed", "num", [0, 1, 3], 1], ["es", "num", [0, 1, 3], 1],
+    ["gs", "bool", 0, true], ["lam", "enum", ["leg", "real"], "leg"], ["ls", "enum", ["r", "s"], "r"], ["oa", "col", 0, "#464646"], ["pq", "bool", 0, true], ["ss", "num", [0, 1, 3], 0.2], ["ao", "num", [0, 4, 3], 1],
+    ["ti", "num", [0, 24, 4], 14.5], ["la", "num", [-360, 360, 3], 0], ["ex", "num", [-5, 5, 3], 0], ["fc", "col", 0, "#c0c0c0"], ["fe", "num", [0, 1000000, 2], 100000], ["fs", "num", [0, 1000000, 2], 0]] },
+  "Sky": { "t": "light", "in": ["light"], "p": [["cb", "bool", 0, true], ["ma", "num", [0, 60, 2], 11], ["mt", "img", 0, "none"], ["bk", "img", 0, "none"], ["dn", "img", 0, "none"], ["ft", "img", 0, "none"], ["lf", "img", 0, "none"], ["rt", "img", 0, "none"], ["up", "img", 0, "none"],
+    ["so", "v3", [-360, 360, 2], [0, 0, 0]], ["sc", "num", [0, 5000, 0], 3000], ["sa", "num", [0, 60, 2], 21], ["st", "img", 0, "none"]] },
+  "Atmosphere": { "t": "light", "in": ["light"], "p": [["de", "num", [0, 1, 3], 0.395], ["of", "num", [0, 1, 3], 0], ["sd", "num", [0, 100000, 1], 0], ["col", "col", 0, "#c7aa6b"], ["dc", "col", 0, "#5c3c0d"], ["gl", "num", [0, 10, 3], 0], ["hz", "num", [0, 10, 3], 0]] },
+  "Clouds": { "t": "light", "in": ["light"], "p": [["col", "col", 0, "#ffffff"], ["cv", "num", [0, 1, 3], 0.5], ["de", "num", [0, 1, 3], 0.7], ["on", "bool", 0, true]] },
+  "BloomEffect": { "t": "light", "in": ["light"], "p": [["in", "num", [0, 10, 3], 0.4], ["sz", "num", [0, 56, 1], 24], ["th", "num", [0, 4, 3], 0.95], ["on", "bool", 0, true]] },
+  "BlurEffect": { "t": "light", "in": ["light"], "p": [["sz", "num", [0, 56, 1], 24], ["on", "bool", 0, true]] },
+  "ColorCorrectionEffect": { "t": "light", "in": ["light"], "p": [["bri", "num", [-1, 1, 3], 0], ["con", "num", [-1, 1, 3], 0], ["sat", "num", [-1, 1, 3], 0], ["tc", "col", 0, "#ffffff"], ["on", "bool", 0, true]] },
+  "ColorGradingEffect": { "t": "light", "in": ["light"], "p": [["tp", "enum", ["def", "ret"], "def"], ["on", "bool", 0, true]] },
+  "DepthOfFieldEffect": { "t": "light", "in": ["light"], "p": [["fi", "num", [0, 1, 3], 0.75], ["fd", "num", [0, 200, 2], 0.05], ["ir", "num", [0, 50, 2], 10], ["ni", "num", [0, 1, 3], 0.75], ["on", "bool", 0, true]] },
+  "SunRaysEffect": { "t": "light", "in": ["light"], "p": [["in", "num", [0, 1, 3], 0.25], ["sp", "num", [0, 1, 3], 1], ["on", "bool", 0, true]] },
+  "Attachment": { "t": "part", "in": ["part"], "h": 1, "p": [["pos", "v3", [-2000, 2000, 3], [0, 0, 0]], ["ori", "v3", [-360, 360, 2], [0, 0, 0]], ["vis", "bool", 0, false]] },
+  "ClickDetector": { "t": "part", "in": ["part", "@hold"], "p": [["mad", "num", [0, 1000, 2], 32]] },
+  "Sound": { "t": "part", "in": ["@box"], "p": [["sid", "enum", ["none", "click", "hover", "pad", "count", "tick", "chat", "hit", "headshot", "kill", "hurt", "die", "jump", "airjump", "land", "slide", "equip", "empty", "throw", "pin", "bounce", "boom", "flash",
+    "ak", "shotgun", "sniper", "rpg", "bow", "dagger", "g17", "mp", "revolver", "fist", "knife", "magout", "magin", "rack", "pump", "shell", "thunk", "punchHit", "slashHit"], "none"], ["vol", "num", [0, 10, 2], 0.5], ["pl", "bool", 0, false]] },
+  "Script": { "t": "script", "h": 1, "in": ["@box"], "p": [["on", "bool", 0, true], ["rc", "enum", ["leg", "srv", "cli"], "leg"], ["src", "src", 200000, ""]] },
+  "LocalScript": { "t": "script", "h": 1, "in": ["@box"], "p": [["on", "bool", 0, true], ["src", "src", 200000, ""]] },
+  "ModuleScript": { "t": "script", "h": 1, "in": ["@box"], "p": [["src", "src", 200000, ""]] },
+  "RemoteEvent": { "t": "net", "in": ["@box"], "p": [] },
+  "UnreliableRemoteEvent": { "t": "net", "in": ["@box"], "p": [] },
+  "RemoteFunction": { "t": "net", "in": ["@box"], "p": [] },
+  "BindableEvent": { "t": "net", "in": ["@box"], "p": [] },
+  "BindableFunction": { "t": "net", "in": ["@box"], "p": [] },
+  "Configuration": { "t": "val", "h": 1, "in": ["@box"], "p": [] },
+  "StringValue": { "t": "val", "in": ["@box"], "b": ["val"], "p": [] },
+  "NumberValue": { "t": "val", "in": ["@box"], "p": [["v", "num", [-1000000000000, 1000000000000, 6], 0]] },
+  "IntValue": { "t": "val", "in": ["@box"], "p": [["v", "num", [-9000000000000000, 9000000000000000, 0], 0]] },
+  "BoolValue": { "t": "val", "in": ["@box"], "p": [["v", "bool", 0, false]] },
+  "Color3Value": { "t": "val", "in": ["@box"], "p": [["v", "col", 0, "#000000"]] },
+  "Vector3Value": { "t": "val", "in": ["@box"], "p": [["v", "v3", [-1000000, 1000000, 4], [0, 0, 0]]] },
+  "ObjectValue": { "t": "val", "in": ["@box"], "p": [["v", "ref", 0, ""]] },
+  "Workspace": { "t": "svc", "u": "ws", "in": [], "h": 1, "p": [["gv", "num", [0, 1000, 2], 196.2]] },
+  "ReplicatedFirst": { "t": "svc", "u": "rfirst", "in": [], "h": 1, "p": [] },
+  "ReplicatedStorage": { "t": "svc", "u": "rstore", "in": [], "h": 1, "p": [] },
+  "ServerScriptService": { "t": "svc", "u": "sss", "in": [], "h": 1, "p": [] },
+  "ServerStorage": { "t": "svc", "u": "sstore", "in": [], "h": 1, "p": [] },
+  "StarterPack": { "t": "svc", "u": "spack", "in": [], "h": 1, "p": [] },
+  "StarterPlayer": { "t": "svc", "u": "splayer", "in": [], "p": [["ws", "num", [0, 200, 2], 16], ["jh", "num", [0, 200, 2], 7.2]] },
+  "StarterPlayerScripts": { "t": "svc", "u": "sps", "in": [], "h": 1, "p": [] },
+  "StarterCharacterScripts": { "t": "svc", "u": "scs", "in": [], "h": 1, "p": [] },
+  "SoundService": { "t": "svc", "u": "snd", "in": [], "h": 1, "p": [] }
 }/*END*/);
 const INST_K = instCleanWith(INST_SCHEMA);
-const INST_LIGHTS = 12;           // a map's PointLights that shine (each one costs every lit surface a little)
+// (what a map's Lighting is where it doesn't say: lighting.js)
+for (const [k, , , def] of INST_SCHEMA.Lighting.p) LIT_NEW[k] = def;
+const INST_LIT = { PointLight: 0, SpotLight: 1, SurfaceLight: 2 };      // the lights, as lighting.js counts them
 const INST_PPU = 100;             // a GUI's canvas pixels a unit (two studs; fewer on a big one)
 const INST_STUD = 2;              // studs a unit (studio.js SD_STUD)
 const INST_FONTS = { fredoka: 'Fredoka, Inter, sans-serif', montserrat: 'Montserrat, Inter, sans-serif', inter: 'Inter, sans-serif', arial: 'Arial, Helvetica, sans-serif',
@@ -265,10 +416,11 @@ const INST_IMAGES = {
   flag: 'M5 2h2v20H5zm3 1h11l-2.5 4.5L19 12H8z',
   crown: 'M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z'
 };
-const INST_IMG_NAMES = Object.keys(INST_IMAGES);
-/* how the Studio shows them: the icon (studioui.js SDU_ICONS), what it's for, each property's label, its group (Roblox's
-   Data, Appearance, Text, Image, Behavior, Localization, Selection, Transform...), a tip, an enum's names. INST_LBL: the
-   GUI objects' shared ones (a class's own over them) */
+/* how the Studio shows them: the icon (studioui.js SDU_ICONS), what it's for, each property's label (Roblox's name for it: scripts go by it,
+   rbx_map.js), its group (Roblox's Data, Appearance, Text, Image, Behavior, Localization, Selection, Transform...), a tip, an enum's names.
+   INST_LBL: the GUI objects' shared ones (a class's own over them). Between the marks: read by the server's scripts too (rbx_worker.js) */
+/*LABELS*/
+const INST_IMG_NAMES = INST_IMG_BUILTIN.slice(1);
 const INST_ENUM = {
   img: [['none', 'None']].concat(INST_IMG_NAMES.map(k => [k, k[0].toUpperCase() + k.slice(1)])),
   al3: [['l', 'Left'], ['c', 'Center'], ['r', 'Right']], va3: [['t', 'Top'], ['c', 'Center'], ['b', 'Bottom']],
@@ -322,7 +474,7 @@ const INST_UI = {
     zib: ['ZIndexBehavior', 'Behavior', '', INST_ENUM.zib] } },
   Frame: { ic: 'frame', tip: 'A box of colour (a stripe, a plate); put others in it', p: {} },
   TextLabel: { ic: 'tlabel', tip: 'Text', p: {} },
-  TextButton: { ic: 'tbtn', tip: 'A button with text (no scripts here: it does nothing yet)', p: {} },
+  TextButton: { ic: 'tbtn', tip: 'A button with text: it darkens under the mouse and when it\'s pressed', p: {} },
   TextBox: { ic: 'tbox2', tip: 'A box to type in (its PlaceholderText shows while it\'s empty)', p: {
     ph: ['PlaceholderText', 'Text'], phc: ['PlaceholderColor3', 'Text'], ctf: ['ClearTextOnFocus', 'Behavior'], ml: ['MultiLine', 'Behavior'], te: ['TextEditable', 'Behavior'] } },
   ImageLabel: { ic: 'image', tip: 'A picture (one of the game\'s)', p: {} },
@@ -334,7 +486,8 @@ const INST_UI = {
     vsp: ['VerticalScrollBarPosition', 'Scrolling', '', [['r', 'Right'], ['l', 'Left']]], eb: ['ElasticBehavior', 'Scrolling', '', [['wl', 'WhenScrollable'], ['al', 'Always'], ['nv', 'Never']]] } },
   CanvasGroup: { ic: 'cgroup', tip: 'What\'s in it drawn as one picture: GroupTransparency fades it all at once', p: {
     gc: ['GroupColor3', 'Appearance'], gt: ['GroupTransparency', 'Appearance'] } },
-  ViewportFrame: { ic: 'viewport', tip: 'Roblox draws 3D objects in it; here it shows its background', p: {
+  ViewportFrame: { ic: 'viewport', tip: 'Draws the parts and Models in it, as its CurrentCamera sees them: drag them onto it in the Explorer', p: {
+    cam: ['CurrentCamera', 'Data', 'The Camera it\'s seen by: one in it, or one in the Workspace. None: from 0, 0, 0, looking along -Z'],
     amb: ['Ambient', 'Appearance'], lc: ['LightColor', 'Appearance'], ld: ['LightDirection', 'Appearance'], ic: ['ImageColor3', 'Appearance'], itr: ['ImageTransparency', 'Appearance'] } },
   VideoFrame: { ic: 'video', tip: 'Roblox plays a video in it; here it shows its background and a play mark', p: {
     vid: ['Video', 'Data'], lp: ['Looped', 'Data'], pl: ['Playing', 'Data'], vol: ['Volume', 'Data'] } },
@@ -371,7 +524,7 @@ const INST_UI = {
     ila: ['ItemLineAlignment', 'Data', '', INST_ENUM.ila] } },
   ProximityPrompt: { ic: 'prompt', tip: 'Near its part, its key does its Action (shown on the part)', p: {
     at: ['ActionText', 'Data', 'What the prompt says it does'], ot: ['ObjectText', 'Data', 'What it\'s on (shown smaller)'],
-    act: ['Action', 'Behavior', 'What it does (there are no scripts: the game\'s own)', [['none', 'Nothing'], ['avatar', 'Avatar Editor'], ['range', 'Shooting Range'], ['lobby', 'Back to the Lobby'], ['tp', 'Teleport'], ['msg', 'Message'], ['page', 'Website page']]],
+    act: ['Action', 'Behavior', 'What it does by itself, with no script. A script\'s Triggered hears it either way', [['none', 'Nothing'], ['avatar', 'Avatar Editor'], ['range', 'Shooting Range'], ['lobby', 'Back to the Lobby'], ['tp', 'Teleport'], ['msg', 'Message'], ['page', 'Website page']]],
     arg: ['Target', 'Behavior'], trig: ['Trigger', 'Behavior', '', [['key', 'Its key'], ['touch', 'Walking into the part']]],
     kc: ['KeyboardKeyCode', 'Input', 'use: the player\'s own use key (E unless they changed it)', [['use', 'Use key'], ['E', 'E'], ['F', 'F'], ['R', 'R'], ['Q', 'Q'], ['G', 'G'], ['T', 'T'], ['X', 'X'], ['Z', 'Z'], ['C', 'C'], ['V', 'V'], ['B', 'B']]],
     hold: ['HoldDuration', 'Behavior', 'Seconds the key is held (0: a press)'], dist: ['MaxActivationDistance', 'Behavior', 'How near, in studs, from the middle of its part'],
@@ -387,19 +540,101 @@ const INST_UI = {
     face: ['Face', 'Data', 'Which side of the part it\'s on', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]],
     tex: ['Texture', 'Appearance', 'A picture: one of the game\'s, or one you upload (the ▼, then Upload)'], col: ['Color3', 'Appearance', 'Multiplies the picture\'s colours (white: as it is)'],
     tr: ['Transparency', 'Appearance'], z: ['ZIndex', 'Appearance', 'Higher is drawn over lower on the same face'] } },
-  PointLight: { ic: 'bulb', tip: 'A light at its part\'s middle', p: {
-    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs'], sh: ['Shadows', 'Appearance'], on: ['Enabled', 'Behavior'] } },
+  PointLight: { ic: 'bulb', tip: 'A light at its part\'s middle, every way', p: {
+    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs (120 at most)'], sh: ['Shadows', 'Appearance', 'The map\'s parts cast shadows in its light'], on: ['Enabled', 'Behavior'] } },
+  SpotLight: { ic: 'spot', tip: 'A cone of light out of one side of its part', p: {
+    face: ['Face', 'Data', 'Which way it shines (in an Attachment: along the attachment\'s own axes)', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]], an: ['Angle', 'Appearance', 'How wide its cone is, in degrees (180 at most)'],
+    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs (120 at most)'], sh: ['Shadows', 'Appearance', 'The map\'s parts cast shadows in its light'], on: ['Enabled', 'Behavior'] } },
+  SurfaceLight: { ic: 'surfl', tip: 'Light off a whole side of its part, as a ceiling panel gives', p: {
+    face: ['Face', 'Data', 'Which side of its part it shines from (in an Attachment: it\'s a SpotLight)', [['F', 'Front'], ['B', 'Back'], ['R', 'Right'], ['L', 'Left'], ['T', 'Top'], ['U', 'Bottom']]], an: ['Angle', 'Appearance', 'How wide it spreads from the side, in degrees (180 at most)'],
+    col: ['Color', 'Appearance'], br: ['Brightness', 'Appearance'], rg: ['Range', 'Appearance', 'How far it reaches, in studs (120 at most)'], sh: ['Shadows', 'Appearance', 'The map\'s parts cast shadows in its light'], on: ['Enabled', 'Behavior'] } },
+  StarterGui: { ic: 'sgsvc', tip: 'What\'s on every player\'s screen: ScreenGuis go in it', p: {} },
+  // (Roblox Studio's Lighting and all that goes in it (their ask, 2026-12-22), its Properties in Roblox's groups. Lengths in studs)
+  Lighting: { ic: 'sun', tip: 'The map\'s light: the sun, the ambient, the fog. A Sky, an Atmosphere and the screen effects go in it', p: {
+    am: ['Ambient', 'Appearance', 'The light where the sky doesn\'t reach (indoors, under a roof), from every side the same'], br: ['Brightness', 'Appearance', 'How bright the sun is (the moon at night)'],
+    cb: ['ColorShift_Bottom', 'Appearance', 'Light on the sides turned away from the sun'], ct: ['ColorShift_Top', 'Appearance', 'A colour added to the sun\'s light'],
+    ed: ['EnvironmentDiffuseScale', 'Appearance', 'Light from the sky itself, in its colours, on top of the ambient (0 to 1)'], es: ['EnvironmentSpecularScale', 'Appearance', 'The sky mirrored in what\'s shiny (0 to 1)'],
+    gs: ['GlobalShadows', 'Appearance', 'Off: no shadows, no indoors, only Ambient everywhere'], lam: ['LightAttenuationMode', 'Appearance', 'How a PointLight\'s, a SpotLight\'s and a SurfaceLight\'s light fades with distance', [['leg', 'Legacy'], ['real', 'Realistic']]],
+    ls: ['LightingStyle', 'Appearance', 'Soft: wide soft shadows and no shine', [['r', 'Realistic'], ['s', 'Soft']]], oa: ['OutdoorAmbient', 'Appearance', 'The light where the sky does reach (never less than Ambient)'],
+    pq: ['PrioritizeLightingQuality', 'Appearance', 'Off: the map is drawn further, with fewer lights at once'], ss: ['ShadowSoftness', 'Appearance', '0: hard edges, 1: soft ones (LightingStyle Realistic)'],
+    ao: ['AmbientOcclusionIntensity', 'Ambient Occlusion', 'How much darker the ambient is in corners and under things'],
+    ti: ['ClockTime', 'Data', 'The hour, 0 to 24: where the sun is (it rises at 6 and sets at 18)'], la: ['GeographicLatitude', 'Data', 'How far north, in degrees: how high the sun climbs'],
+    ex: ['ExposureCompensation', 'Exposure', '1: twice as bright, -1: half as bright'], fc: ['FogColor', 'Fog'], fe: ['FogEnd', 'Fog', 'Where the fog has covered everything, in studs (an Atmosphere takes its place)'], fs: ['FogStart', 'Fog', 'Where the fog starts, in studs'] } },
+  Sky: { ic: 'sky', tip: 'The sky: six pictures round the map, the stars, the sun and the moon', p: {
+    cb: ['CelestialBodiesShown', 'Appearance', 'The sun, the moon'], ma: ['MoonAngularSize', 'Appearance', 'Degrees'], mt: ['MoonTextureId', 'Appearance', 'A picture for the moon'],
+    bk: ['SkyboxBk', 'Appearance', 'The picture behind (toward +Z)'], dn: ['SkyboxDn', 'Appearance', 'The picture below'], ft: ['SkyboxFt', 'Appearance', 'The picture in front (toward -Z)'], lf: ['SkyboxLf', 'Appearance', 'The picture on the left (toward -X)'],
+    rt: ['SkyboxRt', 'Appearance', 'The picture on the right (toward +X)'], up: ['SkyboxUp', 'Appearance', 'The picture above'], so: ['SkyboxOrientation', 'Appearance', 'Turns the six pictures, in degrees'],
+    sc: ['StarCount', 'Appearance', 'How many stars at night (5000 at most)'], sa: ['SunAngularSize', 'Appearance', 'Degrees'], st: ['SunTextureId', 'Appearance', 'A picture for the sun'] } },
+  Atmosphere: { ic: 'atmo', tip: 'Air: far things fade into it (in place of the fog)', p: {
+    de: ['Density', 'Appearance', 'How thick the air is'], of: ['Offset', 'Appearance', '0: far things fade into the sky; 1: they keep a silhouette against it'], sd: ['StartDistance', 'Appearance', 'Clear up to this many studs away'],
+    col: ['Color', 'State', 'The air\'s colour'], dc: ['Decay', 'State', 'Its colour away from the sun (with Haze and Glare)'], gl: ['Glare', 'State', 'A glow round the sun (with Haze)'], hz: ['Haze', 'State', 'Haze over the horizon'] } },
+  Clouds: { ic: 'cloud', tip: 'Clouds across the sky, drifting', p: { col: ['Color', 'Appearance'], cv: ['Cover', 'Appearance', 'How much of the sky they cover'], de: ['Density', 'Appearance', 'How thick they are'], on: ['Enabled', 'Behavior'] } },
+  BloomEffect: { ic: 'fx', tip: 'What\'s bright glows', p: { in: ['Intensity', 'State'], sz: ['Size', 'State', 'How far the glow reaches, in pixels (56 at most)'], th: ['Threshold', 'State', 'How bright it must be to glow'], on: ['Enabled', 'State'] } },
+  BlurEffect: { ic: 'fx', tip: 'The whole view blurred', p: { sz: ['Size', 'State', 'In pixels (56 at most)'], on: ['Enabled', 'State'] } },
+  ColorCorrectionEffect: { ic: 'fx', tip: 'The view\'s brightness, contrast, saturation and tint', p: { bri: ['Brightness', 'State', '-1: black, 1: white'], con: ['Contrast', 'State', '-1 to 1'], sat: ['Saturation', 'State', '-1: grey, 1: twice as colourful'], tc: ['TintColor', 'State'], on: ['Enabled', 'State'] } },
+  ColorGradingEffect: { ic: 'fx', tip: 'How bright colours are brought down to the screen', p: { tp: ['TonemapperPreset', 'State', 'Retro: Roblox before 2019, softer colours and less contrast', [['def', 'Default'], ['ret', 'Retro']]], on: ['Enabled', 'State'] } },
+  DepthOfFieldEffect: { ic: 'fx', tip: 'Sharp at one distance, blurred nearer and further', p: { fi: ['FarIntensity', 'State', 'How blurred what\'s further is'], fd: ['FocusDistance', 'State', 'What\'s sharp, in studs from the camera'], ir: ['InFocusRadius', 'State', 'And this many studs either side of it'], ni: ['NearIntensity', 'State', 'How blurred what\'s nearer is'], on: ['Enabled', 'State'] } },
+  SunRaysEffect: { ic: 'fx', tip: 'Light streaming past what\'s in front of the sun', p: { in: ['Intensity', 'State'], sp: ['Spread', 'State', 'How wide the rays spread'], on: ['Enabled', 'State'] } },
   // (Roblox Studio's Attachment (their ask, 2026-12-21: "add attachment like roblox studio's attachment"): a point on its part,
   // in its part's own frame; a ProximityPrompt, a PointLight or a BillboardGui in it is there instead of the part's middle)
+  // (the 3D in a ViewportFrame: their ask, 2026-12-22, view3d.js. hide: kept, not shown)
+  Camera: { ic: 'cam', tip: 'What a ViewportFrame is seen by, if it\'s its CurrentCamera', p: {
+    pos: ['Position', 'Transform', 'Where it is, in studs (X, Y, Z)'], ori: ['Orientation', 'Transform', 'Degrees round X, Y and Z: it looks along its Front (-Z)'], fov: ['FieldOfView', 'Data', 'How wide it sees, in degrees up and down'] } },
+  Part: { ic: 'part', tip: 'A part in a ViewportFrame: drawn there, not in the Workspace. Drag it onto the Workspace to have it back', p: {
+    pos: ['Position', 'Transform', 'In studs (X, Y, Z)'], ori: ['Orientation', 'Transform', 'Degrees round X, Y and Z'], sz: ['Size', 'Transform', 'In studs (X, Y, Z). One number: every side'],
+    shp: ['Shape', 'Part', '', [['block', 'Block'], ['ball', 'Ball'], ['cyl', 'Cylinder'], ['+z', 'Wedge (rises to +Z)'], ['-z', 'Wedge (rises to -Z)'], ['+x', 'Wedge (rises to +X)'], ['-x', 'Wedge (rises to -X)'], ['cw', 'CornerWedge']]],
+    col: ['Color', 'Appearance'], mat: ['Material', 'Appearance'], tr: ['Transparency', 'Appearance', '0 to 1 (1: not drawn)'], rf: ['Reflectance', 'Appearance', '0 to 1'], cs: ['CastShadow', 'Appearance'],
+    anc: ['Anchored', 'Behavior'], cc: ['CanCollide', 'Behavior'], lk: ['Locked', 'Behavior'] } },
+  Model: { ic: 'model', tip: 'A Model in a ViewportFrame: its parts are drawn there', hide: ['sc', 'ori'], p: { pp: ['PrimaryPart', 'Data', 'The part in it that says where the Model is'] } },
+  Folder: { ic: 'folder', tip: 'Keeps things together', p: {} },
+  WorldModel: { ic: 'model', tip: 'Holds parts and Models in a ViewportFrame', p: {} },
+  // (welds: their ask, 2026-12-22, welds.js)
+  Weld: { ic: 'weld', tip: 'Holds two parts together, Part1 where C0 and C1 say it is to Part0: move one and the other goes with it', p: {
+    p0: ['Part0', 'Data', 'One of the two parts it holds together'], p1: ['Part1', 'Data', 'The other: it goes where the Weld says it is to Part0'],
+    c0: ['C0.Position', 'Data', 'The joint on Part0, from its middle, in studs. Part1.CFrame * C1 is Part0.CFrame * C0'], r0: ['C0.Orientation', 'Data', 'Degrees'],
+    c1: ['C1.Position', 'Data', 'The joint on Part1, from its middle, in studs'], r1: ['C1.Orientation', 'Data', 'Degrees'], on: ['Enabled', 'Behavior', 'Off: it holds nothing'] } },
+  WeldConstraint: { ic: 'weldc', tip: 'Holds two parts together as they are: they fall, turn and are pushed as one (one of them Anchored: both stay)', p: {
+    p0: ['Part0', 'Parts', 'One of the two parts it holds together'], p1: ['Part1', 'Parts', 'The other'], on: ['Enabled', 'Behavior', 'Off: it holds nothing'] } },
   Attachment: { ic: 'attach', tip: 'A point on its part, from its middle in its own frame: a ProximityPrompt, a PointLight or a BillboardGui in it is there', p: {
     pos: ['Position', 'Data', 'From its part\'s middle, along its part\'s own X, Y and Z, in studs'], ori: ['Orientation', 'Data', 'Degrees round its part\'s X, Y and Z'],
-    vis: ['Visible', 'Appearance', 'A small ball where it is, in the game too'] } }
+    vis: ['Visible', 'Appearance', 'A small ball where it is, in the game too'] } },
+  // (scripts and what goes with them, the services: their ask, 2026-12-22, "script use Lua the same as roblox studio")
+  ClickDetector: { ic: 'cdet', tip: 'Its part can be clicked: a script hears it by its MouseClick', p: { mad: ['MaxActivationDistance', 'Data', 'From this many studs away at most'] } },
+  Sound: { ic: 'sound', tip: 'One of the game\'s sounds: a script plays it with :Play(), from its part (anywhere else: the same everywhere)', p: {
+    sid: ['SoundId', 'Data', 'One of the game\'s own sounds'], vol: ['Volume', 'Data', '0 to 10'], pl: ['Playing', 'Playback', 'It plays once as the map starts'] } },
+  Script: { ic: 'script', tip: 'Lua that runs on the server, once for everyone', p: {
+    on: ['Enabled', 'Behavior', 'Off: it doesn\'t run'], rc: ['RunContext', 'Behavior', 'Legacy: on the server, in ServerScriptService or the Workspace. Server: on the server, anywhere but ServerStorage and the Starter ones. Client: in each player\'s game', [['leg', 'Legacy'], ['srv', 'Server'], ['cli', 'Client']]], src: ['Source', 'Script'] } },
+  LocalScript: { ic: 'lscript', tip: 'Lua that runs in each player\'s own game: in StarterPlayerScripts, StarterCharacterScripts, StarterGui, StarterPack or ReplicatedFirst', p: { on: ['Enabled', 'Behavior', 'Off: it doesn\'t run'], src: ['Source', 'Script'] } },
+  ModuleScript: { ic: 'mscript', tip: 'Lua other scripts share: require() runs it once and gives back what it returns', p: { src: ['Source', 'Script'] } },
+  RemoteEvent: { ic: 'remote', tip: 'Tells the server something from a player\'s game (FireServer), or a player\'s game from the server (FireClient, FireAllClients)', p: {} },
+  UnreliableRemoteEvent: { ic: 'remote', tip: 'A RemoteEvent for what\'s sent all the time', p: {} },
+  RemoteFunction: { ic: 'remotef', tip: 'Asks the server something and waits for its answer (InvokeServer)', p: {} },
+  BindableEvent: { ic: 'bind', tip: 'Tells other scripts on the same side something (Fire)', p: {} },
+  BindableFunction: { ic: 'bindf', tip: 'Asks another script on the same side something and waits for its answer (Invoke)', p: {} },
+  Configuration: { ic: 'config', tip: 'Holds values that set something up', p: {} },
+  StringValue: { ic: 'valstr', tip: 'Holds text', p: { v: ['Value', 'Data'] } }, NumberValue: { ic: 'valnum', tip: 'Holds a number', p: { v: ['Value', 'Data'] } }, IntValue: { ic: 'valnum', tip: 'Holds a whole number', p: { v: ['Value', 'Data'] } },
+  BoolValue: { ic: 'valbool', tip: 'Holds true or false', p: { v: ['Value', 'Data'] } }, Color3Value: { ic: 'valcol', tip: 'Holds a colour', p: { v: ['Value', 'Data'] } }, Vector3Value: { ic: 'valv3', tip: 'Holds a Vector3', p: { v: ['Value', 'Data'] } },
+  ObjectValue: { ic: 'valobj', tip: 'Holds something else: a part', p: { v: ['Value', 'Data', 'A part of the Workspace'] } },
+  Workspace: { ic: 'map', tip: 'The map: its parts, Models, Folders, rigs and starts', p: { gv: ['Gravity', 'Behavior', 'In studs a second, each second (Roblox\'s is 196.2, the game\'s own pull: half of it, half the pull)'] } },
+  ReplicatedFirst: { ic: 'rfirst', tip: 'Its LocalScripts run in each player\'s game before anything else', p: {} },
+  ReplicatedStorage: { ic: 'rstore', tip: 'What the server\'s scripts and the players\' both use: ModuleScripts, RemoteEvents, parts and GUIs to copy', p: {} },
+  ServerScriptService: { ic: 'sss', tip: 'Scripts that run on the server', p: {} },
+  ServerStorage: { ic: 'sstore', tip: 'What only the server\'s scripts can reach: parts and Models to copy, ModuleScripts', p: {} },
+  StarterPack: { ic: 'spack', tip: 'What\'s in every player\'s Backpack: LocalScripts run from it', p: {} },
+  StarterPlayer: { ic: 'splayer', tip: 'How every player starts', p: { ws: ['CharacterWalkSpeed', 'Movement', 'Studs a second (16: as fast as the game\'s own walk)'], jh: ['CharacterJumpHeight', 'Movement', 'In studs (7.2: as high as the game\'s own jump)'] } },
+  StarterPlayerScripts: { ic: 'sps', tip: 'LocalScripts that run once, when a player comes in', p: {} },
+  StarterCharacterScripts: { ic: 'scs', tip: 'Scripts put in each player\'s character every time it appears', p: {} },
+  SoundService: { ic: 'snds', tip: 'Sounds that play the same everywhere', p: {} }
 };
 /** a property's label row: [label, group, tip, enum names] (the class's own, else the shared one) */
 const instLabel = (c, key) => (INST_UI[c] && INST_UI[c].p[key]) || (key === 'so' && INST_SCHEMA[c] && INST_SCHEMA[c].t === 'mod' ? INST_LBL.so2 : INST_LBL[key]) || [key, 'Data'];
 /** the properties that are lengths: kept in the game's units, shown and typed in studs (studio.js SD_STUD, their ask
     2026-12-21: "use studs instead of meters") */
-const INST_LEN = { BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'], Attachment: ['pos'] };
+const INST_LEN = { Weld: ['c0', 'c1'], Part: ['pos', 'sz'], Camera: ['pos'], BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'], SpotLight: ['rg'], SurfaceLight: ['rg'], Attachment: ['pos'] };
+/*LABELSEND*/
+/** where a new one goes with nothing selected that can hold it (Insert Object): the service's key */
+const INST_HOME = { ScreenGui: 'sgui', Script: 'sss', LocalScript: 'sps', ModuleScript: 'rstore', RemoteEvent: 'rstore', UnreliableRemoteEvent: 'rstore', RemoteFunction: 'rstore', BindableEvent: 'rstore', BindableFunction: 'rstore', Sound: 'snd' };
+for (const c of Object.keys(INST_SCHEMA)) if (INST_SCHEMA[c].t === 'light') INST_HOME[c] = 'light'; else if (INST_SCHEMA[c].t === 'val') INST_HOME[c] = 'rstore';
 /** what a prompt's Target is, by its Action (none: it has none) */
 const INST_ARG = { tp: ['Part Name', 'The Name of the part to land on'], msg: ['Message', 'Said in the chat, to whoever used it'], page: ['Page', 'A page of the website: /home, /my/avatar, /friends, /private-server, /account'] };
 /* a SurfaceGui's faces, as Roblox's (in its part's own frame): n out of it, r to the right and u up as you read it, its
@@ -419,11 +654,24 @@ function instFull(o) {
   return out;
 }
 /** a copy of an object with new ids (its kids' too): pasted, duplicated */
-function instFresh(o) {
-  const n = JSON.parse(JSON.stringify(o));
-  n.i = instId();
-  if (Array.isArray(n.k)) n.k = n.k.map(instFresh);
-  return n;
+function instFresh(o) { return instFreshAll([o])[0]; }
+/** ... of several copied together: what goes by one of them, or by one in them (a ViewportFrame's CurrentCamera, a weld's Part1), goes
+    by its copy */
+function instFreshAll(list) {
+  const out = JSON.parse(JSON.stringify(list)), ids = new Map();
+  const walk = x => { const i = instId(); ids.set(x.i, i); x.i = i; if (Array.isArray(x.k)) x.k.forEach(walk); };
+  out.forEach(walk);
+  instRefs(out, ids, true);
+  return out;
+}
+/** objects (a list, changed in place) with what they go by an id for (a weld's Part0, Part1) made ids' (old -> new: what was copied
+    with them); one that's not among them: none (keep: as it was) */
+function instRefs(list, ids, keep) {
+  for (const o of list || []) {
+    for (const [k, ty] of (INST_SCHEMA[o.c] || { p: [] }).p) if (ty === 'ref' && o[k]) { if (ids.has(o[k])) o[k] = ids.get(o[k]); else if (!keep) o[k] = ''; }
+    instRefs(o.k, ids, keep);
+  }
+  return list;
 }
 /** a part's list of objects (or the StarterGui's: inside 'sgui'), each with every property (drawn) */
 function instCleanList(list, inside) { return INST_K.list(list, inside || 'part', false); }
@@ -437,18 +685,31 @@ function instPackList(list, inside) { return INST_K.list(list, inside || 'part',
    Drawn in ZIndex order among those in the same thing (ZIndexBehavior Sibling; the last on top when they're the same),
    each turned round its middle by Rotation, its background (UICorner rounds it), its border, its picture or text, its
    UIStroke and UIGradient, what's in it after (cut at its edges if ClipsDescendants; a ScrollingFrame's scrolled). A
-   CanvasGroup is drawn as one picture, faded by its GroupTransparency */
+   CanvasGroup is drawn as one picture, faded by its GroupTransparency. Where each one went is kept too (hits), for the
+   pointer: guis.js, which works the buttons, scrolls and types (Guis.st: how each looks now) */
 const instUd = (u, len, S) => u[0] * len + u[1] * S;
 const instMod = (o, c) => (o.k || []).find(x => x.c === c && x.on !== false);
 const instAlign = (a, space) => (a === 'c' || a === 'center' ? space / 2 : a === 'r' || a === 'b' || a === 'end' ? space : 0);
 const _instOv = new WeakMap();      // (a UITableLayout's cells: where their row puts them)
+const INST_M0 = [1, 0, 0, 1, 0, 0];
+/** matrix m (a canvas's: a b c d e f) turned rot degrees round the middle of r: a GUI object's Rotation */
+function instTurn(m, r, rot) {
+  const t = rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), x = r.x + r.w / 2, y = r.y + r.h / 2, e = x - x * c + y * s, f = y - x * s - y * c;
+  return [m[0] * c + m[2] * s, m[1] * c + m[3] * s, m[2] * c - m[0] * s, m[3] * c - m[1] * s, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]];
+}
+/** a point of the GUI as it is before m (instTurn's, which only turns) */
+const instBack = (m, x, y) => [m[0] * (x - m[4]) + m[1] * (y - m[5]), m[2] * (x - m[4]) + m[3] * (y - m[5])];
+/** a colour ('#rrggbb') darker: k of it left (AutoButtonColor) */
+const instDim = (c, k) => '#' + [1, 3, 5].map(i => Math.round((parseInt(c.slice(i, i + 2), 16) || 0) * k).toString(16).padStart(2, '0')).join('');
 /** draw a GUI (full: instCleanList's) on a canvas W x H; kx, ky: the canvas's pixels a GUI pixel. probe: { i (an object's
-    id) } gets its AbsolutePosition, AbsoluteSize, text bounds... back (the Studio's Properties) */
-function instDraw(g, W, H, gui, kx, ky, probe) {
+    id) } gets its AbsolutePosition, AbsoluteSize, text bounds... back (the Studio's Properties). hits: a list to put where
+    each object is in, as they're drawn: { o, r (its box), m (how it's turned: instBack), clip (what cuts it off), up (the
+    one it's in), S (its scale), bars (a ScrollingFrame's: how far it goes, its bars) } */
+function instDraw(g, W, H, gui, kx, ky, probe, hits) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, W, H);
   g.setTransform(kx, 0, 0, ky, 0, 0);
-  const X = { kx, ky, probe: probe || null };
+  const X = { kx, ky, probe: probe || null, hits: hits || null, m: INST_M0, clip: null, up: null };
   const us = instMod(gui, 'UIScale');
   instKids(g, gui, { x: 0, y: 0, w: W / kx, h: H / ky }, us ? us.s : 1, X, 0);
 }
@@ -636,6 +897,10 @@ function instObj(g, o, r, S, X, depth) {
   const S2 = S * (r.own || 1);
   if (X.probe && X.probe.i === o.i) X.probe.r = { x: r.x, y: r.y, w: r.w, h: r.h, rot: o.rot };
   if (!(r.w > 0.01 && r.h > 0.01) && !(o.k && o.k.length)) return;
+  const m0 = X.m, clip0 = X.clip, up0 = X.up;
+  let hit = null;
+  if (o.rot) X.m = instTurn(m0, r, o.rot);
+  if (X.hits) { hit = { o, r, m: X.m, clip: clip0, up: up0, S: S2, bars: null }; X.hits.push(hit); X.up = hit; }
   g.save();
   if (o.rot) { const cx = r.x + r.w / 2, cy = r.y + r.h / 2; g.translate(cx, cy); g.rotate(o.rot * Math.PI / 180); g.translate(-cx, -cy); }
   const corner = instMod(o, 'UICorner'), rad = corner ? instUd(corner.cr, Math.min(r.w, r.h), S2) : 0;
@@ -651,23 +916,32 @@ function instObj(g, o, r, S, X, depth) {
   } else instSelf(tg, o, r, S2, rad, X);
   // what's in it: cut at its edges (ClipsDescendants; a ScrollingFrame always), a ScrollingFrame's moved by how far it's scrolled
   const clip = o.clip || o.c === 'ScrollingFrame';
-  if (clip) { tg.save(); instPath(tg, r.x, r.y, r.w, r.h, rad); tg.clip(); }
+  if (clip) { tg.save(); instPath(tg, r.x, r.y, r.w, r.h, rad); tg.clip(); X.clip = { r, m: X.m, up: clip0 }; }
   let CR = r, bars = null;
   if (o.c === 'ScrollingFrame') {
     let cw = instUd([o.cvsz[0], o.cvsz[1]], r.w, S2), ch = instUd([o.cvsz[2], o.cvsz[3]], r.h, S2);
     if (o.acs !== 'n') { const f = instContent(tg, Object.assign({}, o, { c: 'Frame' }), S2, X); if (o.acs.includes('x')) cw = Math.max(cw, f.w); if (o.acs.includes('y')) ch = Math.max(ch, f.h); }
     cw = Math.max(cw, r.w); ch = Math.max(ch, r.h);
-    const sx = Math.min(o.cvp[0] * S2, cw - r.w), sy = Math.min(o.cvp[1] * S2, ch - r.h);
-    CR = { x: r.x - sx, y: r.y - sy, w: cw, h: ch };
-    bars = { cw, ch, sx, sy };
+    const sx = Math.max(0, Math.min(o.cvp[0] * S2, cw - r.w)), sy = Math.max(0, Math.min(o.cvp[1] * S2, ch - r.h)), st = hit && Guis.st.get(o);
+    // (ox, oy: a finger has it pulled past its end: guis.js)
+    CR = { x: r.x - sx - (st && st.ox || 0) * S2, y: r.y - sy - (st && st.oy || 0) * S2, w: cw, h: ch };
+    bars = { mx: (cw - r.w) / S2, my: (ch - r.h) / S2, v: null, h: null };
+    // (its bars: none with ScrollingEnabled off, Roblox's; each as long as what's seen is of the whole)
+    if (o.se && o.sbt > 0 && o.sbtr < 1) {
+      const t = o.sbt * S2, V = bars.my * S2 > 0.5 && o.sdir !== 'x', H = bars.mx * S2 > 0.5 && o.sdir !== 'y', vl = r.h - (H ? t : 0), hl = r.w - (V ? t : 0);
+      if (V && vl > 1) { const th = Math.min(vl, Math.max(t * 1.6, vl * r.h / ch)); bars.v = { x: o.vsp === 'l' ? r.x : r.x + r.w - t, y: r.y, w: t, h: vl, th, ty: r.y + (vl - th) * (sy / (ch - r.h)) }; }
+      if (H && hl > 1) { const tw = Math.min(hl, Math.max(t * 1.6, hl * r.w / cw)), x0 = V && o.vsp === 'l' ? r.x + t : r.x; bars.h = { x: x0, y: r.y + r.h - t, w: hl, h: t, tw, tx: x0 + (hl - tw) * (sx / (cw - r.w)) }; }
+    }
+    if (hit) hit.bars = bars;
   }
   instKids(tg, o, CR, S2, X, depth + 1);
+  X.m = m0; X.clip = clip0; X.up = up0;
   if (clip) tg.restore();
-  if (bars && o.sbt > 0 && o.sbtr < 1) {
-    const t = o.sbt * S2;
+  if (bars && (bars.v || bars.h)) {
+    const { v, h } = bars;
     tg.globalAlpha = 1 - o.sbtr; tg.fillStyle = o.sbc;
-    if (bars.ch > r.h + 0.5 && o.sdir !== 'x') { const h = r.h * r.h / bars.ch, y = r.y + (r.h - h) * (bars.sy / Math.max(1e-6, bars.ch - r.h)); tg.fillRect(o.vsp === 'l' ? r.x : r.x + r.w - t, y, t, h); }
-    if (bars.cw > r.w + 0.5 && o.sdir !== 'y') { const w = r.w * r.w / bars.cw, x = r.x + (r.w - w) * (bars.sx / Math.max(1e-6, bars.cw - r.w)); tg.fillRect(x, r.y + r.h - t, w, t); }
+    if (v) { instPath(tg, v.x, v.ty, v.w, v.th, v.w / 2); tg.fill(); }
+    if (h) { instPath(tg, h.tx, h.y, h.tw, h.h, h.h / 2); tg.fill(); }
     tg.globalAlpha = 1;
   }
   if (cgOff) {
@@ -680,14 +954,16 @@ function instObj(g, o, r, S, X, depth) {
 }
 /** an object's own look: its background, border, picture or text, UIStroke */
 function instSelf(g, o, r, S, rad, X) {
-  if (o.bt < 1) { g.globalAlpha = 1 - o.bt; g.fillStyle = o.bg; instPath(g, r.x, r.y, r.w, r.h, rad); g.fill(); g.globalAlpha = 1; }
+  // (a button with the pointer on it, or pressed: guis.js)
+  const st = X && X.hits ? Guis.st.get(o) : null, dim = st && o.abc ? (st.p && st.h ? 0.52 : st.h || st.p ? 0.7 : 1) : 1;
+  if (o.bt < 1) { g.globalAlpha = 1 - o.bt; g.fillStyle = dim < 1 ? instDim(o.bg, dim) : o.bg; instPath(g, r.x, r.y, r.w, r.h, rad); g.fill(); g.globalAlpha = 1; }
   if (o.bs > 0 && o.bt < 1 && !(rad > 0)) {
     const b = o.bs * S, e = o.bm === 'o' ? b / 2 : o.bm === 'i' ? -b / 2 : 0;
     g.globalAlpha = 1 - o.bt; g.strokeStyle = o.bc; g.lineWidth = b; g.lineJoin = 'miter';
     g.strokeRect(r.x - e, r.y - e, r.w + 2 * e, r.h + 2 * e); g.globalAlpha = 1;
   }
-  if (INST_IMGS.includes(o.c)) instImage(g, o.img, o, r, S);
-  else if (o.c === 'ViewportFrame') instImage(g, 'cube', { ic: o.ic, itr: Math.max(o.itr, 0.75), stp: 'fit', tls: [1, 0, 1, 0] }, r, S);
+  if (INST_IMGS.includes(o.c)) instImage(g, st && st.p && st.h && o.pi !== 'none' ? o.pi : st && st.h && o.hi !== 'none' ? o.hi : o.img, dim < 1 ? Object.assign({}, o, { ic: instDim(o.ic, dim) }) : o, r, S);
+  else if (o.c === 'ViewportFrame') View3D.draw(g, o, r, rad);
   else if (o.c === 'VideoFrame') instImage(g, 'play', { ic: '#ffffff', itr: 0.35, stp: 'fit', tls: [1, 0, 1, 0] }, { x: r.x + r.w * 0.35, y: r.y + r.h * 0.35, w: r.w * 0.3, h: r.h * 0.3 }, S);
   const stroke = instMod(o, 'UIStroke'), isText = INST_TEXTS.includes(o.c);
   if (isText) instText(g, o, r, S, stroke && stroke.asm === 'ctx' ? stroke : null, X);
@@ -813,9 +1089,10 @@ function instRich(text) {
   return runs;
 }
 /** a text object's runs (RichText's, or one plain one), MaxVisibleGraphemes kept to; TextBox: its placeholder when empty */
-function instRuns(o) {
+function instRuns(o, raw) {
   let runs;
   if (o.c === 'TextBox' && !o.t) runs = o.ph ? [{ t: o.ph, col: o.phc }] : [];
+  else if (raw) return [{ t: o.t }];          // (being typed in: RichText's tags as they're typed)
   else runs = o.rt ? instRich(o.t) : [{ t: o.t }];
   if (o.mvg >= 0) {
     let left = o.mvg;
@@ -823,49 +1100,67 @@ function instRuns(o) {
   }
   return runs;
 }
-const instFont = (o, s, r) => `${(r && r.i) || o.it ? 'italic ' : ''}${(r && r.b) || o.b ? 700 : 500} ${s}px ${INST_FONTS[o.f] || INST_FONTS.fredoka}`;
+const instFont = (o, s, r) => {
+  const w = (r && r.b) || o.b ? 700 : 500, fam = INST_FONTS[o.f] || INST_FONTS.fredoka;
+  instFontAsk(w, fam);
+  return `${(r && r.i) || o.it ? 'italic ' : ''}${w} ${s}px ${fam}`;
+};
+/** a font asked for the first time a sign's drawn in it (a canvas doesn't wait for one: it'd stay in the stand-in), the signs
+    drawn again once it's come */
+const INST_FONT_ASKED = new Set();
+function instFontAsk(w, fam) {
+  const k = w + fam;
+  if (INST_FONT_ASKED.has(k) || !document.fonts || !document.fonts.load) return;
+  INST_FONT_ASKED.add(k);
+  const f = `${w} 20px ${fam.split(',')[0]}`;
+  if (document.fonts.check(f)) return;
+  document.fonts.load(f).then(l => { if (l.length) Inst.fontsCame(); }, () => { /* (not to be had: the stand-in stays) */ });
+}
 /** runs in lines no wider than maxW (wrap: at the spaces; a word wider than it on its own, by letters unless strict: then
-    null) at base size s: [{ toks: [{ t, r, w, s }], w, h }] */
-function instLines(g, o, runs, s, maxW, wrap, strict) {
+    null) at base size s: [{ toks: [{ t, r, w, s, i (which letter of it all it starts at) }], w, h, i }]. keep: the spaces at a
+    line's end count (one being typed in) */
+function instLines(g, o, runs, s, maxW, wrap, strict, keep) {
   const lines = [], lh = k => k * 1.14 * o.lh;
-  let line = { toks: [], w: 0, h: lh(s) };
-  const flush = () => { while (line.toks.length && /^\s+$/.test(line.toks[line.toks.length - 1].t)) { line.w -= line.toks.pop().w; } lines.push(line); line = { toks: [], w: 0, h: lh(s) }; };
+  let line = { toks: [], w: 0, h: lh(s), i: 0 }, at = 0;
+  const flush = i => { while (!keep && line.toks.length && /^\s+$/.test(line.toks[line.toks.length - 1].t)) { line.w -= line.toks.pop().w; } lines.push(line); line = { toks: [], w: 0, h: lh(s), i }; };
   for (const r of runs) {
     const size = r.size || s;
     g.font = instFont(o, size, r);
     for (const part of r.t.split(/(\n|\s+)/)) {
       if (!part) continue;
-      if (part === '\n') { flush(); continue; }
+      const i0 = at;
+      at += part.length;
+      if (part === '\n') { flush(at); continue; }
       const w = g.measureText(part).width, sp = /^\s+$/.test(part);
       if (sp && !line.toks.length && lines.length && wrap) continue;
-      if (wrap && !sp && line.w + w > maxW + 0.01 && line.toks.length) flush();
+      if (wrap && !sp && line.w + w > maxW + 0.01 && line.toks.length) flush(i0);
       if (wrap && !sp && w > maxW + 0.01) {
         if (strict) return null;
-        let cur = '';
+        let cur = '', ci = i0;
         for (const ch of Array.from(part)) {
           const t = cur + ch;
-          if (g.measureText(t).width > maxW && cur) { line.toks.push({ t: cur, r, w: g.measureText(cur).width, s: size }); line.w += g.measureText(cur).width; line.h = Math.max(line.h, lh(size)); flush(); cur = ch; } else cur = t;
+          if (g.measureText(t).width > maxW && cur) { line.toks.push({ t: cur, r, w: g.measureText(cur).width, s: size, i: ci }); line.w += g.measureText(cur).width; line.h = Math.max(line.h, lh(size)); ci += cur.length; flush(ci); cur = ch; } else cur = t;
         }
-        if (cur) { const cw = g.measureText(cur).width; line.toks.push({ t: cur, r, w: cw, s: size }); line.w += cw; line.h = Math.max(line.h, lh(size)); }
+        if (cur) { const cw = g.measureText(cur).width; line.toks.push({ t: cur, r, w: cw, s: size, i: ci }); line.w += cw; line.h = Math.max(line.h, lh(size)); }
         continue;
       }
-      line.toks.push({ t: part, r, w, s: size }); line.w += w; line.h = Math.max(line.h, lh(size));
+      line.toks.push({ t: part, r, w, s: size, i: i0 }); line.w += w; line.h = Math.max(line.h, lh(size));
     }
   }
-  if (line.toks.length || !lines.length) flush();
+  if (line.toks.length || !lines.length || keep) flush(at);
   return lines;
 }
 /** the text's size: TextScaled the biggest that fits (UITextSizeConstraint's least and most), else TextSize */
-function instTextSize(g, o, runs, w, h, S, pad) {
-  if (!o.ts) return { s: o.tsz * S, lines: instLines(g, o, runs, o.tsz * S, w, o.tw, false) };
+function instTextSize(g, o, runs, w, h, S, pad, keep) {
+  if (!o.ts) return { s: o.tsz * S, lines: instLines(g, o, runs, o.tsz * S, w, o.tw, false, keep) };
   const c = instMod(o, 'UITextSizeConstraint'), mn = c ? c.mn * S : 1, mx = Math.min(c ? c.mx * S : Infinity, 100 * S);
   const maxW = Math.max(1, w - pad * 2);
   let lo = Math.max(1, Math.ceil(mn)), hi = Math.max(lo, Math.floor(Math.min(mx, h * 0.86))), best = null;
   while (lo <= hi) {
-    const s = (lo + hi) >> 1, lines = instLines(g, o, runs, s, maxW, o.tw, true);
+    const s = (lo + hi) >> 1, lines = instLines(g, o, runs, s, maxW, o.tw, true, keep);
     if (lines && lines.reduce((a, l) => a + l.h, 0) <= h * 0.94 && (o.tw || lines.every(l => l.w <= maxW + 0.5))) { best = { s, lines }; lo = s + 1; } else hi = s - 1;
   }
-  return best || { s: Math.max(1, mn), lines: instLines(g, o, runs, Math.max(1, mn), maxW, o.tw, false) };
+  return best || { s: Math.max(1, mn), lines: instLines(g, o, runs, Math.max(1, mn), maxW, o.tw, false, keep) };
 }
 /** AutomaticSize's: the text's own size at its TextSize, on one line or wrapped at its own breaks */
 function instTextMeasure(g, o, S) {
@@ -874,17 +1169,23 @@ function instTextMeasure(g, o, S) {
 }
 /** a TextLabel's (TextButton's, TextBox's) text in r. ctx: a UIStroke round its letters (Contextual) */
 function instText(g, o, r, S, ctx, X) {
-  const runs = instRuns(o);
+  const T = X && X.hits && Guis.typing && Guis.typing.o === o ? Guis.typing : null;          // (typed in now: guis.js)
+  const runs = instRuns(o, !!T);
   const probe = X && X.probe && X.probe.i === o.i ? X.probe : null;
   if (probe) probe.content = runs.map(x => x.t).join('');
-  if (!runs.length || !runs.some(x => x.t.trim())) { if (probe) { probe.bounds = [0, 0]; probe.fits = true; } return; }
   const pad = o.ts ? Math.min(r.w * 0.04, r.h * 0.25) : 0;
-  let { lines } = instTextSize(g, o, runs, r.w, r.h, S, pad);
+  const caret = (x, cy, s) => { if (!T || !T.on) return; g.globalAlpha = 1 - o.tt; g.fillStyle = o.tc; g.fillRect(x - Math.max(1, s * 0.06) / 2, cy - s * 0.56, Math.max(1, s * 0.06), s * 1.12); g.globalAlpha = 1; };
+  if (T && !o.t) {          // (nothing in it yet: the caret where the first letter goes)
+    const s = o.ts ? Math.min(100 * S, r.h * 0.75) : o.tsz * S;
+    caret(o.xa === 'l' ? r.x + pad + s * 0.06 : o.xa === 'r' ? r.x + r.w - pad : r.x + r.w / 2, o.ya === 't' ? r.y + s * 0.57 : o.ya === 'b' ? r.y + r.h - s * 0.57 : r.y + r.h / 2, s);
+  }
+  if (!runs.length || (!T && !runs.some(x => x.t.trim()))) { if (probe) { probe.bounds = [0, 0]; probe.fits = true; } return; }
+  const { s: base, lines } = instTextSize(g, o, runs, r.w, r.h, S, pad, !!T && !!o.t);
   const maxW = Math.max(1, r.w - pad * 2), totalH = () => lines.reduce((a, l) => a + l.h, 0);
   const fits = totalH() <= r.h + 0.5 && lines.every(l => l.w <= maxW + 0.5);
   if (probe) { probe.bounds = [Math.max(...lines.map(l => l.w)), totalH()]; probe.fits = fits; }
   // (TextTruncate: what doesn't fit ends in …, at a letter (AtEnd) or a word (SplitWord))
-  if (o.tr !== 'n' && !fits) {
+  if (o.tr !== 'n' && !fits && !T) {
     while (lines.length > 1 && totalH() > r.h + 0.5) lines.pop();
     const last = lines[lines.length - 1];
     if (last) {
@@ -903,13 +1204,19 @@ function instText(g, o, r, S, ctx, X) {
   const H = totalH();
   let y = r.y + (o.ya === 't' ? 0 : o.ya === 'b' ? r.h - H : (r.h - H) / 2);
   g.textBaseline = 'middle'; g.textAlign = 'left';
-  const alpha = 1 - o.tt;
-  for (const l of lines) {
-    let x = o.xa === 'l' ? r.x + pad : o.xa === 'r' ? r.x + r.w - pad - l.w : r.x + (r.w - l.w) / 2;
+  const alpha = 1 - o.tt, cl = T && o.t ? lines.reduce((a, l, i) => (l.i <= T.b ? i : a), 0) : -1;
+  for (let n = 0; n < lines.length; n++) {
+    const l = lines[n];
+    let x = o.xa === 'l' ? r.x + pad : o.xa === 'r' ? r.x + r.w - pad - l.w : r.x + (r.w - l.w) / 2, cx = x;
     const cy = y + l.h / 2 + l.h * 0.035;
     for (const t of l.toks) {
       const R = t.r || {};
       g.font = instFont(o, t.s, R);
+      if (T && o.t) {
+        const to = k => x + (k <= t.i ? 0 : k >= t.i + t.t.length ? t.w : g.measureText(t.t.slice(0, k - t.i)).width);
+        if (T.a < T.b && T.b > t.i && T.a < t.i + t.t.length) { g.globalAlpha = 0.45; g.fillStyle = '#2f7bff'; g.fillRect(to(T.a), y, to(T.b) - to(T.a), l.h); }
+        if (T.b >= t.i) cx = to(T.b);
+      }
       if (R.mark && R.mark.tr < 1) { g.globalAlpha = 1 - R.mark.tr; g.fillStyle = R.mark.col; g.fillRect(x, y, t.w, l.h); }
       if (!/^\s+$/.test(t.t)) {
         if (ctx && ctx.th > 0 && ctx.tr < 1) { g.globalAlpha = (1 - ctx.tr) * alpha; g.lineJoin = ctx.lj; g.lineWidth = ctx.th * S * 2; g.strokeStyle = ctx.col; g.strokeText(t.t, x, cy); }
@@ -922,18 +1229,22 @@ function instText(g, o, r, S, ctx, X) {
       if (R.u || R.s) { const th = Math.max(1, t.s * 0.07); g.fillRect(x, R.u ? cy + t.s * 0.42 : cy - th / 2, t.w, th); }
       x += t.w;
     }
+    if (n === cl) caret(cx, cy, l.toks[0] ? l.toks[0].s : base);
     y += l.h;
   }
   g.globalAlpha = 1;
 }
 
 const _iv = new THREE.Vector3(), _iw = new THREE.Vector3(), _iq = new THREE.Quaternion(), _ie = new THREE.Euler(), _iOne = new THREE.Vector3(1, 1, 1), _ip = new THREE.Vector3();
+/** does what's on a part's face take the shadows other parts throw on it: as the part itself does (world.js) */
+function instShaded(b) { return b[7] !== 'neon' && b[7] !== 'ceilLight' && b[7] !== 'field'; }
 /** a face of a part that isn't a box (a Wedge, a CornerWedge, a Ball, a Cylinder) as Roblox lays a Texture, a Decal or a
     SurfaceGui on it (their ask, 2026-12-22: "in any part the texture should work"; it was a flat square on the box round
     the part): the part's own surface that looks that way, in its own frame. A Wedge's Top and Front are its slope, its
-    sides triangles; a Ball's is the half of it facing that way, a Cylinder's its end or half its round side. { tris: [[[p,
-    n] x 3]...], r, u (its across and up), s0, s1, t0, t1 (how far it reaches along them) }; null: a box (a plane, as
-    before); 'none': the shape has no face that way (a Wedge's thin end) */
+    sides triangles; a Ball's is the sixth of it on that side (as Roblox's: measured round the ball, so it isn't stretched at
+    its edges), a Cylinder's its end or half its round side. { tris: [[[p, n, s, t (how far along its across and up)] x 3]...],
+    r, u (its across and up), s0, s1, t0, t1 (how far it reaches along them) }; null: a box (a plane, as before); 'none': the
+    shape has no face that way (a Wedge's thin end) */
 function instFaceOf(b, key) {
   const pr = b[12] && typeof b[12] === 'object' ? b[12] : null, sh = pr && (pr.s === 'ball' || pr.s === 'cyl' || pr.s === 'cw') ? pr.s : null, rise = typeof b[9] === 'string' && b[9] ? b[9] : null;
   if ((!sh && !rise) || typeof World === 'undefined' || !World.shapeFaces) return null;
@@ -943,8 +1254,12 @@ function instFaceOf(b, key) {
   const cross = (a, c) => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]];
   const off = (a, o) => { const d = dot(a, o); return [a[0] - d * o[0], a[1] - d * o[1], a[2] - d * o[2]]; };
   const curved = sh === 'ball' || (sh === 'cyl' && Math.abs(n[0]) < 0.5);
-  let sel, r, u;
-  if (curved) { sel = faces.filter(f => f[4] && dot(nrm(f[0]), n) > 1e-3); r = F.r; u = F.u; }
+  let sel, r, u, sAt = null, tAt = null;
+  if (sh === 'ball') {
+    const R = Math.min(b[3], b[4], b[5]) / 2;
+    sel = faces.filter(f => f[6] === (INST_FACES[key] ? key : 'F')); r = F.r; u = F.u;
+    sAt = p => R * Math.atan2(dot(p, r), dot(p, n)); tAt = p => R * Math.atan2(dot(p, u), dot(p, n));
+  } else if (curved) { sel = faces.filter(f => f[4] && dot(nrm(f[0]), n) > 1e-3); r = F.r; u = F.u; }
   else {
     let best = -2, nf = null;
     for (const f of faces) { if (f[4]) continue; const d = dot(nrm(f[0]), n); if (d > best + 1e-6) { best = d; nf = nrm(f[0]); } }
@@ -954,6 +1269,7 @@ function instFaceOf(b, key) {
     r = off(F.r, nf); if (Math.hypot(r[0], r[1], r[2]) < 0.2) r = cross(F.u, nf); r = nrm(r);
     u = off(off(F.u, nf), r); if (Math.hypot(u[0], u[1], u[2]) < 0.2) u = cross(nf, r); u = nrm(u);
   }
+  if (!sAt) { sAt = p => dot(p, r); tAt = p => dot(p, u); }
   const tris = [];
   let s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity;
   for (const f of sel) {
@@ -963,10 +1279,10 @@ function instFaceOf(b, key) {
       if (!A || !B || !D) continue;
       const cr = cross([B[0] - A[0], B[1] - A[1], B[2] - A[2]], [D[0] - A[0], D[1] - A[1], D[2] - A[2]]);
       if (Math.hypot(cr[0], cr[1], cr[2]) < 1e-10) continue;          // (a triangle's quad's fourth corner: the same as one)
-      const t = [[A, vn(a)], [B, vn(c)], [D, vn(d)]];
+      const t = [[A, vn(a), sAt(A), tAt(A)], [B, vn(c), sAt(B), tAt(B)], [D, vn(d), sAt(D), tAt(D)]];
       if (dot(cr, fn) < 0) t.reverse();                                // (counterclockwise from outside)
       tris.push(t);
-      for (const p of [A, B, D]) { const s = dot(p, r), tt = dot(p, u); if (s < s0) s0 = s; if (s > s1) s1 = s; if (tt < t0) t0 = tt; if (tt > t1) t1 = tt; }
+      for (const [, , s, tt] of t) { if (s < s0) s0 = s; if (s > s1) s1 = s; if (tt < t0) t0 = tt; if (tt > t1) t1 = tt; }
     }
   }
   if (!tris.length || !(s1 - s0 > 1e-4 && t1 - t0 > 1e-4)) return 'none';
@@ -975,10 +1291,10 @@ function instFaceOf(b, key) {
 /** such a face's geometry, pushed out e along it, its picture laid by uv(dl, dt): how far a corner is from its left and its top */
 function instFaceGeo(fc, e, uv) {
   const N = fc.tris.length, pos = new Float32Array(N * 9), nor = new Float32Array(N * 9), uvs = new Float32Array(N * 6);
-  fc.tris.forEach((t, i) => t.forEach(([p, nn], j) => {
+  fc.tris.forEach((t, i) => t.forEach(([p, nn, s, tt], j) => {
     pos[i * 9 + j * 3] = p[0] + nn[0] * e; pos[i * 9 + j * 3 + 1] = p[1] + nn[1] * e; pos[i * 9 + j * 3 + 2] = p[2] + nn[2] * e;
     nor[i * 9 + j * 3] = nn[0]; nor[i * 9 + j * 3 + 1] = nn[1]; nor[i * 9 + j * 3 + 2] = nn[2];
-    const q = uv(p[0] * fc.r[0] + p[1] * fc.r[1] + p[2] * fc.r[2] - fc.s0, fc.t1 - (p[0] * fc.u[0] + p[1] * fc.u[1] + p[2] * fc.u[2]));
+    const q = uv(s - fc.s0, fc.t1 - tt);
     uvs[i * 6 + j * 2] = q[0]; uvs[i * 6 + j * 2 + 1] = q[1];
   }));
   const g = new THREE.BufferGeometry();
@@ -1007,6 +1323,8 @@ const Inst = {
   qpads: [],            // QueuePads (lobby.js plays them): { b, c, q, body, mode, team, link (its QueueScreen's qi) }
   qscreens: [],         // QueueScreens: { b, c, qi, look, mesh, canvas, tex }
   bills: [],            // BillboardGuis with a Max Distance: { o, far }
+  guis: [],             // SurfaceGuis and BillboardGuis to be worked (guis.js): { gui, m (its mesh), e (its picture: texFor), top }
+  screens: [],          // the ScreenGuis as last drawn, the front one last: { screen: true, gui, y0, hits, works, modal }
   tex: new Map(),       // drawn GUIs: key -> { tex, canvas, draw, used }
   cur: null, hold: 0, needUp: false, had: false, tap: false, at: null,
 
@@ -1024,69 +1342,103 @@ const Inst = {
       for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, () => { this.tap = false; });
     }
     // (the fonts the signs use may come after the map's drawn: drawn again then)
-    if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => { for (const e of this.tex.values()) { e.draw(); e.tex.needsUpdate = true; } this.screenDirty = true; });
+    if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => this.fontsCame());
     addEventListener('resize', () => { this.screenDirty = true; });
+    Guis.init();
+  },
+
+  /** a font's come (instFontAsk): every sign drawn again, once a frame however many came */
+  fontsCame() {
+    if (this.fontT) return;
+    this.fontT = requestAnimationFrame(() => { this.fontT = 0; for (const e of this.tex.values()) { e.draw(); e.tex.needsUpdate = true; } this.screenDirty = true; });
   },
 
   // ---------------------------------------------------------------- built with the map (World.setBoxes)
   clear() {
-    for (const o of this.objs) {
-      if (o.parent) o.parent.remove(o);
-      if (o.geometry) o.geometry.dispose();
-      if (o.userData.ownTex && o.material.map) { const t = o.material.map; for (const e of this.imgs.values()) e.users.delete(t); t.dispose(); }
-      if (o.userData.qtex && o.material.map) o.material.map.dispose();
-      if (o.material) o.material.dispose();
-    }
-    this.objs = []; this.prompts = []; this.bills = []; this.doors = []; this.qpads = []; this.qscreens = [];
+    for (const o of this.objs) this.trash(o);
+    this.objs = []; this.prompts = []; this.bills = []; this.doors = []; this.qpads = []; this.qscreens = []; this.guis = [];
     this.cur = null; this.hold = 0;
+  },
+  trash(o) {
+    if (o.parent) o.parent.remove(o);
+    if (o.geometry) o.geometry.dispose();
+    if (o.userData.ownTex && o.material.map) { const t = o.material.map; for (const e of this.imgs.values()) e.users.delete(t); t.dispose(); }
+    if (o.userData.qtex && o.material.map) o.material.map.dispose();
+    if (o.material) o.material.dispose();
+  },
+  /** o, in the map now: whose it is (of) kept with it, so one part's can be taken out by themselves (drop) */
+  of: null,
+  keep(o, into) { into.add(o); o.userData.of = this.of; this.objs.push(o); },
+  /** all that was built for one (of: buildPart's), gone: a script's changed it, and it's built again (rbx_game.js) */
+  drop(of) {
+    this.objs = this.objs.filter(o => o.userData.of !== of || (this.trash(o), false));
+    for (const g of this.guis) if (g.of === of && g.e.key) { this.tex.delete(g.e.key); g.e.tex.dispose(); }
+    for (const k of ['prompts', 'doors', 'qpads', 'qscreens', 'bills', 'guis']) if (this[k].some(x => x.of === of)) this[k] = this[k].filter(x => x.of !== of);
+    Lighting.dropLights(of);
   },
   /** every part's objects, drawn (boxes: the map's parts, as World.setBoxes has them; bodyOf(b): a falling part's body,
       whose objects go with it: physics.js) */
   build(boxes, group, bodyOf) {
     this.clear();
     for (const e of this.tex.values()) e.used = false;
-    this.lights = 0;
     for (const b of boxes) this.buildPart(b, group, bodyOf ? bodyOf(b) : null);
     for (const [key, e] of this.tex) if (!e.used) { e.tex.dispose(); this.tex.delete(key); }
     for (const s of this.qscreens) this.drawQueue(s);          // (their QueuePads known now: what each shows)
     if (G.state === 'lobby' && typeof Lobby !== 'undefined' && Lobby.pads) Lobby.mapChanged();
   },
-  buildPart(b, group, body) {
-    const pr = b && b[12];
+  /** list: its objects as a map's scripts have them (rbx_game.js: every property there, changed as they go), not the map's own;
+      of: whose they are, for drop */
+  buildPart(b, group, body, list, of) {
+    const pr = (b && b[12]) || (list ? {} : null);
     if (!pr || typeof pr !== 'object') return;
+    this.of = of || b;
     const pos = new THREE.Vector3(b[0], b[1], b[2]), q = instQuat(b[11]), into = body ? body.grp : group;
     // (a RangeDoor (their ask, 2026-12-21: "Range Door shouldnt be activate by the proximityprompt it should be a new type of
     // part like ClassName == RangeDoor"): walked into, the Shooting Range)
-    if (pr.cn === 'RangeDoor') this.doors.push({ b, c: pos.clone(), q: q.clone(), armed: true, body });
+    if (pr.cn === 'RangeDoor') this.doors.push({ of: this.of, b, c: pos.clone(), q: q.clone(), armed: true, body });
     // (a QueuePad, a QueueScreen (their ask, 2026-12-21: "add QueuePad in the map studio and the queue screen which creator
     // can link the queue pad to the screen and adjust the gamemode"): stood on in the lobby, it queues for its GameMode on
     // its Team's side (lobby.js); a screen shows who's on the pad linked to it)
-    else if (pr.cn === 'QueuePad') this.qpads.push({ b, c: pos.clone(), q: q.clone(), body, mode: typeof stationOf === 'function' && stationOf(pr.qm) && pr.qm !== 'ffa' ? pr.qm : '1v1', team: pr.qt | 0, link: typeof pr.qs === 'string' ? pr.qs : '' });
+    else if (pr.cn === 'QueuePad') this.qpads.push({ of: this.of, b, c: pos.clone(), q: q.clone(), body, mode: typeof stationOf === 'function' && stationOf(pr.qm) && pr.qm !== 'ffa' ? pr.qm : '1v1', team: pr.qt | 0, link: typeof pr.qs === 'string' ? pr.qs : '' });
     else if (pr.cn === 'QueueScreen') this.addQueueScreen(b, pr, pos, q, into);
-    if (!Array.isArray(pr.k) || !pr.k.length) return;
-    this.buildKids(b, instCleanList(pr.k), pos, q, into, body, pos);
+    if (!list && Array.isArray(pr.k) && pr.k.length) list = instCleanList(pr.k);
+    if (list && list.length) this.buildKids(b, list, pos, q, into, body, pos);
   },
-  /** a part's objects (list), at = where they are: its middle, or an Attachment's point (one in an Attachment: there) */
-  buildKids(b, list, pos, q, into, body, at) {
+  /** a part's objects (list), at = where they are: its middle, or an Attachment's point (one in an Attachment, att: there) */
+  buildKids(b, list, pos, q, into, body, at, att) {
     for (const k of list) {
       if (k.c === 'Attachment') {
         const p2 = instAttPos(k, pos, q, new THREE.Vector3());
         if (k.vis) this.addAttBall(p2, into);
-        if (Array.isArray(k.k)) this.buildKids(b, k.k, pos, q, into, body, p2);
+        if (Array.isArray(k.k)) this.buildKids(b, k.k, pos, q, into, body, p2, k);
         continue;
       }
       if (k.on === false) continue;
       if (k.c === 'SurfaceGui') this.addSurface(b, k, pos, q, into);
       else if (k.c === 'BillboardGui') this.addBillboard(k, at, into);
-      else if (k.c === 'ProximityPrompt') this.prompts.push({ k, b, c: at.clone(), pc: pos.clone(), q: q.clone(), armed: true, body });
+      else if (k.c === 'ProximityPrompt') this.prompts.push({ of: this.of, k, b, c: at.clone(), pc: pos.clone(), q: q.clone(), body });
       else if (k.c === 'Texture' || k.c === 'Decal') this.addDecal(b, k, pos, q, into);
-      else if (k.c === 'PointLight' && this.lights < INST_LIGHTS && k.br > 0) {
-        this.lights++;
-        const l = new THREE.PointLight(k.col, k.br, k.rg, 1.4);
-        l.position.copy(at);
-        into.add(l); this.objs.push(l);
+      else if (INST_LIT[k.c] !== undefined && k.br > 0 && k.rg > 0) this.addLight(b, k, pos, q, into, body, at, att);
+    }
+  },
+  /** a PointLight, SpotLight or SurfaceLight, for lighting.js to shine: from its part's middle, a SpotLight from the middle of
+      its Face and a SurfaceLight from the whole of it; in an Attachment, from there, its Face that way in the attachment's own
+      frame (a SurfaceLight there is a SpotLight, as Roblox's) */
+  addLight(b, k, pos, q, into, body, at, att) {
+    const o = new THREE.Object3D(), ty = INST_LIT[k.c], l = { o, ty: att && ty === 2 ? 1 : ty, col: new THREE.Color(k.col), br: k.br, rg: k.rg, an: k.an || 0, w: 0, h: 0, sh: !!k.sh, moves: !!body, of: this.of, k };
+    o.position.copy(at);
+    if (ty) {
+      const F = INST_FACES[k.face] || INST_FACES.F, n = new THREE.Vector3(...F.n), u = new THREE.Vector3(...F.u), z = n.clone().negate();
+      o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(u, z), u, z));
+      if (att) o.quaternion.premultiply(instQuat(att.ori)).premultiply(q);
+      else {
+        o.quaternion.premultiply(q);
+        o.position.addScaledVector(n.applyQuaternion(q), Math.abs(F.n[0]) * b[3] / 2 + Math.abs(F.n[1]) * b[4] / 2 + Math.abs(F.n[2]) * b[5] / 2 + 0.01);
+        if (ty === 2) { l.w = b[F.w] / 2; l.h = b[F.h] / 2; }
       }
     }
+    this.keep(o, into);
+    Lighting.add(l);
   },
   /** a QueueScreen's picture on its Face (as a SurfaceGui is: drawn as the lobby's screens always were, lobby.js paintScreen) */
   addQueueScreen(b, pr, pos, q, into) {
@@ -1102,8 +1454,8 @@ const Inst = {
     new THREE.Matrix4().compose(pos, q, _iOne).multiply(basis).decompose(m.position, m.quaternion, m.scale);
     m.userData.qtex = true; m.userData.inst = 'QueueScreen';
     const hex = x => (typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x) ? x : '');
-    this.qscreens.push({ b, c: pos.clone(), qi: typeof pr.qi === 'string' ? pr.qi : '', look: { bg: hex(pr.qb) || '#0c1526', tc: hex(pr.qc) || '#ffffff', ac: hex(pr.qa), grid: pr.qg !== 0 }, mesh: m, canvas: cv, tex });
-    into.add(m); this.objs.push(m);
+    this.qscreens.push({ of: this.of, b, c: pos.clone(), qi: typeof pr.qi === 'string' ? pr.qi : '', look: { bg: hex(pr.qb) || '#0c1526', tc: hex(pr.qc) || '#ffffff', ac: hex(pr.qa), grid: pr.qg !== 0 }, mesh: m, canvas: cv, tex });
+    this.keep(m, into);
   },
   /** a QueueScreen drawn: info (lobby.js screenInfo: who's on its pad), or what it shows in the Map Studio (its pad, empty) */
   drawQueue(scr, info) {
@@ -1126,7 +1478,7 @@ const Inst = {
   addAttBall(p, into) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), new THREE.MeshBasicMaterial({ color: '#5fe08a', depthTest: false, transparent: true, opacity: 0.95 }));
     m.position.copy(p); m.renderOrder = 998;
-    into.add(m); this.objs.push(m);
+    this.keep(m, into);
   },
   /** a GUI's size in its own pixels: a SurfaceGui's face (w x h units) at its PixelsPerStud, or its fixed CanvasSize; a
       BillboardGui's Size at 50 a stud */
@@ -1134,35 +1486,44 @@ const Inst = {
     if (gui.c === 'SurfaceGui') return gui.sm === 'fixed' ? [gui.cvs[0], gui.cvs[1]] : [w * INST_STUD * gui.pps, h * INST_STUD * gui.pps];
     return [w * INST_STUD * 50, h * INST_STUD * 50];
   },
-  /** a GUI's picture, w x h units: drawn, or the same one again */
-  texFor(gui, w, h) {
+  /** is this one worked (guis.js): it has something to press, scroll or type in, and the map's being played (or a script
+      changes what's on it: live) */
+  works(gui) { return !!gui.live || !(typeof Studio !== 'undefined' && Studio.on && !Studio.testing) && guiWorks(gui.k); },
+  /** a canvas of one pixel, to lay a GUI out on without painting it; how many times one's been painted (rbx_game.js: sizes) */
+  pen() { if (!this.penCv) { this.penCv = document.createElement('canvas'); this.penCv.width = this.penCv.height = 1; } return this.penCv; },
+  drew: 0,
+  /** a GUI's picture, w x h units: drawn, or the same one again: { tex, draw, ... }. own: one of its own, with where
+      everything on it is (hits) and its size in its own pixels (gw, gh): a button pressed on one sign isn't on another */
+  texFor(gui, w, h, own) {
     const kids = (gui.k || []).filter(x => x.on !== false);
     if (!kids.length || !(w > 0 && h > 0)) return null;
     const cap = gui.c === 'BillboardGui' ? 1024 : 2048;
     let ppu = Math.min(INST_PPU, cap / Math.max(w, h));
     if (w * h * ppu * ppu > 2.2e6) ppu = Math.sqrt(2.2e6 / (w * h));
     const W = Math.max(4, Math.round(w * ppu)), H = Math.max(4, Math.round(h * ppu)), [gw, gh] = this.guiPx(gui, w, h);
-    const key = JSON.stringify([W, H, gw, gh, gui.k]);
+    const key = own ? 'own' + (this._own = (this._own || 0) + 1) : JSON.stringify([W, H, gw, gh, gui.k]);
     let e = this.tex.get(key);
     if (!e) {
       const cv = document.createElement('canvas');
       cv.width = W; cv.height = H;
-      const draw = () => instDraw(cv.getContext('2d'), W, H, gui, W / gw, H / gh);
-      draw();
       const t = new THREE.CanvasTexture(cv);
       t.encoding = THREE.sRGBEncoding;
       t.anisotropy = 4;
-      e = { tex: t, canvas: cv, draw };
+      e = { tex: t, canvas: cv, gw, gh, gui, hits: null, dirty: false };
+      // (only: where everything is, nothing painted: a script asks for a size in the middle of changing them)
+      e.draw = only => { const H2 = own ? [] : null; instDraw((only ? this.pen() : cv).getContext('2d'), W, H, gui, W / gw, H / gh, null, H2); e.hits = H2; if (!only) this.drew++; };
+      e.draw();
+      if (own) e.key = key;
       this.tex.set(key, e);
     }
     e.used = true;
-    return e.tex;
+    return e;
   },
   addSurface(b, k, pos, q, group) {
     // (on a part that isn't a box: on its own surface, as a Texture is (instFaceOf), a Wedge's slope as big as the slope)
     const fc = instFaceOf(b, k.face);
     if (fc === 'none') return;
-    const F = INST_FACES[k.face] || INST_FACES.F, w = fc ? fc.s1 - fc.s0 : b[F.w], h = fc ? fc.t1 - fc.t0 : b[F.h], tx = this.texFor(k, w, h);
+    const F = INST_FACES[k.face] || INST_FACES.F, w = fc ? fc.s1 - fc.s0 : b[F.w], h = fc ? fc.t1 - fc.t0 : b[F.h], own = this.works(k), te = this.texFor(k, w, h, own), tx = te && te.tex;
     if (!tx) return;
     const li = k.li, br = Math.max(0, k.bri), off = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, depthWrite: false, depthTest: !k.top };
     const mat = li > 0
@@ -1173,7 +1534,8 @@ const Inst = {
       m.position.copy(pos); m.quaternion.copy(q);
       m.renderOrder = k.top ? 999 : 2;
       m.userData.inst = k.c;
-      group.add(m); this.objs.push(m);
+      this.keep(m, group);
+      if (own) this.guis.push({ of: this.of, gui: k, m, e: te, top: k.top });
       return;
     }
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
@@ -1183,7 +1545,8 @@ const Inst = {
     new THREE.Matrix4().compose(pos, q, _iOne).multiply(basis).decompose(m.position, m.quaternion, m.scale);
     m.renderOrder = k.top ? 999 : 2;
     m.userData.inst = k.c;
-    group.add(m); this.objs.push(m);
+    this.keep(m, group);
+    if (own) this.guis.push({ of: this.of, gui: k, m, e: te, top: k.top });
   },
   /** a Texture (repeated every StudsPerTile studs across its face, from its top left, as Roblox's) or a Decal (stretched
       over it) on one face of its part: lit as its part is, Color3 multiplying it */
@@ -1191,7 +1554,7 @@ const Inst = {
     if (k.tex === 'none' || k.tr >= 1) return;
     const fc = instFaceOf(b, k.face);
     if (fc === 'none') return;
-    if (fc) { this.addDecalOn(fc, k, pos, q, group); return; }
+    if (fc) { this.addDecalOn(b, fc, k, pos, q, group); return; }
     const F = INST_FACES[k.face] || INST_FACES.F, w = b[F.w], h = b[F.h], t = this.threeTex(k.tex);
     if (!t || !(w > 0 && h > 0)) return;
     if (k.c === 'Texture') {
@@ -1207,13 +1570,27 @@ const Inst = {
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...F.r), new THREE.Vector3(...F.u), new THREE.Vector3(...n))
       .setPosition(n[0] * half[0], n[1] * half[1], n[2] * half[2]);
     new THREE.Matrix4().compose(pos, q, _iOne).multiply(basis).decompose(m.position, m.quaternion, m.scale);
-    m.renderOrder = 1;
-    m.userData.inst = k.c; m.userData.ownTex = true;
-    group.add(m); this.objs.push(m);
+    m.renderOrder = 1; m.receiveShadow = instShaded(b);
+    m.userData.inst = k.c; m.userData.ownTex = true; m.userData.k = k;
+    this.keep(m, group);
+  },
+  /** a Decal's or a Texture's Color3 or Transparency changed, or a light's own numbers (a script's, maybe every frame): on what's
+      there already. false: there's nothing yet, or no more (it's built again) */
+  retint(k) {
+    const m = this.objs.find(o => o.userData.k === k);
+    if (!m || k.tr >= 1) return false;
+    m.material.color.set(k.col); m.material.opacity = 1 - k.tr;
+    return true;
+  },
+  relight(k) {
+    const l = Lighting.lights.find(x => x.k === k);
+    if (!l) return false;
+    l.col.set(k.col); l.br = k.on === false ? 0 : k.br; l.rg = k.rg; l.an = k.an || 0;
+    return !!k.sh === l.sh;
   },
   /** a Texture or a Decal on a face of a part that isn't a box (instFaceOf): on its own surface, a Texture from that face's
       top left every StudsPerTile studs (along a slope, as far as it goes), a Decal stretched over all of it */
-  addDecalOn(fc, k, pos, q, group) {
+  addDecalOn(b, fc, k, pos, q, group) {
     const t = this.threeTex(k.tex);
     if (!t) return;
     const W = fc.s1 - fc.s0, H = fc.t1 - fc.t0;
@@ -1224,9 +1601,9 @@ const Inst = {
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 - clamp(k.z, -50, 50) * 0.02 });
     const m = new THREE.Mesh(instFaceGeo(fc, 0.009 + clamp(k.z, -50, 50) * 0.0002, uv), mat);
     m.position.copy(pos); m.quaternion.copy(q);
-    m.renderOrder = 1;
-    m.userData.inst = k.c; m.userData.ownTex = true;
-    group.add(m); this.objs.push(m);
+    m.renderOrder = 1; m.receiveShadow = instShaded(b);
+    m.userData.inst = k.c; m.userData.ownTex = true; m.userData.k = k;
+    this.keep(m, group);
   },
   // ---------------------------------------------------------------- pictures (an Image: the game's own, or uploaded)
   imgs: new Map(),      // an uploaded one's id -> { im (an <img>), ok (loaded), users (the three.js textures drawing it) }
@@ -1241,6 +1618,7 @@ const Inst = {
       im.onload = () => {
         e.ok = true;
         for (const t of e.users) t.needsUpdate = true;
+        View3D.stale();
         for (const x of this.tex.values()) { x.draw(); x.tex.needsUpdate = true; }
         this.screenDirty = true;
         if (typeof StudioUI !== 'undefined' && StudioUI.onImage) StudioUI.onImage(id);
@@ -1274,7 +1652,9 @@ const Inst = {
     return t;
   },
   addBillboard(k, pos, group) {
-    const [w, h] = k.sz, tx = this.texFor(k, w, h);
+    // (px: its Size's Offset, which only a script gives it: that many pixels on the screen however far off it is (frame), laid out as
+    // the studs are, 100 pixels to a unit)
+    const px = k.px || null, w = k.sz[0] + (px ? px[0] / 100 : 0), h = k.sz[1] + (px ? px[1] / 100 : 0), own = this.works(k), te = this.texFor(k, w, h, own), tx = te && te.tex;
     if (!tx) return;
     const br = Math.max(0, k.bri);
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthWrite: false, depthTest: !k.top, toneMapped: false, fog: false, color: new THREE.Color(br, br, br) }));
@@ -1282,28 +1662,47 @@ const Inst = {
     s.position.set(pos.x + k.off[0], pos.y + k.off[1], pos.z + k.off[2]);
     if (k.top) s.renderOrder = 999;
     s.userData.inst = k.c;
-    group.add(s); this.objs.push(s);
-    if (k.far > 0) this.bills.push({ o: s, far: k.far });
+    this.keep(s, group);
+    if (k.far > 0 || px) this.bills.push({ of: this.of, o: s, far: k.far, sz: k.sz, px });
+    if (own) this.guis.push({ of: this.of, gui: k, m: s, e: te, top: k.top });
   },
-  /** every frame: a BillboardGui further off than its Max Distance isn't seen; the prompt sits on its part; the ScreenGuis */
+  /** every frame: a BillboardGui further off than its Max Distance isn't seen; the prompt sits on its part; the GUIs worked
+      (guis.js), those that changed drawn again; the ScreenGuis */
   frame(cam) {
-    for (const e of this.bills) e.o.visible = cam.position.distanceTo(e.o.getWorldPosition(_ip)) <= e.far;
+    for (const e of this.bills) {
+      e.o.visible = !(e.far > 0) || cam.position.distanceTo(e.o.getWorldPosition(_ip)) <= e.far;
+      if (!e.px || !e.o.visible) continue;
+      const deep = Math.max(0.05, e.o.getWorldPosition(_ip).sub(cam.position).dot(cam.getWorldDirection(_iv))), u = 2 * deep * Math.tan(cam.fov * Math.PI / 360) / (innerHeight / (UI.scale || 1));
+      e.o.scale.set(Math.max(1e-4, e.sz[0] + e.px[0] * u), Math.max(1e-4, e.sz[1] + e.px[1] * u), 1);
+    }
     this.placePrompt(cam);
+    Guis.frame(G.dt || 0);
+    for (const g of this.guis) if (g.e.dirty) { g.e.dirty = false; g.e.draw(); g.e.tex.needsUpdate = true; }
     this.drawScreen();
   },
 
   // ---------------------------------------------------------------- ScreenGuis (the map's StarterGui: on the player's screen)
   /** the map's ScreenGuis (null: none): drawn over the 3D view, under the game's own HUD */
-  setScreen(list) {
+  setScreen(list, anew) {
     const l = Array.isArray(list) ? instCleanList(list, 'sgui') : [];
     const key = JSON.stringify(l);
-    if (key === this.screenKey) return;
+    if (key === this.screenKey && !anew) return;          // (anew: as the map has them, whatever was scrolled or typed: a test begun, or over)
+    Guis.reset();
     this.screenKey = key; this.screen = l; this.screenDirty = true;
   },
-  drawScreen() {
+  /** the screen's as a map's scripts have them now (rbx_game.js: their own objects, changed as they go, not copies) */
+  setLive(list) { this.screen = list; this.screenKey = null; this.screenDirty = true; },
+  /** only: where everything is, nothing painted yet (as a sign's draw) */
+  drawScreen(only) {
     let cv = this.screenCv;
-    const want = this.screen && this.screen.some(s => s.on && s.k && s.k.length) && G.state !== 'menu';
-    if (!want) { if (cv && !cv.hidden) { cv.hidden = true; } return; }
+    // (the Map Studio, editing: in the 3D view's room between its panels, as Roblox Studio lays them out, so none's behind a
+    // panel; Test has them on the whole screen. View's Screen UI off: not drawn)
+    const V = typeof Studio !== 'undefined' && Studio.on && !Studio.testing ? Studio.viewRect() : null, vk = V ? [V.x, V.y, V.w, V.h].join() : '';
+    if (vk !== this.viewKey) { this.viewKey = vk; this.screenDirty = true; }
+    // (a SurfaceGui or a BillboardGui in the StarterGui, as Roblox lets you: a script says what it's on, its Adornee. None, not drawn)
+    const want = this.screen && this.screen.some(s => s.c === 'ScreenGui' && s.on && s.k && s.k.length) && G.state !== 'menu' && !(V && !SdObj.showUi);
+    if (!want) { if (cv && !cv.hidden) { cv.hidden = true; } this.screens = []; return; }
+    if (cv && cv.hidden) this.screenDirty = true;
     if (!cv) {
       cv = this.screenCv = document.createElement('canvas');
       cv.id = 'screengui';
@@ -1315,17 +1714,19 @@ const Inst = {
     const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; this.screenDirty = true; }
     if (!this.screenDirty) return;
-    this.screenDirty = false;
+    if (!only) { this.screenDirty = false; this.drew++; }
     // (laid out in the game's own layout pixels (1366 x 768, zoomed to the window: ui.js UI.scale), as its HUD is)
-    const z = UI.scale || 1, k = z * dpr, g = cv.getContext('2d');
+    const z = UI.scale || 1, k = z * dpr, g = (only ? this.pen() : cv).getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
     const top = document.getElementById('topbar'), inset = top ? top.getBoundingClientRect().bottom / z : 0;
+    this.screens = [];
     for (const s of this.screen.slice().sort((a, b) => a.dor - b.dor)) {
-      if (!s.on || !s.k) continue;
-      const y0 = s.igi ? 0 : inset;
-      g.setTransform(k, 0, 0, k, 0, y0 * k);
-      const us = instMod(s, 'UIScale');
-      instKids(g, s, { x: 0, y: 0, w: W / k, h: H / k - y0 }, us ? us.s : 1, { kx: k, ky: k, probe: null }, 0);
+      if (!s.on || !s.k || s.c !== 'ScreenGui') continue;
+      const R = V || { x: 0, y: s.igi ? 0 : inset, w: W / k, h: H / k - (s.igi ? 0 : inset) };
+      g.setTransform(k, 0, 0, k, R.x * k, R.y * k);
+      const us = instMod(s, 'UIScale'), hits = [];
+      instKids(g, s, { x: 0, y: 0, w: R.w, h: R.h }, us ? us.s : 1, { kx: k, ky: k, probe: null, hits, m: INST_M0, clip: null, up: null }, 0);
+      this.screens.push({ screen: true, gui: s, x0: R.x, y0: R.y, w: R.w, h: R.h, hits, works: hits.some(h => GUI_WORKS.includes(h.o.c)), modal: hits.some(h => h.o.mod && GUI_BTNS.includes(h.o.c)) });
     }
   },
 
@@ -1373,8 +1774,8 @@ const Inst = {
       if (pr.k.trig === 'touch') {
         // (walked into: done once, then not again until you've come out of it)
         const on = this.inside(pr, p.pos);
-        if (on && pr.armed) { pr.armed = false; this.fire(pr); return null; }
-        if (!on) pr.armed = true;
+        if (on && pr.k.armed !== false) { pr.k.armed = false; this.fire(pr); return null; }
+        if (!on) pr.k.armed = true;
         continue;
       }
       const d = eye.distanceTo(this.centre(pr, c));
@@ -1390,18 +1791,24 @@ const Inst = {
       }
       bd = d; best = pr;
     }
-    const code = best && best.k.kc && best.k.kc !== 'use' ? 'Key' + best.k.kc : 'Act:use';
-    if (best !== this.cur) { this.cur = best; this.hold = 0; this.needUp = Input.down(code); }
+    // (its own key: that key itself, whatever it's bound to here (E and B are, to things of the game's: they never came); 'use': the
+    // Interact hotkey. code: a key that's no letter, which a script may give it. With a controller its GamepadKeyCode (pad), else Interact)
+    const pad = Input.scheme === 'pad', own = !best ? '' : pad ? best.k.pad || '' : best.k.code || (best.k.kc && best.k.kc !== 'use' ? 'Key' + best.k.kc : ''), down = own ? Input.codes.has(own) : Input.down('Act:use'), hit = own ? Input.codesHit.has(own) : Input.pressed('Act:use');
+    // (the same one built again, a script having changed something of its part's: still that one)
+    if (!(best && this.cur && best.k === this.cur.k) && best !== this.cur) { this.cur = best; this.hold = 0; this.needUp = down; }
+    this.cur = best;
+    if (best ? !this.shown || this.shown.k !== best.k : this.shown) { if (this.shown) this.said('Hidden', this.shown); this.shown = best; if (best) this.said('Shown', best); }
     if (!best) return null;
-    const k = best.k, held = Input.down(code) || this.tap;
-    if (!held) this.needUp = false;
+    const k = best.k, held = down || this.tap;
+    if (!held) { this.needUp = false; if (this.fired) { const f = this.fired; this.fired = null; this.said('Ended', f); } }
     if (k.hold > 0) {
       if (held && !this.needUp) {
+        if (!this.hold) this.said('HoldBegan', best);
         this.hold += dt;
-        if (this.hold >= k.hold) { this.hold = 0; this.needUp = true; this.fire(best); return null; }
-      } else this.hold = 0;
-    } else if (Input.pressed(code) && !this.needUp) { this.fire(best); return null; }
-    const touch = Input.scheme === 'touch', key = touch ? 'Tap' : escapeHtml(k.kc && k.kc !== 'use' ? k.kc : Binds.label('use'));
+        if (this.hold >= k.hold) { this.hold = 0; this.needUp = true; this.said('HoldEnded', best); this.fire(best); return null; }
+      } else { if (this.hold) this.said('HoldEnded', best); this.hold = 0; }
+    } else if (hit && !this.needUp) { this.fire(best); return null; }
+    const touch = Input.scheme === 'touch', key = touch ? 'Tap' : pad ? escapeHtml(k.pad ? Binds.name(k.pad) : Binds.label('use')) : escapeHtml(k.kc && k.kc !== 'use' ? k.kc : Binds.label('use'));
     // (as Roblox's: the key in its box on the left, its hold filling round it; ObjectText small over the ActionText)
     const f = k.hold > 0 ? Math.min(1, this.hold / k.hold) : 0;
     return `<span class="pp-k${k.hold > 0 ? ' hold' : ''}" style="--pp:${Math.round(f * 100)}%"><b>${key}</b></span><span class="pp-t">`
@@ -1460,9 +1867,13 @@ const Inst = {
     if (testing) { UI.toast('A RangeDoor: in the game, walking into it goes to the Shooting Range.'); return; }
     if (G.state === 'lobby') { Sfx.play('click', 0.6); Range.enter(); }
   },
+  /** what happens to a prompt, told to the map's scripts (hear: rbx_game.js): 'Shown', 'Hidden', 'HoldBegan', 'HoldEnded', 'Triggered', 'Ended' */
+  hear: null, shown: null, fired: null,
+  said(what, pr) { if (this.hear) this.hear(what, pr); },
   /** a prompt used: its Action */
   fire(pr) {
     const k = pr.k, arg = (k.arg || '').trim();
+    this.fired = pr; this.said('Triggered', pr);
     Sfx.play('click', 0.6);
     const testing = typeof Studio !== 'undefined' && Studio.on && Studio.testing;
     if (testing && (k.act === 'range' || k.act === 'lobby')) { UI.toast(`In the game this goes ${k.act === 'range' ? 'to the Shooting Range' : 'back to the Lobby'}.`); return; }
@@ -1515,13 +1926,13 @@ const Inst = {
     if (c === 'TextBox' && !screen) o.ph = 'Type here';
     return o;
   },
-  /** what's in it: a part's objects (its properties' k), or the StarterGui's ScreenGuis */
+  /** what's in it: a part's objects (its properties' k), or a service's (the StarterGui's ScreenGuis, Lighting's Sky...) */
   kids(v) {
     if (Array.isArray(v)) { const p = v[12]; return p && Array.isArray(p.k) ? p.k : []; }
-    return v && v.u === 'sgui' && Array.isArray(v.k) ? v.k : [];
+    return v && Array.isArray(v.k) ? v.k : [];
   },
-  /** what the top of what's in v goes in: 'part' or 'sgui' */
-  rootOf(v) { return Array.isArray(v) ? 'part' : 'sgui'; },
+  /** what the top of what's in v goes in: 'part', a service's key ('sgui', 'light'), 'grp' (a Model, a Folder, a rig) */
+  rootOf(v) { return Array.isArray(v) || !v ? 'part' : v.u || 'grp'; },
   /** one in v by its path (its id and those it's in, outermost first): { kid, gui (what it's in, or null), chain (all of
       them, outermost first) } */
   find(v, path) {
@@ -1571,7 +1982,7 @@ const Inst = {
   },
   /** how many objects, however deep */
   count(list) { let n = 0; for (const o of list || []) n += 1 + this.count(o.k); return n; },
-  /** what can go in a part ('part'), the StarterGui ('sgui') or one of these classes */
+  /** what can go in a part ('part'), a service (its key: 'sgui', 'light') or one of these classes */
   canHold(inside) { return Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].in.includes(inside)); },
   /** what the Properties panel shows of an object that isn't kept (Roblox's read-only ones): its AbsolutePosition,
       AbsoluteSize, AbsoluteRotation; a text's ContentText, TextBounds, TextFits. v: its part (or the StarterGui), path */
@@ -1584,8 +1995,8 @@ const Inst = {
     const gui = instCleanList([top], this.rootOf(v))[0];
     if (!gui) return null;
     let gw, gh;
-    if (top.c === 'ScreenGui') { const z = UI.scale || 1; gw = innerWidth / z; gh = innerHeight / z; }
-    else if (top.c === 'SurfaceGui' && Array.isArray(v)) { const F = INST_FACES[gui.face] || INST_FACES.F; [gw, gh] = this.guiPx(gui, v[F.w], v[F.h]); }
+    if (top.c === 'ScreenGui') { const V = Studio.viewRect(); gw = V.w; gh = V.h; }
+    else if (top.c === 'SurfaceGui' && Array.isArray(v)) { const F = INST_FACES[gui.face] || INST_FACES.F, fc = instFaceOf(v, gui.face), on = fc && fc !== 'none'; [gw, gh] = this.guiPx(gui, on ? fc.s1 - fc.s0 : v[F.w], on ? fc.t1 - fc.t0 : v[F.h]); }
     else [gw, gh] = this.guiPx(gui, gui.sz ? gui.sz[0] : 1, gui.sz ? gui.sz[1] : 1);
     const cv = this._icv || (this._icv = document.createElement('canvas'));
     cv.width = Math.max(1, Math.min(2048, Math.round(gw))); cv.height = Math.max(1, Math.min(2048, Math.round(gh)));

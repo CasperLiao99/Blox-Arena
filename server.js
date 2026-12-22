@@ -14,7 +14,7 @@
    (render.com) runs this server from there, updating it on every publish.
    ===================================================================== */
 'use strict';
-const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), zlib = require('zlib');
+const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), zlib = require('zlib'), { Worker } = require('worker_threads');
 
 const ROOT = __dirname;
 const PORT = +(process.env.PORT || process.argv.slice(2).find(a => /^\d+$/.test(a)) || 8080);
@@ -381,7 +381,8 @@ function startMatch(room, k, roster) {
     specs: new Set(), win: null, rs: 0, drops: new Map(), dropN: 1, nextTeam: roster.length };
   for (const r of roster) {
     r.p.match = mt;
-    mt.players.set(r.p.id, { p: r.p, team: r.team, hp: fullHp(mt), alive: true, diedAt: 0, ready: false, gone: false, l: null, k: 0, d: 0, as: 0, shield: 0 });
+    const me = { p: r.p, team: r.team, hp: fullHp(mt), alive: true, diedAt: 0, ready: false, gone: false, l: null, k: 0, d: 0, as: 0, shield: 0 };
+    mt.players.set(r.p.id, me); newBody(me, r.p);
     mt.scores[r.team] = 0;
   }
   (room.matches || (room.matches = new Set())).add(mt);
@@ -478,7 +479,7 @@ function setPhase(mt, phase, ms, extra) {
 function startRound(mt, ms) {
   const list = members(mt), sp = {}, per = {};
   (mt.ffa ? shuffle(list.slice()) : list).forEach((m, i) => { sp[m.p.id] = mt.ffa ? i : (per[m.team] = (per[m.team] || 0) + 1) - 1; });
-  for (const m of list) { m.hp = fullHp(mt); m.alive = true; m.diedAt = 0; m.hitBy = new Set(); }
+  for (const m of list) { m.hp = fullHp(mt); m.alive = true; m.diedAt = 0; m.hitBy = new Set(); newBody(m, m.p); }
   setPhase(mt, 'countdown', ms || PHASE_MS.countdown, { sp, off: mt.ffa ? Math.floor(Math.random() * 64) : 0 });
 }
 /** FFA's time is up (or only one is left): the most points wins */
@@ -663,16 +664,18 @@ function ffaJoin(p) {
     mt.scores[me.team] = 0;
   }
   p.match = mt;
+  newBody(me, p);
   tellFriends(p.acct); tellInMatch(p);
   mt.eyeDirty = true;
   toMatch(mt, { t: 'madd', r: { id: p.id, name: p.name, team: me.team, colors: p.colors, lv: p.lv, dev: p.dev, k: me.k | 0, d: me.d | 0, as: me.as | 0, a: 1, sh: sh ? 1 : 0 }, sc: mt.scores, p: mt.phase });
   log(`${p.name} joined FFA match ${mt.id}`);
 }
-/** back up (FFA), behind the shield */
-function ffaUp(mt, m, now) {
+/** back up (FFA), behind the shield. f: even if they're up (a script's LoadCharacter) */
+function ffaUp(mt, m, now, f) {
   m.alive = true; m.hp = FFA_HP; m.diedAt = 0; m.hitBy = new Set(); m.shield = now + FFA_SHIELD_MAX_MS;
+  newBody(m, m.p);
   mt.eyeDirty = true;
-  toMatch(mt, { t: 'mspawn', id: m.p.id, sh: FFA_SHIELD_MS });
+  toMatch(mt, { t: 'mspawn', id: m.p.id, sh: FFA_SHIELD_MS, f });
 }
 function ffaUnshield(mt, m) { m.shield = 0; toMatch(mt, { t: 'mshield', id: m.p.id, on: 0 }); }
 /** v went down (FFA): a Heal pack and an Ammo pack side by side where their game last put them ([id, kind, x, y, z, ms
@@ -773,6 +776,168 @@ function cleanFx(m) {
   return { k: m.k, w: weaponId(m.w), h: m.h ? 1 : 0, o: fxVec(m.o), v: fxVec(m.v), f: Math.min(10, Math.max(0, fxNum(m.f))),
     e: Array.isArray(m.e) ? m.e.slice(0, 4).map(fxVec) : [] };
 }
+
+// ------------------------------------------------------------------ a map's scripts
+/* (their ask, 2026-12-22: "script use Lua the same as roblox studio": a game's Scripts run once, on its server, for everyone
+   in it.) Each lobby and each match on a map with scripts (its def's tree) has a thread of its own for them
+   (game/rbx_worker.js), begun when the first game in it says it has the map up ('rx' { up }), over with the match, or
+   once the lobby's been empty for a minute. What the thread and the games tell each other goes through here as it is
+   ('rx' { n: which world, l: [...] }). 30 times a second the thread hears how everybody is (rbRow); what a script wants of
+   somebody (hp, mhp, spawn, kick) is done here, by the match's own rules, and everyone's told as of a hit or a kill.
+   Whoever watches a match hears what changes in it, and has no say */
+const RB_FILE = path.join(ROOT, 'game', 'rbx_worker.js');
+const RB_MOST = 24, RB_MB = 160;                  // worlds at once (past that a map's scripts just don't run); memory one may take, MB
+const RB_MSG = 32768, RB_RATE = 200000;           // bytes: the most one message of a player's may hold in one; all of theirs in a second
+const RB_EMPTY_MS = 60000, RB_HUNG_MS = 30000, RB_ASK_MS = 6000, RB_BODY_MS = 1500;
+const rbAll = new Set(), rbAsks = new Set();      // the worlds; who's asking to be let into one
+let rbNext = 1, rbFullT = 0;
+/** where p is, for a map's scripts: their match, the one they watch, or their server's lobby */
+const rbAt = p => p.match || p.spec || (p.room && p.w === 0 ? p.room : null);
+/** m (someone in a match; the player themselves, in a lobby) has a new body from now on. The scripts are told once their game has
+    put it where it starts (rxl: how many bodies it's had, in each 's') */
+function newBody(m, p) { m.body = (m.body | 0) + 1; m.bodyT = Date.now(); m.bodyL = p.rxl; m.mhp = 0; }
+/** the map a match is on, as every game works it out from its vote (game/match.js voteMap, game/modemaps.js of). '': can't say */
+function rbMap(mt) {
+  const l = (mt.maps || MODE_DEFAULTS[mt.st] || []).filter(id => cmapList.some(e => e.id === id) || BUILT_MAPS.some(e => e.id === id));
+  return !l.length ? '' : l[mt.win - 1] || l[(mt.rs >>> 0) % l.length];
+}
+/** which version of a map the games have now: the published one's first, then the maps folder's (game/mapstore.js) */
+const rbRev = id => { const e = cmapList.find(x => x.id === id); return e ? e.rev : mapFiles[id] ? mapFiles[id].def.rev | 0 : -1; };
+async function rbDef(id) {
+  let d = null;
+  if (cmapList.some(e => e.id === id)) { d = cmapCache.get(id) || await Store.get('cmap:l:' + id).catch(() => null); if (d) cmapCache.set(id, d); }
+  else if (mapFiles[id]) d = mapFiles[id].def;
+  return d && d.tree ? d : null;
+}
+const rbTell = (w, m) => { if (w.th) w.th.postMessage(m); else if (w.wait) w.wait.push(m); };
+/** p's game has a map with scripts up (q: { id, rev, u: its own number for this }): into its world, begun by the first one there. Its
+    first 's' from there may still be on its way: asked again for a few seconds (rbStep) */
+function rbAsk(p, q) {
+  const at = rbAt(p), mt = at && at !== p.room ? at : null, now = Date.now();
+  const no = () => { rbAsks.delete(p); p.rbQ = null; p.conn.send({ t: 'rx', on: q.u, n: 0 }); };
+  const map = !at || (mt && mt.win === null) ? null : mt ? rbMap(mt) : 'lobby';
+  if (map === null || (map && map !== q.id) || (!mt && q.rev !== rbRev('lobby'))) { if (now - q.t > RB_ASK_MS) no(); return; }
+  // (its scripts broke down here: not again in a match, in a lobby after a minute. Published again since: they may be mended)
+  if (at.rbBad && at.rbBad.rev === q.rev && (mt || now - at.rbBad.t < 60000)) { no(); return; }
+  let w = at.rb;
+  if (w && !mt && w.rev !== q.rev) { rbEnd(w); w = null; }          // (the lobby's been published again)
+  if (!w) w = rbBegin(at, mt, q.id, q.rev);
+  if (!w) { no(); return; }
+  rbAsks.delete(p); p.rbQ = null;
+  rbDrop(p);
+  const see = !!mt && !p.match, C = p.colors || {};
+  w.who.set(p, { see, q: 0, was: {} });
+  p.rb = w;
+  p.conn.send({ t: 'rx', on: q.u, n: w.n });
+  rbTell(w, { k: 'join', i: p.id, see, name: p.uname || p.name, dn: p.name, uid: p.uid || -p.id, team: mt && !mt.ffa && !see ? mt.players.get(p.id).team : '', staff: isStaff(p), col: { skin: C.skin, shirt: C.shirt, pants: C.pants } });
+}
+function rbDrop(p) {
+  const w = p.rb;
+  if (!w) return;
+  p.rb = null;
+  if (w.who.delete(p)) rbTell(w, { k: 'leave', i: p.id });
+  if (!w.who.size) w.emptyT = Date.now();
+}
+function rbBegin(at, mt, id, rev) {
+  const now = Date.now();
+  if (rbAll.size >= RB_MOST) { if (now - rbFullT > 60000) { rbFullT = now; log(`scripts: ${rbAll.size} maps' are running, no more at once`); } return null; }
+  const w = at.rb = { n: rbNext++, id, rev, at, mt, who: new Map(), th: null, wait: [], over: false, emptyT: now, heardT: now, ph: '' };
+  rbAll.add(w);
+  rbDef(id).then(def => {
+    if (w.over) return;
+    if (!def) { rbEnd(w, 'the map has none'); return; }
+    const th = new Worker(RB_FILE, { workerData: { def, match: !!mt, sides: mt && !mt.ffa ? SIDES.slice(0, STATIONS[mt.st].length) : [] }, resourceLimits: { maxOldGenerationSizeMb: RB_MB } });
+    th.on('message', m => { try { rbHear(w, m); } catch (e) { log('scripts: ' + e.message); } });
+    th.on('error', e => { log(`scripts of ${id}: ${e.message}`); rbEnd(w, e.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'they took too much memory' : 'something went wrong'); });
+    th.on('exit', () => rbEnd(w, 'they ended'));
+    w.th = th; w.heardT = Date.now();
+    for (const m of w.wait) th.postMessage(m);
+    w.wait = null;
+  }).catch(e => { log(`scripts of ${id}: ${e.message}`); rbEnd(w, 'something went wrong'); });
+  return w;
+}
+/** over. why: it wasn't meant to be: their games are told */
+function rbEnd(w, why) {
+  if (w.over) return;
+  w.over = true; rbAll.delete(w);
+  if (w.at.rb === w) w.at.rb = null;
+  if (why) w.at.rbBad = { t: Date.now(), rev: w.rev };
+  for (const p of w.who.keys()) { p.rb = null; if (why) p.conn.send({ t: 'rx', n: w.n, end: why }); }
+  w.who.clear();
+  if (w.th) { const th = w.th; th.postMessage({ k: 'stop' }); setTimeout(() => th.terminate(), 2000).unref(); }
+}
+/** what a script did, or wants done */
+function rbHear(w, m) {
+  if (w.over) return;
+  w.heardT = Date.now();
+  if (m.k === 'to') { const s = `{"t":"rx","n":${w.n},"l":${m.s}}`; for (const p of w.who.keys()) if (m.i.includes(p.id)) p.conn.send(s); return; }
+  // (a line of Output's: the Owner and admins have it in their browser's console, as Roblox's owner in the Developer Console)
+  if (m.k === 'out') { for (const p of w.who.keys()) if (isStaff(p)) p.conn.send({ t: 'rx', n: w.n, out: [m.kind, m.text, m.src] }); return; }
+  const p = [...w.who.keys()].find(x => x.id === m.i), s = p && w.who.get(p), mt = w.mt, me = mt && p ? mt.players.get(p.id) : p, now = w.heardT;
+  if (!s || s.see || !me) return;
+  if (m.k === 'kick') { log(`${p.name} was kicked by a script of ${w.id}`); sendOut(p, kickMsg(cleanWhy(m.why))); return; }
+  s.q = m.q;
+  const full = me.mhp || fullHp(mt), up = mt ? me.alive && !me.gone : !p.ldead, hp = mt ? me.hp : p.lhp == null ? full : p.lhp;
+  if (m.k === 'spawn') {
+    if (!mt) { p.lhp = MAX_HP; p.ldead = 0; newBody(p, p); p.conn.send({ t: 'rx', n: w.n, l: [['do', 'spawn']] }); toLobby(p.room, { t: 'ldmg', v: p.id, a: p.id, n: 0, hp: MAX_HP, m: MAX_HP }, p); }
+    else if (!me.gone && (mt.phase === 'fight' || mt.phase === 'countdown')) {
+      if (mt.ffa) ffaUp(mt, me, now, 1);
+      else { me.alive = true; me.hp = MAX_HP; me.diedAt = 0; me.hitBy = new Set(); newBody(me, p); toMatch(mt, { t: 'mspawn', id: p.id, f: 1 }); }
+    }
+    return;
+  }
+  // (of a body that's gone; down already; before or after the fight)
+  if (m.b !== (me.body | 0) + 1 || !up || (mt && mt.phase !== 'fight')) return;
+  if (m.k === 'mhp') me.mhp = Math.max(0.01, Math.min(1e6, m.v));
+  // (what it changed, not what it is: a hit at the same moment counts too)
+  const v = Math.round(100 * (m.k === 'mhp' ? Math.min(hp, me.mhp) : m.v <= 0 ? 0 : Math.max(0, Math.min(full, hp + m.v - m.was)))) / 100;
+  if (v < hp && (p.god || (mt && me.shield > now))) return;
+  const say = { t: mt ? 'mdmg' : 'ldmg', v: p.id, a: p.id, n: Math.round((hp - v) * 100) / 100, hp: v, m: me.mhp || undefined, h: 0, w: '', g: null };
+  if (mt) { me.hp = v; toMatch(mt, say); if (v <= 0) killed(mt, me, null, '', 0, null); }
+  else { p.lhp = v; toLobby(p.room, say); if (v <= 0) { p.ldead = now; toLobby(p.room, { t: 'lkill', v: p.id, a: p.id, w: '', h: 0, g: null }); } }
+}
+/** a player's 'rx': { up: a map's id, rev, u } its game has it up; { n, l: [...] } what their scripts send; { n, o: [...] } where the loose parts are;
+    { n, say } a chat line that began with a / (it goes to no one else); { n, die: 1 } a LocalScript took their Health */
+function rbMsg(p, m, size) {
+  const now = Date.now(), w = p.rb, s = w && w.who.get(p);
+  if (m.up !== undefined) { if (typeof m.up === 'string' && SD_ID.test(m.up)) { p.rbQ = { id: m.up, rev: m.rev | 0, u: m.u | 0, t: now }; rbAsks.add(p); rbAsk(p, p.rbQ); } return; }
+  if (!s || s.see || m.n !== w.n) return;
+  if (now - (p.rbT || 0) > 1000) { p.rbT = now; p.rbB = 0; }
+  if ((p.rbB += size) > RB_RATE) return;
+  if (Array.isArray(m.l)) rbTell(w, { k: 'm', i: p.id, l: m.l.slice(0, 256) });
+  if (Array.isArray(m.o)) rbTell(w, { k: 'o', i: p.id, l: m.o.slice(0, 128) });
+  if (typeof m.say === 'string' && now - (p.rbSay || 0) >= 400) { p.rbSay = now; rbTell(w, { k: 'chat', i: p.id, text: m.say.replace(/[\u0000-\u001f]/g, '').slice(0, 150) }); }
+  if (m.die) rbHear(w, { k: 'hp', i: p.id, b: ((w.mt ? w.mt.players.get(p.id) || {} : p).body | 0) + 1, v: 0, was: 0, q: s.q });
+}
+/** how p is, for the scripts: what's changed of it since the last time (rbx_worker.js row); null: nothing, or they aren't there yet */
+function rbRow(w, p, s, now) {
+  const mt = w.mt, me = mt ? mt.players.get(p.id) : p;
+  if (!me || !p.d || p.w !== (mt ? 2 : 0)) return null;
+  const b = (me.body | 0) + 1;
+  // (a new body: once it's where it starts. A hidden game says nothing: a moment later all the same)
+  if (s.was.b !== b && p.rxl === me.bodyL && now - (me.bodyT || 0) < RB_BODY_MS) return null;
+  const full = me.mhp || fullHp(mt), v = { b, a: (mt ? me.alive : !p.ldead) ? 1 : 0, h: mt ? me.hp : p.lhp == null ? full : p.lhp, m: full, g: p.god || (mt && me.shield > now) ? 1 : 0, q: s.q }, r = { i: p.id };
+  let any = false;
+  for (const k in v) if (v[k] !== s.was[k]) { s.was[k] = r[k] = v[k]; any = true; }
+  if (p.dv !== s.dv) { s.dv = p.dv; r.d = p.d; r.n = p.rxn | 0; any = true; }
+  return any ? r : null;
+}
+/** 30 times a second */
+function rbStep(now) {
+  for (const p of [...rbAsks]) if (p.conn.dead || !p.rbQ) rbAsks.delete(p); else rbAsk(p, p.rbQ);
+  for (const w of [...rbAll]) {
+    for (const [p, s] of [...w.who]) if (p.conn.dead || rbAt(p) !== w.at || s.see !== (!!w.mt && !p.match)) rbDrop(p);
+    const gone = w.mt ? !(w.mt.room.matches && w.mt.room.matches.has(w.mt)) : rooms.get(w.at.id) !== w.at;
+    if (gone || (!w.who.size && now - w.emptyT > RB_EMPTY_MS)) { rbEnd(w); continue; }
+    if (w.th && now - w.heardT > RB_HUNG_MS) { log(`scripts of ${w.id}: no word from them for ${RB_HUNG_MS / 1000} s, stopped`); rbEnd(w, 'they hung'); continue; }
+    const m = { k: 't', l: [] };
+    if (w.mt && w.mt.phase !== w.ph) m.ph = w.ph = w.mt.phase;
+    for (const [p, s] of w.who) { const r = s.see ? null : rbRow(w, p, s, now); if (r) m.l.push(r); }
+    if (m.l.length || m.ph !== undefined) rbTell(w, m);
+  }
+}
+/** a map's been published (or taken back): the lobbies on the one before it begin again, as their games ask */
+function rbMapNew(id) { for (const w of [...rbAll]) if (!w.mt && w.id === id) rbEnd(w); }
 
 // ------------------------------------------------------------------ watching a match from the lobby
 /* The player card's Spectate (their ask, 2026-12-09, as Rivals'): someone in your server is in a
@@ -1020,25 +1185,30 @@ const SD_INST = (() => {
   try {
     const src = fs.readFileSync(path.join(ROOT, 'game', 'instances.js'), 'utf8');
     const m = /\/\*SCHEMA\*\/([\s\S]*?)\/\*END\*\//.exec(src), sh = /\/\*SHARED\*\/([\s\S]*?)\/\*SHAREDEND\*\//.exec(src);
-    const api = new Function(sh[1] + '\nreturn { instExpand, instCleanWith, INST_MAX };')();
+    const api = new Function(sh[1] + '\nreturn { instExpand, instCleanWith, instTree, instSum, instMerge, instMarks, INST_MAX };')();
     const S = api.instExpand(JSON.parse(m[1]));
-    return { S, K: api.instCleanWith(S), max: api.INST_MAX };
-  } catch (e) { console.log('game/instances.js: its schema could not be read, so parts hold nothing:', e.message); return { S: {}, K: { list: () => [] }, max: 0 }; }
+    return { S, K: api.instCleanWith(S), max: api.INST_MAX, tree: api.instTree, sum: api.instSum, merge: api.instMerge, marks: api.instMarks };
+  } catch (e) { console.log('game/instances.js: its schema could not be read, so parts hold nothing:', e.message); return { S: {}, K: { list: () => [], svc: () => null, svcs: {}, set: () => null }, max: 0, tree: () => null, sum: String, merge: (o, a, b) => b, marks: (f, t) => t }; }
 })();
 /** a part's objects (inside 'part'), or the StarterGui's ScreenGuis ('sgui'), each as it's kept: only what's not its default */
 function sdKids(list, inside) { return SD_INST.K.list(list, inside || 'part', true); }
 /** what it's in (a Model's or a Folder's id: game/studio.js sdParent), checked */
 const sdPid = p => (typeof p === 'string' && SD_IID.test(p) ? p : null);
-/** a part, a start, a Model or a Folder as the game sent it, checked (null: no good) */
+/** a part, a start, a rig, a service, a Model or a Folder as the game sent it, checked (null: no good) */
 function sdItem(v) {
   // (a Model or a Folder (their ask, 2026-12-21): its name, what it's in, a Model's Scale. Publish leaves them out)
   if (v && typeof v === 'object' && !Array.isArray(v) && (v.g === 'm' || v.g === 'f')) {
     const o = { g: v.g, n: typeof v.n === 'string' && v.n.trim() ? v.n.trim().replace(/\s+/g, ' ').slice(0, 32) : v.g === 'm' ? 'Model' : 'Folder' };
     if (sdPid(v.p)) o.p = v.p;
     if (v.g === 'm' && sdNum(v.sc, 0.001, 1000) && v.sc !== 1) o.sc = Math.round(v.sc * 1000) / 1000;
+    // (its PrimaryPart, a part's id: their ask, 2026-12-22, "the model should have PrimaryPart like roblox studio")
+    if (v.g === 'm' && sdPid(v.pp)) o.pp = v.pp;
     // (its Orientation, degrees: their ask, 2026-12-21, "model should also have Orientation in the properties like roblox studio")
     if (v.g === 'm' && Array.isArray(v.o) && v.o.length === 3 && v.o.every(n => sdNum(n, -3600, 3600)) && v.o.some(n => n !== 0)) o.o = v.o.map(n => Math.round(n * 100) / 100);
-    return o;
+    // (the objects straight in it: a Script, a value... Their ask, 2026-12-22)
+    const kids = sdKids(v.k, 'grp');
+    if (kids.length) o.k = kids;
+    return SD_INST.marks(v, o);          // (its Tags and Attributes)
   }
   if (Array.isArray(v)) {
     if (v.length < 9 || v.length > 13) return null;
@@ -1076,13 +1246,16 @@ function sdItem(v) {
         if (['B', 'R', 'L', 'T', 'U'].includes(props.qf)) pr.qf = props.qf;
         for (const k of ['qb', 'qc', 'qa']) if (hex(props[k])) pr[k] = props[k];
         if (props.qg === 0) pr.qg = 0;
-      } else if (props.cn === 'ThumbnailCamera') {
-        pr.cn = 'ThumbnailCamera';
-        if (sdNum(props.fov, 1, 120) && props.fov !== 70) pr.fov = Math.round(props.fov);
+      } else if (props.cn === 'Camera' || props.cn === 'ThumbnailCamera') {
+        // (a Camera (their ask, 2026-12-22: game/view3d.js); a ThumbnailCamera from before it: one with that Name)
+        pr.cn = 'Camera';
+        if (props.cn === 'ThumbnailCamera') out[10] = 'ThumbnailCamera';
+        if (sdNum(props.fov, 1, 120) && props.fov !== 70) pr.fov = Math.round(props.fov * 10) / 10;
       }
       const kids = sdKids(props.k);           // (what's in it: SD_INST)
       if (kids.length) pr.k = kids;
       if (sdPid(props.p)) pr.p = props.p;      // (in a Model or a Folder)
+      SD_INST.marks(props, pr);
       if (Object.keys(pr).length) { if (out.length < 11) out[10] = ''; if (out.length < 12) out[11] = 0; out[12] = pr; }
     }
     return out;
@@ -1092,12 +1265,10 @@ function sdItem(v) {
     if (sdPid(v.p)) o.p = v.p;
     return o;
   }
-  // (the StarterGui (their ask, 2026-12-21: every UI Roblox Studio has): the map's ScreenGuis, on the players' screens)
-  if (v && typeof v === 'object' && !Array.isArray(v) && v.u === 'sgui') {
-    const o = { u: 'sgui' }, k = sdKids(v.k, 'sgui');
-    if (k.length) o.k = k;
-    return o;
-  }
+  // (a service, as Roblox Studio's Explorer has them: the StarterGui (their ask, 2026-12-21: the map's ScreenGuis, on the
+  // players' screens), Lighting (their ask, 2026-12-22: the sun, the ambient, the fog; a Sky, an Atmosphere, effects in it):
+  // game/instances.js's schema, t: svc)
+  if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.u === 'string') return SD_INST.K.svc(v, true);
   // (a Rig (their ask, 2026-12-21: Roblox Studio's Rig, a DPS one and a normal one, its Health set, "inf" too): where it
   // stands, its names, Health and MaxHealth (a number, or 'inf'), its colours, how long till it's back once it's down)
   if (v && typeof v === 'object' && (v.rg === 'd' || v.rg === 'n') && [v.x, v.y, v.z].every(n => sdNum(n, -SD_FAR, SD_FAR)) && sdNum(v.yaw, -10, 10)) {
@@ -1110,12 +1281,16 @@ function sdItem(v) {
     if (Array.isArray(v.c) && v.c.length === 3 && v.c.every(c => typeof c === 'string' && SD_HEX.test(c))) o.c = v.c.map(c => c.toLowerCase());
     if (sdNum(v.rs, 0, 60)) o.rs = Math.round(v.rs * 100) / 100;
     if (sdPid(v.p)) o.p = v.p;
-    return o;
+    const kids = sdKids(v.k, 'grp');           // (a Script in it...)
+    if (kids.length) o.k = kids;
+    return SD_INST.marks(v, o);
   }
   return null;
 }
-/* a map's Lighting (their ask, 2026-12-21: "make anything editable"; game/studio.js SD_THEME, what game/world.js load
-   reads): colours, numbers from lo to hi, on/off. null: back to the game's own */
+/* a map's own settings (their ask, 2026-12-21: "make anything editable"; game/studio.js SD_THEME): its sky's colours, its
+   ground, its roofs; and the light of maps from before Lighting was a service of its own (2026-12-22: sdItem; what these
+   say is that map's Lighting till someone changes it: game/lighting.js ofTheme). Colours, numbers from lo to hi, on/off.
+   null: back to the game's own */
 const SD_THEME = { skyTop: 'col', skyHorizon: 'col', ground: 'col', fog: 'col', hemiSky: 'col', hemiGround: 'col',
   fogNear: [0, 2000], fogFar: [10, 4000], sun: [0, 6], hemi: [0, 3], clouds: 'bool', roofShadow: 'bool' };
 /** a map's own settings (name, size, its Lighting), changed by m where it's good */
@@ -1376,6 +1551,18 @@ async function sdOpen(p, m) {
   sdSend(s, { t: 'sd_who', add: { id: p.id, name: p.dn || p.name, c, colors: p.colors, cam: null, sel: [] } }, p);
   log(`${p.name} is editing map ${id} (${s.members.size} editing)`);
 }
+/** a script's Source, as someone's typed it (t). on: the fingerprint of the version they had. What somebody else has typed in it meanwhile
+    stays: instances.js instMerge. The last dozen versions are kept for that, while the map's open */
+function sdTyped(s, iid, path, t, on) {
+  const it = s.items.get(iid);
+  let l = (Array.isArray(it) ? it[12] && it[12].k : it.k) || [], o = null;
+  for (const i of path) { o = l.find(k => k.i === i); if (!o) return t; l = o.k || []; }
+  if (typeof t !== 'string' || typeof on !== 'string') return t;
+  const cur = o.src || '', key = iid + '/' + path.join('/'), all = s.typed || (s.typed = new Map()), l2 = all.get(key) || [], had = on !== SD_INST.sum(cur) && l2.find(x => x.h === on), out = had ? SD_INST.merge(had.t, cur, t) : t;
+  for (const x of [cur, t, out]) { const h = SD_INST.sum(x), i = l2.findIndex(y => y.h === h); if (i >= 0) l2.splice(i, 1); l2.push({ h, t: x }); }
+  all.set(key, l2.slice(-12));
+  return out;
+}
 /** p's changes ({ seq, ops, st }): in, in the order they came, and out to everyone editing (p too, with p's seq). st: how many
     changes they are for the history (a drag's stream as it moves: none, its end: one) */
 function sdOps(p, m) {
@@ -1394,6 +1581,12 @@ function sdOps(p, m) {
       if (k === 's' && !s.items.has(iid)) continue;          // (someone took it out meanwhile: gone stays gone)
       if (!s.items.has(iid) && s.items.size >= SD_MAX) { full = true; continue; }
       s.items.set(iid, v); done.push([k, iid, v]);
+    } else if (k === 'k') {
+      // (a script's Source as it's typed (game/studiocode.js): only it, so nobody's other changes to the same service go)
+      const path = Array.isArray(op[2]) && op[2].length <= 14 && op[2].every(i => typeof i === 'string') ? op[2] : null;
+      if (!path || op[3] !== 'src' || !s.items.has(iid)) continue;
+      const set = t => { const v = SD_INST.K.set(s.items.get(iid), path, 'src', t); if (v) { s.items.set(iid, v); done.push(['k', iid, path, 'src', t]); } return !!v; };
+      if (!set(sdTyped(s, iid, path, op[4], op[5]))) set(op[4]);          // (both together too long: the later one's)
     } else if (k === 'd') {
       if (typeof iid === 'string' && s.items.delete(iid)) done.push(['d', iid]);
     } else if (k === 'm') {
@@ -1436,25 +1629,39 @@ function sdDef(s, m, rev, by, at) {
   for (const v of s.items.values()) for (const k of (Array.isArray(v) && v[12] && v[12].k) || []) if (k.c === 'ProximityPrompt' && k.act === 'tp' && k.arg) tpTo.add(k.arg.trim());
   let mx = 10, mz = 10;            // (how far out it reaches: its size, for its picture, its ground and its bots. No edge: open)
   const rigs = [], ui = [];        // (its Rigs; its StarterGui's ScreenGuis: game/rigs.js, game/instances.js)
-  for (const v of s.items.values()) {
-    if (v && v.u === 'sgui') { if (Array.isArray(v.k)) ui.push(...v.k); continue; }
+  let light = null;                // (its Lighting: game/lighting.js. None: an older map's, what its theme says)
+  let start = null;                // (its StarterPlayer's CharacterWalkSpeed and CharacterJumpHeight, its Gravity: game/rbx_game.js; studio.js def makes the same)
+  const rigIds = [];
+  const ids = [];                  // (its parts' ids: they go along only if something in it goes by them, a weld's Part0 and Part1: game/welds.js)
+  let byId = false;
+  const cams = [];                 // (its Cameras, which aren't parts of the game: what a ViewportFrame's CurrentCamera sees by: game/view3d.js)
+  for (const [iid, v] of s.items) {
+    if (Array.isArray(v) && v[12] && v[12].cn === 'Camera' && v[10] !== 'ThumbnailCamera') { cams.push([iid, v[0], v[1], v[2], Array.isArray(v[11]) ? v[11] : 0, v[12].fov || 70]); continue; }
+    if (v && v.u) {
+      if (v.u === 'sgui') { if (Array.isArray(v.k)) ui.push(...v.k); }
+      else if (v.u === 'light' && !light) { light = Object.assign({}, v); delete light.u; }
+      else if (v.u === 'splayer' && (v.ws !== undefined || v.jh !== undefined)) start = Object.assign(start || {}, { ws: v.ws, jh: v.jh });
+      else if (v.u === 'ws' && v.gv !== undefined) start = Object.assign(start || {}, { gv: v.gv });
+      continue;
+    }
     if (v && (v.rg === 'd' || v.rg === 'n')) {
       const r = { t: v.rg, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
       for (const k of ['n', 'dn', 'hp', 'mhp', 'c', 'rs']) if (v[k] !== undefined) r[k] = v[k];
-      rigs.push(r);
+      rigs.push(r); rigIds.push(iid);
       mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2);
       continue;
     }
     if (Array.isArray(v)) {
       // (no names but those; a turned part's orientation, its other properties (not what Model or Folder it's in: the
       // Studio's alone))
-      const b = v.slice(0, 10), nm = typeof v[10] === 'string' && tpTo.has(v[10]) ? v[10] : 0;
+      const b = v.slice(0, 10), nm = typeof v[10] === 'string' && (tpTo.has(v[10]) || (v[12] && v[12].cn === 'Camera')) ? v[10] : 0;
       if (nm) b[10] = nm;
       if (Array.isArray(v[11])) { b[10] = nm; b[11] = v[11]; }
       let pr = v[12];
       if (pr && pr.p) { pr = Object.assign({}, pr); delete pr.p; if (!Object.keys(pr).length) pr = null; }
       if (pr) { b[10] = nm; b[11] = Array.isArray(v[11]) ? v[11] : 0; b[12] = pr; }
-      boxes.push(b);
+      boxes.push(b); ids.push(iid);
+      if (pr && (pr.k || []).some(k => k.c === 'Weld' || k.c === 'WeldConstraint')) byId = true;
       const r = Array.isArray(v[11]) ? Math.hypot(v[3], v[4], v[5]) / 2 : 0;
       mx = Math.max(mx, Math.abs(v[0]) + (r || v[3] / 2)); mz = Math.max(mz, Math.abs(v[2]) + (r || v[5] / 2));
     } else if (v && sp[v.sp]) { sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw }); mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
@@ -1466,11 +1673,18 @@ function sdDef(s, m, rev, by, at) {
   const def = { id: d.id, name: d.meta.name, size, open: 1, theme: d.meta.theme, boxes,
     spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.d, sp.f) },
     exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by, at };
+  if (cams.length) def.cams = cams.slice(0, 200);
+  // (scripts in it (their ask, 2026-12-22): what they go by, its parts' Names, its Models and Folders, its services: instances.js instTree)
+  const tree = SD_INST.tree(s.items, ids, (def.cams || []).map(c => c[0]), rigIds.slice(0, 200));
+  if (tree) def.tree = tree;
+  if (byId || tree) def.ids = ids;
+  if (start) def.start = start;
   if (d.meta.pcam) def.pcam = d.meta.pcam;          // (its picture's camera, game/ui.js makeMapThumb)
   if (sp.c.length) def.spawns.c = sp.c;
   if (sp.d.length) def.spawns.d = sp.d;          // (yellow: a fourth side's, their ask 2026-12-17)
   if (rigs.length) def.rigs = rigs.slice(0, 200);
   if (ui.length) def.ui = sdKids(ui, 'sgui');
+  if (light) def.light = light;
   // (a place: where people appear is its first start, of any colour; none, the place's own)
   if (place) { def.place = place; def.starts = sp.f.concat(sp.a, sp.b, sp.c, sp.d).slice(0, 1); }
   return { def, n: boxes.length };
@@ -1489,6 +1703,7 @@ async function sdPublish(p, m) {
   cmapCache.set(d.id, def);
   cmapList = cmapList.filter(e => e.id !== d.id).concat({ id: d.id, name: def.name, rev, by: def.by, at, base: def.base });
   await Store.set('cmap:list', cmapList);
+  rbMapNew(d.id);
   cmapsTell({ by: p.dn || p.name, pub: d.id });
   sdLog(s, { k: 'pub', by: def.by, at, rev, n: boxes.length }, sdBody(s));          // (the version published, to restore)
   sdSave(s);
@@ -1514,6 +1729,7 @@ async function sdUnpublish(p, m) {
   cmapCache.delete(id);
   await Store.set('cmap:list', cmapList);
   await Store.del('cmap:l:' + id).catch(() => {});
+  rbMapNew(id);
   cmapsTell({ by: p.dn || p.name, unpub: id });
   // (in its history: unless it's being deleted, draft and all)
   const s = await sdLoad(id).catch(() => null);
@@ -1757,7 +1973,8 @@ function onMessage(p, text) {
       // (a game from before ts (a tab still on the old build): when it got here, by this server's clock)
       p.ts = typeof m.ts === 'number' && Number.isFinite(m.ts) ? Math.round(m.ts) : Math.round(performance.now());
       p.dv = (p.dv || 0) + 1;                            // (new: the next snapshot carries it)
-      { const w = m.w === 1 || m.w === 2 || m.w === 3 || m.w === 4 ? m.w : 0; if (w !== p.w) { tellFriends(p.acct); p.lhp = MAX_HP; p.ldead = 0; } p.w = w; }      // (lobby, range, match: friends see it. The lobby's health: full again)
+      p.rxl = m.l | 0; p.rxn = m.n | 0;                  // (how many bodies they've had, how often a script's moved them: a map's scripts)
+      { const w = m.w === 1 || m.w === 2 || m.w === 3 || m.w === 4 ? m.w : 0; if (w !== p.w) { tellFriends(p.acct); p.lhp = MAX_HP; p.ldead = 0; p.mhp = 0; } p.w = w; }      // (lobby, range, match: friends see it. The lobby's health: full again)
       if (p.w !== 0 && unpad(p)) checkPads(p.room);      // left the lobby (or went to watch a match): off the pads
       if (p.w !== 0 && p.mm && !p.match) unqueue(p);      // (and off the PLAY queue)
       break;
@@ -1848,7 +2065,7 @@ function onMessage(p, text) {
       else if (!mt && isStaff(p) && inLobby(p)) { const lf = cleanFx(m); if (lf) toLobby(p.room, Object.assign(lf, { t: 'fx', id: p.id }), p); }     // (an admin's weapons in the lobby)
       break;
     }
-    case 'lup': if (p.ldead) { p.ldead = 0; p.lhp = MAX_HP; } break;      // up again after a death in the lobby
+    case 'lup': if (p.ldead) { p.ldead = 0; p.lhp = MAX_HP; newBody(p, p); } break;      // up again after a death in the lobby
     // Respawn (the Esc menu's: game/gamemenu.js), in the lobby: you go down for everyone there, as a death in it (nobody's
     // kill: a = you), and get up again as after one ('lup')
     case 'lreset':
@@ -1940,6 +2157,7 @@ function onMessage(p, text) {
       break;
     }
     case 'sd_pic': if (isStaff(p)) mpicPut(p, m); break;
+    case 'rx': rbMsg(p, m, text.length); break;            // (a map's scripts: game/rbx_game.js)
     case 'cmap': cmapSend(p, m.id).catch(e => log('map send: ' + e.message)); break;
     case 'pkick': case 'plead': {    // the leader: {id} out of the party, or the leader now
       const pt = p.party, t = pt && pt.lead === p ? pt.members.find(o => o.id === +m.id && o !== p) : null;
@@ -1969,6 +2187,7 @@ function onMessage(p, text) {
       (p.said || (p.said = [])).push([now, t]);              // (their last lines: a report about them carries them)
       if (p.said.length > REPORT_SAID) p.said.shift();
       toRoom(p.room, { t: 'chat', id: p.id, name: p.name, text: t });
+      if (p.rb && !p.rb.who.get(p).see) rbTell(p.rb, { k: 'chat', i: p.id, text: t });      // (Player.Chatted)
       break;
     }
     case 'list':
@@ -2019,6 +2238,7 @@ function onMessage(p, text) {
    came (a hidden tab sends nothing). The games space them by ts (net.js snap). */
 setInterval(() => {
   const now = Date.now();
+  try { rbStep(now); } catch (e) { log('scripts: ' + e.message); }
   for (const room of rooms.values()) {
     if (room.players.size < 2) continue;
     const list = [];
@@ -3837,7 +4057,7 @@ server.on('upgrade', (req, socket) => {
     spec: null, duel: null, duelT: 0 };     // (the match they're watching; their challenge out: { to: id, until })
   // one bad message must never take the server (and everyone's game) down
   conn.onmessage = text => { try { onMessage(p, text); } catch (e) { log(`message from ${p.name} failed: ${e.message}`); } };
-  conn.max = () => (isStaff(p) ? SD_MSG : MAX_MSG);     // (a map in the Map Studio is bigger than anything else sent)
+  conn.max = () => (isStaff(p) ? SD_MSG : p.rb ? RB_MSG : MAX_MSG);     // (a map in the Map Studio is bigger than anything else sent; a RemoteEvent's values may be too)
   conn.onclose = () => { conns.delete(conn); if (p.studio) { sdClose(p); return; } partyLeave(p, 'gone'); sdClose(p); leave(p); setAcct(p, null); };
 });
 

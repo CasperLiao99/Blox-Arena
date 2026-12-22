@@ -217,13 +217,16 @@ const UI = {
   makeMapThumb(m, w, h, type) {
     {
       const scene = new THREE.Scene(), R = Math.max(m.size[0], m.size[1]);
-      scene.background = new THREE.Color(m.theme.skyHorizon || '#cfe7ff');
-      scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x7d828c, 1.0));
-      const dl = new THREE.DirectionalLight(0xfff2e0, 1.2); dl.position.set(30, 50, 20); scene.add(dl);
+      // (a map with a Lighting of its own (lighting.js): its hour, its sun, its ambient)
+      const L = Lighting.still(m), dl = new THREE.DirectionalLight(0xfff2e0, 1.2);
+      dl.position.set(30, 50, 20);
+      scene.background = L ? L.sky : new THREE.Color(m.theme.skyHorizon || '#cfe7ff');
+      if (L) { scene.add(new THREE.AmbientLight(L.amb, 1)); dl.color.copy(L.c); dl.intensity = L.I * 0.75; dl.position.copy(L.sun).multiplyScalar(60); } else scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x7d828c, 1.0));
+      scene.add(dl);
       const ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(400, R * 3), Math.max(400, R * 3)), new THREE.MeshLambertMaterial({ color: m.theme.ground || '#7cb368' }));
       ground.rotation.x = -Math.PI / 2; scene.add(ground);
       const geos = [], tc = m.boxes.find(isThumbCam);
-      for (const mesh of World.meshesFor(tc ? m.boxes.filter(b => !isThumbCam(b)) : m.boxes)) { geos.push(mesh.geometry); scene.add(mesh); }
+      for (const mesh of World.meshesFor(m.boxes.some(isCam) ? m.boxes.filter(b => !isCam(b)) : m.boxes)) { geos.push(mesh.geometry); scene.add(mesh); }
       const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, Math.max(400, R * 4));      // (a big map from the Studio: all of it)
       // (where it's taken from (their ask, 2026-12-21): the map's ThumbnailCamera, else the Map Studio's camera as it was
       // published (pcam), else from up over a corner)
@@ -491,6 +494,9 @@ const UI = {
       const inf = !!AdminTools.get('ammo'), infR = inf || !!AdminTools.get('reserve');
       this.setText('ammo-cur', inf ? '∞' : p.ammo[def.id]);
       this.setText('ammo-max', infR ? '∞' : p.reserve[def.id] != null ? p.reserve[def.id] : def.reserve || 0);
+      // (none left: that number red. Their ask, 2026-12-22: "the bullet count text when it hits zero the number text should show red")
+      this.el['ammo-cur'].classList.toggle('out', this.last['ammo-cur'] === '0');
+      this.el['ammo-max'].classList.toggle('out', this.last['ammo-max'] === '0');
     }
     this.setText('ammo-name', def.name);
     this.updateHotbarCounts();
@@ -625,6 +631,7 @@ const UI = {
   /** a flashbang: all white for t s, then it clears over FLASH_FADE */
   flashbang(t) { this.flashT = Math.max(this.flashT, t + FLASH_FADE); },
   toast(text) {
+    if (typeof Studio !== 'undefined' && Studio.on && !Studio.testing) { StudioUI.note(text); return; }      // (the Studio hides the HUD: its own)
     const t = this.el.toast;
     t.textContent = text;
     t.classList.remove('go'); void t.offsetWidth; t.classList.add('go');
@@ -1450,8 +1457,9 @@ const UI = {
       their distance */
   tagHtml(a) {
     const hp = '<div class="hp"><i></i></div>';
-    // (a DPS Rig (rigs.js, their video): its damage a second, big, the damage it's taken under it, a thin health bar)
-    if (a.rigKind === 'd') return `<div class="tg dps"><div class="tg-dps">DPS: <b>0.0</b></div><div class="tg-tot">Total: <b>0.0</b></div><div class="hp"><i></i></div></div>`;
+    // (a DPS Rig (rigs.js, their video): its damage a second, big, the damage it's taken under it, the bar that runs out
+    // till they start again)
+    if (a.rigKind === 'd') return `<div class="tg dps"><div class="tg-dps">DPS: <b>0.0</b></div><div class="tg-tot">Total: <b>0.0</b></div><div class="tg-rst"><i></i></div></div>`;
     if (a.kind === 'dummy') return `<div class="tg dummy"><div class="tg-n">${escapeHtml(a.name)}</div>${hp}</div>`;
     if (G.state !== 'lobby') return `<div class="tg"><div class="tg-n" style="color:${this.teamColor(a)}">${escapeHtml(a.name)}</div>${a.kind === 'npc' ? '' : hp}</div>`;
     const pid = a.isPlayer ? Settings.data.paint : a.paint, paint = pid && PAINT_BY_ID[pid], u = this.userOf(a);
@@ -1509,19 +1517,21 @@ const UI = {
         // in a match you see your teammates' tags only, never an enemy's (their ask, 2026-12-09); none past TAG_FAR
         // (Roblox's NameDisplayDistance, 100 studs)
         const far = a.kind === 'dummy' ? 140 : TAG_FAR;
+        // (a DPS Rig's: only while it counts, none till it's hit: their correction, 2026-12-22)
+        const dps = a.rigKind === 'd' ? Rigs.numbers(a) : null;
         const show = self ? a.alive && onScreen
-          : a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < far && a.tagVisible && !results && !hideTeam;
+          : a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < far && a.tagVisible && !results && !hideTeam && (a.rigKind !== 'd' || !!dps);
         // (yours is drawn again when your name, level, name colour or account change)
         const sig = self ? [Account.user ? Account.shownName() + '@' + Account.user.name : a.name, Progress.badgeOf(a).lv, Settings.data.paint].join() : '';
         if (self && a.tagEl && a.tagSig !== sig) { a.tagEl.remove(); a.tagEl = null; }
         if (!a.tagEl) {
           a.tagSig = sig;
           a.tagEl = document.createElement('div');
-          a.tagEl.className = 'tag off';
+          a.tagEl.className = a.rigKind === 'd' ? 'tag sign off' : 'tag off';
           a.tagEl.innerHTML = this.tagHtml(a);
           this.el.nametags.appendChild(a.tagEl);
           a.tagHp = a.tagEl.querySelector('.hp i');
-          if (a.rigKind === 'd') { const b = a.tagEl.querySelectorAll('b'); a.tagDps = b[0]; a.tagTot = b[1]; a.tagNums = ''; }
+          if (a.rigKind === 'd') { const b = a.tagEl.querySelectorAll('b'); a.tagDps = b[0]; a.tagTot = b[1]; a.tagRst = a.tagEl.querySelector('.tg-rst i'); a.tagNums = ''; }
           a.tagH = a.tagEl.firstChild.offsetHeight;
           a.tagShown = false; a.tagKey = '';
         }
@@ -1536,13 +1546,14 @@ const UI = {
         if (show) {
           top = y - (a.tagH + 3) * k;
           if (a.tagDps) {
-            const n = Rigs.numbers(a), t = n.dps.toFixed(1) + '|' + n.total.toFixed(1);
-            if (t !== a.tagNums) { a.tagNums = t; a.tagDps.textContent = n.dps.toFixed(1); a.tagTot.textContent = n.total.toFixed(1); }
+            const t = dps.dps.toFixed(1) + '|' + dps.total.toFixed(1);
+            if (t !== a.tagNums) { a.tagNums = t; a.tagDps.textContent = dps.dps.toFixed(1); a.tagTot.textContent = dps.total.toFixed(1); }
+            a.tagRst.style.width = (dps.left * 100).toFixed(1) + '%';
           }
           if (a.tagHp) {
             // (Health "inf" (a Rig's, rigs.js): always full)
             const f = a.hp / a.maxHp, w = Number.isFinite(f) ? Math.round(clamp(f, 0, 1) * 100) : 100;
-            if (w !== a.tagHpW) { a.tagHp.style.width = w + '%'; if (!a.tagDps) a.tagHp.style.background = w > 50 ? '#41d67a' : w > 25 ? '#ffd24a' : '#ff5a52'; a.tagHpW = w; }
+            if (w !== a.tagHpW) { a.tagHp.style.width = w + '%'; a.tagHp.style.background = w > 50 ? '#41d67a' : w > 25 ? '#ffd24a' : '#ff5a52'; a.tagHpW = w; }
           }
         }
       }

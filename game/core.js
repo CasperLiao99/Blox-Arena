@@ -17,6 +17,16 @@ const AIR_JUMP_VEL = 13.6;
 // has slowed it, and a ramp speeds it up going down and slows it going up (Agent.update)
 const RUN_SPEED = 11.0;          // 22 studs/s base (weapons scale it: sniper x0.8, fists x1.05, knife x1.1)
 const CROUCH_SPEED = 4.2;        // 2026-12-07: 6.0 was asked to be slower
+/** what a map changes of these (the Map Studio's StarterPlayer and Workspace: CharacterWalkSpeed, CharacterJumpHeight, Gravity;
+    their scripts, one body at a time: Agent.walkK, jumpK), as so many times the game's own: Roblox's 16, 7.2 and 196.2 are the
+    game's own run, jump and pull. A jump goes as high as its JumpHeight says whatever the pull, as Roblox's */
+const Rules = {
+  walk: 1, jump: 1, grav: 1,
+  set(s) {
+    const n = (v, d) => (typeof v === 'number' && v >= 0 ? v / d : 1);
+    this.walk = n(s && s.ws, 16); this.grav = n(s && s.gv, 196.2); this.jump = Math.sqrt(n(s && s.jh, 7.2) * this.grav);
+  }
+};
 const SLIDE_BOOST = 1.6;         // a slide starts at this x your run speed (was 1.38)
 const SLIDE_JUMP_MAX = 1.8;      // fastest a slide jump's push takes you, x your run speed (was 1.6)
 const SLIDE_TOP = 2.3;           // fastest a slide goes at all (down a ramp), x your run speed
@@ -232,6 +242,8 @@ const Input = {
   // the controls in use: 'mkb' mouse and keyboard, 'touch' the touch buttons (mobile.js), 'pad' a controller
   // (pad.js). Settings' Control Scheme; Automatic: whichever you used last
   scheme: 'mkb', last: (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ? 'touch' : 'mkb', onScheme: [],          // (a touch screen's turn this frame, touch.js: as mouse pixels at sensitivity 1)
+  codes: new Set(), codesHit: new Set(),          // the keys and buttons themselves, whatever they're bound to: held, and pressed this frame (a ProximityPrompt's own key)
+  ears: null, onWheel: null,                      // (a map's scripts': (code, down, used) -> true: it's theirs, not the game's; (dy, used). rbx_game.js)
   held: {}, locked: false, dragLock: false, skipMoves: 0, ema: 0.75, moveT: 0, raw: false, rawMoves: false, rawT: 0,
   canvas: null,
   init(canvas) {
@@ -241,25 +253,31 @@ const Input = {
     addEventListener('pointerdown', e => this.used(e.pointerType === 'touch' ? 'touch' : e.pointerType === 'mouse' ? 'mkb' : this.last), true);
     addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY) && this.last !== 'mkb') this.used('mkb'); }, true);
     addEventListener('keydown', e => {
-      if (Chat.isTyping() || (e.target && e.target.tagName === 'INPUT')) return;
+      if (Chat.isTyping() || (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName))) return;
       if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-      if (!e.repeat) this.phys(e.code, true);
+      if (!e.repeat && !(this.ears && this.ears(e.code, true))) this.phys(e.code, true);
       if (this.last !== 'mkb') this.used('mkb');
     });
-    addEventListener('keyup', e => this.phys(e.code, false));
+    addEventListener('keyup', e => { if (this.ears) this.ears(e.code, false); this.phys(e.code, false); });
     addEventListener('blur', () => {
-      this.keys = {}; this.held = {};
+      this.keys = {}; this.held = {}; this.codes.clear();
       this.mouse.lmb = this.mouse.rmb = false;
       if (this.dragLock) { this.dragLock = false; this.unlock(); }
     });
     canvas.addEventListener('mousedown', e => {
-      this.phys('Mouse' + e.button, true);
+      // (on a button, a text box or a ScrollingFrame of the map's: it's theirs, it doesn't shoot. guis.js)
+      const at = Guis.at();
+      if (e.button <= 2 && Guis.down(at[0], at[1], 'm', false, e.button)) { e.preventDefault(); if (this.ears) this.ears('Mouse' + e.button, true, true); return; }
+      if (!(this.ears && this.ears('Mouse' + e.button, true))) this.phys('Mouse' + e.button, true);
       if (e.button > 2) e.preventDefault();
       if (G.uiOpen || Chat.isTyping()) return;
       if (G.cam.mode === 'fp' && !this.cursorFree()) { if (!this.locked && this.scheme === 'mkb') this.lock(); }
       else if (e.button === 2) { this.dragLock = true; this.lock(); }       // (the lobby: the right button turns the camera, whatever it's bound to)
     });
     addEventListener('mouseup', e => {
+      const at = Guis.at();
+      Guis.up(at[0], at[1], 'm');
+      if (this.ears) this.ears('Mouse' + e.button, false);
       this.phys('Mouse' + e.button, false);
       if (e.button === 2 && this.dragLock) { this.dragLock = false; if (G.cam.mode === 'tp' || this.cursorFree()) this.unlock(); }
     });
@@ -279,7 +297,15 @@ const Input = {
       this.rawMoves = false;
       this.move(e);
     });
-    canvas.addEventListener('wheel', e => { e.preventDefault(); this.mouse.wheel += Math.sign(e.deltaY); }, { passive: false });
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      // (over a map's ScrollingFrame: that scrolls. guis.js. A touchpad's come in small pieces)
+      const n = v => (e.deltaMode ? Math.sign(v) : clamp(v / 100, -3, 3));
+      const used = Guis.wheel(e.shiftKey ? n(e.deltaY) + n(e.deltaX) : n(e.deltaX), e.shiftKey ? 0 : n(e.deltaY));
+      if (this.onWheel && e.deltaY) this.onWheel(e.deltaY, used);
+      if (used) return;
+      this.mouse.wheel += Math.sign(e.deltaY);
+    }, { passive: false });
     // no browser menu on a right-click anywhere in the game, menus and HUD included (text boxes
     // keep theirs, for paste)
     addEventListener('contextmenu', e => { if (!(e.target.closest && e.target.closest('input, textarea'))) e.preventDefault(); });
@@ -325,10 +351,13 @@ const Input = {
       other player the spectator should be able to see their mouse"), as it does watching from the lobby
       (spectate.js). A click still goes to the next one, the bar's arrows too; the right button held turns
       the camera when there's nobody left to watch. Back in, it's locked again (match.js) */
-  cursorFree() { return (G.state === 'match' && !!G.player && !G.player.alive) || !!(typeof UI !== 'undefined' && UI.boardShown); },     // (and while the Tab board's up: ui.js)
+  cursorFree() { return (G.state === 'match' && !!G.player && !G.player.alive) || !!(typeof UI !== 'undefined' && UI.boardShown) || Guis.free; },     // (and while the Tab board's up: ui.js; let out for a map's buttons: guis.js)
   /** a key, mouse button ('Mouse0'...) or controller button ('Pad0'...) of yours down or up: what it's
       bound to (Hotkeys, binds.js) goes down or up */
-  phys(code, down) { for (const g of Binds.of(code)) this.src(g, code, down); },
+  phys(code, down) {
+    if (!down) this.codes.delete(code); else if (!this.codes.has(code)) { this.codes.add(code); this.codesHit.add(code); }
+    for (const g of Binds.of(code)) this.src(g, code, down);
+  },
   /** a game code ('Space', 'lmb', 'Act:swap'...) held by a source (a key, a button, 'touch'): down while
       any of them holds it (a key and a controller button both on Jump: letting go of one keeps it) */
   src(g, from, down) {
@@ -339,6 +368,7 @@ const Input = {
   },
   /** let go of everything held (the keys changed: Hotkeys. A key held across it mustn't stay down) */
   clearHeld() {
+    this.codes.clear();
     for (const g in this.held) if (this.held[g].size) { this.held[g].clear(); if (g === 'lmb' || g === 'rmb') this.vbtn(g, false); else this.vkey(g, false); }
     if (typeof Pad !== 'undefined') { Pad.on = []; Pad.cr = []; }
   },
@@ -369,7 +399,7 @@ const Input = {
   swallow(code) { this.keys[code] = false; delete this.pressedKeys[code]; },
   released(code) { return !!this.releasedKeys[code]; },
   endFrame() {
-    this.pressedKeys = {}; this.releasedKeys = {};
+    this.pressedKeys = {}; this.releasedKeys = {}; this.codesHit.clear();
     this.mouse.dx = 0; this.mouse.dy = 0; this.mouse.wheel = 0; this.look.x = this.look.y = 0; this.zoom = 1;
     this.mouse.lmbPressed = false; this.mouse.rmbPressed = false; this.mouse.lmbReleased = false; this.mouse.rmbReleased = false;
   }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>Blox Arena</title>
 <link rel="icon" href="data:,">
-<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Montserrat:wght@600;700;800&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <style>
@@ -161,6 +161,13 @@
   #crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
   #crosshair i { position: absolute; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.9); border-radius: 1px; }
   #crosshair .dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
+  /* on something a map's script wants clicked (a ClickDetector): a ring round it, as Roblox's cursor turns to a hand (rbx_game.js) */
+  body.cd-hand #crosshair::after { content: ""; position: absolute; left: -13px; top: -13px; width: 26px; height: 26px; box-sizing: border-box; border: 2px solid rgba(255,255,255,.92); border-radius: 50%; box-shadow: 0 0 3px rgba(0,0,0,.6); }
+  /* a map's scripts' own touch buttons (ContextActionService): over the game's, on the right */
+  #rbx-acts { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  body:not(.touch) #rbx-acts { display: none; }
+  .rbx-act { position: absolute; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; padding: 4px; box-sizing: border-box; pointer-events: auto; touch-action: none; font: 700 11px Inter; line-height: 1.1; text-align: center; color: #fff; background: rgba(10,14,22,.5); border: 2px solid rgba(255,255,255,.55); overflow: hidden; word-break: break-word; }
+  .rbx-act.on { background: rgba(255,255,255,.35); }
   #cook { position: absolute; left: 50%; top: calc(50% + 30px); transform: translateX(-50%); font: 700 22px Fredoka; color: #fff; text-shadow: 0 2px 3px rgba(0,0,0,.8); }
   #cook.danger { color: var(--bad); animation: pulse .25s infinite alternate; }
   @keyframes pulse { to { transform: translateX(-50%) scale(1.18); } }
@@ -475,6 +482,8 @@
      ARENA glow; no outline) */
   #ammo .cur, #ammo .res, #ammo .wn { text-shadow: 0 2px 6px rgba(0,0,0,.75), 0 0 3px rgba(0,0,0,.5); }
   #ammo .res svg { filter: drop-shadow(0 1px 3px rgba(0,0,0,.8)); }
+  /* none left: the number red (their ask, 2026-12-22) */
+  #ammo .out { color: rgb(255,59,59); }
   /* weapon stats under the chat (shooting range) */
   #wstat { position: fixed; left: 12px; top: 276px; width: 290px; z-index: 12; padding: 8px 12px 10px; background: rgba(60,60,60,.5);
     border: 2px solid var(--line); border-radius: 6px; box-shadow: var(--glow); color: #fff; pointer-events: none; }
@@ -2155,301 +2164,8 @@
   .pf-b.party { background: rgb(108,205,64); } .pf-b.duel { background: rgb(255,165,35); }
   .pf-b:disabled { filter: grayscale(.6) brightness(.75); cursor: default; }
   .pf-b:not(:disabled):hover { filter: brightness(1.1); } .pf-b:not(:disabled):active { scale: .95; }
-  /* ===== the Map Studio (studio.js, studioui.js, studiodock.js: their ask 2026-12-16/17, Roblox Studio's layout in our look).
-     It's the website's now (their ask, 2026-12-17: /studio, opened from Create): the game's own screens stay hidden ===== */
-  body.in-studio #hud, body.in-studio #topbar, body.in-studio #tasks, body.in-studio #plist, body.in-studio #cubes, body.in-studio #mbar,
-  body.in-studio #keystrip, body.in-studio #nametags, body.in-studio #bubbles, body.in-studio #scbub, body.in-studio #acct, body.in-studio #tr,
-  body.in-studio #t-pad, body.in-studio #t-btns, body.in-studio #mb-search, body.in-studio #wstat, body.in-studio #lockhint, body.sd-page #chat,
-  body.sd-page #vsbar, body.sd-page #pf-pill { display: none !important; }
-  body.sd-page:not(.sd-testing) #prompt { display: none !important; }      /* (a test's ProximityPrompts show: instances.js) */
-  body.in-studio.sd-testing #hud { display: block !important; }
-  body.in-studio.sd-testing #nametags { display: block !important; }      /* (a test's rigs: their names, a DPS Rig's numbers) */
-  /* (Test on a touch screen: the game's own touch controls, mobile.js; the 3D view's fingers are the studio's, studio.js) */
-  body.in-studio.sd-testing #t-pad, body.in-studio.sd-testing #t-btns { display: block !important; }
-  body.in-studio #game-canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  body.in-studio.sd-testing #studio > :not(.sd-test):not(.sd-tags) { display: none; }
-  #studio { --sd-bg: rgba(24,26,34,.97); --sd-ln: rgba(255,255,255,.09); --sd-hi: rgba(47,182,255,.85);
-    position: fixed; inset: 0; z-index: 40; pointer-events: none; color: #fff; font: 600 13px Montserrat, Inter, sans-serif; }
-  #studio.hidden { display: none; }
-  #studio > * { pointer-events: auto; }
-  #studio .sd-tags, #studio .sd-mq, #studio .sd-tip, #studio .sd-stick, #studio .sdk, #studio .sdk-drop, #studio .sdk-ghost { pointer-events: none; }
-  .sdi { width: 20px; height: 20px; fill: currentColor; flex: none; }
-  /* the top: File, the tabs, Undo and Redo, the map, who's editing, Publish, Exit */
-  .sd-top { position: absolute; left: 0; right: 0; top: 0; height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: rgba(14,16,22,.98);
-    border-bottom: 1px solid var(--sd-ln); animation: sdDown .25s var(--sine); }
-  @keyframes sdDown { from { translate: 0 -10px; opacity: 0; } }
-  .sd-file { display: flex; align-items: center; gap: 2px; height: 26px; padding: 0 6px 0 10px; border: 0; border-radius: 6px; background: rgb(46,190,96); color: #fff; font: 800 12px Montserrat, Inter, sans-serif;
-    text-shadow: var(--outline); cursor: pointer; }
-  .sd-file .sdi { width: 16px; height: 16px; }
-  .sd-tabs { display: flex; gap: 2px; margin-left: 4px; }
-  .sd-tab { position: relative; height: 28px; padding: 0 14px; border: 0; border-radius: 6px 6px 0 0; background: transparent; color: rgba(255,255,255,.65); font: 800 12px Montserrat, Inter, sans-serif;
-    letter-spacing: .05em; text-transform: uppercase; cursor: pointer; transition: color .12s var(--sine), background .12s var(--sine); }
-  .sd-tab:hover { color: #fff; background: rgba(255,255,255,.06); }
-  .sd-tab.on { color: #fff; }
-  .sd-tab.on::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px; background: var(--sd-hi); animation: sdBar .2s var(--sine); }
-  @keyframes sdBar { from { scale: .3 1; } }
-  .sd-qa { display: flex; gap: 2px; padding-left: 6px; margin-left: 4px; border-left: 1px solid var(--sd-ln); }
-  .sd-qb { width: 28px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #fff; cursor: pointer; }
-  .sd-qb:hover { background: rgba(255,255,255,.1); } .sd-qb .sdi { width: 17px; height: 17px; }
-  .sd-name { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; }
-  .sd-name b { font: 800 14px Montserrat, Inter, sans-serif; text-shadow: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sd-tc { padding: 2px 8px; border-radius: 999px; background: rgba(65,214,122,.2); color: rgb(120,240,160); font: 700 10px Montserrat, Inter, sans-serif; white-space: nowrap; }
-  .sd-tc.live { background: rgba(47,182,255,.2); color: rgb(130,205,255); }
-  .sd-heads { display: flex; align-items: center; }
-  .sd-head { width: 28px; height: 28px; margin-left: -6px; padding: 0; border: 2px solid var(--wc); border-radius: 50%; background: rgba(40,44,56,1); overflow: hidden; cursor: pointer;
-    box-shadow: 0 0 0 2px rgba(14,16,22,1); animation: atPop .3s var(--back); }
-  .sd-head img { width: 100%; height: 100%; display: block; }
-  .sd-head.me { cursor: default; margin-left: 0; order: -1; margin-right: 6px; }
-  .sd-more2 { margin-left: 4px; font: 700 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.6); }
-  .sd-pubb, .sd-exb { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 12px 0 8px; border: 2px solid var(--line); border-radius: 7px; color: #fff;
-    font: 800 12px Montserrat, Inter, sans-serif; text-shadow: var(--outline); cursor: pointer; transition: filter .12s var(--sine), scale .1s var(--sine); }
-  .sd-pubb { background: rgb(46,190,96); } .sd-exb { background: rgb(232,46,62); }
-  .sd-pubb:hover, .sd-exb:hover { filter: brightness(1.1); } .sd-pubb:active, .sd-exb:active { scale: .95; }
-  .sd-pubb .sdi, .sd-exb .sdi { width: 16px; height: 16px; }
-  /* the ribbon: the tab's groups, as Roblox Studio's */
-  .sd-rib { position: absolute; left: 0; right: 0; top: 36px; height: 76px; display: flex; align-items: stretch; gap: 0; padding: 3px 6px; background: rgba(22,24,32,.97);
-    border-bottom: 1px solid var(--sd-ln); box-shadow: 0 4px 10px rgba(0,0,0,.25); overflow: hidden; animation: sdDown .25s var(--sine); }
-  .sd-g { display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid var(--sd-ln); animation: sdIn .2s var(--sine) backwards; }
-  .sd-rib.calm .sd-g { animation: none; }          /* (the same tab drawn again: studioui.js renderRibbon) */
-  @keyframes sdIn { from { opacity: 0; translate: 0 4px; } }
-  .sd-gb { flex: 1; display: flex; align-items: center; gap: 2px; }
-  .sd-gl { text-align: center; font: 600 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); padding-bottom: 1px; }
-  .sd-b { position: relative; min-width: 54px; height: 52px; display: grid; justify-items: center; align-content: center; gap: 3px; padding: 0 6px; border: 2px solid transparent; border-radius: 8px;
-    background: transparent; color: #fff; font: 700 11px Montserrat, Inter, sans-serif; cursor: pointer; transition: background .12s var(--sine), scale .1s var(--sine); }
-  .sd-b:hover { background: rgba(255,255,255,.09); }
-  .sd-b:active { scale: .93; }
-  .sd-b:disabled { opacity: .35; cursor: default; }
-  .sd-b.on { background: rgba(47,182,255,.2); border-color: var(--sd-hi); }
-  .sd-b .sdi { width: 24px; height: 24px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
-  .sd-b.dd span::after { content: ''; display: inline-block; margin-left: 3px; vertical-align: 2px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
-  .sd-b.go { color: rgb(255,214,90); } .sd-b.ok { color: rgb(120,240,160); } .sd-b.no { color: rgb(255,140,140); }
-  .sd-snap { display: grid; gap: 2px; padding: 0 4px; font: 700 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.7); }
-  .sd-col { display: grid; gap: 1px; align-content: center; }
-  .sd-s { display: flex; align-items: center; gap: 5px; height: 19px; padding: 0 8px 0 4px; border: 0; border-radius: 5px; background: transparent; color: #fff;
-    font: 700 11px Montserrat, Inter, sans-serif; cursor: pointer; transition: background .12s var(--sine), scale .1s var(--sine); white-space: nowrap; }
-  .sd-s:hover { background: rgba(255,255,255,.09); } .sd-s:active { scale: .95; }
-  .sd-s.on { color: rgb(130,205,255); }
-  .sd-s .sdi { width: 14px; height: 14px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
-  .sd-set { display: grid; grid-template-columns: auto auto; gap: 3px 10px; align-content: center; align-items: center; }
-  .sd-set.one { grid-template-columns: auto; }
-  .sd-set .sd-snap { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0; }
-  .sd-set .sd-sel { height: 24px; }
-  .sd-loc { height: 24px; flex: none; }
-  /* Snap to Grid (studioui.js snapBox; their ask, 2026-12-17): a tick, then a box you type the step into, its unit, the ▼'s list */
-  .sd-tick { display: flex; align-items: center; gap: 5px; cursor: pointer; }
-  .sd-tick input { display: none; }
-  .sd-tick i { position: relative; width: 14px; height: 14px; border-radius: 4px; border: 2px solid rgba(255,255,255,.35); transition: background .12s var(--sine), border-color .12s var(--sine); }
-  .sd-tick input:checked + i { background: rgb(65,214,122); border-color: rgb(65,214,122); }
-  .sd-tick input:checked + i::after { content: ''; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid #fff; border-width: 0 2px 2px 0; rotate: 45deg; }
-  .sd-num { display: flex; align-items: center; height: 24px; padding-left: 6px; border-radius: 6px; border: 2px solid rgba(255,255,255,.12); background: rgba(30,34,46,.95); cursor: text;
-    transition: border-color .12s var(--sine), opacity .12s var(--sine); }
-  .sd-num:hover { border-color: rgba(255,255,255,.25); }
-  .sd-num:focus-within { border-color: var(--sd-hi); }
-  .sd-numv { width: 40px; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: #fff; font: 700 12px Montserrat, Inter, sans-serif; text-align: right; }
-  .sd-unit { padding: 0 2px 0 4px; font: 700 12px Montserrat, Inter, sans-serif; font-style: normal; color: rgba(255,255,255,.7); }
-  .sd-numdd { display: grid; place-items: center; width: 20px; height: 100%; padding: 0; border: 0; border-left: 1px solid rgba(255,255,255,.1); border-radius: 0 4px 4px 0; background: transparent; color: #fff; cursor: pointer; }
-  .sd-numdd:hover { background: rgba(255,255,255,.1); }
-  .sd-numdd svg { width: 8px; height: 5px; fill: currentColor; }
-  .sd-snap.off .sd-num { opacity: .5; }
-  .sd-menu.snaps { min-width: 130px; }
-  .sd-menu.snaps .sd-mi.on { background: rgba(65,214,122,.2); color: rgb(120,240,160); }
-  .sd-sel { height: 26px; padding: 0 6px; border-radius: 6px; border: 2px solid rgba(255,255,255,.12); background: rgba(30,34,46,.95); color: #fff; font: 700 12px Montserrat, Inter, sans-serif; }
-  /* the panels' docks (studiodock.js): between the ribbon and the status line; the left and right sides the whole height,
-     the bottom between them, as Roblox Studio's */
-  .sdk { position: absolute; left: 0; right: 0; top: 112px; bottom: 24px; transition: opacity .2s var(--sine); }
-  .sdk > * { pointer-events: auto; }
-  .sdk-col { position: absolute; display: flex; gap: 0; }
-  /* (they come in when the Studio opens; drawn again after that they're just there, only a panel just opened comes in: studiodock.js) */
-  .sdk:not(.calm) .sdk-col { animation: cardIn .3s var(--back) backwards; }
-  .sdk-st.new { animation: sdIn .2s var(--sine); }
-  .sdk-col.L { left: 0; top: 0; bottom: 0; width: var(--sd-lw); flex-direction: column; }
-  .sdk-col.R { right: 0; top: 0; bottom: 0; width: var(--sd-rw); flex-direction: column; animation-delay: 40ms; }
-  .sdk-col.B { left: var(--sd-lw); right: var(--sd-rw); bottom: 0; height: var(--sd-bh); flex-direction: row; animation-delay: 80ms; }
-  .sdk-st { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--sd-bg); border: 1px solid var(--sd-ln); overflow: hidden; }
-  .sdk-fl { position: absolute; border-radius: 8px; border: 2px solid rgba(255,255,255,.16); box-shadow: var(--glow); }
-  .sdk:not(.calm) .sdk-fl, .sdk-fl.new { animation: atPop .25s var(--back); }
-  .sdk-tb { flex: none; display: flex; align-items: flex-end; gap: 1px; height: 28px; padding: 0 4px; background: rgba(14,16,22,.9); border-bottom: 1px solid var(--sd-ln); overflow: hidden; cursor: default; }
-  .sdk-fl > .sdk-tb { cursor: move; }
-  .sdk-tab { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 3px 0 10px; border-radius: 6px 6px 0 0; color: rgba(255,255,255,.6); font: 700 11.5px Montserrat, Inter, sans-serif;
-    white-space: nowrap; cursor: grab; transition: color .12s var(--sine), background .12s var(--sine); touch-action: none; }
-  .sdk-tab:hover { color: #fff; background: rgba(255,255,255,.05); }
-  .sdk-tab.on { color: #fff; background: var(--sd-bg); box-shadow: inset 0 2px 0 var(--sd-hi); }
-  .sdk-x { width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: rgba(255,255,255,.5); font: 700 14px/1 Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sdk-x:hover { background: rgba(232,46,62,.85); color: #fff; }
-  .sdk-bd { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .sdk-sz { position: relative; flex: none; z-index: 2; touch-action: none; }
-  .sdk-sz.st { background: rgba(14,16,22,.9); }
-  .sdk-col.L > .sdk-sz.st, .sdk-col.R > .sdk-sz.st { height: 4px; cursor: row-resize; }
-  .sdk-col.B > .sdk-sz.st { width: 4px; cursor: col-resize; }
-  .sdk-sz.st:hover { background: var(--sd-hi); }
-  .sdk-sz.edge { position: absolute; background: transparent; }
-  .sdk-col.L > .sdk-sz.edge { right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
-  .sdk-col.R > .sdk-sz.edge { left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
-  .sdk-col.B > .sdk-sz.edge { top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; }
-  .sdk-sz.edge:hover { background: rgba(47,182,255,.6); }
-  .sdk-grip { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none;
-    background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.35) 50%, rgba(255,255,255,.35) 60%, transparent 60%, transparent 72%, rgba(255,255,255,.35) 72%, rgba(255,255,255,.35) 82%, transparent 82%); }
-  .sdk-drop { position: absolute; z-index: 900; border: 2px solid var(--sd-hi); border-radius: 6px; background: rgba(47,182,255,.18); transition: left .08s var(--sine), top .08s var(--sine), width .08s var(--sine), height .08s var(--sine); }
-  .sdk-ghost { position: absolute; z-index: 901; padding: 4px 12px; border-radius: 6px; background: rgba(30,34,46,.96); border: 2px solid var(--sd-hi); font: 800 12px Montserrat, Inter, sans-serif; box-shadow: var(--glow); }
-  .sdk-drop.hidden, .sdk-ghost.hidden { display: none; }
-  body.sdk-busy, body.sdk-busy * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
-  .sdp { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  body.sd-nopanels .sdk { opacity: 0; visibility: hidden; transition: opacity .2s var(--sine), visibility 0s .2s; }
-  /* Explorer */
-  .sd-q, .sd-tq, .sd-mq2 { flex: none; margin: 6px 6px 4px; height: 26px; padding: 0 10px; border-radius: 6px; border: 2px solid rgba(255,255,255,.1); background: rgba(14,16,22,.8); color: #fff;
-    font: 600 12px Montserrat, Inter, sans-serif; outline: none; }
-  .sd-q:focus, .sd-tq:focus, .sd-mq2:focus { border-color: var(--sd-hi); }
-  .sd-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 4px 6px; }
-  .sd-fold { display: flex; align-items: center; gap: 6px; padding: 6px 6px 3px; font: 800 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.75); }
-  .sd-fold .sdi { width: 15px; height: 15px; } .sd-fold small { margin-left: auto; color: rgba(255,255,255,.45); }
-  .sd-row { position: relative; width: 100%; height: 24px; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 20px; border: 0; border-radius: 4px; background: transparent; color: #fff;
-    font: 600 12px Montserrat, Inter, sans-serif; cursor: pointer; text-align: left; }
-  .sd-row .sdi { width: 15px; height: 15px; color: rgba(255,255,255,.7); }
-  .sd-row .sdi.lk { width: 12px; height: 12px; color: rgba(255,214,90,.9); }
-  .sd-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sd-row.ghost span { color: rgba(255,255,255,.5); font-style: italic; }
-  .sd-row:hover { background: rgba(255,255,255,.07); }
-  .sd-row.on { background: rgba(47,182,255,.3); }
-  .sd-row[style*="--wc"] { box-shadow: inset 3px 0 0 var(--wc); }
-  .sd-chip { width: 10px; height: 10px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.35); flex: none; }
-  .sd-wm { width: 7px; height: 7px; border-radius: 50%; background: var(--wc); flex: none; }
-  .sd-more { padding: 8px; font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.5); }
-  /* the Explorer's tree (their ask, 2026-12-21: Models and Folders, Roblox Studio's): indented by depth, an arrow to fold,
-     + (Insert Object) on the hovered row, a row dragged onto a Model or a Folder (or the Workspace) goes in it */
-  .sd-list .sd-row { padding-left: calc(4px + var(--d, 0) * 14px); gap: 5px; }
-  .sd-tw { flex: none; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 3px; color: rgba(255,255,255,.6); cursor: pointer; }
-  .sd-tw .sdi { width: 13px; height: 13px; transform: rotate(-90deg); transition: transform .12s var(--sine); }
-  .sd-tw.open .sdi { transform: none; }
-  .sd-tw:hover { background: rgba(255,255,255,.12); color: #fff; }
-  .sd-tw.none { visibility: hidden; pointer-events: none; }
-  .sd-add { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; color: #fff; opacity: 0; cursor: pointer; transition: opacity .1s var(--sine); }
-  .sd-add .sdi { width: 13px; height: 13px; }
-  .sd-row:hover .sd-add { opacity: .75; }
-  .sd-add:hover { opacity: 1 !important; background: rgba(85,255,127,.25); }
-  .sd-row.gr .sdi:not(.lk) { color: rgb(255,214,90); }
-  .sd-row.ob .sdi { color: rgba(140,200,255,.85); }
-  .sd-row.drop, .sd-fold.ws.drop { background: rgba(85,255,127,.22); box-shadow: inset 0 0 0 2px rgba(85,255,127,.8); border-radius: 4px; }
-  .sd-fold.ws { border-radius: 4px; }
-  /* Properties, in Roblox's groups: a name down the left, its value on the right */
-  .sd-pb { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 10px; }
-  .sdq-t { display: flex; align-items: center; gap: 7px; padding: 8px 10px; font: 800 13px Montserrat, Inter, sans-serif; border-bottom: 1px solid var(--sd-ln); }
-  .sdq-t .sdi { width: 16px; height: 16px; color: rgb(130,205,255); }
-  .sdq-t small { font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sdq-c { width: 100%; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; border: 0; border-bottom: 1px solid var(--sd-ln); background: rgba(255,255,255,.05); color: #fff;
-    font: 800 11.5px Montserrat, Inter, sans-serif; cursor: pointer; text-align: left; }
-  .sdq-c .sdi { width: 15px; height: 15px; transition: rotate .15s var(--sine); }
-  .sdq-c.shut .sdi { rotate: -90deg; }
-  .sdq-c:hover { background: rgba(255,255,255,.09); }
-  .sdq-r { display: grid; grid-template-columns: minmax(84px, 40%) 1fr; align-items: center; min-height: 28px; border-bottom: 1px solid rgba(255,255,255,.04); }
-  .sdq-r > span { padding: 0 8px 0 16px; font: 600 11.5px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    border-right: 1px solid rgba(255,255,255,.06); align-self: stretch; display: flex; align-items: center; }
-  .sdq-r > div { display: flex; align-items: center; gap: 3px; min-width: 0; padding: 2px 6px; }
-  .sdq-r b { color: rgba(255,255,255,.5); }
-  .sdq-ro { font: 600 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); }
-  .sdq-col, .sdq-mat { flex: 1; min-width: 0; height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 3px; border: 2px solid rgba(255,255,255,.08); border-radius: 5px;
-    background: rgba(14,16,22,.7); color: #fff; font: 600 12px Montserrat, Inter, sans-serif; cursor: pointer; text-align: left; }
-  .sdq-col:hover, .sdq-mat:hover { border-color: rgba(255,255,255,.25); }
-  .sdq-col i { width: 16px; height: 16px; border-radius: 4px; box-shadow: 0 0 0 1px rgba(255,255,255,.4); flex: none; }
-  .sdq-mat img { width: 18px; height: 18px; border-radius: 50%; flex: none; }
-  .sdq-col span, .sdq-mat span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sdq-mat .sdi { width: 15px; height: 15px; color: rgba(255,255,255,.6); }
-  .sd-n, .sd-t { min-width: 0; width: 100%; height: 24px; padding: 0 6px; border-radius: 5px; border: 2px solid rgba(255,255,255,.08); background: rgba(14,16,22,.7); color: #fff;
-    font: 600 12px Montserrat, Inter, sans-serif; outline: none; }
-  .sd-n:focus, .sd-t:focus { border-color: var(--sd-hi); }
-  .sdq-r input[type=color] { width: 44px; height: 24px; padding: 0; border: 2px solid rgba(255,255,255,.2); border-radius: 5px; background: none; cursor: pointer; }
-  .sdq-r .sd-sel { flex: 1; min-width: 0; height: 24px; }
-  .sd-tg { flex: 1; height: 24px; padding: 0 4px; border: 2px solid rgba(255,255,255,.12); border-radius: 5px; background: rgba(30,34,46,.95); color: #fff; font: 700 11px Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sd-tg.on { background: rgba(47,182,255,.35); border-color: rgba(47,182,255,.9); }
-  .sd-tg.ic { display: flex; align-items: center; justify-content: center; gap: 3px; padding: 0 3px; font-size: 10px; }
-  .sd-tg.ic .sdi { width: 14px; height: 14px; }
-  .sd-ck { display: flex; align-items: center; gap: 6px; font: 600 12px Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sd-ck input { display: none; }
-  .sd-ck i { width: 30px; height: 16px; border-radius: 999px; background: rgba(255,255,255,.2); position: relative; transition: background .15s var(--sine); flex: none; }
-  .sd-ck i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: translate .15s var(--sine); }
-  .sd-ck input:checked + i { background: rgb(65,214,122); } .sd-ck input:checked + i::after { translate: 14px 0; }
-  .sd-info { margin: 6px 10px; padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,.05); font: 600 11.5px/1.5 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.8); }
-  .sd-hint { margin: 10px 10px 0; font: 600 11px/1.45 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.42); }
-  .sd-wide { width: calc(100% - 20px); height: 30px; margin: 6px 10px 0; border: 2px solid var(--line); border-radius: 7px; background: rgba(255,255,255,.1); color: #fff; font: 800 12px Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sd-wide.no { background: rgba(232,46,62,.75); }
-  .sd-wide .sdi { width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; }
-  /* Toolbox: the shapes and ready-made parts, the starts, the materials */
-  .sd-tbx { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
-  .sd-tts { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 5px; }
-  .sd-tt { display: grid; justify-items: center; align-content: center; gap: 4px; height: 64px; padding: 4px 2px; border: 2px solid transparent; border-radius: 8px; background: rgba(255,255,255,.05);
-    color: #fff; font: 700 10px/1.15 Montserrat, Inter, sans-serif; cursor: pointer; text-align: center; transition: background .12s var(--sine), scale .1s var(--sine); }
-  .sd-tt:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.15); }
-  .sd-tt:active { scale: .94; }
-  .sd-tt .sdi { width: 26px; height: 26px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
-  .sd-tt .sd-dot { width: 18px; height: 18px; }
-  /* menus (Part, Material, Color, File) */
-  .sd-menu { position: absolute; z-index: 1000; min-width: 190px; overflow-y: auto; padding: 6px; border-radius: 10px; background: rgba(24,26,34,.98); border: 2px solid rgba(255,255,255,.12); box-shadow: var(--glow);
-    display: grid; align-content: start; gap: 1px; animation: atPop .22s var(--back); }
-  .sd-menu.wide { width: 340px; }
-  .sd-menu.mats { width: 380px; display: flex; flex-direction: column; overflow: hidden; }
-  .sd-menu.mats .sd-mq2 { margin: 2px 2px 6px; }
-  .sd-mscroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 2px; }
-  .sd-mh { padding: 7px 6px 3px; font: 800 10.5px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.5); text-transform: uppercase; letter-spacing: .05em; }
-  .sd-mh small { text-transform: none; letter-spacing: 0; font-weight: 600; }
-  .sd-mi { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #fff; font: 700 12.5px Montserrat, Inter, sans-serif; cursor: pointer; text-align: left; }
-  .sd-mi:hover { background: rgba(255,255,255,.1); }
-  .sd-mi.no { color: rgb(255,140,140); }
-  .sd-mi .sdi { width: 18px; height: 18px; }
-  /* ===== 2026-12-21 (their asks): the Explorer as Roblox Studio's (Lighting and the StarterGui under the Workspace, a box held
-     down on its empty space, the right-click menu, a row renamed in place), every UI class's Properties (UDim2, sequences,
-     Attributes, a picture to pick or upload), Insert Object, the world's ProximityPrompt, the ScreenGuis, the DPS Rig ===== */
-  .sd-list { position: relative; -webkit-user-select: none; user-select: none; }
-  .sd-lpad { height: 36px; }
-  .sd-row.svc { font-weight: 800; }
-  .sd-row.ws .sd-wsn { margin-left: auto; font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); }
-  .sd-row.ws.drop { background: rgba(85,255,127,.22); box-shadow: inset 0 0 0 2px rgba(85,255,127,.8); }
-  .sd-row.svc .sdi { color: rgb(255,214,90); }
-  .sd-row.rg .sdi { color: rgb(255,160,205); }
-  .sd-row.mq { background: rgba(47,182,255,.2); }
-  .sd-emq { position: absolute; z-index: 3; pointer-events: none; border: 1px solid rgba(47,182,255,.95); background: rgba(47,182,255,.14); border-radius: 2px; }
-  .sd-ren { flex: 1; min-width: 0; height: 20px; padding: 0 5px; border: 1px solid var(--sd-hi); border-radius: 4px; background: rgba(14,16,22,.95); color: #fff; font: 600 12.5px Montserrat, Inter, sans-serif; outline: none; -webkit-user-select: text; user-select: text; }
-  .sd-unanch { flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(255,165,35); box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
-  .sd-menu.ctx { min-width: 236px; padding: 5px; }
-  .sd-menu.ctx .sd-mi, .sd-menu.objs .sd-mi, .sd-menu.tall .sd-mi { height: 27px; gap: 9px; }
-  .sd-mi span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sd-mi small { margin-left: 14px; font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); }
-  .sd-mi:disabled { opacity: .35; cursor: default; background: transparent; }
-  .sd-mi.on { color: rgb(120,220,255); }
-  .sd-mi .sdi.ck { width: 14px; height: 14px; color: rgb(120,220,255); }
-  .sd-mi-sp { width: 18px; flex: none; }
-  .sd-msep { height: 1px; margin: 4px 6px; background: rgba(255,255,255,.1); }
-  .sd-menu.objs { width: 250px; display: flex; flex-direction: column; overflow: hidden; }
-  .sd-menu.objs .sd-mq2 { margin: 2px 2px 6px; }
-  .sd-menu.imgs { width: 360px; }
-  .sd-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 4px; padding: 2px; }
-  .sd-imgo { position: relative; display: grid; justify-items: center; gap: 3px; padding: 7px 3px 5px; border: 2px solid transparent; border-radius: 8px; background: rgba(255,255,255,.05); color: #fff; font: 700 10.5px Montserrat, Inter, sans-serif; cursor: pointer; transition: scale .1s var(--sine), background .12s var(--sine); }
-  .sd-imgo:hover { background: rgba(255,255,255,.12); } .sd-imgo:active { scale: .95; }
-  .sd-imgo.on { border-color: var(--sd-hi); background: rgba(47,182,255,.15); }
-  .sd-imgo span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sd-imgo .sd-imgp, .sd-imgo .sd-imgn { width: 38px; height: 38px; }
-  .sd-imgp { fill: #fff; object-fit: contain; border-radius: 4px; }
-  .sd-imgn { display: block; border-radius: 4px; background: repeating-conic-gradient(rgba(255,255,255,.16) 0 25%, rgba(255,255,255,.05) 0 50%) 0 0 / 10px 10px; }
-  .sd-tdel { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; background: rgba(0,0,0,.5); opacity: 0; transition: opacity .1s var(--sine); }
-  .sd-tdel .sdi { width: 11px; height: 11px; } .sd-imgo:hover .sd-tdel { opacity: .85; } .sd-tdel:hover { background: rgba(232,46,62,.85); }
-  .sd-upr { margin-top: 6px; }
-  .sd-imgb { flex: 1; min-width: 0; height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 3px; border: 2px solid rgba(255,255,255,.12); border-radius: 5px; background: rgba(30,34,46,.95); color: #fff; font: 700 11.5px Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sd-imgb .sd-imgp, .sd-imgb .sd-imgn { width: 16px; height: 16px; flex: none; }
-  .sd-imgb span { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sd-imgb .sdi { width: 14px; height: 14px; flex: none; }
-  .sd-ux { flex: none; width: 16px; height: 16px; display: grid; place-items: center; cursor: pointer; border-radius: 3px; transition: rotate .12s var(--sine); }
-  .sd-ux .sdi { width: 14px; height: 14px; } .sd-ux.open { rotate: 90deg; } .sd-ux:hover { background: rgba(255,255,255,.1); }
-  .sdq-r.sub > span { padding-left: 22px; color: rgba(255,255,255,.6); }
-  .sdq-cv { flex: none; font: 600 10.5px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); white-space: nowrap; }
-  .sd-seq { flex: none; width: 26px; height: 16px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.3); }
-  .sd-adel { flex: none; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: rgba(255,255,255,.6); cursor: pointer; }
-  .sd-adel .sdi { width: 12px; height: 12px; } .sd-adel:hover { background: rgba(232,46,62,.6); color: #fff; }
-  .sd-aadd { display: flex; gap: 4px; padding: 5px 6px; }
-  .sd-aadd .sd-an { flex: 1.4; } .sd-aadd .sd-aty { flex: 1; min-width: 0; } .sd-aadd .sd-tg { flex: none; display: flex; align-items: center; gap: 3px; padding: 0 7px; }
-  .sd-aadd .sd-tg .sdi { width: 12px; height: 12px; }
-  .sd-tg.sd-aa { display: flex; align-items: center; justify-content: center; gap: 4px; }
-  .sd-tg.sd-aa .sdi { width: 13px; height: 13px; }
-  .sd-horig { display: flex; align-items: center; gap: 8px; margin: 6px 8px 2px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.05); font: 600 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.75); }
-  .sd-horig span { flex: 1; min-width: 0; } .sd-horig b { color: #fff; }
-  .sd-horig .sd-hr { opacity: 1; }
+  /* ===== what a map has in the game itself (not the Studio's look, which is the next block): its prompts, its ScreenGuis, its
+     TextBoxes, a DPS Rig's sign ===== */
   /* a map's ProximityPrompt on its part, as Roblox's (instances.js placePrompt): its key in a box on the left (a hold fills a
      ring round it), ObjectText small over ActionText */
   #prompt.world { left: 0 !important; top: 0 !important; bottom: auto !important; height: auto; display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border: 0; border-radius: 12px; background: rgba(15,18,26,.62); box-shadow: 0 0 16px rgba(0,0,0,.3); white-space: nowrap; will-change: transform; transition: opacity .12s var(--sine); }
@@ -2462,126 +2178,530 @@
   #prompt .pp-t .pp-ot { margin: 0; font: 600 12px Inter, sans-serif; color: rgba(255,255,255,.7); opacity: 1; }
   #prompt .pp-at { font: 700 16px Inter, sans-serif; color: #fff; }
   /* the map's ScreenGuis (its StarterGui: instances.js drawScreen), over the 3D view and the name tags, under the HUD */
+  /* (a map's TextBox being typed in: the field that has the keyboard, not seen; guis.js draws the words. 16px: iOS zooms in on less) */
+  .gui-type { position: fixed; left: 50%; top: 40%; width: 2px; height: 20px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; resize: none; z-index: 1; }
   #screengui { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 7; pointer-events: none; zoom: calc(1 / var(--ui, 1)); }
   /* a DPS Rig's tag (rigs.js, their video): the damage a second big and see-through, all it has taken under it, a thin bar */
+  /* (their video measured, 2026-12-22, in heights of a "D": Total's letters .27, .2 under it; the bar 4.1 long, .17 thick, its middle
+     1.17 under it, nothing behind it, its left end staying where it is as it runs out. It comes and goes at once, no fade; drawn
+     again at every size, so it's never blurry close up) */
+  .tag.sign, .tag.sign.off { transition: none; will-change: auto; }
   .tag .tg.dps { gap: 0; }
-  .tag .tg-dps { font: 800 30px Fredoka, sans-serif; color: rgba(255,255,255,.78); text-shadow: 0 0 3px rgba(0,0,0,.35), 0 2px 0 rgba(0,0,0,.18); line-height: 1; letter-spacing: .3px; }
-  .tag .tg-tot { margin-top: 2px; font: 700 16px Fredoka, sans-serif; color: rgba(255,255,255,.72); text-shadow: 0 0 3px rgba(0,0,0,.35); }
-  .tag .tg.dps .hp { width: 78px; height: 3px; margin-top: 5px; background: rgba(255,255,255,.22); }
-  .tag .tg.dps .hp i { background: #fff; }
-  .sd-dot { width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255,255,255,.7); flex: none; }
-  .sd-mats { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 5px; }
-  .sd-mat { display: grid; justify-items: center; gap: 3px; padding: 5px 2px 4px; border: 2px solid transparent; border-radius: 8px; background: rgba(255,255,255,.05); color: #fff;
-    font: 700 10px/1.15 Montserrat, Inter, sans-serif; cursor: pointer; text-align: center; transition: background .12s var(--sine), scale .1s var(--sine); }
-  .sd-mat img { width: 46px; height: 46px; border-radius: 50%; background: rgba(0,0,0,.25); }
+  .tag .tg-dps { font: 700 30px Fredoka, sans-serif; color: rgba(255,255,255,.86); text-shadow: 0 0 2px rgba(0,0,0,.3), 0 1px 1px rgba(0,0,0,.18); line-height: 22px; letter-spacing: .3px; }
+  .tag .tg-tot { margin-top: 3px; font: 600 8.5px Fredoka, sans-serif; line-height: 8px; color: rgba(255,255,255,.66); text-shadow: 0 0 1.5px rgba(0,0,0,.3); }
+  .tag .tg-dps b, .tag .tg-tot b { font-weight: inherit; }
+  .tag .tg-rst { width: 87px; height: 3.5px; margin-top: 11px; }
+  .tag .tg-rst i { display: block; height: 100%; border-radius: 2px; background: rgba(255,255,255,.88); }
+  /* ===== the Map Studio (studio.js, studioui.js, studiodock.js: their ask 2026-12-16/17, Roblox Studio's layout).
+     It's the website's now (their ask, 2026-12-17: /studio, opened from Create): the game's own screens stay hidden.
+     Its look since 2026-12-22 (their ask: "make the studio's UI more professional looking instead of dark blue UIs and
+     chubby looking"): an editor's, as Roblox Studio's dark theme: plain greys, one blue for what's picked, small text of
+     ordinary weight (Inter), thin lines, square corners, close rows. Nothing in it pops or bounces ===== */
+  body.in-studio, body.sd-page { --sd-f: Inter, "Segoe UI", system-ui, sans-serif;
+    --sd-b0: #1e1e1e; --sd-b1: #252525; --sd-bg: #2b2b2b; --sd-b2: #333; --sd-b3: #404040; --sd-b4: #4d4d4d;
+    --sd-in: #1f1f1f; --sd-ln: #181818; --sd-l2: #3b3b3b; --sd-l3: #505050;
+    --sd-tx: #dadada; --sd-t2: #a9a9a9; --sd-t3: #8a8a8a;
+    --sd-hi: #3794ee; --sd-sel: #11508e; --sd-red: #e5645c; --sd-ok: #62bd80; --sd-yl: #dcb155; }
+  body.in-studio #hud, body.in-studio #topbar, body.in-studio #tasks, body.in-studio #plist, body.in-studio #cubes, body.in-studio #mbar,
+  body.in-studio #keystrip, body.in-studio #nametags, body.in-studio #bubbles, body.in-studio #scbub, body.in-studio #acct, body.in-studio #tr,
+  body.in-studio #t-pad, body.in-studio #t-btns, body.in-studio #mb-search, body.in-studio #wstat, body.in-studio #lockhint, body.sd-page #chat,
+  body.sd-page #vsbar, body.sd-page #pf-pill { display: none !important; }
+  body.sd-page:not(.sd-testing) #prompt { display: none !important; }      /* (a test's ProximityPrompts show: instances.js) */
+  body.in-studio.sd-testing #hud { display: block !important; }
+  body.in-studio.sd-testing #nametags { display: block !important; }      /* (a test's rigs: their names, a DPS Rig's numbers) */
+  /* (Test on a touch screen: the game's own touch controls, mobile.js; the 3D view's fingers are the studio's, studio.js) */
+  body.in-studio.sd-testing #t-pad, body.in-studio.sd-testing #t-btns { display: block !important; }
+  body.in-studio #game-canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  body.in-studio.sd-testing #studio > :not(.sd-test):not(.sd-tags) { display: none; }
+  #studio { position: fixed; inset: 0; z-index: 40; pointer-events: none; color: var(--sd-tx); font: 400 12px var(--sd-f); letter-spacing: 0; text-shadow: none; -webkit-font-smoothing: antialiased; }
+  #studio.hidden { display: none; }
+  #studio > * { pointer-events: auto; }
+  #studio .sd-gsv, #studio .sd-tags, #studio .sd-mq, #studio .sd-tip, #studio .sd-stick, #studio .sdk, #studio .sdk-drop, #studio .sdk-ghost, #studio .sd-note { pointer-events: none; }
+  #studio button:focus-visible { outline: 1px solid var(--sd-hi); outline-offset: -1px; }
+  #studio ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 5px; background: #555 padding-box; }
+  #studio ::-webkit-scrollbar-thumb:hover { background-color: #6b6b6b; } #studio ::-webkit-scrollbar-thumb:active { background-color: #7d7d7d; }
+  .sdi { width: 18px; height: 18px; fill: currentColor; flex: none; }
+  /* the top: File, the tabs, Undo and Redo, the map, who's editing, Publish, Exit */
+  .sd-top { position: absolute; left: 0; right: 0; top: 0; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 4px; background: var(--sd-b0);
+    border-bottom: 1px solid var(--sd-ln); }
+  .sd-file { display: flex; align-items: center; gap: 1px; height: 24px; padding: 0 4px 0 9px; border: 0; border-radius: 3px; background: transparent; color: var(--sd-tx); font: 400 12.5px var(--sd-f); cursor: pointer; }
+  .sd-file:hover { background: var(--sd-b3); }
+  .sd-file .sdi { width: 14px; height: 14px; color: var(--sd-t2); }
+  .sd-tabs { display: flex; }
+  .sd-tab { position: relative; height: 32px; padding: 0 12px; border: 0; background: transparent; color: var(--sd-t2); font: 400 12.5px var(--sd-f); cursor: pointer; }
+  .sd-tab:hover { color: #fff; }
+  .sd-tab.on { color: #fff; }
+  .sd-tab.on::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--sd-hi); }
+  .sd-qa { display: flex; gap: 1px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--sd-l2); }
+  .sd-qb { width: 26px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--sd-t2); cursor: pointer; }
+  .sd-qb:hover { background: var(--sd-b3); color: #fff; } .sd-qb .sdi { width: 15px; height: 15px; }
+  .sd-name { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .sd-name b { font: 500 12.5px var(--sd-f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sd-tc { padding: 1px 6px; border: 1px solid var(--sd-l3); border-radius: 3px; color: var(--sd-t2); font: 400 10.5px var(--sd-f); white-space: nowrap; }
+  .sd-tc.live { border-color: rgba(55,148,238,.6); color: #8cc3f7; }
+  .sd-heads { display: flex; align-items: center; }
+  .sd-head { width: 24px; height: 24px; margin-left: -5px; padding: 0; border: 1.5px solid var(--wc); border-radius: 50%; background: var(--sd-b2); overflow: hidden; cursor: pointer; box-shadow: 0 0 0 2px var(--sd-b0); }
+  .sd-head img { width: 100%; height: 100%; display: block; }
+  .sd-head.me { cursor: default; margin-left: 0; order: -1; margin-right: 6px; }
+  .sd-more2 { margin-left: 4px; font: 400 11px var(--sd-f); color: var(--sd-t2); }
+  .sd-pubb, .sd-exb { display: flex; align-items: center; gap: 5px; height: 23px; padding: 0 11px 0 8px; border: 1px solid transparent; border-radius: 3px; color: #fff; font: 500 12px var(--sd-f); cursor: pointer; }
+  .sd-pubb { background: #2a7fd4; } .sd-pubb:hover { background: #3a8ee2; } .sd-pubb:active { background: #2270bd; }
+  .sd-exb { background: var(--sd-b2); border-color: var(--sd-l3); color: var(--sd-tx); font-weight: 400; } .sd-exb:hover { background: var(--sd-b3); } .sd-exb:active { background: var(--sd-b2); }
+  .sd-pubb .sdi, .sd-exb .sdi { width: 14px; height: 14px; }
+  /* the ribbon: the tab's groups, as Roblox Studio's */
+  .sd-rib { position: absolute; left: 0; right: 0; top: 32px; height: 74px; display: flex; align-items: stretch; gap: 0; padding: 3px 4px 2px; background: #303030; border-bottom: 1px solid var(--sd-ln);
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }          /* (a narrow window: slid along by a finger, a touchpad or the wheel) */
+  .sd-rib::-webkit-scrollbar { display: none; }
+  .sd-g { display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid #424242; }
+  .sd-gb { flex: 1; display: flex; align-items: center; gap: 1px; }
+  .sd-gl { text-align: center; font: 400 10.5px var(--sd-f); color: var(--sd-t3); padding-bottom: 1px; }
+  .sd-b { position: relative; min-width: 50px; height: 50px; display: grid; justify-items: center; align-content: center; gap: 5px; padding: 0 6px; border: 1px solid transparent; border-radius: 3px;
+    background: transparent; color: var(--sd-tx); font: 400 11px/1.1 var(--sd-f); cursor: pointer; }
+  .sd-b:hover { background: var(--sd-b3); }
+  .sd-b:active { background: var(--sd-b4); }
+  .sd-b:disabled { opacity: .35; cursor: default; background: transparent; }
+  .sd-b.on { background: rgba(55,148,238,.2); border-color: rgba(55,148,238,.6); }
+  .sd-b .sdi { width: 20px; height: 20px; color: #cdcdcd; }
+  .sd-b span, .sd-snap { white-space: nowrap; }
+  .sd-b.dd span::after { content: ''; display: inline-block; margin-left: 4px; vertical-align: 1px; border: 3px solid transparent; border-top-color: var(--sd-t2); border-bottom: 0; }
+  .sd-b.go .sdi { color: var(--sd-ok); } .sd-b.ok .sdi { color: var(--sd-hi); } .sd-b.no .sdi { color: var(--sd-red); }
+  .sd-snap { display: grid; gap: 2px; padding: 0 4px; font: 400 11px var(--sd-f); color: var(--sd-tx); }
+  .sd-col { display: grid; gap: 0; align-content: center; }
+  .sd-s { display: flex; align-items: center; gap: 6px; height: 17px; padding: 0 8px 0 5px; border: 0; border-radius: 2px; background: transparent; color: var(--sd-tx); font: 400 11px var(--sd-f); cursor: pointer; white-space: nowrap; }
+  .sd-s:hover { background: var(--sd-b3); } .sd-s:active { background: var(--sd-b4); }
+  .sd-s.on { color: #8cc3f7; }
+  .sd-s .sdi { width: 13px; height: 13px; color: #bcbcbc; } .sd-s.on .sdi { color: inherit; }
+  .sd-set { display: grid; grid-template-columns: auto auto; gap: 3px 10px; align-content: center; align-items: center; }
+  .sd-set.one { grid-template-columns: auto; }
+  .sd-set .sd-snap { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0; }
+  .sd-set .sd-sel { height: 22px; }
+  .sd-loc { height: 22px; flex: none; }
+  /* Snap to Grid (studioui.js snapBox; their ask, 2026-12-17): a tick, then a box you type the step into, its unit, the ▼'s list */
+  .sd-tick { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .sd-tick input { display: none; }
+  .sd-tick i, .sd-ck i { position: relative; flex: none; width: 13px; height: 13px; border-radius: 2px; border: 1px solid #6c6c6c; background: var(--sd-in); }
+  .sd-tick:hover i, .sd-ck:hover i { border-color: #8f8f8f; }
+  .sd-tick input:checked + i, .sd-ck input:checked + i { background: var(--sd-hi); border-color: var(--sd-hi); }
+  .sd-tick input:checked + i::after, .sd-ck input:checked + i::after { content: ''; position: absolute; left: 3.5px; top: .5px; width: 3px; height: 6.5px; border: solid #fff; border-width: 0 1.6px 1.6px 0; rotate: 45deg; }
+  .sd-num { display: flex; align-items: center; height: 22px; padding-left: 6px; border-radius: 3px; border: 1px solid var(--sd-l3); background: var(--sd-in); cursor: text; }
+  .sd-num:hover { border-color: #6a6a6a; }
+  .sd-num:focus-within { border-color: var(--sd-hi); }
+  .sd-numv { width: 40px; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--sd-tx); font: 400 12px var(--sd-f); text-align: right; }
+  .sd-unit { padding: 0 3px 0 4px; font: 400 11.5px var(--sd-f); font-style: normal; color: var(--sd-t2); }
+  .sd-numdd { display: grid; place-items: center; width: 18px; height: 100%; padding: 0; border: 0; border-left: 1px solid var(--sd-l2); border-radius: 0 2px 2px 0; background: transparent; color: var(--sd-t2); cursor: pointer; }
+  .sd-numdd:hover { background: var(--sd-b3); color: #fff; }
+  .sd-numdd svg { width: 8px; height: 5px; fill: currentColor; }
+  .sd-snap.off .sd-num { opacity: .5; }
+  .sd-menu.snaps { min-width: 120px; }
+  .sd-menu.snaps .sd-mi.on { background: rgba(55,148,238,.22); }
+  .sd-sel { height: 24px; padding: 0 6px; border-radius: 3px; border: 1px solid var(--sd-l3); background: var(--sd-in); color: var(--sd-tx); font: 400 12px var(--sd-f); }
+  /* the panels' docks (studiodock.js): between the ribbon and the status line; the left and right sides the whole height,
+     the bottom between them, as Roblox Studio's */
+  .sdk { position: absolute; left: 0; right: 0; top: 106px; bottom: calc(22px + var(--sd-ch, 0px)); transition: opacity .15s var(--sine); }
+  .sdk > * { pointer-events: auto; }
+  .sdk-col { position: absolute; display: flex; gap: 0; }
+  .sdk-st.new { animation: fadeIn .12s var(--sine); }
+  .sdk-col.L { left: 0; top: 0; bottom: 0; width: var(--sd-lw); flex-direction: column; }
+  .sdk-col.R { right: 0; top: 0; bottom: 0; width: var(--sd-rw); flex-direction: column; }
+  .sdk-col.B { left: var(--sd-lw); right: var(--sd-rw); bottom: 0; height: var(--sd-bh); flex-direction: row; }
+  .sdk-st { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--sd-bg); overflow: hidden; }
+  .sdk-col.L > .sdk-st { border-right: 1px solid var(--sd-ln); } .sdk-col.R > .sdk-st { border-left: 1px solid var(--sd-ln); } .sdk-col.B > .sdk-st { border-top: 1px solid var(--sd-ln); }
+  .sdk-fl { position: absolute; border-radius: 4px; border: 1px solid var(--sd-l3); box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+  .sdk-tb { flex: none; display: flex; align-items: stretch; height: 26px; background: var(--sd-b1); border-bottom: 1px solid var(--sd-ln); overflow: hidden; cursor: default; }
+  .sdk-fl > .sdk-tb { cursor: move; }
+  .sdk-tab { display: flex; align-items: center; gap: 5px; padding: 0 5px 0 10px; color: var(--sd-t2); font: 400 12px var(--sd-f); border-right: 1px solid var(--sd-ln); white-space: nowrap; cursor: grab; touch-action: none; }
+  .sdk-tab:hover { color: var(--sd-tx); }
+  .sdk-tab.on { color: #ededed; background: var(--sd-bg); box-shadow: inset 0 1px 0 var(--sd-hi); }
+  .sdk-x { width: 16px; height: 16px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 2px; background: transparent; color: var(--sd-t3); font: 400 14px/1 var(--sd-f); cursor: pointer; }
+  .sdk-x:hover { background: var(--sd-b4); color: #fff; }
+  .sdk-bd { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .sdk-sz { position: relative; flex: none; z-index: 2; touch-action: none; }
+  .sdk-sz.st { background: var(--sd-ln); }
+  .sdk-col.L > .sdk-sz.st, .sdk-col.R > .sdk-sz.st { height: 3px; cursor: row-resize; }
+  .sdk-col.B > .sdk-sz.st { width: 3px; cursor: col-resize; }
+  .sdk-sz.st:hover { background: var(--sd-hi); }
+  .sdk-sz.edge { position: absolute; background: transparent; }
+  .sdk-col.L > .sdk-sz.edge { right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
+  .sdk-col.R > .sdk-sz.edge { left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
+  .sdk-col.B > .sdk-sz.edge { top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; }
+  .sdk-sz.edge:hover { background: rgba(55,148,238,.6); }
+  .sdk-grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none;
+    background: linear-gradient(135deg, transparent 50%, #6c6c6c 50%, #6c6c6c 58%, transparent 58%, transparent 72%, #6c6c6c 72%, #6c6c6c 80%, transparent 80%); }
+  .sdk-drop { position: absolute; z-index: 900; border: 1px solid var(--sd-hi); background: rgba(55,148,238,.18); }
+  .sdk-ghost { position: absolute; z-index: 901; padding: 4px 10px; border-radius: 3px; background: var(--sd-b2); border: 1px solid var(--sd-hi); font: 400 12px var(--sd-f); box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  .sdk-drop.hidden, .sdk-ghost.hidden { display: none; }
+  body.sdk-busy, body.sdk-busy * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+  .sdp { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  body.sd-nopanels .sdk { opacity: 0; visibility: hidden; transition: opacity .15s var(--sine), visibility 0s .15s; }
+  /* Explorer */
+  .sd-q, .sd-tq, .sd-mq2 { flex: none; margin: 5px 6px; height: 23px; padding: 0 8px; border-radius: 3px; border: 1px solid var(--sd-l3); background: var(--sd-in); color: var(--sd-tx); font: 400 12px var(--sd-f); outline: none; }
+  #studio input::placeholder { color: #7f7f7f; }
+  .sd-q:focus, .sd-tq:focus, .sd-mq2:focus { border-color: var(--sd-hi); }
+  .sd-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 6px; position: relative; -webkit-user-select: none; user-select: none; }
+  .sd-row { position: relative; width: 100%; height: 21px; display: flex; align-items: center; gap: 5px; padding: 0 8px 0 calc(4px + var(--d, 0) * 14px); border: 0; background: transparent; color: var(--sd-tx); font: 400 12px var(--sd-f); cursor: pointer; text-align: left; }
+  .sd-row .sdi { width: 15px; height: 15px; color: #b4b4b4; }
+  .sd-row .sdi.lk { width: 11px; height: 11px; color: var(--sd-yl); }
+  .sd-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sd-row.ghost span { color: var(--sd-t3); }
+  .sd-row em { font-style: normal; color: var(--sd-t3); }          /* (what a part with no Name is made of) */
+  .sd-row.on em { color: #b9cde0; }
+  .sd-row:hover { background: #363636; }
+  .sd-row.on { background: var(--sd-sel); color: #fff; }
+  .sd-row[style*="--wc"] { box-shadow: inset 2px 0 0 var(--wc); }
+  .sd-chip { width: 9px; height: 9px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(0,0,0,.45); flex: none; }
+  .sd-wm { width: 6px; height: 6px; border-radius: 50%; background: var(--wc); flex: none; }
+  .sd-more { padding: 6px 10px; font: 400 11.5px var(--sd-f); color: var(--sd-t3); }
+  /* the Explorer's tree (their ask, 2026-12-21: Models and Folders, Roblox Studio's): indented by depth, an arrow to fold,
+     + (Insert Object) on the hovered row, a row dragged onto a Model or a Folder (or the Workspace) goes in it */
+  .sd-tw { flex: none; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 2px; color: var(--sd-t2); cursor: pointer; }
+  .sd-tw .sdi { width: 12px; height: 12px; color: inherit; transform: rotate(-90deg); }
+  .sd-tw.open .sdi { transform: none; }
+  .sd-tw:hover { color: #fff; }
+  .sd-tw.none { visibility: hidden; pointer-events: none; }
+  .sd-add { flex: none; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 2px; color: var(--sd-tx); opacity: 0; cursor: pointer; }
+  .sd-add .sdi { width: 11px; height: 11px; color: inherit; }
+  .sd-row:hover .sd-add { opacity: .8; }
+  .sd-add:hover { opacity: 1 !important; background: rgba(255,255,255,.16); }
+  .sd-row.drop { background: rgba(55,148,238,.22); box-shadow: inset 0 0 0 1px var(--sd-hi); }
+  .sd-row.dropup { box-shadow: inset 0 1px 0 var(--sd-hi); } .sd-row.dropdn { box-shadow: inset 0 -1px 0 var(--sd-hi); }
+  .sd-lpad { height: 36px; }
+  .sd-row.ws .sd-wsn { margin-left: auto; font: 400 11px var(--sd-f); color: var(--sd-t3); }
+  .sd-row.on .sd-wsn { color: rgba(255,255,255,.75); }
+  .sd-row.mq { background: rgba(55,148,238,.25); }
+  .sd-emq { position: absolute; z-index: 3; pointer-events: none; border: 1px solid var(--sd-hi); background: rgba(55,148,238,.14); }
+  .sd-ren { flex: 1; min-width: 0; height: 19px; padding: 0 4px; border: 1px solid var(--sd-hi); border-radius: 2px; background: var(--sd-in); color: #fff; font: 400 12px var(--sd-f); outline: none; -webkit-user-select: text; user-select: text; }
+  .sd-unanch { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #e09a3c; }
+  /* (the classes' icons, a colour for each kind, as Roblox Studio's: groups and services yellow, GUIs blue, lights amber, rigs
+     pink, scripts blue-green, welds violet) */
+  :is(.sd-row, .sd-mi, .sd-tt, .sdq-t) :is(.i-model, .i-folder) { color: #d6b264; }
+  :is(.sd-row, .sd-mi, .sd-tt, .sdq-t) :is(.i-sgui, .i-bgui, .i-screen, .i-tlabel, .i-tbtn, .i-tbox2, .i-frame, .i-image, .i-ibtn, .i-scroll, .i-cgroup, .i-viewport, .i-video, .i-sgsvc) { color: #6fb1ec; }
+  :is(.sd-row, .sd-mi, .sd-tt, .sdq-t) :is(.i-uicorner, .i-uistroke, .i-uigrad, .i-uipad, .i-uiscale, .i-uilist, .i-uigrid, .i-uitable, .i-uipage, .i-uiaspect, .i-uisize, .i-uitsize, .i-uiflex) { color: #9aa7e6; }
+  :is(.sd-row, .sd-mi, .sd-tt, .sdq-t) :is(.i-sun, .i-bulb, .i-spot, .i-surfl, .i-sky, .i-atmo, .i-cloud, .i-fx) { color: #e2bd5b; }
+  :is(.sd-row, .sd-mi, .sd-tt, .sdq-t) :is(.i-rig, .i-rigdps) { color: #d79bc2; }
+  :is(.sd-row, .sd-mi, .sd-tt, .sdq-t) :is(.i-script, .i-lscript, .i-mscript) { color: #6cc5b4; }
+  :is(.sd-row, .sd-mi, .sd-tt, .sdq-t) :is(.i-weld, .i-weldc) { color: #b79be8; }
+  .sd-row.on .sdi:not(.lk) { color: #fff; }
+  /* Properties, in Roblox's groups: a name down the left, its value on the right (a box round it once it's pointed at) */
+  .sd-pb { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 0 10px; }
+  .sdq-t { display: flex; align-items: center; gap: 7px; height: 27px; padding: 0 10px; font: 500 12px var(--sd-f); border-bottom: 1px solid var(--sd-ln); }
+  .sdq-t .sdi { width: 15px; height: 15px; color: #b4b4b4; }
+  .sdq-t small { font: 400 11.5px var(--sd-f); color: var(--sd-t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sdq-c { width: 100%; display: flex; align-items: center; gap: 3px; height: 22px; padding: 0 4px; border: 0; border-bottom: 1px solid #262626; background: #363636; color: #e6e6e6; font: 500 12px var(--sd-f); cursor: pointer; text-align: left; }
+  .sdq-c .sdi { width: 14px; height: 14px; color: var(--sd-t2); }
+  .sdq-c.shut .sdi { rotate: -90deg; }
+  .sdq-c:hover { background: #3d3d3d; }
+  .sdq-r { display: grid; grid-template-columns: minmax(92px, 46%) 1fr; align-items: center; min-height: 23px; border-bottom: 1px solid #333; }
+  .sdq-r:hover { background: #303030; }
+  .sdq-r > span { min-width: 0; padding: 0 6px 0 18px; font: 400 12px var(--sd-f); color: #c9c9c9; border-right: 1px solid #373737; align-self: stretch; display: flex; align-items: center; }
+  .sdq-r > span > u { min-width: 0; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sdq-r > div { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 3px; }
+  .sdq-r b { color: var(--sd-t2); font-weight: 400; }
+  .sdq-ro { padding: 0 5px; font: 400 12px var(--sd-f); color: var(--sd-t3); }
+  .sdq-col, .sdq-mat, .sd-imgb, .sd-ref { flex: 1; min-width: 0; height: 21px; display: flex; align-items: center; gap: 6px; padding: 0 3px 0 4px; border: 1px solid transparent; border-radius: 2px;
+    background: transparent; color: var(--sd-tx); font: 400 12px var(--sd-f); cursor: pointer; text-align: left; }
+  .sdq-col:hover, .sdq-mat:hover, .sd-imgb:hover, .sd-ref:hover { border-color: var(--sd-l3); background: var(--sd-in); }
+  .sdq-col i { width: 13px; height: 13px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(0,0,0,.6); flex: none; }
+  .sdq-mat img { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+  .sdq-col span, .sdq-mat span, .sd-imgb span, .sd-ref span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* (a field that holds a part: lit while a click on one is waited for; the 3D view's pointer a cross then) */
+  .sd-ref.on { border-color: var(--sd-hi); background: var(--sd-sel); color: #fff; }
+  body.sd-want #game-canvas { cursor: crosshair; }
+  .sdq-mat .sdi, .sd-imgb .sdi, .sd-ref .sdi { width: 13px; height: 13px; flex: none; color: var(--sd-t2); }
+  .sd-n, .sd-t { min-width: 0; width: 100%; height: 21px; padding: 0 5px; border-radius: 2px; border: 1px solid transparent; background: transparent; color: var(--sd-tx); font: 400 12px var(--sd-f); outline: none; }
+  .sd-n:hover, .sd-t:hover { border-color: var(--sd-l3); }
+  .sd-n:focus, .sd-t:focus { border-color: var(--sd-hi); background: var(--sd-in); }
+  .sdq-r input[type=color] { width: 26px; height: 15px; margin-left: 4px; padding: 0; border: 1px solid #111; border-radius: 1px; background: none; cursor: pointer; }
+  .sdq-r input[type=color]::-webkit-color-swatch-wrapper, .sd-ci::-webkit-color-swatch-wrapper { padding: 0; }
+  .sdq-r input[type=color]::-webkit-color-swatch, .sd-ci::-webkit-color-swatch { border: 0; border-radius: 0; }
+  .sdq-r .sd-sel { flex: 1; min-width: 0; height: 21px; padding: 0 5px; border-color: transparent; background: transparent; }
+  .sdq-r .sd-sel:hover, .sdq-r .sd-sel.open { border-color: var(--sd-l3); background: var(--sd-in); }
+  .sd-tg { flex: 1; height: 21px; padding: 0 8px; border: 1px solid var(--sd-l3); border-radius: 3px; background: #3a3a3a; color: var(--sd-tx); font: 400 11.5px var(--sd-f); cursor: pointer; }
+  .sd-tg:hover { background: #454545; } .sd-tg:active { background: #333; }
+  .sd-tg.on { background: rgba(55,148,238,.25); border-color: rgba(55,148,238,.7); }
+  .sd-tg.ic { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; font-size: 11px; }
+  .sd-tg.ic .sdi { width: 12px; height: 12px; }
+  .sd-ck { display: flex; align-items: center; gap: 6px; height: 21px; padding: 0 5px; font: 400 12px var(--sd-f); color: var(--sd-t2); cursor: pointer; }
+  .sd-ck input { display: none; }
+  .sd-ck i.mix::after { content: ''; position: absolute; left: 2px; right: 2px; top: 5px; height: 1.6px; background: var(--sd-t2); }
+  .sd-info { margin: 0; padding: 7px 12px 7px 18px; font: 400 11.5px/1.55 var(--sd-f); color: var(--sd-t2); border-bottom: 1px solid #333; }
+  .sd-hint { margin: 9px 12px 0 18px; font: 400 11px/1.5 var(--sd-f); color: var(--sd-t3); }
+  .sd-wide { width: calc(100% - 24px); height: 24px; margin: 7px 12px 0; border: 1px solid var(--sd-l3); border-radius: 3px; background: #3a3a3a; color: var(--sd-tx); font: 400 12px var(--sd-f); cursor: pointer; }
+  .sd-wide:hover { background: #454545; } .sd-wide:active { background: #333; }
+  .sd-wide.no { border-color: rgba(229,100,92,.5); background: rgba(229,100,92,.14); color: #f0a49f; } .sd-wide.no:hover { background: rgba(229,100,92,.24); }
+  .sd-wide .sdi { width: 13px; height: 13px; vertical-align: -2px; margin-right: 6px; color: var(--sd-t2); }
+  .sd-sel-all { -webkit-user-select: text; user-select: text; cursor: text; }
+  /* Toolbox: the shapes and ready-made parts, the starts, the materials */
+  .sd-tbx { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 6px 8px; }
+  .sd-tts { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 1px; }
+  .sd-tt { min-width: 0; display: grid; justify-items: center; align-content: start; gap: 5px; height: 65px; padding: 8px 1px 0; border: 1px solid transparent; border-radius: 3px; background: transparent;
+    color: #c4c4c4; font: 400 11px/1.2 var(--sd-f); cursor: pointer; text-align: center; }
+  .sd-tt span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .sd-tt:hover { background: #383838; border-color: #484848; color: #fff; }
+  .sd-tt:active { background: #323232; }
+  .sd-tt .sdi { width: 21px; height: 21px; color: #bdbdbd; }
+  .sd-tt .sd-dot { width: 14px; height: 14px; }
+  /* menus (Part, Material, Color, File) */
+  .sd-menu { position: absolute; z-index: 1000; min-width: 180px; overflow-y: auto; padding: 4px 0; border-radius: 4px; background: #2d2d2d; border: 1px solid #4b4b4b; box-shadow: 0 8px 24px rgba(0,0,0,.5);
+    display: grid; align-content: start; gap: 0; animation: fadeIn .08s linear; }
+  .sd-menu.wide { width: 320px; }
+  .sd-menu.mats { width: 360px; display: flex; flex-direction: column; overflow: hidden; }
+  .sd-menu .sd-mq2 { margin: 2px 8px 6px; }
+  .sd-mscroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .sd-mats, .sd-imgs, .sd-sw, .sd-upr { padding-left: 8px !important; padding-right: 8px !important; }
+  .sd-tbx .sd-mats { padding-left: 0 !important; padding-right: 0 !important; }
+  .sd-mh { padding: 8px 12px 3px; font: 500 11px var(--sd-f); color: var(--sd-t2); }
+  .sd-tbx .sd-mh { padding: 9px 4px 4px; }
+  .sd-mh small { font: 400 11px var(--sd-f); color: var(--sd-t3); }
+  .sd-mi { display: flex; align-items: center; gap: 9px; height: 25px; padding: 0 12px; border: 0; background: transparent; color: var(--sd-tx); font: 400 12px var(--sd-f); cursor: pointer; text-align: left; white-space: nowrap; }
+  .sd-mi:hover { background: var(--sd-b3); color: #fff; }
+  .sd-mi.no { color: #f0a49f; }
+  .sd-mi .sdi { width: 15px; height: 15px; color: #b4b4b4; }
+  .sd-menu.ctx { min-width: 226px; }
+  .sd-menu.ctx .sd-mi, .sd-menu.objs .sd-mi, .sd-menu.tall .sd-mi { height: 23px; }
+  .sd-mi span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sd-mi small { margin-left: 14px; font: 400 11px var(--sd-f); color: var(--sd-t3); }
+  .sd-mi:disabled { opacity: .38; cursor: default; background: transparent; color: var(--sd-tx); }
+  .sd-mi .sdi.ck { width: 13px; height: 13px; color: var(--sd-hi); }
+  .sd-mi-sp { width: 15px; flex: none; }
+  .sd-msep { height: 1px; margin: 4px 0; background: #444; }
+  .sd-menu.objs { width: 240px; display: flex; flex-direction: column; overflow: hidden; }
+  .sd-menu.imgs { width: 340px; }
+  .sd-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 2px; padding: 2px; }
+  .sd-imgo { position: relative; min-width: 0; display: grid; justify-items: center; gap: 4px; padding: 6px 3px 5px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: #c4c4c4; font: 400 11px var(--sd-f); cursor: pointer; }
+  .sd-imgo:hover { background: #3a3a3a; }
+  .sd-imgo.on { border-color: rgba(55,148,238,.7); background: rgba(55,148,238,.18); }
+  .sd-imgo span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sd-imgo .sd-imgp, .sd-imgo .sd-imgn { width: 36px; height: 36px; }
+  .sd-imgp { fill: #e4e4e4; object-fit: contain; border-radius: 2px; }
+  .sd-imgn { display: block; border-radius: 2px; background: repeating-conic-gradient(rgba(255,255,255,.16) 0 25%, rgba(255,255,255,.05) 0 50%) 0 0 / 10px 10px; }
+  .sd-tdel { position: absolute; top: 2px; right: 2px; width: 15px; height: 15px; display: grid; place-items: center; border-radius: 2px; background: rgba(0,0,0,.55); opacity: 0; }
+  .sd-tdel .sdi { width: 10px; height: 10px; } .sd-imgo:hover .sd-tdel { opacity: .9; } .sd-tdel:hover { background: #a33; }
+  .sd-upr { margin-top: 6px; } .sd-upr .sd-wide { width: 100%; margin: 0; }
+  .sd-imgb .sd-imgp, .sd-imgb .sd-imgn { width: 15px; height: 15px; flex: none; }
+  .sd-ux { flex: none; width: 14px; height: 16px; margin-left: -1px; display: grid; place-items: center; cursor: pointer; color: var(--sd-t2); }
+  .sd-ux .sdi { width: 12px; height: 12px; } .sd-ux.open { rotate: 90deg; } .sd-ux:hover { color: #fff; }
+  .sdq-r.sub > span { padding-left: 30px; color: var(--sd-t2); }
+  .sdq-cv { flex: none; padding-left: 4px; font: 400 11.5px var(--sd-f); color: var(--sd-t2); white-space: nowrap; }
+  .sd-seq { flex: none; width: 24px; height: 13px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+  .sd-adel { flex: none; width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 2px; background: transparent; color: var(--sd-t3); cursor: pointer; }
+  .sd-adel .sdi { width: 10px; height: 10px; } .sd-adel:hover { background: var(--sd-b4); color: #fff; }
+  .sd-aadd { display: flex; gap: 4px; padding: 5px 8px 5px 18px; }
+  .sd-aadd .sd-t, .sd-aadd .sd-sel { border-color: var(--sd-l3); background: var(--sd-in); height: 21px; }
+  .sd-aadd .sd-an { flex: 1.4; } .sd-aadd .sd-aty { flex: 1; min-width: 0; } .sd-aadd .sd-tg { flex: none; display: flex; align-items: center; gap: 3px; padding: 0 7px; }
+  .sd-aadd .sd-tg .sdi { width: 10px; height: 10px; }
+  .sd-tg.sd-aa { display: flex; align-items: center; justify-content: center; gap: 4px; height: 22px; }
+  .sd-tg.sd-aa .sdi { width: 13px; height: 13px; }
+  .sd-horig { display: flex; align-items: center; gap: 8px; margin: 6px 8px 2px; padding: 8px 10px; background: var(--sd-b2); font: 400 12px var(--sd-f); color: var(--sd-t2); }
+  .sd-horig span { flex: 1; min-width: 0; } .sd-horig b { color: var(--sd-tx); font-weight: 500; }
+  .sd-dot { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255,255,255,.4); flex: none; }
+  .sd-mats { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 2px; }
+  .sd-mat { min-width: 0; display: grid; justify-items: center; align-content: start; gap: 4px; padding: 5px 2px 4px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: #c4c4c4; font: 400 10.5px/1.15 var(--sd-f); cursor: pointer; text-align: center; }
+  .sd-mat img { width: 42px; height: 42px; border-radius: 50%; background: rgba(0,0,0,.25); }
   .sd-mat img:not([src]) { visibility: hidden; }
-  .sd-mat:hover { background: rgba(255,255,255,.12); } .sd-mat:active { scale: .94; } .sd-mat.on { border-color: var(--sd-hi); background: rgba(47,182,255,.15); }
-  .sd-sw { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; padding: 2px; }
-  .sd-swb { aspect-ratio: 1; padding: 0; border: 2px solid rgba(255,255,255,.25); border-radius: 6px; cursor: pointer; transition: scale .1s var(--sine); }
-  .sd-swb:hover { scale: 1.12; border-color: #fff; }
-  .sd-cl { display: flex; align-items: center; justify-content: space-between; margin: 8px 4px 2px; font: 700 12px Montserrat, Inter, sans-serif; }
-  .sd-ci { width: 54px; height: 28px; padding: 0; border: 2px solid rgba(255,255,255,.2); border-radius: 6px; background: none; cursor: pointer; }
+  .sd-mat span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .sd-mat:hover { background: #3a3a3a; color: #fff; } .sd-mat.on { border-color: rgba(55,148,238,.7); background: rgba(55,148,238,.18); }
+  .sd-sw { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; padding: 2px; }
+  .sd-swb { aspect-ratio: 1.25; padding: 0; border: 1px solid rgba(0,0,0,.55); border-radius: 2px; cursor: pointer; }
+  .sd-swb:hover { box-shadow: 0 0 0 1px #2d2d2d, 0 0 0 2px #fff; }
+  .sd-cl { display: flex; align-items: center; justify-content: space-between; margin: 8px 9px 4px; font: 400 12px var(--sd-f); }
+  .sd-ci { width: 44px; height: 20px; padding: 0; border: 1px solid #111; border-radius: 2px; background: none; cursor: pointer; }
   /* Output */
-  .sd-oh { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 10px; font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); }
-  .sd-oc { height: 22px; padding: 0 10px; border: 0; border-radius: 5px; background: rgba(255,255,255,.08); color: #fff; font: 700 11px Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sd-oc:hover { background: rgba(255,255,255,.16); }
-  .sd-ol { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 6px; font: 600 12px/1.55 Consolas, "Cascadia Mono", Menlo, monospace; }
+  .sd-oh { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 26px; padding: 0 5px 0 10px; font: 400 11.5px var(--sd-f); color: var(--sd-t3); }
+  .sd-oc { height: 19px; padding: 0 9px; border: 1px solid var(--sd-l3); border-radius: 3px; background: #3a3a3a; color: var(--sd-tx); font: 400 11.5px var(--sd-f); cursor: pointer; }
+  .sd-oc:hover { background: #454545; }
+  .sd-ol { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 6px; font: 400 12px/1.5 Consolas, "Cascadia Mono", Menlo, monospace; -webkit-user-select: text; user-select: text; }
   .sd-oln { display: flex; gap: 10px; }
-  .sd-oln b { flex: none; font-weight: 600; color: rgba(255,255,255,.4); }
-  .sd-oln span { color: rgba(255,255,255,.88); }
-  .sd-oln.ok span { color: rgb(120,240,160); } .sd-oln.warn span { color: rgb(255,214,90); } .sd-oln.err span { color: rgb(255,120,120); }
+  .sd-oln b { flex: none; font-weight: 400; color: #757575; }
+  .sd-oln span { color: #cfcfcf; white-space: pre-wrap; word-break: break-word; min-width: 0; }
+  .sd-oln.ok span { color: #86c99b; } .sd-oln.warn span { color: #f0a35c; } .sd-oln.err span { color: #f27a73; } .sd-oln.info span { color: #7fc4f2; }
+  .sd-oln.sd-lnk { cursor: pointer; } .sd-oln.sd-lnk:hover span { text-decoration: underline; text-underline-offset: 2px; }
+  .sd-oln i { font-style: normal; color: #8a8a8a; }
+  .sd-oln em { font-style: normal; color: #757575; } .sd-oln em::before { content: "  -  "; }
+  /* the script editor (studiocode.js; their ask, 2026-12-22: LocalScript, Script, ModuleScript): over the 3D view, a tab a script */
+  #studio .sc { position: absolute; z-index: 3; display: flex; flex-direction: column; pointer-events: none; }
+  #studio .sc.hidden { display: none; }
+  #studio .sc-pop { position: absolute; z-index: 990; inset: 0; pointer-events: none; } .sc-pop > * { pointer-events: auto; }
+  .sc-tabs { flex: none; display: flex; height: 27px; background: var(--sd-b1); border-bottom: 1px solid var(--sd-ln); overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+  .sc-tabs::-webkit-scrollbar { display: none; }
+  .sc-tab { flex: none; display: flex; align-items: center; gap: 5px; max-width: 200px; padding: 0 6px 0 9px; border: 0; border-right: 1px solid var(--sd-ln); background: transparent; color: var(--sd-t2); font: 400 12px var(--sd-f); cursor: pointer; }
+  .sc-tab .sdi { width: 14px; height: 14px; flex: none; } .sc-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sc-tab:first-child { padding-right: 10px; }
+  .sc-tab:hover { color: var(--sd-tx); background: #2e2e2e; }
+  .sc-tab.on { color: #ededed; background: var(--sd-in); box-shadow: inset 0 1px 0 var(--sd-hi); }
+  .sc-tab.err span { color: #f27a73; }
+  .sc-x { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 2px; font: 400 14px/1 var(--sd-f); color: var(--sd-t3); }
+  .sc-x:hover { background: var(--sd-b4); color: #fff; }
+  .sc-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sd-in); pointer-events: auto; }
+  .sc-body.hidden { display: none; }
+  .sc-host { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  .sc-plain { width: 100%; height: 100%; padding: 8px 10px; border: 0; outline: none; resize: none; background: var(--sd-in); color: #ccc; font: 400 1em/1.45 Consolas, "Cascadia Mono", Menlo, monospace; tab-size: 4; white-space: pre; }
+  .sc-st { flex: none; display: flex; gap: 16px; justify-content: space-between; height: 22px; align-items: center; padding: 0 10px; background: var(--sd-b1); border-top: 1px solid var(--sd-ln); font: 400 11.5px var(--sd-f); color: var(--sd-t3); white-space: pre; overflow: hidden; }
+  .sc-st b { font-weight: 400; color: #f27a73; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+  :is(.sc, .sd-cmd) .CodeMirror { height: 100%; background: var(--sd-in); color: #ccc; font: 400 1em/1.45 Consolas, "Cascadia Mono", Menlo, monospace; -webkit-user-select: text; user-select: text; }
+  :is(.sc, .sd-cmd) .CodeMirror-gutters { background: var(--sd-in); border-right: 1px solid #2f2f2f; }
+  :is(.sc, .sd-cmd) .CodeMirror-linenumber { color: #6d6d6d; padding: 0 6px 0 10px; }
+  :is(.sc, .sd-cmd) .CodeMirror-activeline .CodeMirror-linenumber { color: #cfcfcf; }
+  :is(.sc, .sd-cmd) .CodeMirror-activeline-background { background: #282828; }
+  :is(.sc, .sd-cmd) .CodeMirror-cursor { border-left: 1.5px solid #e6e6e6; }
+  :is(.sc, .sd-cmd) .CodeMirror-selected, :is(.sc, .sd-cmd) .CodeMirror-focused .CodeMirror-selected { background: #264f78; }
+  :is(.sc, .sd-cmd) .CodeMirror-matchingbracket { color: inherit !important; background: #4a4a4a; outline: 1px solid #6a6a6a; }
+  :is(.sc, .sd-cmd) .CodeMirror-nonmatchingbracket { color: #f27a73 !important; }
+  :is(.sc, .sd-cmd) .CodeMirror-foldgutter { width: 1em; } :is(.sc, .sd-cmd) .CodeMirror-foldgutter-open, :is(.sc, .sd-cmd) .CodeMirror-foldgutter-folded { color: #7a7a7a; } :is(.sc, .sd-cmd) .CodeMirror-foldmarker { color: #9cc7ef; text-shadow: none; font-family: inherit; }
+  :is(.sc, .sd-cmd) .cm-matchhighlight { background: #3a3f46; }
+  :is(.sc, .sd-cmd) .cm-keyword, :is(.sc, .sd-cmd) .cm-variable-2 { color: #f86d7c; } :is(.sc, .sd-cmd) .cm-atom, :is(.sc, .sd-cmd) .cm-number { color: #ffc600; } :is(.sc, .sd-cmd) .cm-string { color: #adf195; } :is(.sc, .sd-cmd) .cm-comment { color: #7a7a7a; }
+  :is(.sc, .sd-cmd) .cm-builtin { color: #84d6f7; } :is(.sc, .sd-cmd) .cm-def { color: #fdfbac; } :is(.sc, .sd-cmd) .cm-property { color: #61a1f1; } :is(.sc, .sd-cmd) .cm-operator, :is(.sc, .sd-cmd) .cm-bracket { color: #ccc; }
+  :is(.sc, .sd-cmd) .sc-err { text-decoration: underline wavy #f2544b; text-decoration-skip-ink: none; text-underline-offset: 3px; } :is(.sc, .sd-cmd) .sc-warn { text-decoration: underline wavy #c9962c; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+  .sc-pop .sc-hit { background: #6b5a1e; }
+  .sc-pop .CodeMirror-hints { z-index: 60; max-height: 15em; padding: 2px 0; border: 1px solid #4b4b4b; border-radius: 3px; background: #2d2d2d; box-shadow: 0 8px 24px rgba(0,0,0,.45); font: 400 .93em/1.5 Consolas, "Cascadia Mono", Menlo, monospace; }
+  .sc-pop .CodeMirror-hint { padding: 0 12px 0 8px; color: #d0d0d0; border-radius: 0; } .sc-pop li.CodeMirror-hint-active { background: var(--sd-sel); color: #fff; }
+  .sc-pop .sc-h::before { content: ""; display: inline-block; width: .55em; height: .55em; margin-right: .6em; border-radius: 1px; background: #8a8a8a; }
+  .sc-pop .sc-h.m::before, .sc-pop .sc-h.g::before { background: #c79bf0; } .sc-pop .sc-h.p::before { background: #61a1f1; } .sc-pop .sc-h.e::before { background: #ffc600; } .sc-pop .sc-h.c::before { background: #62bd80; } .sc-pop .sc-h.o::before { background: #e8e8e8; } .sc-pop .sc-h.k::before { background: #f86d7c; }
+  .sc-pal { position: absolute; z-index: 20; top: 6px; left: 50%; width: min(520px, calc(100% - 24px)); margin-left: calc(min(520px, 100% - 24px) / -2); display: flex; flex-direction: column; max-height: 70%; padding: 6px; border: 1px solid #4b4b4b; border-radius: 4px; background: #2d2d2d; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+  .sc-pal input, .sc-find input { height: 23px; padding: 0 8px; border-radius: 3px; border: 1px solid var(--sd-l3); background: var(--sd-in); color: var(--sd-tx); font: 400 12px var(--sd-f); outline: none; }
+  .sc-pal input:focus, .sc-find input:focus { border-color: var(--sd-hi); }
+  .sc-pl { flex: 1; min-height: 0; overflow-y: auto; margin-top: 4px; } .sc-pl:empty { display: none; } .sc-pl > div { padding: 5px 8px; color: var(--sd-t3); }
+  .sc-pl button { width: 100%; height: 23px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 0; border-radius: 2px; background: transparent; color: var(--sd-tx); font: 400 12px var(--sd-f); text-align: left; cursor: pointer; }
+  .sc-pl button:hover { background: #3a3a3a; } .sc-pl button.on { background: var(--sd-sel); color: #fff; }
+  .sc-pl .sdi { width: 14px; height: 14px; flex: none; } .sc-pl span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sc-pl small { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--sd-t3); }
+  .sc-find { position: absolute; z-index: 19; top: 0; right: 14px; display: grid; gap: 5px; padding: 6px; border: 1px solid #4b4b4b; border-top: 0; border-radius: 0 0 4px 4px; background: #2d2d2d; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  .sc-find > div { display: flex; align-items: center; gap: 4px; } .sc-find > .r.hidden { display: none; } .sc-find input { width: 190px; } .sc-find small { width: 62px; font-size: 11px; color: var(--sd-t3); white-space: nowrap; }
+  .sc-find button { min-width: 23px; height: 23px; display: grid; place-items: center; padding: 0 5px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--sd-tx); font: 400 11.5px var(--sd-f); cursor: pointer; }
+  .sc-find button:hover { background: #454545; } .sc-find button.on { background: rgba(55,148,238,.25); border-color: rgba(55,148,238,.7); } .sc-find .r button { border-color: var(--sd-l3); padding: 0 9px; } .sc-find .sdi { width: 12px; height: 12px; }
+  /* the Command Bar (studiocmd.js; their ask, 2026-12-22): along the foot, over the status line, --sd-ch high */
+  #studio .sd-cmd { position: absolute; z-index: 4; left: 0; right: 0; bottom: 22px; height: var(--sd-ch, 0px); box-sizing: border-box; display: flex; border-top: 1px solid var(--sd-ln); background: var(--sd-in); }
+  #studio .sd-cmd.hidden, body.sd-nopanels #studio .sd-cmd { display: none; }
+  .sd-cmd-sz { position: absolute; z-index: 2; left: 0; right: 0; top: -4px; height: 6px; cursor: ns-resize; touch-action: none; } .sd-cmd-sz:hover { background: rgba(55,148,238,.6); }
+  .sd-cmd-g { position: relative; flex: none; width: 11px; border-right: 1px solid var(--sd-ln); background: var(--sd-b1); cursor: ns-resize; touch-action: none; }
+  .sd-cmd-g::after { content: ""; position: absolute; left: 4px; top: 50%; width: 3px; height: 15px; margin-top: -8px; background: radial-gradient(circle at 1.5px 1.5px, #8a8a8a 1.2px, transparent 1.6px) 0 0 / 3px 6px; }
+  .sd-cmd .sc-host { min-width: 0; }
+  .sd-cmd-ph { position: absolute; z-index: 4; left: 0; top: 4px; font: 400 1em/1.45 Consolas, "Cascadia Mono", Menlo, monospace; color: #757575; white-space: pre; pointer-events: none; }
+  .sd-cmd-ph b { display: inline-block; width: 2.4em; margin-right: 1.6em; text-align: right; font-weight: 400; color: #6d6d6d; } .sd-cmd-ph.hidden { display: none; }
+  .sd-cmd .CodeMirror:not(.CodeMirror-focused) .CodeMirror-activeline-background { background: transparent; }
+  .sd-cmd-bt { flex: none; display: flex; align-items: flex-start; gap: 3px; padding: 6px 8px 0 6px; border-left: 1px solid #2a2a2a; background: var(--sd-b1); }
+  .sd-cmd-bt button { height: 25px; min-width: 27px; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--sd-t2); font: 500 12px var(--sd-f); cursor: pointer; }
+  .sd-cmd-bt button:hover, .sd-cmd-bt button.on { background: var(--sd-b3); color: #fff; } .sd-cmd-bt button.hidden { display: none; } .sd-cmd-bt .sdi { width: 15px; height: 15px; }
+  .sd-cmd-bt button.run { margin-left: 3px; padding: 0 12px 0 8px; background: #2a7fd4; color: #fff; } .sd-cmd-bt button.run:hover { background: #3a90e6; } .sd-cmd-bt button.run:active { background: #2470bd; }
+  .sd-cmd-bt button.stop { color: #f27a73; }
+  .sd-cmd-pop { position: absolute; z-index: 61; right: 8px; bottom: calc(100% + 5px); width: min(460px, calc(100vw - 24px)); max-height: 330px; display: flex; flex-direction: column; border: 1px solid #5a5a5a; border-radius: 4px; background: #2d2d2d; box-shadow: 0 8px 24px rgba(0,0,0,.5); outline: none; }
+  .sd-cmd-tb { flex: none; display: flex; border-bottom: 1px solid var(--sd-ln); background: var(--sd-b1); border-radius: 4px 4px 0 0; }
+  .sd-cmd-tb button { height: 27px; padding: 0 14px; border: 0; border-right: 1px solid var(--sd-ln); background: transparent; color: var(--sd-t2); font: 400 12px var(--sd-f); cursor: pointer; }
+  .sd-cmd-tb button:hover { color: var(--sd-tx); } .sd-cmd-tb button.on { color: #ededed; background: #2d2d2d; box-shadow: inset 0 1px 0 var(--sd-hi); } .sd-cmd-tb i { font-style: normal; color: var(--sd-t3); }
+  .sd-cmd-l { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0; } .sd-cmd-l p { margin: 0; padding: 8px 12px; font: 400 12px/1.5 var(--sd-f); color: var(--sd-t3); }
+  .sd-cmd-r { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; cursor: pointer; } .sd-cmd-r:hover { background: #3a3a3a; } .sd-cmd-r.on { background: var(--sd-sel); }
+  .sd-cmd-r span { flex: 1; min-width: 0; display: grid; font: 400 12px/1.5 Consolas, "Cascadia Mono", Menlo, monospace; } .sd-cmd-r b, .sd-cmd-r small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: #d6d6d6; }
+  .sd-cmd-r small { font-size: 11px; color: #8f8f8f; } .sd-cmd-r.on small { color: #bcd3ea; } .sd-cmd-r.nm b { font: 500 12px/1.5 var(--sd-f); color: #fff; }
+  .sd-cmd-r button { flex: none; width: 24px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--sd-t2); cursor: pointer; } .sd-cmd-r button:hover { background: rgba(255,255,255,.12); color: #fff; } .sd-cmd-r button.on { color: #6db3f5; } .sd-cmd-r .sdi { width: 13px; height: 13px; }
+  .sd-cmd-pop .sd-tick { flex: none; padding: 7px 12px; border-top: 1px solid var(--sd-ln); font: 400 11.5px var(--sd-f); color: var(--sd-t2); }
   /* Team Create: who's editing, and the chat */
-  .sd-tml { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: grid; align-content: start; gap: 3px; }
-  .sd-tmr { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 4px; border: 0; border-radius: 8px; background: rgba(255,255,255,.05); color: #fff; text-align: left;
-    box-shadow: inset 3px 0 0 var(--wc); cursor: pointer; animation: atPop .25s var(--back); }
+  .sd-tml { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0; display: grid; align-content: start; gap: 0; }
+  .sd-tmr { display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 10px 0 8px; border: 0; background: transparent; color: var(--sd-tx); text-align: left; box-shadow: inset 2px 0 0 var(--wc); cursor: pointer; }
   .sd-tmr.me { cursor: default; }
-  .sd-tmr:hover:not(.me) { background: rgba(255,255,255,.1); }
-  .sd-tmr img { width: 32px; height: 32px; border-radius: 50%; background: rgba(40,44,56,1); border: 2px solid var(--wc); }
-  .sd-tmr span { flex: 1; min-width: 0; display: grid; }
-  .sd-tmr b { font: 800 12.5px Montserrat, Inter, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sd-tmr small { font: 600 10.5px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.5); }
-  .sd-tmr .sdi { width: 16px; height: 16px; color: rgba(255,255,255,.5); }
+  .sd-tmr:hover:not(.me) { background: #363636; }
+  .sd-tmr img { width: 26px; height: 26px; border-radius: 50%; background: var(--sd-b2); border: 1.5px solid var(--wc); }
+  .sd-tmr span { flex: 1; min-width: 0; display: grid; gap: 1px; }
+  .sd-tmr b { font: 500 12px var(--sd-f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sd-tmr small { font: 400 11px var(--sd-f); color: var(--sd-t3); }
+  .sd-tmr .sdi { width: 14px; height: 14px; color: var(--sd-t3); }
   .sd-chat { flex: none; display: flex; flex-direction: column; height: 50%; min-height: 90px; border-top: 1px solid var(--sd-ln); }
-  .sd-chh { flex: none; padding: 5px 10px 0; font: 800 10.5px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.5); text-transform: uppercase; letter-spacing: .05em; }
-  .sd-cl2 { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px; font: 600 12px/1.45 Montserrat, Inter, sans-serif; }
-  .sd-cm { animation: sdIn .2s var(--sine); }
-  .sd-cm b { color: var(--wc); font-weight: 800; margin-right: 5px; }
-  .sd-cm span { color: rgba(255,255,255,.9); word-break: break-word; }
-  .sd-ci2 { flex: none; margin: 4px 6px 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 2px solid rgba(255,255,255,.1); background: rgba(14,16,22,.8); color: #fff;
-    font: 600 12px Montserrat, Inter, sans-serif; outline: none; }
+  .sd-chh { flex: none; padding: 6px 10px 0; font: 500 11px var(--sd-f); color: var(--sd-t2); }
+  .sd-cl2 { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px; font: 400 12px/1.45 var(--sd-f); }
+  .sd-cm b { color: var(--wc); font-weight: 500; margin-right: 5px; }
+  .sd-cm span { color: var(--sd-tx); word-break: break-word; }
+  .sd-ci2 { flex: none; margin: 4px 6px 6px; height: 24px; padding: 0 8px; border-radius: 3px; border: 1px solid var(--sd-l3); background: var(--sd-in); color: var(--sd-tx); font: 400 12px var(--sd-f); outline: none; }
   .sd-ci2:focus { border-color: var(--sd-hi); }
   /* the status line */
-  .sd-stat { position: absolute; left: 0; right: 0; bottom: 0; height: 24px; display: flex; align-items: center; gap: 18px; padding: 0 12px; background: rgba(14,16,22,.98);
-    border-top: 1px solid var(--sd-ln); font: 600 11px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.7); white-space: nowrap; overflow: hidden; }
-  .sd-sv { color: rgb(120,240,160); } .sd-sv.busy { color: rgb(255,214,90); }
-  .sd-keys { margin-left: auto; color: rgba(255,255,255,.42); overflow: hidden; text-overflow: ellipsis; }
+  .sd-stat { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; display: flex; align-items: center; gap: 18px; padding: 0 10px; background: var(--sd-b0);
+    border-top: 1px solid var(--sd-ln); font: 400 11.5px var(--sd-f); color: var(--sd-t2); white-space: nowrap; overflow: hidden; }
+  .sd-sv { display: flex; align-items: center; gap: 6px; } .sd-sv::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--sd-ok); } .sd-sv.busy::before { background: var(--sd-yl); }
+  .sd-keys { margin-left: auto; color: #757575; overflow: hidden; text-overflow: ellipsis; }
   .sd-tags { position: absolute; inset: 0; overflow: hidden; }
-  .sd-tag { position: absolute; left: 0; top: 0; padding: 2px 8px; border-radius: 999px; background: var(--wc); color: #fff; font: 800 12px Montserrat, Inter, sans-serif; text-shadow: var(--outline);
-    white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
-  .sd-tag.sel { padding: 1px 6px; font-size: 10px; opacity: .9; }
-  .sd-mq { position: absolute; border: 2px solid rgba(47,182,255,.95); background: rgba(47,182,255,.15); border-radius: 2px; }
+  .sd-tag { position: absolute; left: 0; top: 0; padding: 1px 6px; border-radius: 2px; background: var(--wc); color: #fff; font: 500 11.5px var(--sd-f); text-shadow: 0 1px 1px rgba(0,0,0,.35); white-space: nowrap; }
+  .sd-tag.sel { padding: 0 5px; font-size: 10.5px; opacity: .9; }
+  /* lines round the GUI objects, the Decals selected in the 3D view, and their handles (studioobj.js draw) */
+  .sd-gsv { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; overflow: hidden; }
+  .sd-gsv .on { stroke: #2fa4ff; stroke-width: 1.5; } .sd-gsv .ov { stroke: #9fd6ff; stroke-width: 1; }
+  .sd-gsv .fc { stroke: #2fa4ff; stroke-width: 2; fill: rgba(47,164,255,.22); }
+  .sd-gsv .hd { fill: #fff; stroke: #1b7fd0; stroke-width: 1; }
+  .sd-gsv .sn { stroke: #ff4fa3; stroke-width: 1; }
+  .sd-mq { position: absolute; border: 1px solid var(--sd-hi); background: rgba(55,148,238,.14); }
   .sd-mq.hidden { display: none; }
-  .sd-test { position: absolute; left: 50%; top: 12px; translate: -50% 0; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; border-radius: 999px;
-    background: rgba(14,16,24,.9); border: 2px solid rgba(255,214,90,.7); box-shadow: var(--glow); font: 800 14px Montserrat, Inter, sans-serif; animation: atPop .3s var(--back); }
+  /* something to tell (studioui.js note: the game's own big red one is in the HUD, which the Studio hides): over the 3D view's foot */
+  .sd-note { position: absolute; z-index: 950; left: calc(var(--sd-lw, 0px) + (100% - var(--sd-lw, 0px) - var(--sd-rw, 0px)) / 2); bottom: calc(var(--sd-bh, 0px) + var(--sd-ch, 0px) + 36px); translate: -50% 0; max-width: 60%; padding: 6px 12px; border-radius: 3px;
+    background: #252525; border: 1px solid #4b4b4b; box-shadow: 0 4px 14px rgba(0,0,0,.4); color: #e6e6e6; font: 400 12.5px/1.4 var(--sd-f); opacity: 0; transition: opacity .15s linear; }
+  .sd-note.on { opacity: 1; } .sd-note.err { border-color: rgba(229,100,92,.75); }
+  body.sd-nopanels .sd-note { left: 50%; bottom: 36px; }
+  .sd-test { position: absolute; left: 50%; top: 10px; translate: -50% 0; display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 11px; border-radius: 4px;
+    background: rgba(37,37,37,.94); border: 1px solid #505050; box-shadow: 0 4px 14px rgba(0,0,0,.35); font: 400 12.5px var(--sd-f); }
   .sd-test.hidden { display: none; }
-  .sd-test span { display: flex; align-items: center; gap: 6px; color: rgb(255,214,90); }
-  .sd-test button { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 2px solid var(--line); border-radius: 999px; background: rgb(232,46,62); color: #fff;
-    font: 800 13px Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sd-test button small { opacity: .75; font-size: 10px; }
+  .sd-test span { display: flex; align-items: center; gap: 6px; color: var(--sd-tx); } .sd-test span .sdi { width: 14px; height: 14px; color: var(--sd-ok); }
+  .sd-test button { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 8px; border: 0; border-radius: 3px; background: #b9403a; color: #fff; font: 500 12px var(--sd-f); cursor: pointer; }
+  .sd-test button:hover { background: #cb4a43; } .sd-test button .sdi { width: 12px; height: 12px; }
+  .sd-test button small { opacity: .8; font-size: 11px; font-weight: 400; }
   /* the map's history (their ask, 2026-12-17): newest first, who and when */
-  .sd-hl { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px; }
-  .sd-he { display: flex; gap: 10px; padding: 7px 6px; border-radius: 6px; }
-  .sd-he + .sd-he { border-top: 1px solid rgba(255,255,255,.05); }
-  .sd-he > i { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: rgba(255,255,255,.5); }
-  .sd-he.edit > i { background: rgb(47,182,255); } .sd-he.pub > i { background: rgb(65,214,122); box-shadow: 0 0 6px rgb(65,214,122); }
-  .sd-he.unpub > i { background: rgb(232,46,62); } .sd-he.new > i { background: rgb(255,214,90); }
-  .sd-he.restore > i { background: rgb(192,132,252); box-shadow: 0 0 6px rgb(192,132,252); } .sd-he.orig > i { background: #fff; box-shadow: 0 0 6px rgba(255,255,255,.8); }
+  .sd-hl { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 8px; }
+  .sd-he { display: flex; gap: 10px; padding: 7px 4px; }
+  .sd-he + .sd-he { border-top: 1px solid #383838; }
+  .sd-he > i { flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: #8a8a8a; }
+  .sd-he.edit > i { background: var(--sd-hi); } .sd-he.pub > i { background: var(--sd-ok); } .sd-he.unpub > i { background: var(--sd-red); } .sd-he.new > i { background: var(--sd-yl); }
+  .sd-he.restore > i { background: #a987e0; } .sd-he.orig > i { background: #fff; }
   .sd-he > div { flex: 1; min-width: 0; }
   /* Restore (their ask, 2026-12-21: "I want the history restoreable"): the map back as it was then */
-  .sd-hr { flex: none; align-self: center; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 2px solid rgba(255,255,255,.14); border-radius: 6px;
-    background: rgba(255,255,255,.06); color: rgba(255,255,255,.85); font: 800 11px Montserrat, Inter, sans-serif; cursor: pointer; opacity: .7; transition: opacity .12s var(--sine), background .12s var(--sine); }
-  .sd-hr .sdi { width: 13px; height: 13px; }
-  .sd-he:hover .sd-hr { opacity: 1; }
-  .sd-hr:hover { background: rgba(85,255,127,.25); border-color: rgba(85,255,127,.6); color: #fff; }
-  .sd-hw { font: 600 12px/1.4 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.9); }
-  .sd-hw b { font-weight: 800; color: #fff; }
-  .sd-ht { margin-top: 1px; font: 600 10px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.45); }
-  .sd-hn { padding: 16px 8px; text-align: center; font: 600 12px Montserrat, Inter, sans-serif; color: rgba(255,255,255,.55); }
-  .sd-hf { flex: none; padding: 6px 12px 9px; border-top: 1px solid rgba(255,255,255,.06); font: 600 10px/1.4 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.4); }
+  .sd-hr { flex: none; align-self: center; display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--sd-l3); border-radius: 3px; background: #3a3a3a; color: var(--sd-tx); font: 400 11.5px var(--sd-f); cursor: pointer; }
+  .sd-hr .sdi { width: 12px; height: 12px; color: var(--sd-t2); }
+  .sd-hr:hover { background: #454545; }
+  .sd-hw { font: 400 12px/1.4 var(--sd-f); color: var(--sd-tx); }
+  .sd-hw b { font-weight: 500; color: #fff; }
+  .sd-ht { margin-top: 1px; font: 400 11px var(--sd-f); color: var(--sd-t3); }
+  .sd-hn { padding: 14px 10px; text-align: center; font: 400 12px/1.45 var(--sd-f); color: var(--sd-t3); }
+  .sd-hf { flex: none; padding: 7px 12px 9px; border-top: 1px solid #383838; font: 400 11px/1.45 var(--sd-f); color: var(--sd-t3); }
   /* a Rotate drag's angle, by the pointer */
-  .sd-tip { position: absolute; z-index: 3; padding: 3px 9px; border-radius: 999px; background: rgba(14,16,24,.92); border: 2px solid rgba(47,182,255,.8); font: 800 13px Montserrat, Inter, sans-serif; }
+  .sd-tip { position: absolute; z-index: 3; padding: 2px 7px; border-radius: 3px; background: #252525; border: 1px solid #505050; font: 400 12px var(--sd-f); }
   .sd-tip.hidden { display: none; }
-  /* on a touch screen (their answer, 2026-12-17): the fly stick (the game's look), round buttons for the keys (the game's .t-b
-     look), the panels out of the way when you want the room */
+  /* on a touch screen (their answer, 2026-12-17): the fly stick (the game's look), round buttons for the keys, the panels out
+     of the way when you want the room */
   #studio .sd-stick { position: absolute; inset: 0; }
-  .sd-tpad { display: none; position: absolute; right: calc(var(--sd-rw, 0px) + 12px); bottom: calc(var(--sd-bh, 0px) + 36px); grid-template-columns: repeat(2, 64px); gap: 10px; z-index: 5;
-    transition: right .2s var(--sine), bottom .2s var(--sine); }
+  .sd-tpad { display: none; position: absolute; right: calc(var(--sd-rw, 0px) + 12px); bottom: calc(var(--sd-bh, 0px) + var(--sd-ch, 0px) + 36px); grid-template-columns: repeat(2, 60px); gap: 10px; z-index: 5; }
   body.sd-touch .sd-tpad { display: grid; }
   body.sd-nopanels .sd-tpad { right: 12px; bottom: 36px; }
-  .sd-tb { width: 64px; height: 64px; display: grid; place-items: center; align-content: center; gap: 1px; padding: 0; border-radius: 50%; border: 2px solid rgb(195,195,195);
-    background: rgba(60,60,60,.5); color: #fff; font: 700 10px Montserrat, Inter, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none;
-    -webkit-tap-highlight-color: transparent; transition: background .08s var(--sine), scale .08s var(--sine); }
-  .sd-tb .sdi { width: 24px; height: 24px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
-  .sd-tb.on { background: rgba(47,182,255,.45); border-color: rgba(47,182,255,.95); }
-  .sd-tb:active { scale: .92; }
-  .sd-ask { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: rgba(0,0,0,.35); animation: fadeIn .15s var(--sine); }
-  .sd-ask.out { animation: fadeOut .15s var(--sine) forwards; }
-  .sd-askb { width: 420px; padding: 18px 20px; border-radius: 10px; background: rgba(30,32,40,.96); border: 2px solid var(--line); box-shadow: var(--glow); animation: atPop .3s var(--back); }
-  .sd-askt { font: 700 16px/1.45 Montserrat, Inter, sans-serif; color: #fff; }
-  .sd-askr { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
-  .sd-ab { height: 40px; border-radius: 8px; border: 2px solid rgba(255,255,255,.8); background: transparent; color: #fff; font: 700 14px Montserrat, Inter, sans-serif; cursor: pointer; }
-  .sd-ab.go { background: rgba(255,255,255,.92); color: #111; } .sd-ab.go.no { background: rgb(232,46,62); color: #fff; border-color: rgb(232,46,62); }
-  .sd-ab:active { scale: .96; }
+  .sd-tb { width: 60px; height: 60px; display: grid; place-items: center; align-content: center; gap: 2px; padding: 0; border-radius: 50%; border: 1px solid #7a7a7a;
+    background: rgba(43,43,43,.72); color: #ececec; font: 400 10.5px var(--sd-f); touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  .sd-tb .sdi { width: 21px; height: 21px; }
+  .sd-tb.on { background: rgba(55,148,238,.55); border-color: var(--sd-hi); }
+  .sd-tb:active { background: rgba(77,77,77,.85); }
+  .sd-ask { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: rgba(0,0,0,.45); animation: fadeIn .1s linear; }
+  .sd-ask.out { animation: fadeOut .12s linear forwards; }
+  .sd-askb { width: 400px; max-width: calc(100vw - 32px); padding: 18px 18px 14px; border-radius: 5px; background: #2d2d2d; border: 1px solid #4b4b4b; box-shadow: 0 12px 34px rgba(0,0,0,.5); }
+  .sd-askt { font: 400 13px/1.5 var(--sd-f, Inter, sans-serif); color: #e2e2e2; }
+  .sd-askr { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .sd-ab { height: 27px; min-width: 78px; padding: 0 14px; border-radius: 3px; border: 1px solid #555; background: #3a3a3a; color: #e2e2e2; font: 400 12.5px var(--sd-f, Inter, sans-serif); cursor: pointer; }
+  .sd-ab:hover { background: #464646; }
+  .sd-ab.go { background: #2a7fd4; border-color: transparent; color: #fff; font-weight: 500; } .sd-ab.go:hover { background: #3a8ee2; }
+  .sd-ab.go.no { background: #b9403a; } .sd-ab.go.no:hover { background: #cb4a43; }
+  /* (loading: an editor's, not the game's jumping letters) */
+  body.sd-page #loading { background: #1e1e1e; }
+  body.sd-page #loading .t { font: 500 20px var(--sd-f); letter-spacing: 0; color: #e4e4e4; text-shadow: none; animation: none; }
+  body.sd-page #loading .t span { animation: none; }
+  body.sd-page #loading.out .t { animation: none; }
+  body.sd-page #loading .lb { height: 2px; border-radius: 0; background: #3b3b3b; animation: none; }
+  body.sd-page #loading .lb i { background: #3794ee; }
+  body.sd-page #loading .s { font: 400 12px var(--sd-f); color: #8a8a8a; animation: none; }
   /* the Studio's page (/studio): what's wrong if it can't open (not logged in, not an admin, the map gone, the link down) */
-  #sd-gate { position: fixed; inset: 0; z-index: 2147482000; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 30%, rgba(40,48,70,1), rgba(10,12,18,1)); color: #fff; }
+  #sd-gate { position: fixed; inset: 0; z-index: 2147482000; display: grid; place-items: center; background: #1e1e1e; color: #dadada; }
   #sd-gate.hidden { display: none; }
-  .sdg-b { width: 440px; padding: 26px 28px; border-radius: 12px; background: rgba(30,32,40,.96); border: 2px solid var(--line); box-shadow: var(--glow); text-align: center; animation: atPop .3s var(--back); }
-  .sdg-b h2 { margin: 0 0 8px; font: 800 24px Montserrat, Inter, sans-serif; text-shadow: var(--outline); }
-  .sdg-b p { margin: 0 0 18px; font: 600 14px/1.5 Montserrat, Inter, sans-serif; color: rgba(255,255,255,.75); }
-  .sdg-b a { display: inline-flex; align-items: center; height: 40px; padding: 0 20px; border: 2px solid var(--line); border-radius: 8px; background: rgb(46,190,96); color: #fff;
-    font: 800 14px Montserrat, Inter, sans-serif; text-shadow: var(--outline); text-decoration: none; }
-  .sdg-b .sdg-spin { width: 34px; height: 34px; margin: 4px auto 14px; border-radius: 50%; border: 4px solid rgba(255,255,255,.15); border-top-color: rgb(85,255,127); animation: sdSpin .8s linear infinite; }
+  .sdg-b { width: 400px; max-width: calc(100vw - 32px); padding: 26px 28px; border-radius: 5px; background: #2b2b2b; border: 1px solid #3f3f3f; text-align: center; }
+  .sdg-b h2 { margin: 0 0 8px; font: 600 17px var(--sd-f); }
+  .sdg-b p { margin: 0 0 18px; font: 400 13px/1.55 var(--sd-f); color: #a9a9a9; }
+  .sdg-b a { display: inline-flex; align-items: center; height: 30px; padding: 0 16px; border-radius: 3px; background: #2a7fd4; color: #fff; font: 500 13px var(--sd-f); text-decoration: none; }
+  .sdg-b a:hover { background: #3a8ee2; }
+  .sdg-b .sdg-spin { width: 26px; height: 26px; margin: 2px auto 14px; border-radius: 50%; border: 2.5px solid #474747; border-top-color: var(--sd-hi); animation: sdSpin .8s linear infinite; }
   @keyframes sdSpin { to { rotate: 360deg; } }
+  /* (the lists of its dropdowns: dropdown.js, below) */
+  body.in-studio:not(.sd-testing) .dd-list { padding: 3px 0; border-radius: 4px; border: 1px solid #4b4b4b; background: #2d2d2d; box-shadow: 0 8px 24px rgba(0,0,0,.5); backdrop-filter: none; color: #dadada; font: 400 12px var(--sd-f); text-shadow: none; transition: none; }
+  body.in-studio:not(.sd-testing) .dd-o { height: 24px; padding: 0 9px 0 10px; border-radius: 0; }
+  body.in-studio:not(.sd-testing) .dd-o.hi { background: #404040; }
+  body.in-studio:not(.sd-testing) .dd-o.on { color: #fff; } body.in-studio:not(.sd-testing) .dd-o .dd-ck { width: 13px; height: 13px; color: #3794ee; filter: none; }
+  body.in-studio:not(.sd-testing) .dd-g { font: 500 11px var(--sd-f); letter-spacing: 0; text-transform: none; }
+  #studio .dd-btn:active:not(:disabled) { scale: 1; } #studio .dd-btn .dd-ar { width: 8px; height: 5px; color: #a9a9a9; transition: none; }
   /* ===== dropdowns (dropdown.js; their ask, 2026-12-17): ours, not the browser's. The button keeps the select's own
      classes (its look where it is), our arrow turning over when it's open; the list their panel, white rows, the one
      picked green with a tick, Sine Out in 0.14 s ===== */
@@ -2756,6 +2876,7 @@
 </style>
 </head>
 <body>
+<script>/* (the Map Studio's page: its own plain look from the first frame, studiopage.js) */ if (/^\/studio\/?$/.test(location.pathname)) document.body.classList.add('sd-page');</script>
 <!-- (the level star's blue, for every star on the page: progress.js badgeHtml) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="lv-g" x1="0" y1="0" x2="0" y2="1">
   <!-- (bright as their picture's, 2026-12-16, sampled from it: aqua on top, a vivid blue under the middle) -->
@@ -2955,8 +3076,12 @@
 <script src="game/sounds_data.js"></script>
 <script src="game/audio.js"></script>
 <script src="game/matlib.js"></script>
+<script src="game/lighting.js"></script>
+<script src="game/postfx.js"></script>
 <script src="game/world.js"></script>
 <script src="game/instances.js"></script>
+<script src="game/view3d.js"></script>
+<script src="game/guis.js"></script>
 <script src="game/maps.js"></script>
 <script src="game/ragdoll.js"></script>
 <script src="game/effects.js"></script>
@@ -2994,11 +3119,17 @@
 <script src="game/profile.js"></script>
 <script src="game/mapfiles.js"></script>
 <script src="game/mapstore.js"></script>
+<script src="game/rbx_game.js"></script>
 <script src="game/studio.js"></script>
 <script src="game/physics.js"></script>
 <script src="game/rigs.js"></script>
+<script src="game/welds.js"></script>
+<script src="game/studioobj.js"></script>
 <script src="game/studiodock.js"></script>
 <script src="game/studioui.js"></script>
+<script src="game/studiocode.js"></script>
+<script src="game/rbx_edit.js"></script>
+<script src="game/studiocmd.js"></script>
 <script src="game/studiopage.js"></script>
 <script src="game/spectate.js"></script>
 <script src="game/ffa.js"></script>

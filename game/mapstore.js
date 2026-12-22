@@ -72,6 +72,9 @@ const MapStore = {
     for (const g of MAPS.arenas.slice()) if (g.custom && !this.list.some(e => e.id === g.id)) this.uninstall(g.id);
     for (const id of CMAP_PLACES) if (MAPS[id].custom && !this.list.some(e => e.id === id)) this.uninstall(id);
     this.saveIds();
+    // (the map open in the Studio: published just now, or taken back)
+    const live = !!Studio.id && this.list.some(e => e.id === Studio.id);
+    if (Studio.on && live !== Studio.live) { Studio.live = live; Studio.dirty = true; }
     if (m && m.by && Account.isAdmin()) {
       const e = m.pub && this.list.find(x => x.id === m.pub);
       if (e) UI.toast(`${m.by} published ${e.name}.`);
@@ -123,11 +126,12 @@ const MapStore = {
     if (!b || !Array.isArray(d.boxes)) return null;
     const st = (Array.isArray(d.starts) ? d.starts : []).find(s => s && Number.isFinite(s.x) && Number.isFinite(s.z));
     return Object.assign({}, b, {
-      boxes: d.boxes, theme: Object.assign({}, b.theme, d.theme || {}), open: true,
+      boxes: d.boxes, ids: Array.isArray(d.ids) ? d.ids : null, cams: Array.isArray(d.cams) ? d.cams : null, theme: Object.assign({}, b.theme, d.theme || {}), open: true,
       size: Array.isArray(d.size) && d.size.length === 2 ? [+d.size[0] || b.size[0], +d.size[1] || b.size[1]] : b.size,
       spawn: st ? { x: st.x, y: +st.y || 0, z: st.z, yaw: +st.yaw || 0 } : b.spawn,
       custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.id,
-      ui: Array.isArray(d.ui) ? d.ui : null, rigs: Array.isArray(d.rigs) ? d.rigs : null, studio: null, file: false
+      ui: Array.isArray(d.ui) ? d.ui : null, rigs: Array.isArray(d.rigs) ? d.rigs : null, light: d.light && typeof d.light === 'object' ? d.light : null, studio: null, file: false,
+      tree: d.tree && typeof d.tree === 'object' ? d.tree : null, start: d.start && typeof d.start === 'object' ? d.start : null          // (its scripts and what they go by: rbx_game.js)
     });
   },
   /** a place published or put back: if you're in it, its parts change round you (the lobby's queues and screens, the
@@ -143,12 +147,13 @@ const MapStore = {
     const a = list(sp.a), b = list(sp.b), c = list(sp.c), y = list(sp.d);
     if (!a.length || !b.length) return null;
     const ffa = list(sp.ffa);
-    const out = { id: d.id, name: String(d.name || d.id).slice(0, 24), size: [+d.size[0] || 80, +d.size[1] || 80], boxes: d.boxes,
+    const out = { id: d.id, name: String(d.name || d.id).slice(0, 24), size: [+d.size[0] || 80, +d.size[1] || 80], boxes: d.boxes, ids: Array.isArray(d.ids) ? d.ids : null, cams: Array.isArray(d.cams) ? d.cams : null,
       theme: Object.assign({ skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' }, d.theme || {}),
       spawns: { a, b, ffa: ffa.length ? ffa : a.concat(b) }, exits: Array.isArray(d.exits) ? d.exits : [],
       waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.base || null,
       open: !!d.open,      // (a Studio map has no edge of its own: its builders' Invisible Walls are it. world.js load)
-      ui: Array.isArray(d.ui) ? d.ui : null, rigs: Array.isArray(d.rigs) ? d.rigs : null,
+      ui: Array.isArray(d.ui) ? d.ui : null, rigs: Array.isArray(d.rigs) ? d.rigs : null, light: d.light && typeof d.light === 'object' ? d.light : null,
+      tree: d.tree && typeof d.tree === 'object' ? d.tree : null, start: d.start && typeof d.start === 'object' ? d.start : null,          // (its scripts: rbx_game.js)
       pcam: d.pcam && typeof d.pcam === 'object' ? d.pcam : null };          // (the Studio's camera as it was published: its picture's, ui.js)     // (its ScreenGuis, its Rigs: instances.js, rigs.js)
     if (c.length) out.spawns.c = c;
     if (y.length) out.spawns.d = y;          // (yellow: a fourth side's start, from the Map Studio)

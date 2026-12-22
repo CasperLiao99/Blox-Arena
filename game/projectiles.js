@@ -28,6 +28,7 @@ const PROJ_MEET = { rocket: 14, arrow: 16, dagger: 10 };
 const PROJ_STUCK = 2;                // (s) an arrow or a dagger stays stuck in a wall this long
 // the streak behind an arrow and a dagger: length, width, colour, opacity
 const PROJ_TRAIL = { arrow: [3.2, 0.05, 0xffffff, 0.62], dagger: [1.6, 0.04, 0xeef3ff, 0.6] };
+const _pm = new THREE.Matrix4();
 const _pa = new THREE.Vector3(), _pb = new THREE.Vector3(), _pc = new THREE.Vector3(), _pd = new THREE.Vector3(), _pe = new THREE.Vector3();
 const _pq = new THREE.Quaternion(), _pcol = new THREE.Color(), _pf = new THREE.Vector3();
 const PROJ_FWD = new THREE.Vector3(0, 0, -1);
@@ -204,6 +205,10 @@ const Proj = {
       if (p.stuck > 0) {
         p.stuck -= dt;
         if (p.stuck < 0.3) p.mesh.scale.setScalar(Math.max(0.01, p.stuck / 0.3));
+        if (p.on) {              // (in a part that isn't Anchored: hitWall)
+          if (!p.on.b.grp.parent) p.stuck = 0;
+          p.on.b.grp.updateMatrix(); _pm.multiplyMatrices(p.on.b.grp.matrix, p.on.m).decompose(p.mesh.position, p.mesh.quaternion, _pc);
+        }
         if (p.stuck <= 0) this.drop(p, i);
         continue;
       }
@@ -313,6 +318,12 @@ const Proj = {
     p.landed = true;                           // (seen where it really is now: it's where it hit)
     if (p.trail) p.trail.visible = false;
     this.draw(p, 0);
+    // (in a part that isn't Anchored: it knocks it, and goes with it. Their ask, 2026-12-22)
+    const at = _pa.copy(p.pos).addScaledVector(hit.dir, -0.4), t = World.surface(at, hit.dir, 0.8, _pb), b = t >= 0 && World.hitCol && World.hitCol.body;
+    if (!b) return;
+    b.grp.updateMatrix(); p.mesh.updateMatrix();
+    p.on = { b, m: new THREE.Matrix4().copy(b.grp.matrix).invert().multiply(p.mesh.matrix) };
+    Physics.hit(b, at.addScaledVector(hit.dir, t), hit.dir, Physics.force(p.def, p.mult));
   },
 
   /** the rocket goes off: fire, smoke, and the blast (Combat.detonate, a grenade's: everyone in it is thrown,

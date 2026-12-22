@@ -52,6 +52,7 @@ const SD_SWATCH = ['#ffffff', '#eef0f3', '#c4cad2', '#7b8592', '#2f3540', '#1114
 const SD_STUD = 2;                // studs a unit
 const sdStud = u => Math.round(u * SD_STUD * 1000) / 1000;
 /** the Move step's ▼ list, in studs (Roblox Studio's own is 1 stud) */
+const SD_VIEW_TOP = 106, SD_VIEW_FOOT = 22;          // the ribbon's foot and the status line's height (index.html: .sdk): viewRect
 const SD_SNAPS = [0, 0.2, 0.5, 1, 2, 4, 8];
 /** the Rotate tool's steps, in degrees (0: any angle); Roblox Studio's own is 15 */
 const SD_TURNS = [0, 1, 5, 15, 30, 45, 90];
@@ -101,12 +102,15 @@ const SD_INSERT = {
   // (Roblox's ThumbnailCamera (their ask, 2026-12-21: "or add new thumbnail camera class for creator to use"): where the
   // map's picture is taken from (Create's card, the vote's), looking along its Front. Put where the camera is now, facing
   // the way it does; never drawn in the game, nothing collides with it)
-  tcam: { n: 'ThumbnailCamera', g: 'Map', ic: 'tcam', v: [0.5, 0.36, 0.6, '#2b2f38', 'smooth', false, 0], p: { cn: 'ThumbnailCamera', cs: 0 } }
+  // (a Camera (their ask, 2026-12-22: "add new instance "Camera" class which can work with ViewportFrame or Thumbnail camera
+  // like roblox studio"): one named ThumbnailCamera is that, as Roblox's; any can be a ViewportFrame's CurrentCamera: view3d.js)
+  cam: { n: 'Camera', g: 'Map', ic: 'cam', v: V3_CAM, p: { cn: 'Camera', cs: 0 } },
+  tcam: { n: 'ThumbnailCamera', g: 'Map', ic: 'tcam', v: V3_CAM, p: { cn: 'Camera', cs: 0 } }
 };
 /** the ClassNames a part can have (sdWithProps keeps no other): a Part (none), a RangeDoor, a QueuePad, a QueueScreen; and
     each one's own properties (qm GameMode, qt Team, qs its QueueScreen's ScreenId; qi a screen's ScreenId, qf its Face,
     qb its Background, qc its Text, qa its Accent ('' the pad's team's), qg 0: no grid) */
-const SD_CLASSES = { RangeDoor: [], QueuePad: ['qm', 'qt', 'qs'], QueueScreen: ['qi', 'qf', 'qb', 'qc', 'qa', 'qg'], ThumbnailCamera: ['fov'] };
+const SD_CLASSES = { RangeDoor: [], QueuePad: ['qm', 'qt', 'qs'], QueueScreen: ['qi', 'qf', 'qb', 'qc', 'qa', 'qg'], Camera: ['fov'] };
 const SD_CLASS_KEYS = ['qm', 'qt', 'qs', 'qi', 'qf', 'qb', 'qc', 'qa', 'qg', 'fov'];
 /** a part's shape as the Studio names it: block, ball, cyl, wedge (a ramp) or cw */
 const sdShape = v => (sdIsPart(v) ? (v[12] && v[12].s) || (v[9] ? 'wedge' : 'block') : null);
@@ -170,7 +174,8 @@ const sdIsPart = v => Array.isArray(v);
 /* Models and Folders (their ask, 2026-12-21: "add folder model", Roblox Studio's): { g: 'm' a Model | 'f' a Folder, n: its
    Name, p?: what it's in }. A part says what it's in with its properties' p, a start with its own p (none: the Workspace).
    A Model moves, scales (evenly, as Roblox's) and turns as one, and a click on any of its parts in the 3D view selects it
-   (Alt: just the part); a Folder only keeps things together. Neither reaches the game: Publish leaves them out */
+   (Alt: just the part); a Folder only keeps things together. Neither reaches the game (Publish leaves them out) unless the map has
+   scripts, which go by them (instances.js instTree). k: the objects straight in it, a Script's first */
 const sdIsGroup = v => !!v && !Array.isArray(v) && (v.g === 'm' || v.g === 'f');
 const sdIsStart = v => !!v && !Array.isArray(v) && typeof v.sp === 'string';
 /* Rigs (their ask, 2026-12-21: "add Rig like roblox studio Rig but in this studio's rig ... two types of Rig one is DPS rig
@@ -178,8 +183,15 @@ const sdIsStart = v => !!v && !Array.isArray(v) && typeof v.sp === 'string';
    feet), yaw, n?: its Name, dn?: the name over its head, hp? / mhp?: its Health / MaxHealth (a number, or 'inf'), c?: [skin,
    shirt, pants], rs?: seconds till it stands again once it's down (0: never), p?: what it's in }. In the game: rigs.js */
 const sdIsRig = v => !!v && !Array.isArray(v) && (v.rg === 'd' || v.rg === 'n');
-/* the StarterGui (their ask, 2026-12-21: "add every UI roblox studio have"): one item, { u: 'sgui', k: its ScreenGuis } */
-const sdIsUi = v => !!v && !Array.isArray(v) && v.u === 'sgui';
+/* a service, as Roblox Studio's Explorer has them: the StarterGui (their ask, 2026-12-21: "add every UI roblox studio have"),
+   Lighting (their ask, 2026-12-22: "make the lighting settings the same as roblox studio"): one item each, { u: its key, its
+   properties, k: what's in it } (instances.js's schema, t: svc). A map without one of them has it here all the same (Studio
+   .fillSvcs: an id of its own, SD_SVC_ID), kept from its first change on */
+const sdIsSvc = v => !!v && !Array.isArray(v) && typeof v.u === 'string';
+const SD_SVC_ID = u => 'svc' + u;
+const sdSvcName = v => INST_K.svcs[v.u] || v.u;
+/** can it have objects in it: a part, a service, and (their ask, 2026-12-22: scripts) a Model, a Folder, a rig */
+const sdHolds = v => sdIsPart(v) || sdIsSvc(v) || sdIsGroup(v) || sdIsRig(v);
 /** a thing with a spot of its own (it moves and turns, it doesn't scale): a start or a rig */
 const sdIsSpot = v => sdIsStart(v) || sdIsRig(v);
 /** the rigs' own: a DPS Rig as the one in their video (lilac, Health "inf"), a Rig as Roblox's Rig Builder's
@@ -201,21 +213,23 @@ function sdWithParent(v, pid) {
   return n;
 }
 const SD_GROUPS = { m: { n: 'Model', ic: 'model' }, f: { n: 'Folder', ic: 'folder' } };
-/* a map's Lighting (their ask, 2026-12-21: "make anything editable"): what world.js load() reads of a map's theme, each
-   with its kind (col: a colour, num: lo..hi, studs: a length in units shown in studs, bool) and what it is when the map
-   doesn't say (world.js's own). The server's sdMeta checks the same (SD_THEME there) */
+/* a map's own settings (their ask, 2026-12-21: "make anything editable"), in its theme, each with its kind (col: a colour,
+   num: lo..hi, studs: a length in units shown in studs, bool) and what it is when the map doesn't say. The Workspace's
+   Properties show them; old: a map's light from before Lighting was a service with Roblox's own properties (their ask,
+   2026-12-22: "I dont want the Map's settings in the lighting's properties"), kept, not shown: lighting.js ofTheme makes
+   Lighting's out of them. The server's sdMeta checks the same (SD_THEME there) */
 const SD_THEME = {
   skyTop: { n: 'Sky Top', k: 'col', d: '#4a86d8' },
   skyHorizon: { n: 'Sky Horizon', k: 'col', d: '#dbe8f5' },
   ground: { n: 'Baseplate', k: 'col', d: '#bfc2c0' },
-  clouds: { n: 'Clouds', k: 'bool', d: true },
-  fog: { n: 'Fog Color', k: 'col', d: '' },
-  fogNear: { n: 'Fog Start', k: 'studs', lo: 0, hi: 2000, d: 80 },
-  fogFar: { n: 'Fog End', k: 'studs', lo: 10, hi: 4000, d: 210 },
-  sun: { n: 'Sun Brightness', k: 'num', lo: 0, hi: 6, d: 2 },
-  hemi: { n: 'Ambient', k: 'num', lo: 0, hi: 3, d: 0.55 },
-  hemiSky: { n: 'Ambient Sky', k: 'col', d: '#d6e6ff' },
-  hemiGround: { n: 'Ambient Ground', k: 'col', d: '#c6c4bf' },
+  clouds: { n: 'Default Clouds', k: 'bool', d: true },
+  fog: { old: 1, k: 'col', d: '' },
+  fogNear: { old: 1, k: 'studs', lo: 0, hi: 2000, d: 80 },
+  fogFar: { old: 1, k: 'studs', lo: 10, hi: 4000, d: 210 },
+  sun: { old: 1, k: 'num', lo: 0, hi: 6, d: 2 },
+  hemi: { old: 1, k: 'num', lo: 0, hi: 3, d: 0.55 },
+  hemiSky: { old: 1, k: 'col', d: '#d6e6ff' },
+  hemiGround: { old: 1, k: 'col', d: '#c6c4bf' },
   roofShadow: { n: 'Roof Shadows', k: 'bool', d: false }
 };
 /** a theme with only what the Studio edits (sunDir and the rest a built-in map has are kept too) */
@@ -233,6 +247,8 @@ function sdThemeOf(th) {
 }
 const sdNewId = () => Math.random().toString(36).slice(2, 8) + (Studio.idN++).toString(36);
 const sdR = v => Math.round(v * 1000) / 1000;
+/** the lengths in a part's objects that a Model's Scale makes bigger with it (Roblox's does): their properties, by class */
+const SD_SCALES = { BillboardGui: ['sz', 'off'], PointLight: ['rg'], SpotLight: ['rg'], SurfaceLight: ['rg'], Attachment: ['pos'], Weld: ['c0', 'c1'] };
 /** an angle in degrees as a part keeps it: -180 up to 180, to a thousandth (the server's sdDeg is the same) */
 const sdDeg = n => { let a = ((n % 360) + 360) % 360; if (a > 180) a -= 360; a = Math.round(a * 1000) / 1000; return a === -180 ? 180 : a || 0; };
 /** a part's Orientation ([x, y, z] degrees), or null: not turned */
@@ -274,6 +290,24 @@ function sdWithProps(v, patch) {
   if (pr.fov === 70) delete pr.fov;          // (a ThumbnailCamera's FieldOfView: Roblox's 70 the default)
   n[12] = pr;
   return sdPack(n);
+}
+/** a part, a Model, a Folder or a Rig (a copy) with the Tags and Attributes of m, none where it has none */
+function sdWithMarks(v, m) {
+  const k = instMarks(m, {});
+  if (sdIsPart(v)) return sdWithProps(v, { tags: k.tags, attrs: k.attrs });
+  return instMarks(k, Object.assign({}, v));
+}
+/** a big change's ops as the server takes them: 2000 at most and 1 MB a message (server.js sdOps, SD_MSG); more than that and it had
+    none of them, without a word. Most changes: one piece */
+function sdPieces(ops) {
+  const out = [[]];
+  let n = 0;
+  for (const op of ops) {
+    const s = JSON.stringify(op), l = s.length + (s.match(/[^\x00-\x7f]/g) || []).length * 2;          // (in bytes)
+    if (out[out.length - 1].length >= 1500 || (n + l > 400000 && n)) { out.push([]); n = 0; }
+    out[out.length - 1].push(op); n += l;
+  }
+  return out;
 }
 /** a part (a copy) with Orientation o (degrees): none kept while it's 0, 0, 0 */
 function sdWithOri(v, o) {
@@ -382,6 +416,7 @@ const Studio = {
   pend: [],               // your changes not back from the server yet: [{ seq, ops }]
   view: new Map(),        // what you see: doc, yours on top
   seq: 0, idN: 1, rev: 0, saved: true,
+  edits: 0,               // how often the view has changed: yours or anyone's (rbx_edit.js: is a command's copy of the map still right?)
   sel: [],                // your selection (ids)
   tool: 'select', snap: 0.5, turnSnap: 15, speed: 1, local: false,
   autoAlign: true,        // (their ask, 2026-12-21: a part dragged in the 3D view rests on what's under the pointer; off: it slides at its own height)
@@ -415,6 +450,7 @@ const Studio = {
     addEventListener('pointercancel', e => this.up(e));
     this.loadSnaps();
     StudioUI.init();
+    SdObj.init();                         // (what's in a part and on the screen, worked in the 3D view: studioobj.js)
   },
   /** a snap step set (f: 'turn' or 'snap'; SD_SNAPBOX): a number (0: off, the box's own kept), or the tick (on) */
   setSnap(f, n, on) {
@@ -515,8 +551,17 @@ const Studio = {
       for (const k of ['n', 'dn', 'hp', 'mhp', 'c', 'rs']) if (r[k] !== undefined) o[k] = r[k];
       items.push([sdNewId(), o]);
     }
-    if (Array.isArray(map.ui) && map.ui.length) { const k = instPackList(map.ui, 'sgui'); if (k.length) items.push([sdNewId(), { u: 'sgui', k }]); }
-    // (its lighting as it is: the fog, the sun, the light from the sky, all of it editable now: Lighting, their ask 2026-12-21)
+    if (Array.isArray(map.ui) && map.ui.length) { const k = instPackList(map.ui, 'sgui'); if (k.length) items.push([SD_SVC_ID('sgui'), { u: 'sgui', k }]); }
+    // (its Lighting; a map without one: what its theme says, fillSvcs)
+    if (map.light) items.push([SD_SVC_ID('light'), INST_K.svc(Object.assign({}, map.light, { u: 'light' }), true)]);
+    // (its services, with their scripts: instances.js instTree)
+    for (const x of map.tree && Array.isArray(map.tree.s) ? map.tree.s : []) { const n = INST_K.svc(x, true); if (n) items.push([SD_SVC_ID(n.u), n]); }
+    // (its Gravity, its walk and jump: with no scripts they come on their own)
+    if (map.start) for (const [u, keys] of [['ws', ['gv']], ['splayer', ['ws', 'jh']]]) {
+      const had = items.find(([id]) => id === SD_SVC_ID(u)), o = { u };
+      for (const k of keys) if (map.start[k] !== undefined) o[k] = map.start[k];
+      if (!had && Object.keys(o).length > 1) items.push([SD_SVC_ID(u), INST_K.svc(o, true)]);
+    }
     const th = Object.assign({ skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' }, map.theme);
     return { base, meta: { name: map.name, theme: sdThemeOf(th) }, items };
   },
@@ -532,6 +577,7 @@ const Studio = {
       add({ sp: 'a', x, y: 0, z: -h + 5, yaw: Math.PI });
       add({ sp: 'b', x, y: 0, z: h - 5, yaw: 0 });
     }
+    items.push([SD_SVC_ID('light'), { u: 'light' }]);          // (its Lighting: every property at its default, instances.js)
     return { base: null, meta: { name, theme: { skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' } }, items };
   },
   onOpen(m) {
@@ -540,12 +586,14 @@ const Studio = {
     this.id = m.id; this.base = m.base || null; this.live = !!m.live; this.rev = m.rev | 0;
     this.doc = new Map(Array.isArray(m.items) ? m.items : []);
     this.metaDoc = m.meta; this.meta = m.meta;
-    this.pend = []; this.view = new Map(this.doc); this.sel = []; this.hist = []; this.fut = []; this.saved = true;
+    SdCode.leave(); RbxEdit.close();
+    this.pend = []; this.view = this.fillSvcs(new Map(this.doc)); this.sel = []; this.hist = []; this.fut = []; this.saved = true;
     StudioUI.setHist(m.log, m.made);
     this.me = m.me || '#3d8bff';
     for (const w of this.who.values()) this.dropWho(w);
     this.who.clear();
     if (!this.on) this.enter(); else { this.loadWorld(); StudioUI.renderRibbon(); }
+    setTimeout(() => { if (this.on) Physics.load(); }, 1500);      // (what loose parts are worked out with: there by the time Play is pressed)
     for (const w of m.who || []) if (w.id !== Net.id) this.addWho(w);
     StudioUI.render(); StudioUI.renderWho();
     if (this.who.size) Chat.system(`Editing with ${[...this.who.values()].map(w => w.name).join(', ')}.`);
@@ -571,13 +619,14 @@ const Studio = {
       if (op[0] === 'a') this.doc.set(op[1], op[2]);
       else if (op[0] === 's') { if (this.doc.has(op[1])) this.doc.set(op[1], op[2]); }
       else if (op[0] === 'd') this.doc.delete(op[1]);
+      else if (op[0] === 'k') { const n = this.doc.has(op[1]) && INST_K.set(this.doc.get(op[1]), op[2], op[3], op[4]); if (n) this.doc.set(op[1], n); }
       else if (op[0] === 'm') meta = op[1];
     }
     if (meta) this.metaDoc = meta;
     this.rev = m.rev | 0;
     if (m.by === Net.id) this.pend = this.pend.filter(p => p.seq !== m.seq);
     if (m.ops && m.ops.length) this.saved = false;
-    this.refreshView(!!meta);
+    this.refreshView(!!meta, m.ops && m.ops.every(op => op[0] === 'k'));
   },
   /** someone restored the map to how it was at a point in its history (their ask, 2026-12-21: "I want the history
       restoreable"): the whole map as the server has it now. Undo can't reach back past it (restoring again can) */
@@ -587,7 +636,7 @@ const Studio = {
     this.doc = new Map(Array.isArray(m.items) ? m.items : []);
     this.metaDoc = m.meta; this.meta = m.meta; this.rev = m.rev | 0;
     this.pend = []; this.hist = []; this.fut = []; this.obj = null;
-    this.view = new Map(this.doc);
+    this.view = this.fillSvcs(new Map(this.doc));
     this.sel = this.sel.filter(id => this.view.has(id));
     this.saved = false;
     this.loadWorld();
@@ -596,16 +645,56 @@ const Studio = {
     StudioUI.flash(was ? `${m.by || 'Someone'} put the map back to the game's own ${was.name}.` : `${m.by || 'Someone'} restored the map to how it was ${m.when ? sduWhen(m.when) : 'earlier'}.`, 'warn');
   },
   /** the view again: the server's map, your changes still on their way laid on top */
-  refreshView(metaChanged) {
+  refreshView(metaChanged, srcOnly) {
     const v = new Map(this.doc);
     let meta = this.metaDoc;
     for (const p of this.pend) meta = this.applyOps(v, p.ops) || meta;
     const oldTheme = this.meta && JSON.stringify(this.meta.theme);
-    this.view = v; this.meta = meta;
+    this.view = v; this.meta = meta; this.edits++;
+    this.fillSvcs(v);
     this.sel = this.sel.filter(id => v.has(id));
     if (metaChanged && JSON.stringify(meta.theme) !== oldTheme) this.loadWorld();
-    else this.dirty = true;
+    else if (!srcOnly) this.dirty = true;          // (a script's text: nothing in the 3D view to draw again)
+    if (srcOnly) { SdCode.sync(); StudioUI.renderProps(); return; }
     StudioUI.render();
+  },
+  /** every service there is, in the view v: one the map hasn't is put in it as it'd be (Lighting: what the map's old settings
+      made of it), under its own id. It's the map's from its first change on (put) */
+  fillSvcs(v) {
+    const have = new Set();
+    for (const [id, x] of v) {
+      if (sdIsSvc(x)) have.add(x.u);
+      // (a ThumbnailCamera from before Cameras (2026-12-22): a Camera of that Name)
+      else if (sdIsPart(x) && x[12] && x[12].cn === 'ThumbnailCamera') v.set(id, sdWithName(sdWithProps(x, { cn: 'Camera', fov: x[12].fov }), 'ThumbnailCamera'));
+    }
+    this.bare = new Set();
+    for (const u of Object.keys(INST_K.svcs)) {
+      if (have.has(u)) continue;
+      v.set(SD_SVC_ID(u), u === 'light' ? INST_K.svc(Object.assign({ u }, Lighting.ofTheme(this.meta && this.meta.theme)), true) : { u });
+      this.bare.add(SD_SVC_ID(u));
+    }
+    return v;
+  },
+  /** the service u ('sgui', 'light'): [its id, it] */
+  svc(u) { const own = this.view.get(SD_SVC_ID(u)); if (own && own.u === u) return [SD_SVC_ID(u), own]; for (const [id, v] of this.view) if (sdIsSvc(v) && v.u === u) return [id, v]; return null; },
+  /** a script's Source (at path in item id) as it's typed: only that sent, so what someone else does to the rest of the same service
+      stays; not on the Undo list (the script editor has its own: studiocode.js) */
+  setSrc(id, path, text, st, on) { this.commit([['k', id, path, 'src', text, on]], st ? 1 : 0); },          // (on: the version it was typed on: server.js sdTyped)
+  /** what an Undo puts back, with every script that's still there as it's written now: Undo isn't for what's typed in them. One that a
+      command wrote (rbx_edit.js), nothing typed in it since: as it was before. was: what's taken back */
+  keepSrc(v, now, was) {
+    const has = l => (l || []).some(o => INST_SCRIPTS.includes(o.c) || has(o.k));
+    if (!v || !now || !sdHolds(v) || !has(Inst.kids(v))) return v;
+    const srcs = x => { const m = new Map(), walk = l => { for (const o of l || []) { if (INST_SCRIPTS.includes(o.c)) m.set(o.i, o.src); walk(o.k); } }; if (x && sdHolds(x)) walk(Inst.kids(x)); return m; };
+    const src = srcs(now), did = srcs(was), n = JSON.parse(JSON.stringify(v));
+    const put = l => { for (const o of l || []) { if (INST_SCRIPTS.includes(o.c) && src.has(o.i)) { const s = src.get(o.i); if (!did.has(o.i) || did.get(o.i) !== s) { if (s === undefined) delete o.src; else o.src = s; } } put(o.k); } };
+    put(Inst.kids(n));
+    return n;
+  },
+  /** the service selected (just it, no object in it), as an object Properties can show: { kid, v, id }; else null */
+  svcNow() {
+    const id = this.sel.length === 1 && !this.objNow() ? this.sel[0] : null, v = id && this.view.get(id);
+    return sdIsSvc(v) ? { kid: Object.assign({}, v, { c: sdSvcName(v), i: id }), v, id, svc: true } : null;
   },
   applyOps(map, ops) {
     let meta = null;
@@ -613,6 +702,7 @@ const Studio = {
       if (op[0] === 'a') map.set(op[1], op[2]);
       else if (op[0] === 's') { if (map.has(op[1])) map.set(op[1], op[2]); }
       else if (op[0] === 'd') map.delete(op[1]);
+      else if (op[0] === 'k') { const n = map.has(op[1]) && INST_K.set(map.get(op[1]), op[2], op[3], op[4]); if (n) map.set(op[1], n); }
       else if (op[0] === 'm') {
         // (a Lighting field set to null: back to the game's own, so it's taken out)
         const th = Object.assign({}, (meta || this.meta).theme, op[1].theme || {});
@@ -626,13 +716,12 @@ const Studio = {
       Undo-able change; a drag's stream as it moves is none, its end is one) */
   commit(ops, st) {
     if (!ops.length) return;
-    const seq = ++this.seq;
-    this.pend.push({ seq, ops });
     const meta = this.applyOps(this.view, ops);
-    this.saved = false;
-    Net.send({ t: 'sd_op', seq, ops, st: st || 0 });
-    if (meta) { const th = JSON.stringify(this.meta.theme) !== JSON.stringify(meta.theme); this.meta = meta; if (th) this.loadWorld(); }
+    this.saved = false; this.edits++;
+    sdPieces(ops).forEach((l, i) => { const seq = ++this.seq; this.pend.push({ seq, ops: l }); Net.send({ t: 'sd_op', seq, ops: l, st: i ? 0 : st || 0 }); });
+    if (meta) { const th = JSON.stringify(this.meta.theme) !== JSON.stringify(meta.theme); this.meta = meta; if (th) { for (const id of this.bare) this.view.delete(id); this.fillSvcs(this.view); this.loadWorld(); } }
     this.sel = this.sel.filter(id => this.view.has(id));
+    if (ops.every(op => op[0] === 'k')) { StudioUI.renderProps(); return; }
     this.dirty = true;
     StudioUI.render();
   },
@@ -640,11 +729,13 @@ const Studio = {
       quiet: no step in the history, a drag's stream put back as it was) */
   put(changes, opts) {
     const o = opts || {}, ops = [], before = [];
+    // (a part joined to others by a Weld takes them along; a Weld changed puts its Part1 where it says: welds.js)
+    if (!o.noHist && !o.quiet) changes = Welds.follow(changes, this.view, o.before);
     for (const [id, v] of changes) {
       const was = this.view.has(id) ? this.view.get(id) : null;
       before.push([id, o.before && o.before.has(id) ? o.before.get(id) : was]);
       if (v === null) { if (was !== null) ops.push(['d', id]); }
-      else ops.push([was !== null ? 's' : 'a', id, v]);
+      else ops.push([was !== null && !sdIsSvc(v) ? 's' : 'a', id, v]);          // (a service: the map may not have had it yet)
     }
     if (!o.noHist) { this.hist.push({ before, after: changes.slice() }); if (this.hist.length > 120) this.hist.shift(); this.fut = []; }
     this.commit(ops, o.quiet ? 0 : 1);
@@ -659,19 +750,26 @@ const Studio = {
   undo() {
     const e = this.hist.pop();
     if (!e) { UI.toast('Nothing to undo.'); return; }
-    if (e.mb) this.commit([['m', e.mb]], 1); else this.put(e.before.filter(([id, v]) => v !== null || this.view.has(id)), { noHist: true });
+    if (e.mb) this.commit([['m', e.mb]], 1); else { const did = new Map(e.after); this.put(e.before.filter(([id, v]) => v !== null || this.view.has(id)).map(([id, v]) => [id, this.keepSrc(v, this.view.get(id), did.get(id))]), { noHist: true }); }
     this.fut.push(e);
     Sfx.play('click', 0.4);
   },
   redo() {
     const e = this.fut.pop();
     if (!e) { UI.toast('Nothing to redo.'); return; }
-    if (e.ma) this.commit([['m', e.ma]], 1); else this.put(e.after, { noHist: true });
+    if (e.ma) this.commit([['m', e.ma]], 1); else { const did = new Map(e.before); this.put(e.after.map(([id, v]) => [id, this.keepSrc(v, this.view.get(id), did.get(id))]), { noHist: true }); }
     this.hist.push(e);
     Sfx.play('click', 0.4);
   },
 
   // ---------------------------------------------------------------- in and out
+  /** the 3D view between the panels, in layout pixels: { x, y, w, h } (index.html: the ribbon's foot, .sdk's top; the status line;
+      the docks' sizes, studiodock.js) */
+  viewRect() {
+    const z = UI.scale || 1, W = innerWidth / z, H = innerHeight / z, st = document.body.style, n = k => (StudioUI.panelsHidden ? 0 : parseFloat(st.getPropertyValue(k)) || 0);
+    const l = n('--sd-lw'), r = n('--sd-rw'), b = n('--sd-bh') + n('--sd-ch');          // (--sd-ch: the Command Bar's, studiocmd.js)
+    return { x: l, y: SD_VIEW_TOP, w: Math.max(1, W - l - r), h: Math.max(1, H - SD_VIEW_TOP - SD_VIEW_FOOT - b) };
+  },
   enter() {
     UI.cover();
     Menus.clearUi();
@@ -692,6 +790,7 @@ const Studio = {
     this.giz = this.makeGizmo();
     World.scene.add(this.giz);
     this.tLetGo();
+    SdObj.reset();
     StudioUI.enter();
     StudioPage.opened();
   },
@@ -699,9 +798,12 @@ const Studio = {
   leave(quiet, why) {
     if (!this.on) return;
     if (this.testing) this.stopTest(true);
+    this.wantPart(null);
+    SdCode.leave(); SdCmd.leave();
     if (!quiet) Net.send({ t: 'sd_close' });
     this.on = false; this.id = null; this.drag = null;
     this.tLetGo();
+    SdObj.off(); SdObj.reset();
     for (const w of this.who.values()) this.dropWho(w);
     this.who.clear();
     if (this.giz) { World.scene.remove(this.giz); this.giz = null; }
@@ -732,21 +834,23 @@ const Studio = {
   },
   /** the map as the game plays it (World.load, a test, Publish): the parts in order, the starts by side */
   def() {
-    const boxes = [], sp = { a: [], b: [], c: [], d: [], ffa: [] }, rigs = [], ui = [];
-    for (const v of this.view.values()) {
-      if (sdIsPart(v)) boxes.push(v);
+    const boxes = [], ids = [], sp = { a: [], b: [], c: [], d: [], ffa: [] }, rigs = [], rigIds = [], ui = [];
+    let light = null, start = null;
+    for (const [id, v] of this.view) {
+      if (sdIsPart(v)) { boxes.push(v); ids.push(id); }
       else if (sdIsStart(v)) sp[v.sp === 'f' ? 'ffa' : v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw });
-      else if (sdIsRig(v)) rigs.push(Object.assign({ t: v.rg }, v));
-      else if (sdIsUi(v) && v.k) ui.push(...v.k);
+      else if (sdIsRig(v)) { rigs.push(Object.assign({ t: v.rg }, v)); rigIds.push(id); }
+      else if (sdIsSvc(v)) { if (v.u === 'sgui') ui.push(...(v.k || [])); else if (v.u === 'light') light = v; else if (v.u === 'splayer' && (v.ws !== undefined || v.jh !== undefined)) start = Object.assign(start || {}, { ws: v.ws, jh: v.jh }); else if (v.u === 'ws' && v.gv !== undefined) start = Object.assign(start || {}, { gv: v.gv }); }
     }
+    const tree = instTree(this.view, ids, [], rigIds);          // (null: no scripts in it)
     const m = this.meta;
-    return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, boxes, pcam: m.pcam || null, spawns: { a: sp.a, b: sp.b, c: sp.c, d: sp.d, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]], rigs, ui };
+    return { id: this.id, name: m.name, size: this.extent(), open: true, theme: m.theme, light, boxes, ids, pcam: m.pcam || null, spawns: { a: sp.a, b: sp.b, c: sp.c, d: sp.d, ffa: sp.ffa.length ? sp.ffa : sp.a.concat(sp.b) }, exits: [], waypoints: [[0, 0]], rigs, ui, tree, start };
   },
   loadWorld() {
     const d = this.def();
     World.load(d);
     Inst.setScreen(d.ui);
-    this.lastBoxes = d.boxes;
+    this.lastBoxes = d.boxes; this.litNow = JSON.stringify(d.light);
     this.overlay = new THREE.Group();
     World.mapGroup.add(this.overlay);
     this.dirty = true; this.buildT = 0;
@@ -757,8 +861,13 @@ const Studio = {
     const lifted = this.drag && this.drag.lift ? this.drag.lift : null;
     const boxes = [];
     for (const [id, v] of this.view) if (sdIsPart(v) && !(lifted && lifted.has(id))) boxes.push(v);
+    const d = this.def(), lit = JSON.stringify(d.light);
+    if (lit !== this.litNow) { this.litNow = lit; Lighting.set(d); }
+    // (a Workspace Camera moved: what the ViewportFrames that see by it show)
+    const cams = JSON.stringify(boxes.filter(isCam));
+    if (cams !== this.camsNow) { if (this.camsNow !== undefined) { View3D.stale(); for (const e of Inst.tex.values()) { e.draw(); e.tex.needsUpdate = true; } Inst.screenDirty = true; } this.camsNow = cams; }
     World.setBoxes(boxes, false);
-    Inst.setScreen(this.def().ui);
+    Inst.setScreen(d.ui);
     this.drawOverlays();
   },
   clearOverlays() {
@@ -810,14 +919,14 @@ const Studio = {
       const pos = [];
       for (const id of ids) {
         const v = val(id);
-        if (!v || sdIsUi(v)) continue;
+        if (!v || sdIsSvc(v)) continue;
         // (a Model or a Folder: one box round all that's in it, as Roblox Studio's)
         let c;
         if (sdIsGroup(v)) {
-          const bx = this.boxOf(this.leaves([id]), vals);
+          // (a Model's turned as its pivot is, as Roblox's: its PrimaryPart, or as the Model's been turned)
+          const q = v.g === 'm' ? this.pivotTurn(id, vals) : new THREE.Quaternion(), bx = this.boxIn(this.leaves([id]), q, vals);
           if (!bx) continue;
-          const lo = bx.lo, hi = bx.hi;
-          c = SD_CORNERS.map(([i, j, k]) => [i < 0 ? lo.x : hi.x, j < 0 ? lo.y : hi.y, k < 0 ? lo.z : hi.z]);
+          c = SD_CORNERS.map(([i, j, k]) => new THREE.Vector3(i * bx.half.x, j * bx.half.y, k * bx.half.z).applyQuaternion(q).add(bx.c).toArray());
         } else c = this.cornerList(v, 0);
         for (const [a, b] of EDGES) pos.push(...c[a], ...c[b]);
       }
@@ -828,16 +937,41 @@ const Studio = {
     // (what the pointer's on, thinner and paler, as Roblox Studio's hover; then yours, thicker)
     if (this.hover && !this.sel.includes(this.hover) && this.view.has(this.hover)) boxLines([this.hover], '#9fe0ff', 2, 0.9);
     boxLines(this.sel, '#2fb6ff', 3.2);
-    // (each ThumbnailCamera: what it sees, as lines out from it to a 16:9 frame, yellow; the selected one brighter)
+    // (the PrimaryPart of a Model that's selected: its own lines, thin and yellow, a dot in its middle: the Model's pivot)
+    for (const id of this.sel) {
+      const pp = this.primaryOf(id);
+      if (!pp) continue;
+      boxLines([pp], '#ffd84a', 1.6, 0.9);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10), new THREE.MeshBasicMaterial({ color: '#ffd84a', depthTest: false, transparent: true })), v = val(pp);
+      dot.userData.own = true; dot.position.set(v[0], v[1], v[2]); dot.renderOrder = 998;
+      g.add(dot);
+    }
+    // (welds (their ask, 2026-12-22): a line from the one part's middle to the other's. The one selected, those of the parts
+    // selected; Show Welds: all of them)
+    const wsel = new Set(this.objList().map(o => o.id + '/' + o.path.join('/'))), its = new Set(this.obj ? [] : this.leaves());
+    for (const { id, k } of Welds.all(this.view)) {
+      const a = val(k.p0), b = val(k.p1), on = wsel.has(id + '/' + k.i);
+      if (!sdIsPart(a) || !sdIsPart(b) || !(on || this.showWelds || its.has(k.p0) || its.has(k.p1))) continue;
+      if (on) boxLines([k.p0, k.p1], '#c9a6ff', 1.6, 0.9);
+      if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) > 1e-6) g.add(sdLines([a[0], a[1], a[2], b[0], b[1], b[2]], k.on ? '#c9a6ff' : '#7d7690', on ? 5 : 3, on ? 1 : 0.85));
+      for (const v of [a, b]) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(on ? 0.12 : 0.08, 12, 8), new THREE.MeshBasicMaterial({ color: k.on ? '#c9a6ff' : '#7d7690', depthTest: false, transparent: true }));
+        dot.userData.own = true; dot.position.set(v[0], v[1], v[2]); dot.renderOrder = 998;
+        g.add(dot);
+      }
+    }
+    // (each Camera: what it sees, as lines out from it to a 16:9 frame, yellow for the ThumbnailCamera, else blue; the selected
+    // one brighter)
     for (const [id, v] of this.view) {
-      if (!sdIsPart(v) || sdProps(v).cn !== 'ThumbnailCamera') continue;
+      if (!isCam(v)) continue;
+      const tc = isThumbCam(v), sl = this.sel.includes(id);
       const q = sdQuat(v, new THREE.Quaternion()), c = new THREE.Vector3(v[0], v[1], v[2]), L = 2.2, f = (sdProps(v).fov || 70) * Math.PI / 360;
       const hy = Math.tan(f) * L, hx = hy * 16 / 9, P = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => new THREE.Vector3(x, y, -L).applyQuaternion(q).add(c));
       const pts = [];
       for (let i = 0; i < 4; i++) { const a = P[i], b = P[(i + 1) % 4]; pts.push(c.x, c.y, c.z, a.x, a.y, a.z, a.x, a.y, a.z, b.x, b.y, b.z); }
       const up = new THREE.Vector3(0, hy * 1.35, -L).applyQuaternion(q).add(c), u0 = new THREE.Vector3(-hx * 0.3, hy * 1.05, -L).applyQuaternion(q).add(c), u1 = new THREE.Vector3(hx * 0.3, hy * 1.05, -L).applyQuaternion(q).add(c);
       pts.push(u0.x, u0.y, u0.z, up.x, up.y, up.z, up.x, up.y, up.z, u1.x, u1.y, u1.z);         // (its top: a little roof over the frame)
-      g.add(sdLines(pts, this.sel.includes(id) ? '#ffe066' : '#c9a43a', this.sel.includes(id) ? 2.5 : 1.5, this.sel.includes(id) ? 1 : 0.7));
+      g.add(sdLines(pts, tc ? (sl ? '#ffe066' : '#c9a43a') : sl ? '#8fd0ff' : '#4f86ad', sl ? 2.5 : 1.5, sl ? 1 : 0.7));
     }
     // (Attachments (their ask, 2026-12-21): the selected part's as small green balls, through it; the one selected bigger, its
     // Axis (its X) yellow and its SecondaryAxis (its Y) orange, as Roblox Studio's)
@@ -935,7 +1069,7 @@ const Studio = {
     if (!vals && ids.some(id => sdIsGroup(this.view.get(id)))) ids = this.leaves(ids);
     for (const id of ids) {
       const v = vals ? vals.get(id) : this.view.get(id);
-      if (!v || sdIsGroup(v) || sdIsUi(v)) continue;
+      if (!v || sdIsGroup(v) || sdIsSvc(v)) continue;
       const [a, b] = this.bounds(v);
       lo.min(a); hi.max(b);
     }
@@ -947,7 +1081,7 @@ const Studio = {
     const qi = q.clone().invert(), lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity), p = new THREE.Vector3();
     for (const id of ids) {
       const v = vals ? vals.get(id) : this.view.get(id);
-      if (!v || sdIsGroup(v) || sdIsUi(v)) continue;
+      if (!v || sdIsGroup(v) || sdIsSvc(v)) continue;
       for (const c of this.cornerList(v)) { p.set(c[0], c[1], c[2]).applyQuaternion(qi); lo.min(p); hi.max(p); }
     }
     if (lo.x === Infinity) return null;
@@ -957,9 +1091,12 @@ const Studio = {
       always the part's own: its handles sit on its own faces, as Roblox's do */
   frame(q) {
     q = q || new THREE.Quaternion();
-    // (a Model or several parts: the world's, the box round them all, as Roblox Studio scales a group)
-    const one = this.sel.length === 1 && sdIsPart(this.view.get(this.sel[0]));
+    // (several parts: the world's, the box round them all, as Roblox Studio scales a group; one Model: its own box's sides, turned
+    // as its pivot is)
+    const v0 = this.sel.length === 1 ? this.view.get(this.sel[0]) : null, one = sdIsPart(v0) || !!v0 && v0.g === 'm';
     if ((this.tool === 'scale' && one) || this.local) {
+      const m = this.sel[0], g = this.view.get(m);
+      if (g && g.g === 'm') return q.copy(this.pivotTurn(m));
       for (const id of this.leaves()) { const v = this.view.get(id); if (sdIsPart(v)) return sdQuat(v, q); }
     }
     return q.identity();
@@ -1015,6 +1152,7 @@ const Studio = {
   // ---------------------------------------------------------------- each frame
   update(dt) {
     if (this.testing) { this.updateTest(dt); return; }
+    SdCode.tick(); SdCmd.tick(dt);
     const c = this.cam, typing = Chat.isTyping() || StudioUI.typing();
     // the camera: look with the right button held (Input locks the pointer for it, as the lobby's), fly with the keys
     if (Input.locked) {
@@ -1025,7 +1163,7 @@ const Studio = {
     const f = new THREE.Vector3(-Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), -Math.cos(c.yaw) * Math.cos(c.pitch));
     const r = new THREE.Vector3(Math.cos(c.yaw), 0, -Math.sin(c.yaw));
     const K = this.keys, slow = K.has('ShiftLeft') || K.has('ShiftRight'), mv = new THREE.Vector3();
-    if (!typing && !K.has('ControlLeft') && !K.has('ControlRight')) {
+    if (!typing && !['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight'].some(k => K.has(k))) {          // (a shortcut: Ctrl+D, Alt+A...)
       if (K.has('KeyW')) mv.add(f); if (K.has('KeyS')) mv.sub(f);
       if (K.has('KeyD')) mv.add(r); if (K.has('KeyA')) mv.sub(r);
       if (K.has('KeyE')) mv.y += 1; if (K.has('KeyQ')) mv.y -= 1;
@@ -1036,9 +1174,14 @@ const Studio = {
     mv.y += this.tUpDown;
     const sp = 26 * this.speed * (slow ? 0.3 : 1) * dt;
     c.x += mv.x * sp; c.y += mv.y * sp; c.z += mv.z * sp;
-    if (Input.mouse.wheel) { const d = -Input.mouse.wheel * 3.2 * this.speed; c.x += f.x * d; c.y += f.y * d; c.z += f.z * d; }
+    if (Input.mouse.wheel) this.zoom(-Input.mouse.wheel * 3.2 * this.speed);
+    // (Roblox Studio's keys: , and . turn the camera, Page Up and Page Down tip it)
+    if (!typing) {
+      c.yaw += ((K.has('Comma') ? 1 : 0) - (K.has('Period') ? 1 : 0)) * 1.9 * dt;
+      c.pitch = clamp(c.pitch + ((K.has('PageUp') ? 1 : 0) - (K.has('PageDown') ? 1 : 0)) * 1.3 * dt, -1.55, 1.55);
+    }
     const cam = World.camera;
-    // (looked through a ThumbnailCamera (tcamLook): its FieldOfView till you move or turn)
+    // (looked through a Camera (tcamLook): its FieldOfView till you move or turn)
     if (this.fovWas && (mv.lengthSq() > 0 || Input.mouse.wheel || (Input.locked && (Input.mouse.dx || Input.mouse.dy)))) { cam.fov = this.fovWas; this.fovWas = 0; cam.updateProjectionMatrix(); }
     cam.position.set(c.x, c.y, c.z);
     cam.rotation.set(c.pitch, c.yaw, 0, 'YXZ');
@@ -1072,6 +1215,7 @@ const Studio = {
     if (rb) SD_LINE_U.res.value.copy(rb);
     for (const r of this.rigViews.values()) { r.a.wish && r.a.wish.set(0, 0, 0); r.a.animate(dt, true); }
     this.placeGizmo();
+    SdObj.draw();
   },
 
   // ---------------------------------------------------------------- picking
@@ -1088,7 +1232,7 @@ const Studio = {
     let best = null, bd = Infinity;
     for (const [id, v] of this.view) {
       let t, inside;
-      if (sdIsGroup(v) || sdIsUi(v)) continue;
+      if (sdIsGroup(v) || sdIsSvc(v)) continue;
       if (sdIsPart(v)) {
         if (sdProps(v).l) continue;
         sdQuat(v, qi).invert();
@@ -1135,7 +1279,7 @@ const Studio = {
       if (seen.has(id) || !this.view.has(id)) return;
       seen.add(id);
       const v = this.view.get(id);
-      if (sdIsGroup(v)) { if (withGroups) out.push(id); for (const c of C.get(id) || []) go(c); } else if (!sdIsUi(v)) out.push(id);      // (the StarterGui: a service, not moved, copied or deleted)
+      if (sdIsGroup(v)) { if (withGroups) out.push(id); for (const c of C.get(id) || []) go(c); } else if (!sdIsSvc(v)) out.push(id);      // (the StarterGui: a service, not moved, copied or deleted)
     };
     for (const id of ids) go(id);
     return out;
@@ -1145,7 +1289,7 @@ const Studio = {
   /** of what's selected, those not inside another one that's selected (what Group, Copy, Delete take as they are) */
   roots(ids) {
     const s = new Set(ids || this.sel);
-    return (ids || this.sel).filter(id => !sdIsUi(this.view.get(id))).filter(id => { for (let p = sdParent(this.view.get(id)), n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) if (s.has(p)) return false; return true; });
+    return (ids || this.sel).filter(id => !sdIsSvc(this.view.get(id))).filter(id => { for (let p = sdParent(this.view.get(id)), n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) if (s.has(p)) return false; return true; });
   },
   /** what a click on a part in the 3D view selects: the outermost Model it's in (Roblox's), or itself */
   topOf(id) {
@@ -1155,12 +1299,57 @@ const Studio = {
   },
   /** is a inside b (however deep)? */
   isIn(a, b) { for (let p = sdParent(this.view.get(a)), n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) if (p === b) return true; return false; },
+  /** the Models among these and in them, however deep (a turn, a scale goes for each: its Orientation, its Scale) */
+  modelsIn(ids) { return this.under(ids || this.sel, true).filter(id => this.view.get(id).g === 'm'); },
+  /** the Model a part's in (the nearest), or null */
+  modelOf(id) { for (let p = sdParent(this.view.get(id)), n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) { const g = this.view.get(p); if (g && g.g === 'm') return p; } return null; },
+  /** a Model's PrimaryPart (their ask, 2026-12-22: "the model should have PrimaryPart like roblox studio"): the id of the part
+      in it (its pp) that says where the Model is and which way it's turned; null if none's picked, or the one that was is gone
+      or isn't in it any more (Roblox's goes back to nil) */
+  primaryOf(id) { const g = this.view.get(id); return g && g.g === 'm' && g.pp && sdIsPart(this.view.get(g.pp)) && this.isIn(g.pp, id) ? g.pp : null; },
+  /** which way a Model's pivot is turned (Roblox's GetPivot): as its PrimaryPart is; with none, as the Model's been turned (its
+      o). vals: the parts as a drag has them (and the turn it's giving the Model with them) */
+  pivotTurn(id, vals) {
+    const g = this.view.get(id), pp = this.primaryOf(id), D = this.drag;
+    if (pp) return sdQuat(vals && vals.get(pp) || this.view.get(pp), new THREE.Quaternion());
+    const q = g && g.o ? instQuat(g.o) : new THREE.Quaternion();
+    if (vals && D && D.models && D.models.includes(id)) {
+      if (D.h.h === 'rotate' && D.ang) q.premultiply(new THREE.Quaternion().setFromAxisAngle(D.A, D.ang)); else if (D.qr) q.premultiply(D.qr);
+    }
+    return q;
+  },
+  /** a Model's pivot, what it's moved, turned and scaled round: { p (where it is), q (pivotTurn), part (its PrimaryPart's id, or
+      null) }: its PrimaryPart's middle; with none, the middle of the box round what's in it. null: nothing's in it */
+  pivotOf(id, vals) {
+    const q = this.pivotTurn(id, vals), pp = this.primaryOf(id), v = pp && (vals && vals.get(pp) || this.view.get(pp));
+    if (v) return { p: new THREE.Vector3(v[0], v[1], v[2]), q, part: pp };
+    const bx = this.boxIn(this.leaves([id]), q, vals);
+    return bx ? { p: bx.c, q, part: null } : null;
+  },
+  /** where the Rotate handles turn what's selected round: one Model, its pivot; else c, the middle of the box round it all */
+  turnAt(c) { const pv = this.sel.length === 1 && (this.view.get(this.sel[0]) || {}).g === 'm' ? this.pivotOf(this.sel[0]) : null; return pv ? pv.p : c; },
+  setPrimary(id, pp) {
+    const g = this.view.get(id);
+    if (!g || g.g !== 'm' || (g.pp || null) === (pp || null)) return;
+    const n = Object.assign({}, g);
+    if (pp) n.pp = pp; else delete n.pp;
+    this.put([[id, n]]);
+    StudioUI.out(pp ? `${sduNameOf(this.view.get(pp))} is ${g.n}'s PrimaryPart.` : `${g.n} has no PrimaryPart now.`);
+    Sfx.play('equip', 0.45);
+  },
+  /** the changes for Models whose PrimaryPart leaves them as these ids go in pid (null: the Workspace): they have none then */
+  freed(ids, pid) {
+    const to = new Set(), its = new Set(this.under(ids, true)), ch = [];
+    for (let p = pid, n = 0; p && n < 64; p = sdParent(this.view.get(p)), n++) to.add(p);
+    for (const [id, g] of this.view) if (sdIsGroup(g) && g.pp && its.has(g.pp) && !its.has(id) && !to.has(id)) { const n = Object.assign({}, g); delete n.pp; ch.push([id, n]); }
+    return ch;
+  },
   /** Ctrl+G (a Model) / Ctrl+Alt+G (a Folder): what's selected, in a new one where the first of them was */
   group(kind) {
     const r = this.roots();
     if (!r.length) { UI.toast('Select something to group first.'); Sfx.play('empty', 0.5); return; }
     const par = sdParent(this.view.get(r[0])), pid = par && sdIsGroup(this.view.get(par)) ? par : null, gid = sdNewId();
-    this.put([[gid, Object.assign({ g: kind, n: SD_GROUPS[kind].n }, pid ? { p: pid } : {})], ...r.map(id => [id, sdWithParent(this.view.get(id), gid)])]);
+    this.put([[gid, Object.assign({ g: kind, n: SD_GROUPS[kind].n }, pid ? { p: pid } : {})], ...r.map(id => [id, sdWithParent(this.view.get(id), gid)]), ...this.freed(r, pid)]);
     this.select([gid]);
     StudioUI.out(`Grouped ${r.length} into a ${SD_GROUPS[kind].n}.`);
     Sfx.play('equip', 0.45);
@@ -1186,7 +1375,7 @@ const Studio = {
     const ch = this.roots(ids).filter(id => id !== pid && !(pid && this.isIn(pid, id)) && sdParent(this.view.get(id)) !== pid)
       .map(id => [id, sdWithParent(this.view.get(id), pid)]);
     if (!ch.length) return;
-    this.put(ch);
+    this.put(ch.concat(this.freed(ch.map(([id]) => id), pid)));
     if (pid) StudioUI.openTo(pid);
     Sfx.play('click', 0.4);
   },
@@ -1202,12 +1391,20 @@ const Studio = {
   /** select ids (add: Shift / Ctrl, each added or taken off). obj: an object in one of them ({ id, path }) selected in the
       same go, so the Explorer and Properties are drawn once, with it (they were drawn with its part first) */
   select(ids, add, obj) {
+    if (this.want) this.wantPart(null);
+    // (add: the objects selected stay too: a part added to a Decal that's selected, both are)
+    const was = add ? { ids: this.objNow() ? [] : this.sel, objs: this.objList() } : null;
     this.obj = obj ? { id: obj.id, path: obj.path.slice() } : null;
     this.objs = [];             // (more objects selected with it: selectObjs)
     const list = ids.filter(id => this.view.has(id));
     if (obj) StudioUI.reveal(obj.id, obj.path); else if (list.length) StudioUI.reveal(list[0]);          // (the Explorer opens what it's in, as Roblox Studio's)
-    if (add) { const s = new Set(this.sel); for (const id of list) { if (s.has(id)) s.delete(id); else s.add(id); } this.sel = [...s]; }
-    else this.sel = list;
+    if (was) {
+      const s = new Set(was.ids);
+      for (const id of list) { if (s.has(id)) s.delete(id); else s.add(id); }
+      this.sel = [...s];
+      if (this.sel.length) this.objs = was.objs;
+      else if (was.objs.length) { this.obj = was.objs[0]; this.objs = was.objs.slice(1); this.sel = [this.obj.id]; }
+    } else this.sel = list;
     Net.send({ t: 'sd_sel', s: this.sel.slice(0, 500) });
     this.ovDirty = true;
     StudioUI.render(true);
@@ -1220,7 +1417,7 @@ const Studio = {
     const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), y0 = Math.min(ya, yb), y1 = Math.max(ya, yb), v = this._v, out = [];
     const fit = new Set();
     for (const [id, val] of this.view) {
-      if (sdIsGroup(val) || sdIsUi(val) || sdProps(val).l) continue;           // (Locked: not from the 3D view)
+      if (sdIsGroup(val) || sdIsSvc(val) || sdProps(val).l) continue;           // (Locked: not from the 3D view)
       let inside = true;
       for (const c of this.cornerList(val)) {
         v.set(c[0], c[1], c[2]).project(World.camera);
@@ -1294,11 +1491,14 @@ const Studio = {
       g.userData.move.scale.setScalar(k * 0.8);
       return;
     }
-    const bx = this.sel.length && this.tool !== 'select' ? this.boxIn(D ? [...D.start.keys()] : this.leaves(), q, vals) : null;
+    // (an object in a part selected, a Decal, a label: not its part's handles, as Roblox Studio)
+    const bx = this.sel.length && this.tool !== 'select' && (D || !this.obj) ? this.boxIn(this.leaves(), q, vals) : null;
     g.visible = !!bx;
     if (!bx) return;
+    // (right where you're looking from: a Camera just put there. Its handles would be all over the view till you move)
+    if (!D && World.camera.position.distanceTo(bx.c) < 0.6) { g.visible = false; return; }
     // (the rings stay where the turn goes round while you turn; bigger to grab on a touch screen)
-    const at = D && D.h.h === 'rotate' ? D.c : bx.c;
+    const at = D && D.h.h === 'rotate' ? D.c : !D && this.tool === 'rotate' ? this.turnAt(bx.c) : bx.c;
     const k = Math.max(0.35, World.camera.position.distanceTo(at) * 0.075) * (this.touchUi() ? 1.45 : 1);
     g.position.copy(at);
     g.quaternion.copy(q);
@@ -1316,6 +1516,63 @@ const Studio = {
       ball.scale.setScalar(k);
     });
   },
+  // ---------------------------------------------------------------- welds (welds.js)
+  showWelds: false,
+  /** the Model tab's Weld (Roblox Studio's): WeldConstraints between what's selected: two parts, those two; more, each two of
+      them that touch or overlap. One part: it and the next one clicked; none: the next two clicked (the same one twice: none) */
+  weld() {
+    if (this.want && this.want.key === 'weld') { this.wantPart(null); return; }
+    const P = this.objNow() ? [] : this.leaves().filter(id => sdIsPart(this.view.get(id))), nm = id => sduNameOf(this.view.get(id));
+    if (P.length > 1) {
+      const pairs = P.length === 2 ? Welds.all(this.view).some(({ k }) => P.includes(k.p0) && P.includes(k.p1) && k.p0 !== k.p1) ? [] : [P] : Welds.pairs(P, this.view);
+      if (!pairs.length) { UI.toast(P.length === 2 ? 'Those two are welded already.' : 'None of those touch, or they\'re welded already. To weld two that don\'t touch, select just the two.'); Sfx.play('empty', 0.5); return; }
+      this.addWelds(pairs);
+      return;
+    }
+    const then = a => this.wantPart({ key: 'weld', say: `Click the part to weld ${nm(a)} to (Esc: never mind)`, done: b => { if (a !== b) this.addWelds([[a, b]]); else UI.toast('The same part twice: nothing welded.'); } });
+    if (P.length) then(P[0]); else this.wantPart({ key: 'weld', say: 'Click the first of two parts to weld (Esc: never mind)', done: a => { this.select([a]); then(a); } });
+  },
+  /** a new WeldConstraint for each two of these ([[Part0, Part1]]), in its Part0; one edit */
+  addWelds(pairs) {
+    const vals = new Map(), cur = id => vals.get(id) || this.view.get(id), got = [];
+    for (const [a, b] of pairs) {
+      const o = Object.assign(Inst.make('WeldConstraint'), { p0: a, p1: b });
+      for (const at of [a, b]) { const n = Inst.withAdded(cur(at), [], o); if (n) { vals.set(at, n); got.push({ id: at, path: [o.i] }); break; } }          // (its Part0 full: in the other)
+    }
+    if (!got.length) { UI.toast(`Those parts are full: ${INST_MAX} objects in one at most.`); Sfx.play('empty', 0.5); return; }
+    this.put([...vals]);
+    if (got.length === 1) this.selectObj(got[0].id, got[0].path); else StudioUI.render(true);
+    const all = [...new Set([].concat(...pairs))], still = all.every(id => sdProps(this.view.get(id)).a !== 0);
+    StudioUI.out(got.length === 1 ? `Welded ${sduNameOf(this.view.get(pairs[0][0]))} and ${sduNameOf(this.view.get(pairs[0][1]))} (a WeldConstraint).` : `Welded ${all.length} parts with ${got.length} WeldConstraints.`);
+    UI.toast((got.length === 1 ? 'Welded.' : `Welded: ${got.length} WeldConstraints.`) + (still ? ' They\'re all Anchored, so they stay put as they are: unanchor them (Alt+A) to have them fall and move as one.' : ''));
+    Sfx.play('equip', 0.45);
+  },
+
+  // ---------------------------------------------------------------- a part asked for (a PrimaryPart, a weld's Part0 and Part1)
+  want: null,
+  /** the next part clicked, in the 3D view or the Explorer, is what's asked for, not what's selected (Roblox Studio's Properties
+      ask for a part so). w: { key (the field it's for, lit up), say (shown while it waits), ok(id) ('' or why it can't be that
+      one), done(id) }; null, or Esc: never mind */
+  wantPart(w) {
+    if (!w && !this.want) return;
+    this.want = w || null;
+    this.press = null;
+    document.body.classList.toggle('sd-want', !!w);
+    this.setHover(null);
+    StudioUI.wanting();
+  },
+  /** a click while a part's asked for: id what's under it (nothing: it goes on waiting). false: none was asked for */
+  gotPart(id) {
+    const w = this.want;
+    if (!w) return false;
+    if (!id) return true;
+    const no = sdIsPart(this.view.get(id)) ? (w.ok ? w.ok(id) : '') : 'That isn\'t a part: click a part.';
+    if (no) { UI.toast(no); Sfx.play('empty', 0.5); return true; }
+    this.wantPart(null);
+    w.done(id);
+    return true;
+  },
+
   /** the handle under the pointer: its userData, or null */
   pickHandle(x, y) {
     if (!this.giz || !this.giz.visible) return null;
@@ -1331,7 +1588,15 @@ const Studio = {
   down(e) {
     if (!this.on || this.testing) return;
     if (e.pointerType === 'touch') { this.tDown(e); return; }
+    if (e.button === 1 && !Input.locked) {
+      const R = this.rayAt(e.clientX, e.clientY), t = World.surface(R.origin, R.direction, 120, new THREE.Vector3());
+      this.pan = { x: e.clientX, y: e.clientY, k: 2 * Math.tan(World.camera.fov * Math.PI / 360) * clamp(t > 0 ? t : 20, 3, 120) / innerHeight };
+      e.preventDefault();
+      return;
+    }
     if (e.button !== 0 || Input.locked) return;
+    if (this.want) { e.preventDefault(); this.gotPart(this.pick(e.clientX, e.clientY)); return; }
+    if (SdObj.down(e)) { e.preventDefault(); return; }
     const h = this.pickHandle(e.clientX, e.clientY);
     if (h && h.h) { this.startDrag(h, e); e.preventDefault(); return; }
     // (on a part: a drag moves it, as Roblox Studio's; on nothing: a box to select with)
@@ -1344,15 +1609,19 @@ const Studio = {
     if (this.fingers.has(e.pointerId)) { this.tMove(e); return; }
     if (e.pointerType === 'touch') return;
     this.lastPtr = { x: e.clientX, y: e.clientY };
+    if (this.pan) { if (e.buttons & 4) this.panTo(e); else this.pan = null; return; }
     if (this.drag) { this.dragTo(e.clientX, e.clientY, e); return; }
+    if (SdObj.move(e)) return;
     const p = this.press;
     if (!p) {
       // (what's under the pointer, a few times a second: its lines, paler)
       const now = performance.now();
       if (now - this.hoverT > 45 && !Input.locked) {
         this.hoverT = now;
-        const over = e.target === $('game-canvas') ? this.pick(e.clientX, e.clientY) : null;
-        this.setHover(over ? (e.altKey ? over : this.topOf(over)) : null);
+        const cv = e.target === $('game-canvas');
+        if (!cv) SdObj.off();
+        const over = cv && (this.want || !SdObj.hover(e.clientX, e.clientY)) ? this.pick(e.clientX, e.clientY) : null;
+        this.setHover(over ? (e.altKey || this.want ? over : this.topOf(over)) : null);
       }
       return;
     }
@@ -1366,7 +1635,9 @@ const Studio = {
     if (!this.on) return;
     if (this.fingers.has(e.pointerId)) { this.tUp(e); return; }
     if (e.pointerType === 'touch') return;
+    if (this.pan) { this.pan = null; return; }
     if (this.drag) { this.endDrag(); return; }
+    if (SdObj.up(e)) return;
     const p = this.press;
     this.press = null;
     if (!p || e.button !== 0 || e.type === 'pointercancel') { if (p && p.box) StudioUI.marquee(null); return; }
@@ -1384,12 +1655,12 @@ const Studio = {
   startFree(p, e) {
     const t = p.alt ? p.on : this.topOf(p.on);
     if (!this.sel.includes(t)) this.select([t]);
-    const ids = this.leaves(), start = new Map(ids.map(id => [id, this.view.get(id)])), bx = this.boxOf(ids);
+    const ids = this.leaves(), start = new Map(Welds.mates(ids, this.view).map(id => [id, this.view.get(id)])), bx = this.boxOf(ids);
     if (!bx || !ids.length) return;
     if (ids.some(id => sdProps(this.view.get(id)).l)) { UI.toast('A Locked part doesn\'t move: unlock it first (Properties).'); return; }
     const ray = this.rayAt(p.x, p.y), grab = new THREE.Vector3();
     if (!ray.intersectBox(new THREE.Box3(bx.lo, bx.hi), grab)) grab.copy(bx.c);
-    this.drag = { h: { h: 'free' }, q: new THREE.Quaternion(), A: null, start, lift: new Map(start), c: bx.c.clone(), half: bx.hi.clone().sub(bx.lo).multiplyScalar(0.5),
+    this.drag = { h: { h: 'free' }, q: new THREE.Quaternion(), A: null, start, models: this.modelsIn(), lift: new Map(start), c: bx.c.clone(), half: bx.hi.clone().sub(bx.lo).multiplyScalar(0.5),
       grab: grab.clone().sub(bx.c), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -grab.y), p0: grab.clone(), x0: e.clientX, y0: e.clientY, sentT: 0, ang: 0, free: !!e.shiftKey };
     this.setHover(null);
     this.rebuild();
@@ -1412,12 +1683,15 @@ const Studio = {
       return;
     }
     const start = new Map(), ids = this.leaves();
-    for (const id of ids) start.set(id, this.view.get(id));
+    // (moved or turned, a part takes what's joined to it by a Weld along; scaled, not: that goes where it belongs after, put)
+    for (const id of h.h === 'scale' ? ids : Welds.mates(ids, this.view)) start.set(id, this.view.get(id));
     const q = this.frame(new THREE.Quaternion()), bx = this.boxIn(ids, q);
     if (!bx) return;
     const A = SD_AX[h.a].clone().applyQuaternion(q);
-    // (group: Scale on a Model or several things, evenly, Roblox Studio's; half: the box's half sizes then)
-    this.drag = { h, q, A, start, lift: new Map(start), c: bx.c.clone(), half: bx.half.clone(), group: this.groupScale(), x0: e.clientX, y0: e.clientY, sentT: 0, ang: 0,
+    // (group: Scale on a Model or several things, evenly, Roblox Studio's; half: the box's half sizes then; c: its middle, or
+    // what a turn goes round)
+    const mid = h.h === 'rotate' ? this.turnAt(bx.c).clone() : bx.c.clone();
+    this.drag = { h, q, A, start, models: this.modelsIn(), lift: new Map(start), c: mid, half: bx.half.clone(), group: this.groupScale(), x0: e.clientX, y0: e.clientY, sentT: 0, ang: 0,
       free: !!e.shiftKey, both: !!(e.ctrlKey || e.metaKey) };
     this.lastPtr = { x: e.clientX, y: e.clientY };
     if (h.h !== 'rotate') {
@@ -1432,11 +1706,36 @@ const Studio = {
       const D = this.drag, w = Math.abs(A.x) < 0.9 ? SD_AX[0] : SD_AX[1];
       D.U = w.clone().sub(A.clone().multiplyScalar(w.dot(A))).normalize();
       D.V = A.clone().cross(D.U);
-      D.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(A.clone(), bx.c);
+      D.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(A.clone(), mid);
       const p0 = this.rayAt(e.clientX, e.clientY).intersectPlane(D.plane, new THREE.Vector3());
       D.a0 = p0 ? this.angleOn(p0, D) : 0;
     }
     this.rebuild();
+  },
+  /** R / T as a part's dragged (Roblox Studio's): it turned round (a: 1) or tipped over (0) a quarter, still under the pointer */
+  turnDrag(a) {
+    const D = this.drag;
+    if (D.h.h !== 'free') return;
+    const qr = new THREE.Quaternion().setFromAxisAngle(SD_AX[a], Math.PI / 2);
+    D.was = D.was || D.start;
+    D.start = this.turned(D.start, SD_AX[a], Math.PI / 2, D.c);
+    D.qr = qr.clone().multiply(D.qr || new THREE.Quaternion());
+    const bx = this.boxOf(this.leaves(), D.start);
+    D.c = bx.c.clone(); D.half = bx.hi.clone().sub(bx.lo).multiplyScalar(0.5); D.grab.applyQuaternion(qr);
+    Sfx.play('click', 0.35);
+    if (this.lastPtr) this.dragTo(this.lastPtr.x, this.lastPtr.y);
+  },
+  /** the camera d units in (or out) the way it looks: the wheel's, Ctrl+= and Ctrl+- */
+  zoom(d) {
+    const c = this.cam;
+    c.x -= Math.sin(c.yaw) * Math.cos(c.pitch) * d; c.y += Math.sin(c.pitch) * d; c.z -= Math.cos(c.yaw) * Math.cos(c.pitch) * d;
+  },
+  /** the middle button held (Roblox Studio's): the camera slides, what was under the pointer staying under it */
+  panTo(e) {
+    const P = this.pan, c = this.cam, k = P.k, dx = (e.clientX - P.x) * k, dy = (e.clientY - P.y) * k, r = new THREE.Vector3(), u = new THREE.Vector3();
+    World.camera.matrixWorld.extractBasis(r, u, new THREE.Vector3());
+    c.x += -r.x * dx + u.x * dy; c.y += -r.y * dx + u.y * dy; c.z += -r.z * dx + u.z * dy;
+    P.x = e.clientX; P.y = e.clientY;
   },
   /** where a point is round the turning ring (radians, the way the right hand turns round its axis) */
   angleOn(p, D) { const d = p.clone().sub(D.c); return Math.atan2(d.dot(D.V), d.dot(D.U)); },
@@ -1517,21 +1816,14 @@ const Studio = {
     this.drag = null;
     StudioUI.turnTip(null);
     if (!D) return;
+    if (D.was) D.start = D.was;          // (turned as it was dragged: from how it was at first)
     const changed = [...D.lift].filter(([id, v]) => JSON.stringify(v) !== JSON.stringify(D.start.get(id)));
-    // (a Model scaled with the handles: its Scale (Properties) goes with it, as Roblox's)
-    if (changed.length && D.group && D.k && Math.abs(D.k - 1) > 1e-6) {
-      for (const id of this.sel) {
-        const g = this.view.get(id);
-        if (!sdIsGroup(g) || g.g !== 'm') continue;
-        const ng = Object.assign({}, g), sc = sdR((g.sc || 1) * D.k);
-        if (sc === 1) delete ng.sc; else ng.sc = sc;
-        changed.push([id, ng]);
-      }
-    }
-    if (changed.length && D.h.h === 'rotate' && D.ang) {
-      const qr = new THREE.Quaternion().setFromAxisAngle(D.A, D.ang);
-      for (const id of this.sel) { const g = this.view.get(id); if (sdIsGroup(g) && g.g === 'm') changed.push([id, this.groupOri(g, qr)]); }
-    }
+    // (a Model scaled with the handles: its Scale (Properties) goes with it, as Roblox's, and those of the Models in it; turned:
+    // their Orientation)
+    const mods = changed.length ? (D.models || []).filter(id => this.view.has(id)) : [];
+    if (D.group && D.k && Math.abs(D.k - 1) > 1e-6) for (const id of mods) changed.push([id, this.groupSc(this.view.get(id), D.k)]);
+    const qr = D.h.h === 'rotate' && D.ang ? new THREE.Quaternion().setFromAxisAngle(D.A, D.ang) : D.qr;
+    if (qr) for (const id of mods) changed.push([id, this.groupOri(this.view.get(id), qr)]);
     if (changed.length) { this.put(changed, { before: D.start }); Sfx.play('click', 0.35); }
     else if (D.sent) this.put([...D.start], { noHist: true, quiet: true });
     this.rebuild();
@@ -1596,46 +1888,59 @@ const Studio = {
       let n = v.slice();
       n[0] = sdR(o.x); n[1] = sdR(o.y); n[2] = sdR(o.z);
       n[3] = Math.max(0.01, sdR(v[3] * k)); n[4] = Math.max(0.01, sdR(v[4] * k)); n[5] = Math.max(0.01, sdR(v[5] * k));
-      const kids = Inst.kids(v);
-      if (kids.some(c => c.c === 'BillboardGui' || c.c === 'PointLight')) {
-        n = sdWithProps(n, { k: kids.map(c => {
-          if (c.c === 'BillboardGui') return Object.assign({}, c, { sz: c.sz.map(x => sdR(x * k)), off: c.off.map(x => sdR(x * k)) });
-          if (c.c === 'PointLight') return Object.assign({}, c, { rg: sdR(clamp(c.rg * k, 0.5, 40)) });
-          return c;
-        }) });
-      }
+      // (lengths of what's in it, however deep: an Attachment's place, a Weld's C0 and C1; from all its properties: what's kept
+      // hasn't those at their defaults)
+      const grow = c => {
+        const F = SD_SCALES[c.c], out = Object.assign({}, c);
+        if (F) { const full = instFull(c); for (const [key, ty, op, def] of INST_SCHEMA[c.c].p) if (F.includes(key)) out[key] = instVal(Array.isArray(full[key]) ? full[key].map(x => x * k) : full[key] * k, ty, op, def); }
+        if (c.k) out.k = c.k.map(grow);
+        return out;
+      };
+      const kids = Inst.kids(v), any = l => (l || []).some(c => SD_SCALES[c.c] || any(c.k));
+      if (any(kids)) n = sdWithProps(n, { k: kids.map(grow) });
       return n;
     }
     if (!sdIsSpot(v)) return v;
     o.set(v.x, v.y, v.z).sub(at).multiplyScalar(k).add(at);
     return Object.assign({}, v, { x: sdR(o.x), y: sdR(o.y), z: sdR(o.z) });
   },
-  /** a Model's Scale (Properties, Roblox's Model.Scale): what's in it scaled from where it is to k, round its box's middle */
+  /** a Model (a copy) with its Scale k times what it was */
+  groupSc(g, k) {
+    const ng = Object.assign({}, g), sc = sdR((g.sc || 1) * k);
+    if (sc === 1) delete ng.sc; else ng.sc = sc;
+    return ng;
+  },
+  /** a Model's Scale (Properties, Roblox's Model.Scale): what's in it scaled from where it is to k, round its pivot */
   scaleGroup(id, k) {
     const g = this.view.get(id);
     if (!sdIsGroup(g) || !(k > 0)) return;
-    const was = g.sc || 1, by = k / was, ids = this.leaves([id]), bx = this.boxOf(ids);
-    if (!bx || Math.abs(by - 1) < 1e-6) return;
-    const o = new THREE.Vector3(), ch = ids.map(c => [c, this.scaledBy(this.view.get(c), by, bx.c, o)]), ng = Object.assign({}, g);
-    if (sdR(k) === 1) delete ng.sc; else ng.sc = sdR(k);
-    ch.push([id, ng]);
+    const was = g.sc || 1, by = k / was, ids = this.leaves([id]), pv = this.pivotOf(id);
+    if (!pv || Math.abs(by - 1) < 1e-6) return;
+    const o = new THREE.Vector3(), ch = ids.map(c => [c, this.scaledBy(this.view.get(c), by, pv.p, o)]);
+    for (const m of this.modelsIn([id])) ch.push([m, m === id ? Object.assign(this.groupSc(g, 1), sdR(k) === 1 ? {} : { sc: sdR(k) }) : this.groupSc(this.view.get(m), by)]);
+    if (sdR(k) === 1) delete ch.find(([i]) => i === id)[1].sc;
     this.put(ch);
   },
   /** a Model's Orientation (Properties, as Roblox Studio's Model has; their ask, 2026-12-21: "model should also have
       Orientation in the properties like roblox studio"): what's in it turned from the way it was to o ([x, y, z] degrees,
-      Roblox's order), round the middle of its box */
+      Roblox's order), round its pivot: its PrimaryPart's Orientation is o then */
   orientGroup(id, o) {
     const g = this.view.get(id);
     if (!sdIsGroup(g) || g.g !== 'm' || !Array.isArray(o) || o.length !== 3 || !o.every(Number.isFinite)) return;
-    const ids = this.leaves([id]), bx = this.boxOf(ids), was = g.o || [0, 0, 0];
-    const qd = instQuat(o).multiply(instQuat(was).invert()), ch = [];
+    const ids = this.leaves([id]), pv = this.pivotOf(id), oo = o.map(x => Math.round(x * 100) / 100), ch = [];
+    const qd = instQuat(o).multiply((pv ? pv.q : instQuat(g.o || [0, 0, 0])).clone().invert());
     if (qd.w < 0) { qd.x = -qd.x; qd.y = -qd.y; qd.z = -qd.z; qd.w = -qd.w; }
-    const ang = 2 * Math.acos(clamp(qd.w, -1, 1)), s = Math.sqrt(Math.max(0, 1 - qd.w * qd.w));
-    if (bx && ang > 1e-6 && s > 1e-9) ch.push(...this.turned(new Map(ids.map(c => [c, this.view.get(c)])), new THREE.Vector3(qd.x / s, qd.y / s, qd.z / s), ang, bx.c));
-    const ng = Object.assign({}, g), oo = o.map(x => Math.round(x * 100) / 100);
-    if (oo.every(x => x === 0)) delete ng.o; else ng.o = oo;
-    ch.push([id, ng]);
-    this.put(ch);
+    const ang = 2 * Math.acos(clamp(qd.w, -1, 1)), s = Math.sqrt(Math.max(0, 1 - qd.w * qd.w)), turns = ang > 1e-6 && s > 1e-9;
+    if (pv && turns) ch.push(...this.turned(new Map(ids.map(c => [c, this.view.get(c)])), new THREE.Vector3(qd.x / s, qd.y / s, qd.z / s), ang, pv.p));
+    // (the PrimaryPart's as it was typed, not another way of saying the same turn)
+    const p = pv && pv.part && ch.find(([c]) => c === pv.part);
+    if (p) p[1] = sdWithOri(p[1], oo);
+    for (const m of this.modelsIn([id])) {
+      let ng = turns ? this.groupOri(this.view.get(m), qd) : Object.assign({}, this.view.get(m));
+      if (m === id && !(pv && pv.part)) { if (oo.every(x => x === 0)) delete ng.o; else ng.o = oo; }
+      if (JSON.stringify(ng) !== JSON.stringify(this.view.get(m))) ch.push([m, ng]);
+    }
+    if (ch.length) this.put(ch);
   },
   /** a Model (a copy) with its Orientation after it's been turned by qr */
   groupOri(g, qr) {
@@ -1644,15 +1949,15 @@ const Studio = {
     if (o.every(x => x === 0)) delete ng.o; else ng.o = o;
     return ng;
   },
-  /** a ThumbnailCamera part (a copy) where the camera is now, facing the way it does */
+  /** a Camera's part (a copy) where the camera is now, facing the way it does */
   tcamAtView(v) {
     const C = World.camera, n = v.slice(), e = new THREE.Euler().setFromQuaternion(C.quaternion, 'YXZ'), D = 180 / Math.PI;
     n[0] = sdR(C.position.x); n[1] = sdR(C.position.y); n[2] = sdR(C.position.z);
     return sdWithOri(n, [e.x * D, e.y * D, e.z * D]);
   },
-  /** the selected ThumbnailCamera put where the camera is now (Set From View) */
-  tcamSet(id) { const v = this.view.get(id); if (sdIsPart(v)) { this.put([[id, this.tcamAtView(v)]]); UI.toast('The ThumbnailCamera is where you\'re looking from now.'); } },
-  /** the camera put where a ThumbnailCamera is, looking its way (Look Through): what the map's picture shows */
+  /** the selected Camera put where the camera is now (Set From View) */
+  tcamSet(id) { const v = this.view.get(id); if (sdIsPart(v)) { this.put([[id, this.tcamAtView(v)]]); UI.toast(`The ${v[10] || 'Camera'} is where you're looking from now.`); } },
+  /** the camera put where a Camera is, looking its way (Look Through): what the map's picture, or its ViewportFrame, shows */
   tcamLook(id) {
     const v = this.view.get(id);
     if (!sdIsPart(v)) return;
@@ -1660,7 +1965,7 @@ const Studio = {
     Object.assign(this.cam, { x: v[0], y: v[1], z: v[2], yaw: e.y, pitch: clamp(e.x, -1.55, 1.55) });
     const f = sdProps(v).fov || 70;
     if (World.camera.fov !== f) { this.fovWas = this.fovWas || World.camera.fov; World.camera.fov = f; World.camera.updateProjectionMatrix(); }
-    UI.toast('Looking through the ThumbnailCamera: this is the map\'s picture. Move to look round again.');
+    UI.toast(`Looking through the ${v[10] || 'Camera'}${isThumbCam(v) ? ': this is the map\'s picture' : ''}. Move to look round again.`);
   },
   /** a ScreenId no QueueScreen has (nor any in also): screen1, screen2... */
   freeScreenId(also) {
@@ -1690,11 +1995,11 @@ const Studio = {
     const ch = this.sel.filter(id => sdIsGroup(this.view.get(id)) && this.view.get(id).n !== n).map(id => [id, Object.assign({}, this.view.get(id), { n })]);
     if (ch.length) this.put(ch);
   },
-  /** a Model's or a Folder's Position (Properties: its box's middle) moved to p ([x, y, z], units): all that's in it with it */
+  /** a Model's Position (Properties: its pivot's) moved to `to` along an axis (units): all that's in it with it */
   moveGroup(id, axis, to) {
-    const ids = this.leaves([id]), bx = this.boxOf(ids);
-    if (!bx) return;
-    const d = to - bx.c.getComponent(axis);
+    const ids = this.leaves([id]), pv = this.pivotOf(id);
+    if (!pv) return;
+    const d = to - pv.p.getComponent(axis);
     if (Math.abs(d) < 1e-6) return;
     this.put(ids.map(c => {
       const v = this.view.get(c);
@@ -1707,8 +2012,8 @@ const Studio = {
     if (!this.sel.length) return;
     const ids = this.leaves(), vals = new Map(ids.map(id => [id, this.view.get(id)])), bx = this.boxOf(ids);
     if (!bx) return;
-    const qr = new THREE.Quaternion().setFromAxisAngle(SD_AX[a], Math.PI / 2), gs = this.sel.filter(id => sdIsGroup(this.view.get(id)) && this.view.get(id).g === 'm');
-    this.put([...this.turned(vals, SD_AX[a], Math.PI / 2, bx.c)].concat(gs.map(id => [id, this.groupOri(this.view.get(id), qr)])));
+    const qr = new THREE.Quaternion().setFromAxisAngle(SD_AX[a], Math.PI / 2);
+    this.put([...this.turned(vals, SD_AX[a], Math.PI / 2, this.turnAt(bx.c))].concat(this.modelsIn().map(id => [id, this.groupOri(this.view.get(id), qr)])));
     Sfx.play('click', 0.4);
   },
 
@@ -1772,7 +2077,7 @@ const Studio = {
       if (t.k) v = sdWithProps(v, { k: t.k(v) });          // (a ready-made one's objects: a sign's SurfaceGui, the range door's prompt)
       // (a new QueueScreen with its picture (its Front) toward you, square to the map)
       if (kind === 'qscreen') { const y = Math.round(((this.cam.yaw + Math.PI) * 180 / Math.PI) / 90) * 90, yn = ((y % 360) + 540) % 360 - 180; v = sdWithProps(sdWithName(yn ? sdWithOri(v, [0, yn, 0]) : v, 'QueueScreen'), { qi: this.freeScreenId() }); }
-      else if (kind === 'tcam') v = this.tcamAtView(v);
+      else if (kind === 'tcam' || kind === 'cam') v = this.tcamAtView(v);
       else if (kind === 'qpad') {
         // (a new pad linked to a screen no pad has yet, if there's one: the one you'd link it to)
         const used = new Set([...this.view.values()].filter(x => sdIsPart(x) && sdProps(x).cn === 'QueuePad').map(x => sdProps(x).qs));
@@ -1786,20 +2091,14 @@ const Studio = {
     if (this.tool === 'select') this.setTool('move');
     Sfx.play('equip', 0.5);
   },
+  /** Ctrl+C: parts, Models, the objects in them (their ask, 2026-12-22: "the inner instances ... should also have the same things
+      as the parts like select copy or select multiple and copy"), or all of them at once: one clipboard for them all */
   copy() {
-    const ob = this.objNow();
-    if (ob) {                         // (an object: pasted into the part or the GUI that's selected then)
-      this.clipObj = JSON.parse(JSON.stringify(ob.kid));
-      // (several: all of them, pasted together)
-      this.clipObjs = (this.objs || []).length ? this.objList().map(x => JSON.parse(JSON.stringify(Inst.find(this.view.get(x.id), x.path).kid))) : null;
-      UI.toast(`Copied the ${ob.kid.c}.`);
-      return true;
-    }
-    if (!this.sel.length) return false;
-    this.clip = this.copyOf(this.roots());
-    this.clipObj = null;
-    const n = this.clip.roots.length;
-    UI.toast(`Copied ${n} ${n === 1 ? 'thing' : 'things'}.`);
+    const objs = this.objTops().map(o => JSON.parse(JSON.stringify(Inst.find(this.view.get(o.id), o.path).kid))), roots = this.obj ? [] : this.roots();
+    if (!objs.length && !roots.length) return false;
+    this.clip = Object.assign(this.copyOf(roots), { objs });
+    const n = objs.length + roots.length;
+    UI.toast(n === 1 ? `Copied ${objs.length ? objs[0].n || objs[0].c : sduNameOf(this.view.get(roots[0]))}.` : `Copied ${n} things.`);
     return true;
   },
   /** these (and what's in the Models and Folders among them): { roots: their ids, list: [[id, value]] } */
@@ -1809,21 +2108,54 @@ const Studio = {
   },
   /** paste: the copies where they were (dup: in the same Model or Folder, as Roblox's Duplicate) or moved over to what the
       screen's middle looks at (in the Workspace). into: a Model's or a Folder's id, the copies in it where they were copied
-      (Roblox Studio's Paste Into) */
+      (Roblox Studio's Paste Into), or { id, path }, a part, a GUI or a service for the objects copied. The objects go in
+      what's selected (several parts: in each of them). Parts and objects alike in one edit: one Undo */
   paste(dup, into) {
-    if (into && !sdIsGroup(this.view.get(into))) into = null;
-    if (dup && this.objNow()) { this.dupObj(); return; }
-    if (!dup && this.clipObj) {
-      // (several copied: each where one would go, all of them selected after, as Roblox Studio's)
-      if (this.clipObjs && this.clipObjs.length > 1) {
-        const at = this.obj ? { id: this.obj.id, path: this.obj.path.slice() } : null, got = [];
-        for (const o of this.clipObjs) { this.pasteObj(o, at); if (this.obj) got.push({ id: this.obj.id, path: this.obj.path.slice() }); }
-        if (got.length > 1) this.selectObjs(got, [], false);
-      } else this.pasteObj(this.clipObj);
-      return;
+    const gid = typeof into === 'string' && sdIsGroup(this.view.get(into)) ? into : null, at = into && typeof into === 'object' ? into : null;
+    const c = dup ? Object.assign(this.copyOf(this.objNow() ? [] : this.roots()), { objs: [] }) : this.clip;
+    if (!c) { UI.toast('Nothing\'s been copied yet.'); return; }
+    const vals = new Map(), got = [], cur = id => vals.get(id) || this.view.get(id);
+    let full = 0, no = '';
+    const out3 = [], roots3 = [];          // (parts copied out of a ViewportFrame, pasted in the Workspace)
+    const add = (t, o) => { const n = Inst.withAdded(cur(t.id), t.path, o); if (n) { vals.set(t.id, n); got.push({ id: t.id, path: t.path.concat(o.i) }); } else full++; };
+    if (dup) { const T = this.objTops(), N = instFreshAll(T.map(x => Inst.find(this.view.get(x.id), x.path).kid)); T.forEach((x, i) => add({ id: x.id, path: x.path.slice(0, -1) }, N[i])); }
+    else {
+      const O = c.objs || [], H = O.map(o => this.objHomes(o.c, at)), N = [];          // (N: one set of copies for each part they go in)
+      O.forEach((o, i) => H[i].forEach((t, j) => { if (t.no && V3_KINDS.includes(o.c)) out3.push(o); else if (t.no) no = t.no; else add(t, (N[j] || (N[j] = instFreshAll(O)))[i]); }));
     }
-    const c = dup ? this.copyOf(this.roots()) : this.clip;
-    if (!c || !c.list || !c.list.length) return;
+    if (out3.length) { const r = View3D.toItems(out3, gid || null, () => true); for (const [id, v] of r.list) vals.set(id, v); roots3.push(...r.roots); }
+    // (parts, Models, Cameras pasted with a ViewportFrame selected: in it)
+    const h3 = dup || !c.list.length ? null : this.home3d(at);
+    let P = { ch: [], roots: [] };
+    if (h3 && !gid) {
+      const items = new Map(c.list), cm = new Map(), objs = [];
+      for (const [id, v] of c.list) { const p = sdParent(v); if (p && items.has(p)) { if (!cm.has(p)) cm.set(p, []); cm.get(p).push(id); } }
+      for (const id of c.roots) { const o = View3D.toObj(id, items, cm); if (o) objs.push(o); else no = V3_NO; }
+      const w = objs.length ? this.with3d(cur(h3.id), h3.path, instFreshAll(objs)) : null;
+      if (w) { vals.set(h3.id, w.v); for (const p of w.paths) got.push({ id: h3.id, path: p }); } else if (objs.length) full++;
+    } else if (c.list.length) P = this.pasted(c, dup, gid);
+    for (const [id, v] of P.ch) vals.set(id, v);
+    P.roots.push(...roots3);
+    if (full) UI.toast(`That's full: ${INST_MAX} objects in one thing, ${INST_ALL} in a part (or a service) at most.`); else if (no) UI.toast(no);
+    if (!vals.size) { if (full || no) Sfx.play('empty', 0.5); return; }
+    this.put([...vals]);
+    if (gid) StudioUI.openTo(gid);
+    if (got.length) this.selectObjs(got, P.roots); else this.select(P.roots);
+    if (P.roots.length && this.tool === 'select') this.setTool('move');
+    if (got.length) StudioUI.out(`${dup ? 'Duplicated' : 'Pasted'} ${got.length === 1 ? Inst.find(this.view.get(got[0].id), got[0].path).kid.c : got.length + ' objects'}.`);
+    Sfx.play('equip', 0.45);
+  },
+  /** where an object of class c that's pasted goes: at (Paste Into), else in what's selected (objTarget); several parts selected:
+      in each of them, as Roblox Studio's */
+  objHomes(c, at) {
+    if (at) return [this.objTarget(c, at)];
+    const P = this.objNow() ? [] : this.sel.filter(id => sdIsPart(this.view.get(id)));
+    if (P.length < 2) return [this.objTarget(c)];
+    const all = P.map(id => this.objTarget(c, { id, path: [] })), ok = new Map(all.filter(t => !t.no).map(t => [t.id + '|' + t.path.join('/'), t]));
+    return ok.size ? [...ok.values()] : all.slice(0, 1);
+  },
+  /** the copies of c's parts, Models, rigs and starts as changes: { ch: [[id, value]], roots: the copied things' new ids } */
+  pasted(c, dup, into) {
     const vals = new Map(c.list), leaf = c.list.filter(([, v]) => !sdIsGroup(v)).map(([id]) => id);
     let off = new THREE.Vector3();
     if (!dup && !into) {
@@ -1842,70 +2174,44 @@ const Studio = {
         const pr = sdProps(v);
         if (pr.cn === 'QueueScreen' && qmap.has(pr.qi)) n = sdWithProps(n, { qi: qmap.get(pr.qi) });
         else if (pr.cn === 'QueuePad' && qmap.has(pr.qs)) n = sdWithProps(n, { qs: qmap.get(pr.qs) });
+        // (a weld copied with its parts holds the copies; one whose other part wasn't copied: none there, as Roblox Studio's)
+        if (Welds.of(v).length) n = sdWithProps(n, { k: instRefs(JSON.parse(JSON.stringify(pr.k)), ids) });
       }
       else if (sdIsSpot(v)) n = Object.assign({}, v, { x: sdR(v.x + off.x), y: sdR(v.y + off.y), z: sdR(v.z + off.z) });
-      else n = Object.assign({}, v);
+      else { n = Object.assign({}, v); if (n.pp) { if (ids.has(n.pp)) n.pp = ids.get(n.pp); else delete n.pp; } }          // (a Model's PrimaryPart: its copy)
       const p = sdParent(v);
       if (top.has(old)) { const keep = dup && p && sdIsGroup(this.view.get(p)); n = sdWithParent(n, into || (keep ? p : null)); }
       else if (p) n = sdWithParent(n, ids.get(p) || null);
       return [ids.get(old), n];
     });
-    this.put(ch);
-    if (into) StudioUI.openTo(into);
-    this.select(c.roots.map(id => ids.get(id)));
-    if (this.tool === 'select') this.setTool('move');
-    Sfx.play('equip', 0.45);
+    return { ch, roots: c.roots.map(id => ids.get(id)) };
   },
   /** the Explorer's Select Children: what's straight in the Models and Folders selected (a part's objects: its first) */
   selectChildren() {
     const C = this.childMap(), out = [];
     for (const id of this.sel) if (sdIsGroup(this.view.get(id))) out.push(...(C.get(id) || []));
-    if (out.length) { this.select(out); return; }
-    const one = this.sel.length === 1 ? this.view.get(this.sel[0]) : null, ob = this.objNow();
-    const list = ob ? ob.kid.k || [] : one && (sdIsPart(one) || sdIsUi(one)) ? Inst.kids(one) : [];
-    if (list.length) this.selectObj(this.sel[0], (ob ? this.obj.path : []).concat(list[0].i));
-    else UI.toast('There\'s nothing in it.');
+    const inG = this.objNow() ? [] : [].concat(...this.sel.filter(id => sdIsGroup(this.view.get(id))).map(id => Inst.kids(this.view.get(id)).map(k => ({ id, path: [k.i] }))));
+    if (out.length) { if (inG.length) this.selectObjs(inG, out); else this.select(out); return; }
+    // (what's in the objects selected, or in the parts: all of it, one level down)
+    const from = this.objNow() ? this.objList() : this.sel.map(id => ({ id, path: [] })), got = [];
+    for (const o of from) {
+      const v = this.view.get(o.id), f = o.path.length ? Inst.find(v, o.path) : null;
+      for (const k of f ? f.kid.k || [] : sdHolds(v) ? Inst.kids(v) : []) got.push({ id: o.id, path: o.path.concat(k.i) });
+    }
+    if (got.length) this.selectObjs(got); else UI.toast('There\'s nothing in it.');
   },
   del() {
-    const ob = this.objNow(), more = (this.objs || []).length;
-    if (more) {
-      // (several objects (and parts) selected: all of them; the deepest first, so each one's path still finds it)
-      const list = this.objList().sort((a, b) => b.path.length - a.path.length), vals = new Map(), gone = new Set(this.obj ? [] : this.under(this.sel, true));
-      for (const x of list) {
-        if (gone.has(x.id)) continue;
-        const cur = vals.get(x.id) || this.view.get(x.id), n = Inst.find(cur, x.path) ? Inst.withKid(cur, x.path, () => null) : null;
-        if (n) vals.set(x.id, n);
-      }
-      const ch = [...vals].concat([...gone].map(id => [id, null]));
-      if (ch.length) this.put(ch);
-      const n = list.length + (this.obj ? 0 : this.roots().length);
-      this.obj = null; this.objs = []; this.sel = [];
-      Net.send({ t: 'sd_sel', s: [] });
-      Sfx.play('click', 0.5);
-      StudioUI.render();
-      StudioUI.flash(`Deleted ${n}.`);
-      return;
-    }
-    if (ob) {                         // (an object: just it, out of its part or its GUI)
-      const o = this.obj, name = ob.kid.n || ob.kid.c;
-      this.put([[o.id, Inst.withKid(ob.v, o.path, () => null)]]);
-      // (nothing selected after, as Roblox's: Delete again doesn't take its part too)
-      this.obj = null; this.sel = [];
-      Net.send({ t: 'sd_sel', s: [] });
-      Sfx.play('click', 0.5);
-      StudioUI.render();
-      StudioUI.flash(`Deleted ${name}.`);
-      return;
-    }
-    if (!this.sel.length) return;
-    const n = this.roots().length;
-    if (!n) { UI.toast('The StarterGui is a service: it can\'t be deleted (what\'s in it can).'); Sfx.play('empty', 0.5); return; }
-    this.put(this.under(this.sel, true).map(id => [id, null]));          // (a Model, a Folder: all that's in it too)
-    this.sel = [];
+    const ob = this.objNow(), tops = this.objTops(), its = ob ? [] : this.under(this.sel, true), roots = ob ? [] : this.roots(), n = tops.length + roots.length;
+    if (!n) { if (this.sel.length) { UI.toast(`${sdSvcName(this.view.get(this.sel[0]))} is a service: it can't be deleted (what's in it can).`); Sfx.play('empty', 0.5); } return; }
+    const name = n > 1 ? n : tops.length ? (k => k.n || k.c)(Inst.find(this.view.get(tops[0].id), tops[0].path).kid) : sduNameOf(this.view.get(roots[0])), vals = new Map();
+    for (const o of tops) vals.set(o.id, Inst.withKid(vals.get(o.id) || this.view.get(o.id), o.path, () => null));
+    this.put([...vals].concat(its.map(id => [id, null])));          // (a Model, a Folder: all that's in it too)
+    // (nothing selected after, as Roblox's: Delete again doesn't take an object's part too)
+    this.obj = null; this.objs = []; this.sel = [];
     Net.send({ t: 'sd_sel', s: [] });
     Sfx.play('click', 0.5);
     StudioUI.render();
-    StudioUI.flash(`Deleted ${n}.`);
+    StudioUI.flash(`Deleted ${name}.`);
   },
   /** F: the camera to what's selected */
   focus() {
@@ -1934,7 +2240,7 @@ const Studio = {
   /** an object selected: in item id (a part, or the StarterGui), path its id and those it's in, outermost first */
   selectObj(id, path) {
     const v = this.view.get(id);
-    if (!sdIsPart(v) && !sdIsUi(v)) return;
+    if (!sdHolds(v)) return;
     this.select([id], false, { id, path });
   },
   /** several objects selected (their ask, 2026-12-22: "the texture or proximityprompt or decal or other things should also be
@@ -1944,45 +2250,179 @@ const Studio = {
     const key = o => o.id + '|' + o.path.join('/'), seen = new Set(), all = [];
     for (const o of (add ? this.objList() : []).concat(list)) {
       const v = this.view.get(o.id);
-      if (seen.has(key(o)) || !(sdIsPart(v) || sdIsUi(v)) || !Inst.find(v, o.path)) continue;
+      if (seen.has(key(o)) || !sdHolds(v) || !Inst.find(v, o.path)) continue;
       seen.add(key(o)); all.push({ id: o.id, path: o.path.slice() });
     }
-    const its = (items || []).filter(id => this.view.has(id));
-    if (its.length) this.select(add ? [...new Set(this.sel.concat(its))] : its);
+    const its = [...new Set((add && !this.objNow() ? this.sel : []).concat(items || []))].filter(id => this.view.has(id));          // (with an object selected, sel's its part, not one that's selected)
+    if (its.length) this.select(its);
     else if (all.length) this.select([all[0].id], false, all[0]);
     else { this.select([]); return; }
     this.objs = its.length ? all : all.slice(1);
     StudioUI.render(true);
   },
-  /** Ctrl+click on an object's row: it added to the objects selected, or taken off */
-  toggleObj(id, path) {
-    const list = this.objList(), i = list.findIndex(o => o.id === id && o.path.join('/') === path.join('/'));
+  /** Ctrl+click on a row: an item (no path), or an object in it, added to what's selected or taken off, parts and objects alike */
+  toggle(id, path) {
+    if (!path) { this.select([id], true); return; }
+    const list = this.objList(), its = this.objNow() ? [] : this.sel.slice(), i = list.findIndex(o => o.id === id && o.path.join('/') === path.join('/'));
     if (i >= 0) list.splice(i, 1); else list.push({ id, path });
-    if (!list.length) { this.select([]); return; }
-    this.selectObjs(list, this.obj || !this.sel.length ? [] : this.sel.filter(x => !list.some(o => o.id === x)));
+    this.selectObjs(list, its);
+  },
+  /** the objects selected, but not those in another one that is (or in a part that's selected whole): what Copy, Delete, a drag
+      take, the rest going with them */
+  objTops() {
+    const list = this.objList(), key = (id, p) => id + '|' + p.join('/'), has = new Set(list.map(o => key(o.id, o.path))), whole = new Set(this.obj ? [] : this.under(this.sel, true));
+    return list.filter(o => !whole.has(o.id) && !o.path.some((x, d) => d > 0 && has.has(key(o.id, o.path.slice(0, d)))));
+  },
+  /** can the object o ({ id, path }) be moved into what's at to ({ id, path: [] the part or the service itself })? Where its class
+      goes (instances.js's in), not in itself or what's in it, nor where it is already */
+  fits(o, to) {
+    const v = this.view.get(to.id), f = Inst.find(this.view.get(o.id), o.path), t = to.path.length ? Inst.find(v, to.path) : null;
+    if (!f || !sdHolds(v) || (to.path.length && !t)) return false;
+    if (!INST_SCHEMA[f.kid.c].in.includes(t ? t.kid.c : Inst.rootOf(v))) return false;
+    if (o.id !== to.id) return true;
+    const a = o.path.join('/') + '/', b = to.path.join('/') + '/';
+    return !b.startsWith(a) && o.path.slice(0, -1).join('/') !== to.path.join('/');
+  },
+  /** the Explorer's drag (their ask, 2026-12-22: "drag to move"): objects moved into another part, GUI, Attachment or service, as
+      they are; one edit, selected there after */
+  moveObjs(list, to) {
+    const vals = new Map(), cur = id => vals.get(id) || this.view.get(id), got = [];
+    let full = 0;
+    for (const o of list) {
+      if (!this.fits(o, to)) continue;
+      const f = Inst.find(cur(o.id), o.path), t = to.path.length ? Inst.find(cur(to.id), to.path) : null;
+      if (!f || (to.path.length && !t)) continue;
+      // (a copy of its part has the same ids in it: a new one if there's one like it there)
+      const near = t ? t.kid.k || [] : Inst.kids(cur(to.id)), kid = near.some(x => x.i === f.kid.i) ? instFresh(f.kid) : JSON.parse(JSON.stringify(f.kid));
+      const out = Inst.withKid(cur(o.id), o.path, () => null), n = Inst.withAdded(o.id === to.id ? out : cur(to.id), to.path, kid);
+      if (!n) { full++; continue; }
+      vals.set(o.id, out); vals.set(to.id, n);
+      got.push({ id: to.id, path: to.path.concat(kid.i) });
+    }
+    if (full) UI.toast(`That's full: ${INST_MAX} objects in one thing, ${INST_ALL} in a part (or a service) at most.`);
+    if (!got.length) return;
+    this.put([...vals]);
+    this.selectObjs(got);
+    const v = this.view.get(to.id), t = to.path.length ? Inst.find(v, to.path) : null;
+    StudioUI.out(`Moved ${got.length === 1 ? Inst.find(v, got[0].path).kid.c : got.length + ' objects'} into ${t ? t.kid.n || t.kid.c : sduNameOf(v)}.`);
+    Sfx.play('click', 0.4);
+  },
+  // ---------------------------------------------------------------- the 3D in a ViewportFrame (their ask, 2026-12-22: view3d.js)
+  is3d(o) { const f = Inst.find(this.view.get(o.id), o.path); return !!f && V3_KINDS.includes(f.kid.c); },
+  /** where parts pasted go if a ViewportFrame's selected, or something in one (at: Paste Into's), or a storage (ReplicatedStorage,
+      ServerStorage...: their ask, 2026-12-22), or a Folder or a Model in it: { id, path } of it; null: not in one */
+  home3d(at) {
+    const t = at && at.path ? at : at ? null : this.objNow() ? this.obj : this.sel.length === 1 ? { id: this.sel[0], path: [] } : null, v = t && this.view.get(t.id), can = INST_SCHEMA.Part.in;
+    if (!sdHolds(v)) return null;
+    const f = t.path.length ? Inst.find(v, t.path) : null;
+    if (f) for (let d = f.chain.length; d > 0; d--) if (can.includes(f.chain[d - 1].c)) return { id: t.id, path: t.path.slice(0, d) };
+    return sdIsSvc(v) && can.includes(v.u) ? { id: t.id, path: [] } : null;
+  },
+  /** can the items ids go in what's at to: '' or why not */
+  no3d(ids, to) {
+    const v = this.view.get(to.id), f = to.path.length ? Inst.find(v, to.path) : null;
+    if (!INST_SCHEMA.Part.in.includes(f ? f.kid.c : sdIsSvc(v) ? v.u : '')) return 'Parts and Models go in the Workspace, in ReplicatedStorage or ServerStorage, or in a ViewportFrame.';
+    const all = this.under(ids, true);
+    if (!all.length || all.includes(to.id)) return 'It\'s in that part itself.';
+    return all.every(id => View3D.can(this.view.get(id))) ? '' : V3_NO;
+  },
+  /** item v (a copy) with objs in what's at path, a ViewportFrame or what's in one, or a storage (none: v itself): { v, paths }; null: full. One with no Camera to be
+      seen by gets one: the first in it, else a new one that has all of it in its picture */
+  with3d(v, path, objs) {
+    const paths = [];
+    let n = v;
+    for (const o of objs) {
+      const k = (path.length ? Inst.find(n, path).kid.k || [] : Inst.kids(n)).some(x => x.i === o.i) ? instFresh(o) : o;
+      n = Inst.withAdded(n, path, k);
+      if (!n) return null;
+      paths.push(path.concat(k.i));
+    }
+    const f = path.length ? Inst.find(n, path) : null, d = f ? f.chain.findIndex(k => k.c === 'ViewportFrame') : -1;
+    if (d >= 0 && !View3D.camOf(instFull(f.chain[d]))) {
+      const vp = path.slice(0, d + 1), F = f.chain[d], have = View3D.cams(F.k, [])[0], fit = have ? null : View3D.fit(F.k, this.aspOf(v, vp));
+      if (have) n = Inst.withKid(n, vp, k => Object.assign(k, { cam: have.i }));
+      else if (fit) {
+        const c = Object.assign(Inst.make('Camera'), fit);
+        n = Inst.withKid(n, vp, k => Object.assign(k, { cam: c.i, k: (k.k || []).concat(c) }));
+        StudioUI.out(`${F.n || 'The ViewportFrame'} had no CurrentCamera: a Camera that sees all of it is in it now.`);
+      }
+    }
+    return { v: n, paths };
+  },
+  /** how wide a ViewportFrame is to its height (path: where it is in item v) */
+  aspOf(v, path) { const i = Inst.info(v, path), r = i && i.r; return r && r.w > 0 && r.h > 0 ? r.w / r.h : 1; },
+  /** the Explorer's drag: parts, Models, Folders and Cameras of the Workspace into a ViewportFrame (or what's in one), or a storage,
+      out of the Workspace; one edit, selected there */
+  into3d(ids, to) {
+    const roots = this.roots(ids), no = this.no3d(roots, to);
+    if (no) { UI.toast(no); Sfx.play('empty', 0.5); return; }
+    const cm = this.childMap(), gone = this.under(roots, true), n = this.with3d(this.view.get(to.id), to.path, roots.map(id => View3D.toObj(id, this.view, cm)));
+    if (!n) { UI.toast(`That's full: ${INST_ALL} objects in a part (or a service) at most.`); Sfx.play('empty', 0.5); return; }
+    this.put([...this.freed(roots, null), ...gone.map(id => [id, null]), [to.id, n.v]]);
+    this.selectObjs(n.paths.map(path => ({ id: to.id, path })));
+    StudioUI.openTo(to.id, to.path);
+    const f = to.path.length ? Inst.find(this.view.get(to.id), to.path) : null, shown = f && f.chain.some(k => k.c === 'ViewportFrame');
+    StudioUI.out(`Moved ${roots.length === 1 ? 'it' : roots.length + ' things'} into ${f ? f.kid.n || f.kid.c : sduNameOf(this.view.get(to.id))}: ${shown ? 'drawn there now, not in the Workspace' : 'out of the Workspace; a script can put a copy of it there (Clone)'}.`);
+    Sfx.play('click', 0.4);
+  },
+  /** what's in a ViewportFrame (list [{ id, path }]) back in the Workspace, or in the Model or Folder pid */
+  out3d(list, pid) {
+    const vals = new Map(), cur = id => (vals.has(id) ? vals.get(id) : this.view.get(id)), objs = [];
+    for (const o of list) {
+      const f = Inst.find(cur(o.id), o.path);
+      if (!f || !V3_KINDS.includes(f.kid.c)) continue;
+      objs.push(f.kid);
+      vals.set(o.id, Inst.withKid(cur(o.id), o.path, () => null));
+    }
+    if (!objs.length) return;
+    const r = View3D.toItems(objs, pid, id => this.view.has(id)), roots = r.roots;
+    for (const [id, v] of r.list) vals.set(id, v);
+    this.put([...vals]);
+    if (pid) StudioUI.openTo(pid);
+    this.select(roots);
+    Sfx.play('click', 0.4);
+  },
+  /** the ViewportFrame selected, or the one the selected Camera is in: its Camera put where all that's in it shows (Fit) */
+  fit3d() {
+    const ob = this.objNow(), d = ob ? ob.chain.findIndex(k => k.c === 'ViewportFrame') : -1;
+    if (d < 0) return;
+    const path = this.obj.path.slice(0, d + 1), F = ob.chain[d], c = View3D.fit(F.k, this.aspOf(ob.v, path));
+    if (!c) { UI.toast('There are no parts in it yet: drag some onto it in the Explorer.'); Sfx.play('empty', 0.5); return; }
+    const its = ob.kid.c === 'Camera' ? ob.kid : View3D.cams(F.k, []).find(k => k.i === F.cam);
+    const set = list => (list || []).map(k => (its && k.i === its.i ? Object.assign({}, k, c) : k.k ? Object.assign({}, k, { k: set(k.k) }) : k));
+    this.put([[this.obj.id, Inst.withKid(ob.v, path, k => {
+      if (its) { k.k = set(k.k); if (!View3D.camOf(instFull(k))) k.cam = its.i; }
+      else { const n = Object.assign(Inst.make('Camera'), c); k.k = (k.k || []).concat(n); k.cam = n.i; }
+      return k;
+    })]]);
+    StudioUI.renderProps(true);
   },
   /** every object selected (the one Properties shows first), each still there */
   objList() {
     const out = [], ob = this.objNow();
     if (ob) out.push({ id: this.obj.id, path: this.obj.path.slice() });
-    for (const o of this.objs || []) { const v = this.view.get(o.id); if ((sdIsPart(v) || sdIsUi(v)) && Inst.find(v, o.path)) out.push(o); }
+    for (const o of this.objs || []) { const v = this.view.get(o.id); if (sdHolds(v) && Inst.find(v, o.path)) out.push(o); }
     return out;
   },
-  /** the StarterGui: [its id, it], or null (the map hasn't one yet: it's made with its first ScreenGui) */
-  starterGui() { for (const [id, v] of this.view) if (sdIsUi(v)) return [id, v]; return null; },
   /** the object selected now: { kid, gui (what it's in, or null), chain, v (its part, or the StarterGui) }; null when none is
       (or it's gone: someone else took it out, or its part) */
   objNow() {
     const o = this.obj;
     if (!o) return null;
-    const v = this.view.get(o.id), f = sdIsPart(v) || sdIsUi(v) ? Inst.find(v, o.path) : null;
+    const v = this.view.get(o.id), f = sdHolds(v) ? Inst.find(v, o.path) : null;
     if (!f || this.sel.length !== 1 || this.sel[0] !== o.id) { this.obj = null; return null; }
     return Object.assign({ v }, f);
   },
-  /** a change to the selected object: fn(its copy) -> it changed */
+  /** a change to the selected object (or the selected service): fn(its copy) -> it changed */
   editObj(fn) {
+    const S = this.svcNow();
+    if (S) {
+      const n = INST_K.svc(fn(Object.assign(JSON.parse(JSON.stringify(S.v)), { c: S.kid.c })) || S.v, true);
+      if (n && JSON.stringify(n) !== JSON.stringify(S.v)) this.put([[S.id, n]]);
+      return;
+    }
     const o = this.obj, v = o && this.view.get(o.id);
-    if (!sdIsPart(v) && !sdIsUi(v)) return;
+    if (!sdHolds(v)) return;
     // (several selected: the change to each of them that's the same class as the one shown, as Roblox Studio's Properties)
     const f0 = Inst.find(v, o.path), c = f0 && f0.kid.c, vals = new Map();
     for (const x of this.objList()) {
@@ -1995,45 +2435,57 @@ const Studio = {
     if (ch.length) this.put(ch);
   },
   /** where an object of class c goes, from what's selected (at: the Explorer's +, { id, path }): { id, path (what it goes in:
-      none, the part or the StarterGui itself), name, make (the StarterGui to be made) }, or { no: why it can't }. As Roblox
-      Studio's Insert Object: into what's selected if it can hold it, else what that's in, and so on out */
+      none, the part or the service itself), name }, or { no: why it can't }. As Roblox Studio's Insert Object: into what's
+      selected if it can hold it, else what that's in, and so on out; else into the service it goes in (INST_HOME: a ScreenGui, the
+      StarterGui; a Sky, Lighting; a Script, ServerScriptService) */
   objTarget(c, at) {
     const S = INST_SCHEMA[c];
     if (!S) return { no: 'No such object.' };
-    const t = at || (this.obj ? { id: this.obj.id, path: this.obj.path } : this.sel.length ? { id: this.sel.find(id => sdIsPart(this.view.get(id)) || sdIsUi(this.view.get(id))), path: [] } : null);
-    const v = t && t.id && this.view.get(t.id);
-    // (a ScreenGui: into the StarterGui, whatever's selected; made with it if the map hasn't one)
-    if (S.in.includes('sgui') && (!v || !sdIsUi(v))) { const g = this.starterGui(); return g ? { id: g[0], path: [], name: 'StarterGui' } : { id: null, path: [], name: 'StarterGui', make: true }; }
-    if (!sdIsPart(v) && !sdIsUi(v)) {
-      return { no: S.t === 'part' ? `Select a part first: a ${c} goes in a part.` : S.t === 'gui' ? `Select a part first: a ${c} goes in a part.`
+    const t = at || (this.obj ? { id: this.obj.id, path: this.obj.path } : this.sel.length ? { id: this.sel.find(id => sdHolds(this.view.get(id))), path: [] } : null);
+    const v = t && t.id && this.view.get(t.id), home = INST_HOME[c], hs = home && this.svc(home), none = { id: hs && hs[0], path: [], name: INST_K.svcs[home] };
+    const root = sdHolds(v) ? Inst.rootOf(v) : '', rootName = sdIsPart(v) ? v[10] || 'the part' : v ? sduNameOf(v) : '';
+    // (a ScreenGui with a part or a Model selected: the StarterGui all the same, as Roblox Studio's)
+    if (hs && (!root || (c === 'ScreenGui' && !at && (root === 'part' || root === 'grp')))) return none;
+    const f = root && t.path && t.path.length ? Inst.find(v, t.path) : null;
+    if (f) for (let d = f.chain.length; d > 0; d--) { const o = f.chain[d - 1]; if (S.in.includes(o.c)) return { id: t.id, path: t.path.slice(0, d), name: o.n || o.c }; }
+    if (root && S.in.includes(root)) return { id: t.id, path: [], name: rootName };
+    if (S.t === '3d') return { no: c === 'WorldModel' ? 'Select a ViewportFrame first: a WorldModel goes in one.' : `A ${c} goes in the Workspace, in ReplicatedStorage or ServerStorage, or in a ViewportFrame.` };
+    // (a GUI object or a UI modifier with its part (the StarterGui) selected: in its first GUI)
+    const first = root && (S.t === 'obj' || S.t === 'mod') ? Inst.kids(v).find(k => S.in.includes(k.c)) : null;
+    if (first) return { id: t.id, path: [first.i], name: first.n || first.c };
+    if (hs) return none;
+    if (!sdIsPart(v) && !sdIsSvc(v)) {
+      return { no: S.t === 'part' || S.t === 'weld' || S.t === 'gui' ? `Select a part first: a ${c} goes in a part.`
         : `Select a part with a SurfaceGui or a BillboardGui (or a ScreenGui in the StarterGui) first: a ${c} goes in one.` };
     }
-    const root = Inst.rootOf(v), rootName = sdIsPart(v) ? v[10] || 'the part' : 'StarterGui';
-    const f = t.path && t.path.length ? Inst.find(v, t.path) : null;
-    if (f) for (let d = f.chain.length; d > 0; d--) { const o = f.chain[d - 1]; if (S.in.includes(o.c)) return { id: t.id, path: t.path.slice(0, d), name: o.n || o.c }; }
-    if (S.in.includes(root)) return { id: t.id, path: [], name: rootName };
-    // (a GUI object or a UI modifier with its part (the StarterGui) selected: in its first GUI)
-    const first = Inst.kids(v).find(k => S.in.includes(k.c));
-    if (first) return { id: t.id, path: [first.i], name: first.n || first.c };
     return { no: sdIsPart(v) ? `A ${c} goes in a SurfaceGui or a BillboardGui, or in a GUI object in one: insert one in ${rootName} first.`
       : `A ${c} goes in a ScreenGui (or a GUI object in one): insert a ScreenGui in the StarterGui first.` };
   },
   /** a new object of class c (at: where, from the Explorer's +; else what's selected), selected */
   insertObj(c, at) {
     const t = this.objTarget(c, at);
+    // (a Part, a Camera, a Model with nothing selected that holds one: in the Workspace)
+    if (t.no && V3_IN[c]) { this.insert(V3_IN[c]); return; }
     if (t.no) { UI.toast(t.no); Sfx.play('empty', 0.5); return; }
-    const v = t.id ? this.view.get(t.id) : null, screen = t.make || sdIsUi(v);
-    this.putObj(t, Inst.make(c, sdIsPart(v) ? v : null, screen), `Inserted ${/^[AEIOU]/.test(c) ? 'an' : 'a'} ${c} in ${t.name}.`);
+    const v = t.id ? this.view.get(t.id) : null, screen = sdIsSvc(v) && v.u === 'sgui';
+    if (V3_KINDS.includes(c)) {
+      // (in a ViewportFrame: a new Camera sees all that's in it)
+      const f = t.path.length ? Inst.find(v, t.path) : null, d = f ? f.chain.findIndex(k => k.c === 'ViewportFrame') : -1, o = Object.assign(Inst.make(c), (c === 'Camera' && d >= 0 && View3D.fit(f.chain[d].k, this.aspOf(v, t.path.slice(0, d + 1)))) || {}), n = this.with3d(v, t.path, [o]);
+      if (!n) { UI.toast(`That's full: ${INST_ALL} objects in a part (or a service) at most.`); Sfx.play('empty', 0.5); return; }
+      this.put([[t.id, n.v]]);
+      this.selectObj(t.id, n.paths[0]);
+      StudioUI.out(`Inserted a ${c} in ${t.name}.`);
+      Sfx.play('equip', 0.45);
+      return;
+    }
+    const o = Inst.make(c, sdIsPart(v) ? v : null, screen);
+    if (SC_NEW[c]) o.src = SC_NEW[c];
+    this.putObj(t, o, `Inserted ${/^[AEIOU]/.test(c) ? 'an' : 'a'} ${c} in ${t.name}.`);
+    // (a new script: open, to write in, as Roblox Studio's)
+    if (INST_SCRIPTS.includes(c) && this.objNow()) SdCode.open(this.obj.id, this.obj.path);
   },
   /** o (a copy, given new ids) into t (objTarget's), selected */
   putObj(t, o, said) {
-    if (t.make) {
-      const id = sdNewId();
-      this.put([[id, { u: 'sgui', k: [o] }]]);
-      this.selectObj(id, [o.i]);
-      StudioUI.out(said); Sfx.play('equip', 0.45);
-      return;
-    }
     const v = this.view.get(t.id), n = Inst.withAdded(v, t.path, o);
     if (!n) { UI.toast(`That's full: ${INST_MAX} objects in one thing, ${INST_ALL} in a part (or the StarterGui) at most.`); Sfx.play('empty', 0.5); return; }
     this.put([[t.id, n]]);
@@ -2048,36 +2500,12 @@ const Studio = {
     if (!t.no || !S || S.t !== 'obj') { this.insertObj(c); return; }
     const sg = Inst.make('ScreenGui', null, true), o = Inst.make(c, null, true);
     sg.k = [o];
-    const g = this.starterGui();
-    let id;
-    if (g) {
-      const n = Inst.withAdded(g[1], [], sg);
-      if (!n) { UI.toast(`That's full: ${INST_MAX} objects in one thing, ${INST_ALL} in the StarterGui at most.`); Sfx.play('empty', 0.5); return; }
-      id = g[0]; this.put([[id, n]]);
-    } else { id = sdNewId(); this.put([[id, { u: 'sgui', k: [sg] }]]); }
-    this.selectObj(id, [sg.i, o.i]);
+    const g = this.svc('sgui'), n = Inst.withAdded(g[1], [], sg);
+    if (!n) { UI.toast(`That's full: ${INST_MAX} objects in one thing, ${INST_ALL} in the StarterGui at most.`); Sfx.play('empty', 0.5); return; }
+    this.put([[g[0], n]]);
+    this.selectObj(g[0], [sg.i, o.i]);
     StudioUI.out(`Inserted a ${c} in a new ScreenGui in the StarterGui (on every player's screen).`);
     Sfx.play('equip', 0.45);
-  },
-  /** an object copied (Ctrl+C), pasted (Ctrl+V) into what's selected (or what that's in) */
-  pasteObj(src, at) {
-    const t = this.objTarget(src.c, at);
-    if (t.no) { UI.toast(t.no); Sfx.play('empty', 0.5); return; }
-    this.putObj(t, instFresh(src), `Pasted a ${src.c} in ${t.name}.`);
-  },
-  /** Ctrl+D on an object: a copy of it beside it */
-  dupObj() {
-    const ob = this.objNow();
-    if (!ob) return;
-    if ((this.objs || []).length) {
-      // (several: each beside itself)
-      const got = [];
-      for (const x of this.objList()) { const v = this.view.get(x.id), f = Inst.find(v, x.path); if (f) { this.putObj({ id: x.id, path: x.path.slice(0, -1), name: 'it' }, instFresh(f.kid), `Duplicated the ${f.kid.c}.`); if (this.obj) got.push({ id: this.obj.id, path: this.obj.path.slice() }); } }
-      if (got.length > 1) this.selectObjs(got, [], false);
-      return;
-    }
-    const o = this.obj;
-    this.putObj({ id: o.id, path: o.path.slice(0, -1), name: ob.gui ? ob.gui.n || ob.gui.c : sdIsPart(ob.v) ? ob.v[10] || 'the part' : 'StarterGui' }, instFresh(ob.kid), `Duplicated the ${ob.kid.c}.`);
   },
   /** the Explorer's Show Orientation (their ask, 2026-12-21): these parts' Front and Up shown, or not */
   toggleOri(ids) {
@@ -2172,21 +2600,41 @@ const Studio = {
       this.dragTo(this.lastPtr.x, this.lastPtr.y);
     }
     if (!down) { this.keys.delete(e.code); return; }
+    const ctl = e.ctrlKey || e.metaKey, alt = e.altKey && !ctl, shift = e.shiftKey;
+    const done = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (!this.testing && (SdCode.key(e, ctl, e.altKey, shift) || SdCmd.key(e, ctl, e.altKey, shift))) { done(); return; }          // (in the script editor, the Command Bar: studiocode.js, studiocmd.js)
+    // (Roblox Studio's F5: Play, Shift+F5: Stop, never the browser's refresh, which would lose a test; whatever has the keyboard)
+    if (e.code === 'F5' && !ctl) { done(); if (e.repeat) return; if (shift) this.stopTest(); else if (!this.testing) { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); this.test(); } return; }
     if (this.testing) {
       // (Esc: the browser lets the mouse go; with it free, the test stops. Never the game's own Esc menu)
-      if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (!Input.locked) this.stopTest(); }
+      // (in a TextBox of the map's it ends the typing: guis.js)
+      if (e.code === 'Escape' && !Guis.typing) { e.preventDefault(); e.stopImmediatePropagation(); if (!Input.locked) this.stopTest(); }
       return;
     }
+    if (ctl && !e.altKey && !shift && e.code === 'KeyK') { done(); StudioUI.act('oclear'); return; }          // (Roblox Studio's: Output cleared)
+    if (ctl && e.code === 'KeyS') { done(); if (typing) document.activeElement.blur(); UI.toast('Every change is saved as you make it.'); return; }      // (not the browser's Save page)
     if (typing) return;
     this.keys.add(e.code);
-    const ctl = e.ctrlKey || e.metaKey;
-    const done = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-    if (e.code === 'Escape') { done(); if (StudioUI.closeMenus()) return; if (this.sel.length) this.select([]); return; }
-    if (ctl && e.code === 'KeyZ') { done(); if (e.shiftKey) this.redo(); else this.undo(); return; }
+    if (e.code === 'Escape') { done(); if (StudioUI.closeMenus() || SdObj.cancel()) return; if (this.want) { this.wantPart(null); return; } if (this.sel.length) this.select([]); return; }
+    // (their ask, 2026-12-22: "you can also check any shortcut in roblox studio and add in". In the Explorer (clicked last): the
+    // arrows, Home and End; while a part's dragged: R turns it, T tips it)
+    if (!ctl && !alt && /^(Arrow|Home|End)/.test(e.code) && StudioUI.exKey(e.code, shift)) { done(); return; }
+    if (!ctl && !alt && SdObj.nudge(e.code, shift)) { done(); return; }
+    if (this.drag && !ctl && !alt && (e.code === 'KeyR' || e.code === 'KeyT')) { done(); if (!e.repeat) this.turnDrag(e.code === 'KeyR' ? 1 : 0); return; }
+    if (ctl && shift && e.code === 'KeyX') { done(); StudioUI.findRow(); return; }
+    if (ctl && e.code === 'KeyI' && !shift) { done(); StudioUI.insertMenu(); return; }
+    if (alt && e.code === 'KeyA') { done(); StudioUI.act('anchor'); return; }
+    if (alt && e.code === 'KeyL') { done(); StudioUI.act('lock'); return; }
+    if (alt && e.code === 'KeyP') { done(); StudioUI.act('pub'); return; }
+    if (alt && e.code === 'KeyR') { done(); StudioUI.stepBox('turn'); return; }
+    if (shift && !ctl && !alt && e.code === 'Digit2') { done(); StudioUI.stepBox('snap'); return; }
+    if (ctl && (e.code === 'Equal' || e.code === 'NumpadAdd')) { done(); this.zoom(3); return; }
+    if (ctl && (e.code === 'Minus' || e.code === 'NumpadSubtract')) { done(); this.zoom(-3); return; }
+    if (ctl && e.code === 'KeyZ') { done(); if (shift) this.redo(); else this.undo(); return; }
     if (ctl && e.code === 'KeyY') { done(); this.redo(); return; }
     if (ctl && e.code === 'KeyC') { done(); this.copy(); return; }
     if (ctl && e.code === 'KeyX') { done(); if (this.copy()) this.del(); return; }
-    if (ctl && e.code === 'KeyV') { done(); if (e.shiftKey) StudioUI.act('pinto'); else this.paste(false); return; }      // (Ctrl+Shift+V: Paste Into, Roblox Studio's)
+    if (ctl && e.code === 'KeyV') { done(); if (shift) StudioUI.act('pinto'); else this.paste(false); return; }      // (Ctrl+Shift+V: Paste Into, Roblox Studio's)
     if (e.code === 'F2') { done(); StudioUI.rename(); return; }
     if (ctl && e.code === 'KeyD') { done(); this.paste(true); return; }
     if (ctl && e.code === 'KeyR') { done(); this.turnSel(1); return; }
@@ -2195,9 +2643,9 @@ const Studio = {
     // (Roblox Studio's: Ctrl+G a Model, Ctrl+Alt+G a Folder, Ctrl+U ungroup)
     if (ctl && e.code === 'KeyG') { done(); this.group(e.altKey ? 'f' : 'm'); return; }
     if (ctl && e.code === 'KeyU') { done(); this.ungroup(); return; }
-    if (ctl && e.code === 'KeyA') { done(); this.select([...this.view.keys()]); return; }
+    if (ctl && e.code === 'KeyA') { done(); this.select([...this.view.keys()].filter(id => !sdIsSvc(this.view.get(id)))); return; }
     const tools = { Digit1: 'select', Digit2: 'move', Digit3: 'scale', Digit4: 'rotate' };
-    if (tools[e.code]) { done(); this.setTool(tools[e.code]); return; }
+    if (tools[e.code] && !shift) { done(); this.setTool(tools[e.code]); return; }
     if (e.code === 'Delete' || e.code === 'Backspace') { done(); this.del(); return; }
     if (e.code === 'KeyF' && !ctl) { done(); this.focus(); return; }
     // (the game's own keys do nothing in here: Tab's list, the Esc menu, weapons...)
@@ -2214,7 +2662,7 @@ const Studio = {
     try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* (gone) */ }
     const F = this.fingers, f = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t0: performance.now(), k: 'tap' };
     const others = [...F.values()];
-    if (others.some(g => g.k === 'drag' || g.k === 'two')) { f.k = 'none'; F.set(f.id, f); return; }
+    if (others.some(g => g.k === 'drag' || g.k === 'two' || g.k === 'gui')) { f.k = 'none'; F.set(f.id, f); return; }
     const free = others.filter(g => g.k === 'tap' || g.k === 'look' || g.k === 'box');
     if (free.length) {
       const g = free[0];
@@ -2224,7 +2672,8 @@ const Studio = {
       this.pinch = { d: Math.hypot(f.x - g.x, f.y - g.y), mx: (f.x + g.x) / 2, my: (f.y + g.y) / 2 };
       return;
     }
-    const h = this.pickHandle(e.clientX, e.clientY);
+    if (!this.drag && !this.tBox && !this.want && SdObj.tDown(e.clientX, e.clientY)) { f.k = 'gui'; F.set(f.id, f); return; }
+    const h = this.want ? null : this.pickHandle(e.clientX, e.clientY);
     if (h && h.h && !this.drag) { f.k = 'drag'; F.set(f.id, f); this.startDrag(h, e); return; }
     if (!this.tStick && !this.tBox && this.inStickZone(e.clientX, e.clientY)) f.k = 'tapStick';      // (Box on: a box anywhere)
     F.set(f.id, f);
@@ -2243,6 +2692,7 @@ const Studio = {
     }
     else if (f.k === 'tap' && far) f.k = this.tBox ? 'box' : 'look';
     if (f.k === 'drag') { if (this.drag) this.dragTo(f.x, f.y); }
+    else if (f.k === 'gui') { if (SdObj.drag && far) SdObj.dragTo(f.x, f.y); }
     else if (f.k === 'stick') {
       // (full speed MOB_STICK_R layout pixels out, its dead zone the Settings' one, as the game's joystick: mobile.js)
       const R = MOB_STICK_R * (UI.scale || 1), sx = (f.x - f.x0) / R, sy = (f.y - f.y0) / R, m = Math.hypot(sx, sy), dz = clamp(Settings.data.touchDead, 0, 0.6);
@@ -2274,15 +2724,23 @@ const Studio = {
     if (!f) return;
     this.fingers.delete(e.pointerId);
     if (f.k === 'drag') { if (this.drag) this.endDrag(); }
+    else if (f.k === 'gui') { const D = SdObj.drag; if (D && D.moved && e.type !== 'pointercancel') SdObj.end(); else { SdObj.cancel(); if (e.type !== 'pointercancel' && !SdObj.tap(f.x, f.y, this.tMulti)) this.tap(f.x, f.y); } }
     else if (f.k === 'stick') { this.tStick = null; this.stickV.x = this.stickV.y = 0; StudioUI.drawStick(null); }
     else if (f.k === 'box') { StudioUI.marquee(null); if (e.type !== 'pointercancel') this.boxSelect(f.x0, f.y0, f.x, f.y, this.tMulti); }
     else if ((f.k === 'tap' || f.k === 'tapStick') && e.type !== 'pointercancel' && performance.now() - f.t0 < 600) this.tap(f.x, f.y);
     if (f.k === 'two') { for (const g of this.fingers.values()) if (g.k === 'two') g.k = 'none'; this.pinch = null; }
   },
-  /** a tap: what's under it selected (Multi on: added or taken off, as Shift); a second tap on it soon after looks at it (F) */
+  /** a tap: what's under it selected (Multi on: added or taken off, as Shift); a second tap there soon after picks what's on the
+      part (its GUI's object, its Decal: a double-click's), and looks at the part (F) if there's nothing on it */
   tap(x, y) {
+    if (this.want) { this.gotPart(this.pick(x, y)); this.lastTap = null; return; }
+    if (SdObj.tap(x, y, this.tMulti)) { this.lastTap = null; Sfx.play('click', 0.25); return; }
     const id = this.pick(x, y), now = performance.now(), L = this.lastTap;
-    if (id && L && L.id === id && now - L.t < 380) { this.lastTap = null; this.select([this.topOf(id)]); this.focus(); Sfx.play('click', 0.3); return; }
+    if (L && L.id === id && now - L.t < 380) {
+      this.lastTap = null;
+      const on = SdObj.dbl(x, y);
+      if (on || id) { if (!on) { this.select([this.topOf(id)]); this.focus(); } Sfx.play('click', 0.3); return; }
+    }
     this.lastTap = { id, t: now };
     if (id) this.select([this.topOf(id)], this.tMulti); else if (!this.tMulti) this.select([]);
     Sfx.play('click', 0.25);
@@ -2292,6 +2750,7 @@ const Studio = {
   /** every finger let go (in, out, a test) */
   tLetGo() {
     if (this.drag) this.endDrag();
+    SdObj.cancel();
     this.fingers.clear(); this.tStick = null; this.stickV.x = this.stickV.y = 0; this.tUpDown = 0; this.pinch = null;
     StudioUI.drawStick(null); StudioUI.marquee(null);
   },
@@ -2301,15 +2760,19 @@ const Studio = {
     if (this.testing) return;
     const { p } = this.aimPoint(), pl = G.player;
     this.tLetGo();
+    SdCode.saveAll();
     this.testing = true;
+    this.wantPart(null);
     this.camSaved = Object.assign({}, this.cam);
     this.select([]);
     this.giz.visible = false;
     this.dropRigs();
     const d = this.def();
-    World.setBoxes(d.boxes, false);
+    World.setBoxes(d.boxes, false, d.ids);
+    Inst.setScreen(d.ui, true);         // (its ScreenGuis as they're made, whatever the last test did to them)
     this.dirty = false;
     Rigs.spawn(d);                      // (its Rigs, to shoot at: rigs.js)
+    Rules.set(d.start);                 // (its walk, jump and pull: core.js)
     pl.team = 'range';
     pl.setUnarmed(false);
     pl.setLoadout(Settings.data.loadout.slice());
@@ -2322,6 +2785,7 @@ const Studio = {
     Input.lock();
     Chat.system(this.touchUi() ? 'Testing the map: the game\'s touch controls; Stop (at the top) to go back to editing.'
       : 'Testing the map: click to look round, Esc then Stop (or Esc again) to go back to editing.');
+    RbxGame.start(d);                   // (its scripts: rbx_game.js)
   },
   updateTest(dt) {
     const p = G.player;
@@ -2337,7 +2801,10 @@ const Studio = {
   stopTest(quiet) {
     if (!this.testing) return;
     this.testing = false;
+    if (RbxGame.on) this.litNow = null;          // (its Lighting as the map has it again, whatever a script made of it: rebuild)
+    RbxGame.stop(); Rules.set(null);
     Inst.stop();
+    Inst.setScreen(this.def().ui, true);
     Rigs.clear();
     Physics.clear();
     const p = G.player;

@@ -889,8 +889,10 @@ const FX = {
   },
 
   /** a shot from o ended at e: if that's on a wall, the floor or a ramp (not the air, nor a body standing clear of
-      them), a hole there, on what you see: a floor's tile slab drawn over the ground under it (World.skinTop) */
-  bulletHole(o, e) {
+      them), a hole there, on what you see: a floor's tile slab drawn over the ground under it (World.skinTop). On a part
+      that isn't Anchored it stays on it as it moves (their ask, 2026-12-22: "the bullet hole should always stay on the
+      unanchored part if it get shot"), and J (Physics.force) knocks it */
+  bulletHole(o, e, J) {
     const d = _bhD.subVectors(e, o), L = d.length();
     if (!(L > 0.05)) return;
     d.multiplyScalar(1 / L);
@@ -898,8 +900,8 @@ const FX = {
     const back = Math.min(0.3, L), s = _bhO.copy(o).addScaledVector(d, L - back);
     const t = World.surface(s, d, back + 0.3, _bhN);
     if (t < 0) return;
-    const P = _bhP.copy(s).addScaledVector(d, t);
-    if (_bhN.y > 0.9) {
+    const P = _bhP.copy(s).addScaledVector(d, t), body = World.hitCol && World.hitCol.body;
+    if (_bhN.y > 0.9 && !body) {
       // a floor: up on the slab drawn over it, where the shot comes through the slab's top (or straight over, if the
       // slab ends before that)
       const top = World.skinTop(P.x, P.z, P.y);
@@ -917,6 +919,12 @@ const FX = {
     H.mesh.setMatrixAt(i, _bhM); H.mesh.instanceMatrix.needsUpdate = true;
     H.mesh.setColorAt(i, _bhC.setRGB(1, 1, 1)); H.mesh.instanceColor.needsUpdate = true;
     H.age[i] = 0;
+    H.on[i] = null;
+    if (body) {
+      body.grp.updateMatrix();
+      H.on[i] = { b: body, m: new THREE.Matrix4().copy(body.grp.matrix).invert().multiply(_bhM) };      // (where it is on it)
+      if (J > 0) Physics.hit(body, P, d, J);
+    }
   },
   /** the holes: one mesh of HOLE_N quads, its picture a dark hole in a scorched ring on white (white: no change) */
   makeHoles() {
@@ -943,7 +951,7 @@ const FX = {
     mesh.frustumCulled = false;                  // (its quads are anywhere: its own bounds are the one at the middle)
     mesh.renderOrder = 1;
     this.group.add(mesh);
-    return (this.holes = { mesh, next: 0, age: new Float32Array(HOLE_N).fill(-1) });
+    return (this.holes = { mesh, next: 0, age: new Float32Array(HOLE_N).fill(-1), on: new Array(HOLE_N).fill(null) });
   },
   /** the holes age: past HOLE_LIFE - HOLE_FADE they pale (their colour pushed past white, the picture with it), then go */
   updateHoles(dt) {
@@ -953,7 +961,9 @@ const FX = {
     for (let i = 0; i < HOLE_N; i++) {
       if (H.age[i] < 0) continue;
       const a = (H.age[i] += dt);
-      if (a >= HOLE_LIFE) { H.age[i] = -1; H.mesh.setMatrixAt(i, _bh0); m = true; continue; }
+      const on = H.on[i];
+      if (a >= HOLE_LIFE || (on && !on.b.grp.parent)) { H.age[i] = -1; H.on[i] = null; H.mesh.setMatrixAt(i, _bh0); m = true; continue; }
+      if (on) { on.b.grp.updateMatrix(); H.mesh.setMatrixAt(i, _bhM.multiplyMatrices(on.b.grp.matrix, on.m)); m = true; }      // (it goes with its part)
       if (a > HOLE_LIFE - HOLE_FADE) {
         const k = 1 + 7 * Math.pow((a - (HOLE_LIFE - HOLE_FADE)) / HOLE_FADE, 1.5);
         H.mesh.setColorAt(i, _bhC.setRGB(k, k, k)); c = true;
@@ -1083,7 +1093,7 @@ const FX = {
   },
 
   clearAll() {
-    if (this.holes) { const H = this.holes; for (let i = 0; i < HOLE_N; i++) { H.age[i] = -1; H.mesh.setMatrixAt(i, _bh0); } H.mesh.instanceMatrix.needsUpdate = true; }
+    if (this.holes) { const H = this.holes; for (let i = 0; i < HOLE_N; i++) { H.age[i] = -1; H.on[i] = null; H.mesh.setMatrixAt(i, _bh0); } H.mesh.instanceMatrix.needsUpdate = true; }
     for (const g of this.gibs) this.dropGib(g);
     this.gibs.length = 0;
     for (const R of this.rags) R.end();

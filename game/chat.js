@@ -65,8 +65,8 @@ const Chat = {
   },
   system(text) { this.line(`<span class="sys"><b>[System]</b> ${escapeHtml(text)}</span>`); },
   send(text) {
-    const p = G.player;
-    if (text[0] === '/') { this.command(text); return; }
+    const p = G.player, heard = RbxGame.chatted(text);          // (Player.Chatted, a map's scripts': rbx_game.js)
+    if (text[0] === '/') { this.command(text, heard); return; }
     // online: the server sends it back to everyone (you too), so all see the same order
     if (Net.online) { Net.chat(text.slice(0, 150)); return; }
     this.add(p.name, text, G.state === 'match' && TEAMS[p.team] ? TEAMS[p.team].ui : Progress.nameColorOf(p));
@@ -90,7 +90,7 @@ const Chat = {
     agent.say(text);
   },
   botLine(agent, kind) { this.say(agent, pick(BOT_LINES[kind] || BOT_LINES.lobby)); },
-  command(text) {
+  command(text, heard) {
     const [cmd, ...rest] = text.slice(1).split(' ');
     const arg = rest.join(' ').trim();
     const p = G.player;
@@ -107,7 +107,7 @@ const Chat = {
         break;
       case 'lobby': if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); break;
       case 'clear': this.log.innerHTML = ''; break;
-      default: this.system('Unknown command. Try /help');
+      default: if (!heard) this.system('Unknown command. Try /help');          // (heard: maybe one of the map's own)
     }
   },
   update() {

@@ -18,6 +18,12 @@
    loader is, index.html) the first time a map has such a part; till it
    has loaded (or if it can't be), the old simple one: straight down, no
    turning. Each game works it out for itself (online, not the server).
+   Shots, hits and blasts knock them about too (their asks, 2026-12-22:
+   hit, blast), and a bullet hole or an arrow in one goes with it
+   (effects.js, projectiles.js).
+   Parts welded together (their ask, 2026-12-22: welds.js) are one thing
+   here, Roblox's assembly: each part has its own meshes, collider and
+   turn (a body below), all of them on one body of the solver's (asms).
    The map's parts it can hit are made solids for it only as a falling
    part comes near them. PHYS_MAX of them at most; the rest stay put.
    ===================================================================== */
@@ -40,9 +46,15 @@ const PHYS_PUSH_T = 0.12;      // how soon a push brings what's pushed up to its
 const PHYS_PUSH_LEAN = 0.6;    // a push at most this much of what's pushed's weight (as someone leaning on a box: a block or a
                                // cube slides, it would tip only if pushed harder than its weight; one taller than it is deep,
                                // pushed high, still tips: a plank goes over with a sixth of its weight)
+const PHYS_HIT = 1.1;          // how hard a shot knocks one: this times the square root of its damage (an AK-47's sends a Roblox
+                               // Block off at 7 or 8 studs a second, a Sniper's at 22), a shotgun's shared by its pellets
+const PHYS_SWING = 1.6;        // (a punch or a slash: as much harder: it shoves)
+const PHYS_HIT_MAX = 14;       // (units a second at most from one, however small it is)
+const PHYS_SPIN_MAX = 12;      // (and it's never set turning faster than this by one: radians a second)
 
 const _phq = [], _pv = new THREE.Vector3(), _phv = new THREE.Vector3(), _phw = new THREE.Vector3(), _phu = new THREE.Vector3();
-const _phQ = new THREE.Quaternion(), _phQ2 = new THREE.Quaternion(), _phM = new THREE.Matrix4();
+const _phD = new THREE.Vector3(), _phN = new THREE.Vector3(), _phn = new THREE.Vector3();
+const _phQ = new THREE.Quaternion(), _phQ2 = new THREE.Quaternion(), _phQ3 = new THREE.Quaternion(), _phM = new THREE.Matrix4();
 
 /** world.js's rotation (rows of a 3 x 3: partRot) as a quaternion */
 function physQuat(m, out) {
@@ -84,7 +96,8 @@ function physHull(V) {
 }
 
 const Physics = {
-  bodies: [],
+  bodies: [],                  // each part that moves
+  asms: [],                    // what moves as one: one part, or those welded together (join)
   bySrc: new Map(),            // the part as the map has it -> its body (instances.js: what's in it goes with it)
   wakeT: 0,
   lib: null,                   // cannon-es, once it's loaded
@@ -96,12 +109,34 @@ const Physics = {
 
   clear() {
     for (const b of this.bodies) if (b.grp.parent) { b.grp.parent.remove(b.grp); b.grp.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
-    this.bodies = []; this.bySrc.clear();
+    this.bodies = []; this.asms = []; this.bySrc.clear();
     this.world = null; this.made = new Map();
     World.dyn = [];
   },
-  /** World.setBoxes's: t (a part as prepParts makes it) made a body, its meshes in group */
-  add(t, group) {
+  /** World.setBoxes's: parts that move as one, a part by itself or those welded together (welds.js: Roblox's assembly): ts, each
+      as prepParts makes it, their meshes in group. Each is a body here, at its place (off, oq) on the solver's one (makeBody),
+      whose middle is theirs by weight */
+  join(ts, group) {
+    const A = { bs: ts.map(t => this.part(t, group)), mass: 0, pos: new THREE.Vector3(), cb: null, slept: false, sb: null }, one = A.bs.length === 1;
+    for (const b of A.bs) { b.asm = A; A.mass += b.mass; A.pos.addScaledVector(b.pos, b.mass); }
+    if (one) A.pos.copy(A.bs[0].pos); else A.pos.multiplyScalar(1 / A.mass);
+    for (const b of A.bs) { b.off = b.pos.clone().sub(A.pos); b.oq = one ? new THREE.Quaternion() : b.quat.clone(); }
+    // (the simple one's: the part, or the box round them all)
+    if (one) A.sb = A.bs[0];
+    else {
+      const bx = new THREE.Box3();
+      for (const b of A.bs) { bx.expandByPoint(_phv.copy(b.pos).sub(b.half)); bx.expandByPoint(_phv.copy(b.pos).add(b.half)); }
+      A.sb = { asm: A, pos: bx.getCenter(new THREE.Vector3()), half: bx.getSize(new THREE.Vector3()).multiplyScalar(0.5), vel: new THREE.Vector3(), mass: A.mass, grounded: false, still: 0, sleep: false, col: null };
+      for (const b of A.bs) b.sOff = b.pos.clone().sub(A.sb.pos);
+    }
+    this.asms.push(A);
+    if (this.lib) this.makeBody(A);
+    else this.load();
+    return A.bs;
+  },
+  /** a part (join's) as a body: its meshes, its collider. still: one that's Anchored but a script moves or changes (liveparts.js):
+      it stays where it's put, and what's loose lands on it */
+  part(t, group, still) {
     const src = t.src || t, m = t.rm || null;
     let ex = t[3] / 2, ey = t[4] / 2, ez = t[5] / 2;
     // (the box round it, as it's turned: the simple one's)
@@ -111,22 +146,83 @@ const Physics = {
       ez = Math.abs(m[6]) * t[3] / 2 + Math.abs(m[7]) * t[4] / 2 + Math.abs(m[8]) * t[5] / 2;
     }
     const grp = new THREE.Group();
-    for (const ms of World.meshesFor([t], false, true)) grp.add(ms);
+    for (const ms of World.meshesFor([t], false, true, t.cuts ? [t.cuts] : null)) { ms.userData.own = 1; grp.add(ms); }
     group.add(grp);
     const solid = partSolid(t, t.pr || null);
     const q0 = m ? physQuat(m, new THREE.Quaternion()) : new THREE.Quaternion();
     const b = { t, grp, start: new THREE.Vector3(t[0], t[1], t[2]), pos: new THREE.Vector3(t[0], t[1], t[2]), vel: new THREE.Vector3(), half: new THREE.Vector3(ex, ey, ez),
       q0, quat: q0.clone(), mass: Math.max(0.05, this.volume(t)), grounded: false, still: 0, sleep: false, col: null, cb: null, qAt: null };
     if (solid) {
-      b.col = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0, s: 0, tag: 'dyn', thin: false, ramp: null, o: null, body: b };
+      b.col = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0, s: 0, tag: still ? 'live' : 'dyn', thin: false, ramp: null, o: null, body: b };
       World.dyn.push(b.col);
     }
     this.place(b);
+    if (still) return b;
     this.bodies.push(b);
     this.bySrc.set(src, b);
-    if (this.lib) this.makeBody(b);
-    else this.load();
     return b;
+  },
+  // ---------------------------------------------------------------- changed while the map's played (a script's: liveparts.js)
+  /** one that moves as one, gone: its parts' meshes, colliders and its solid */
+  drop(A) {
+    const i = this.asms.indexOf(A);
+    if (i >= 0) this.asms.splice(i, 1);
+    if (A.cb) this.world.removeBody(A.cb);
+    for (const b of A.bs) this.unpart(b);
+  },
+  unpart(b) {
+    b.gone = true;          // (what's on it goes too: effects.js)
+    if (b.grp.parent) b.grp.parent.remove(b.grp);
+    b.grp.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    const i = this.bodies.indexOf(b), j = b.col ? World.dyn.indexOf(b.col) : -1;
+    if (i >= 0) this.bodies.splice(i, 1);
+    if (j >= 0) World.dyn.splice(j, 1);
+    if (b.col) this.forget(b.col);
+    if (this.bySrc.get(b.t.src || b.t) === b) this.bySrc.delete(b.t.src || b.t);
+  },
+  /** a collider that's gone: its solid out of the solver, and what lay on it falls */
+  forget(c) {
+    const s = this.made.get(c);
+    if (s) this.world.removeBody(s);
+    this.made.delete(c);
+    this.stir(c);
+  },
+  /** the loose parts by a collider that's come, gone or moved: awake, and what's round them looked at again */
+  stir(c) {
+    for (const A of this.asms) for (const b of A.bs) {
+      const r = (b.reach || Math.max(b.half.x, b.half.y, b.half.z)) + 0.2, p = b.pos;
+      if (p.x + r < c.minX || p.x - r > c.maxX || p.y + r < c.minY || p.y - r > c.maxY || p.z + r < c.minZ || p.z - r > c.maxZ) continue;
+      b.qAt = null;
+      if (A.cb) A.cb.wakeUp(); else this.wake(A.sb);
+    }
+  },
+  /** a still one put somewhere else (its pos and quat set): there too for the loose ones */
+  moved(b) {
+    this.place(b);
+    if (!b.col) return;
+    const s = this.made.get(b.col);
+    if (s) { s.position.set(b.pos.x, b.pos.y, b.pos.z); s.quaternion.set(b.quat.x, b.quat.y, b.quat.z, b.quat.w); s.aabbNeedsUpdate = true; }
+    this.stir(b.col);
+  },
+  /** a loose one put somewhere (its middle, its turn), and all it's joined to with it */
+  put(b, pos, quat) {
+    const A = b.asm, q = quat.clone().multiply(b.oq.clone().invert()), cb = A.cb;
+    A.pos.copy(b.off).applyQuaternion(q).negate().add(pos);
+    for (const x of A.bs) { x.pos.copy(x.off).applyQuaternion(q).add(A.pos); x.quat.copy(q).multiply(x.oq); x.qAt = null; this.place(x); }
+    if (cb) {
+      for (const k of ['position', 'previousPosition', 'interpolatedPosition']) cb[k].set(A.pos.x, A.pos.y, A.pos.z);
+      for (const k of ['quaternion', 'previousQuaternion', 'interpolatedQuaternion']) cb[k].set(q.x, q.y, q.z, q.w);
+      cb.aabbNeedsUpdate = true; cb.wakeUp();
+    } else if (A.sb !== A.bs[0]) A.sb.pos.copy(A.bs[0].pos).sub(A.bs[0].sOff);
+    if (!cb) this.wake(A.sb);
+  },
+  /** how fast it goes, and turns, from now on (either: null, as it is) */
+  speed(b, v, w) {
+    const A = b.asm, cb = A.cb;
+    if (!cb) { if (v) A.sb.vel.copy(v); this.wake(A.sb); return; }
+    cb.wakeUp();
+    if (v) { cb.velocity.set(v.x, v.y, v.z); for (const x of A.bs) x.vel.copy(v); }
+    if (w) cb.angularVelocity.set(w.x, w.y, w.z);
   },
   bodyOf(src) { return this.bySrc.get(src) || null; },
   /** how much of a part there is (cubic units; a Roblox Block 4 x 1 x 2 studs is 1): its mass */
@@ -143,7 +239,7 @@ const Physics = {
     this.loading = true;
     import(PHYS_LIB).then(C => {
       this.lib = C;
-      for (const b of this.bodies) if (!b.cb) this.makeBody(b);
+      for (const A of this.asms) if (!A.cb) this.makeBody(A);
     }).catch(e => { this.failed = true; console.warn('Physics: the solver did not load (the simple one instead)', e); });
   },
   makeWorld() {
@@ -203,19 +299,27 @@ const Physics = {
     }
     return { s: new C.Box(new C.Vec3(hx, hy, hz)), q: null };
   },
-  makeBody(b) {
-    const C = this.lib, t = b.t;
+  makeBody(A) {
+    const C = this.lib, one = A.bs.length === 1, q0 = one ? A.bs[0].quat : _phQ3.identity(), rolls = one && (A.bs[0].t.sh === 'ball' || A.bs[0].t.sh === 'cyl');
     if (!this.world) this.makeWorld();
-    const { s, q } = this.shapeOf(t[3] / 2, t[4] / 2, t[5] / 2, t.sh, t[9] || null);
-    const cb = new C.Body({ mass: b.mass, material: this.mat(PHYS_FRIC[t[7]] || PHYS_FRIC_DEF), position: new C.Vec3(b.pos.x, b.pos.y, b.pos.z),
-      quaternion: new C.Quaternion(b.quat.x, b.quat.y, b.quat.z, b.quat.w), allowSleep: true, sleepSpeedLimit: 0.08, sleepTimeLimit: PHYS_SLEEP,
-      linearDamping: t.sh === 'ball' || t.sh === 'cyl' ? 0.1 : 0.02, angularDamping: t.sh === 'ball' || t.sh === 'cyl' ? 0.3 : 0.04 });
-    cb.addShape(s, null, q);
-    // (one that can't be stood on or bumped (Can Collide off): it falls through everything but the ground)
-    if (!b.col) { cb.collisionFilterGroup = 2; cb.collisionFilterMask = 4; }
+    const cb = new C.Body({ mass: A.mass, material: this.mat(PHYS_FRIC[A.bs[0].t[7]] || PHYS_FRIC_DEF), position: new C.Vec3(A.pos.x, A.pos.y, A.pos.z),
+      quaternion: new C.Quaternion(q0.x, q0.y, q0.z, q0.w), allowSleep: true, sleepSpeedLimit: 0.08, sleepTimeLimit: PHYS_SLEEP,
+      linearDamping: rolls ? 0.1 : 0.02, angularDamping: rolls ? 0.3 : 0.04 });
+    // (of parts welded together, those that can be stood on or bumped are its shape; each with its own Material's grip)
+    const solid = A.bs.filter(b => b.col);
+    for (const b of A.bs) {
+      const t = b.t;
+      b.cb = cb;
+      b.reach = Math.hypot(t[3], t[4], t[5]) / 2;
+      if (!b.col && solid.length) continue;
+      const { s, q } = this.shapeOf(t[3] / 2, t[4] / 2, t[5] / 2, t.sh, t[9] || null), o = new C.Quaternion(b.oq.x, b.oq.y, b.oq.z, b.oq.w);
+      s.material = this.mat(PHYS_FRIC[t[7]] || PHYS_FRIC_DEF);
+      cb.addShape(s, new C.Vec3(b.off.x, b.off.y, b.off.z), q ? o.mult(q) : o);
+    }
+    // (none of it can be (Can Collide off): it falls through everything but the ground)
+    if (!solid.length) { cb.collisionFilterGroup = 2; cb.collisionFilterMask = 4; }
     this.world.addBody(cb);
-    b.cb = cb;
-    b.reach = Math.hypot(t[3], t[4], t[5]) / 2;
+    A.cb = cb;
   },
   /** a map collider as a solid the solver's parts hit (world.js's colliders: a box, a ramp, one at an angle (its o)) */
   staticOf(c) {
@@ -239,10 +343,10 @@ const Physics = {
   },
   /** the map round a part that's moving, made solid for it (once each) */
   around(b) {
-    const p = b.cb.position;
+    const p = b.pos;
     if (b.qAt && Math.abs(p.x - b.qAt.x) < 0.6 && Math.abs(p.y - b.qAt.y) < 0.6 && Math.abs(p.z - b.qAt.z) < 0.6) return;
     b.qAt = { x: p.x, y: p.y, z: p.z };
-    const R = b.reach + 1.6, list = World.query(p.x - R, p.z - R, p.x + R, p.z + R, _phq);
+    const R = b.reach + 1.6 + b.cb.velocity.length() / 20, list = World.query(p.x - R, p.z - R, p.x + R, p.z + R, _phq);
     for (const c of list) {
       if (c.tag === 'dyn' || this.made.has(c)) continue;
       if (c.maxY < p.y - R || c.minY > p.y + R) continue;          // (far over or under it: when it gets there)
@@ -268,31 +372,37 @@ const Physics = {
     if (!this.failed) return;            // (the solver still loading: they wait where they are a moment)
     // the simple one: a sleeping one with nothing under it any more wakes (what it stood on fell, or was taken away)
     this.wakeT -= dt;
-    if (this.wakeT <= 0) { this.wakeT = 0.25; for (const b of this.bodies) if (b.sleep && !this.supported(b)) this.wake(b); }
+    if (this.wakeT <= 0) { this.wakeT = 0.25; for (const { sb } of this.asms) if (sb.sleep && !this.supported(sb)) this.wake(sb); }
     this.pushesSimple();
     const h = dt / PHYS_SUB;
-    for (let i = 0; i < PHYS_SUB; i++) for (const b of this.bodies) if (!b.sleep) this.step(b, h);
-    for (const b of this.bodies) if (!b.sleep || b.moved) { b.moved = false; this.place(b); }
+    for (let i = 0; i < PHYS_SUB; i++) for (const { sb } of this.asms) if (!sb.sleep) this.step(sb, h);
+    for (const { sb, bs } of this.asms) if (!sb.sleep || sb.moved) { sb.moved = false; for (const b of bs) { if (b !== sb) b.pos.copy(sb.pos).add(b.sOff); this.place(b); } }
   },
   /** a frame of the solver's */
   solve(dt) {
-    const C = this.lib, SL = C.Body.SLEEPING;
+    const C = this.lib, SL = C.Body.SLEEPING, gy = GRAVITY * Rules.grav;
+    if (this.world.gravity.y !== gy) { this.world.gravity.set(0, gy, 0); for (const { cb } of this.asms) if (cb) cb.wakeUp(); }          // (the map's own, or a script's: Workspace.Gravity)
     for (const b of this.bodies) if (b.cb && b.col && b.cb.sleepState !== SL) this.around(b);
     this.pushes(dt);
-    for (const b of this.bodies) if (b.cb) { b.cb.force.set(0, 0, 0); b.cb.torque.set(0, 0, 0); }
+    for (const { cb } of this.asms) if (cb) { cb.force.set(0, 0, 0); cb.torque.set(0, 0, 0); }
     this.applyPushes();
     this.world.step(PHYS_STEP, dt, PHYS_STEPS);
-    for (const b of this.bodies) {
-      const cb = b.cb;
+    for (const A of this.asms) {
+      const cb = A.cb;
       if (!cb) continue;
-      if (cb.sleepState === SL && b.slept) continue;
-      b.slept = cb.sleepState === SL;
-      const v = cb.velocity;
+      if (cb.sleepState === SL && A.slept) continue;
+      A.slept = cb.sleepState === SL;
+      const v = cb.velocity, w = cb.angularVelocity;
       if (v.lengthSquared() > 3600) v.scale(60 / v.length(), v);          // (never faster than 60 a second)
-      const p = cb.interpolatedPosition, q = cb.interpolatedQuaternion;
-      b.pos.set(p.x, p.y, p.z); b.quat.set(q.x, q.y, q.z, q.w).normalize();
-      b.vel.set(v.x, v.y, v.z);
-      this.place(b);
+      const p = cb.interpolatedPosition, q = _phQ3.copy(cb.interpolatedQuaternion).normalize();
+      A.pos.set(p.x, p.y, p.z);
+      for (const b of A.bs) {
+        // (its place on it; how fast it goes there, the spin with it)
+        const r = _phv.copy(b.off).applyQuaternion(q);
+        b.pos.copy(A.pos).add(r); b.quat.copy(q).multiply(b.oq);
+        b.vel.set(v.x + w.y * r.z - w.z * r.y, v.y + w.z * r.x - w.x * r.z, v.z + w.x * r.y - w.y * r.x);
+        this.place(b);
+      }
     }
   },
   /** this frame's pushes and weights as forces (pushes'), each from how fast the point pushed is going now */
@@ -301,14 +411,14 @@ const Physics = {
     if (!L || !L.length) return;
     const C = this.lib, f = this._pf || (this._pf = new C.Vec3()), at = this._pa || (this._pa = new C.Vec3());
     for (const P of L) {
-      const cb = P.b.cb, r = P.r;
+      const cb = P.A.cb, r = P.r;
       if (!cb) continue;
       at.set(r.x, r.y, r.z);
       if (P.w) { f.set(0, -P.w, 0); cb.applyForce(f, at); continue; }          // (someone standing on it)
       const v = cb.velocity, w = cb.angularVelocity;
       const along = (v.x + w.y * r.z - w.z * r.y) * P.dx + (v.z + w.x * r.y - w.y * r.x) * P.dz;
       if (along >= P.want) continue;
-      const F = Math.min(PHYS_PUSH_F, PHYS_PUSH_LEAN * -GRAVITY * P.b.mass, (P.want - along) * P.b.mass / PHYS_PUSH_T);
+      const F = Math.min(PHYS_PUSH_F, PHYS_PUSH_LEAN * -GRAVITY * P.A.mass, (P.want - along) * P.A.mass / PHYS_PUSH_T);
       f.set(P.dx * F, 0, P.dz * F);
       cb.applyForce(f, at);
     }
@@ -317,15 +427,17 @@ const Physics = {
       like a real physic"): where they touch it, at the middle of the height they and it share (a block lower than they are
       is pushed level with its middle, so it slides; a plank taller than them is pushed under its middle, so it tips if it's
       thin; a Ball slides, then rolls as it grips), as a force friction answers (a heavy one hardly moves, too heavy not at
-      all). Whoever stands on one is a weight on it there (a plank on a log tips). Kept for the frame's steps: applyPushes */
+      all). Whoever stands on one is a weight on it there (a plank on a log tips). Of parts welded together, the one they touch
+      nearest, once (and not while they stand on another of them). Kept for the frame's steps: applyPushes */
   pushes(dt) {
-    const r = PLAYER_RADIUS + 0.1, g = -GRAVITY, L = this.pushL || (this.pushL = []);
+    const r = PLAYER_RADIUS + 0.1, g = -GRAVITY, L = this.pushL || (this.pushL = []), on = this._on || (this._on = new Set()), best = this._best || (this._best = new Map());
     L.length = 0;
     for (const a of G.agents) {
       if (!a.alive) continue;
       const wl = a.wish ? Math.hypot(a.wish.x, a.wish.z) : 0;
+      on.clear(); best.clear();
       for (const b of this.bodies) {
-        const c = b.col, cb = b.cb;
+        const c = b.col, A = b.asm, cb = A.cb;
         if (!c || !cb) continue;
         if (a.pos.x + r < c.minX || a.pos.x - r > c.maxX || a.pos.z + r < c.minZ || a.pos.z - r > c.maxZ) continue;
         if (a.pos.y + a.height <= c.minY || a.pos.y > c.maxY + 0.12) continue;
@@ -335,8 +447,10 @@ const Physics = {
         const R0 = Math.min(hx, hy, hz), onIt = t.sh === 'ball' ? lf.length() < R0 + 0.04
           : (lf.applyQuaternion(qi), Math.abs(lf.x) < hx + 0.03 && Math.abs(lf.y) < hy + 0.03 && Math.abs(lf.z) < hz + 0.03);
         if (onIt) {
-          _phw.copy(feet).sub(b.pos);
-          L.push({ b, r: { x: _phw.x, y: _phw.y, z: _phw.z }, w: PHYS_RIDER * g });
+          if (on.has(A)) continue;
+          on.add(A);
+          _phw.copy(feet).sub(A.pos);
+          L.push({ A, r: { x: _phw.x, y: _phw.y, z: _phw.z }, w: PHYS_RIDER * g });
           continue;
         }
         if (wl < 0.1) continue;
@@ -351,29 +465,101 @@ const Physics = {
         }
         _pv.set(Q.x - a.pos.x, 0, Q.z - a.pos.z);
         const d = _pv.length();
-        if (d > r + 0.06) continue;
+        if (d > r + 0.06 || (best.has(A) && best.get(A).d <= d)) continue;
         if (d < 1e-4) _pv.set(b.pos.x - a.pos.x, 0, b.pos.z - a.pos.z);
         if (_pv.lengthSq() < 1e-8) continue;
         _pv.normalize();
         const into = (a.wish.x * _pv.x + a.wish.z * _pv.z) / Math.max(1, wl);
         if (into <= 0.2) continue;
         // (how fast it's going there now, its spin with it)
-        const rx = Q.x - b.pos.x, ry = Q.y - b.pos.y, rz = Q.z - b.pos.z, w = cb.angularVelocity, v = cb.velocity;
+        const rx = Q.x - A.pos.x, ry = Q.y - A.pos.y, rz = Q.z - A.pos.z, w = cb.angularVelocity, v = cb.velocity;
         const along = (v.x + w.y * rz - w.z * ry) * _pv.x + (v.z + w.x * ry - w.y * rx) * _pv.z;
-        const k = clamp(1.4 / (b.mass + 0.4), 0.05, 1), want = PHYS_PUSH * into * k;
-        if (along >= want) continue;
-        cb.wakeUp();
-        L.push({ b, r: { x: rx, y: ry, z: rz }, dx: _pv.x, dz: _pv.z, want });
+        const k = clamp(1.4 / (A.mass + 0.4), 0.05, 1), want = PHYS_PUSH * into * k;
+        best.set(A, { d, A, r: { x: rx, y: ry, z: rz }, dx: _pv.x, dz: _pv.z, want, go: along < want });
       }
+      for (const P of best.values()) if (P.go && !on.has(P.A)) { P.A.cb.wakeUp(); L.push(P); }
     }
+  },
+
+  // ---------------------------------------------------------------- shots, hits and blasts
+  /* (their asks, 2026-12-22: "the unanchored parts should also get effect by explosion", "unanchored parts should also get
+     effected by hit or like gunshots") */
+  /** how hard a weapon knocks a part: one shot (a shotgun's: one of its pellets), an arrow (mult: its charge) or a swing */
+  force(def, mult) { const n = def.pellets || 1; return PHYS_HIT * Math.sqrt(Math.max(0, def.damage) * (mult || 1) * n) / n; },
+  /** a part knocked at a point of it (world), along dir (normalised). J: how fast that sends a Roblox Block off; a bigger one
+      goes slower, a smaller one faster, and it turns if it's caught off its middle */
+  hit(b, at, dir, J) {
+    if (!b.asm) return;
+    const v = Math.min(PHYS_HIT_MAX, J / Math.pow(b.asm.mass, 0.45));
+    if (!(v > 0)) return;
+    this.knock(b, at, _phD.copy(dir).multiplyScalar(v), 1);
+  },
+  /** its speed changed by dv, as by a push at a point of it (world); spin: how much of the turn that would give it, it gets */
+  knock(b, at, dv, spin) {
+    const cb = b.cb;
+    if (!b.asm) return;          // (one that's Anchored: liveparts.js)
+    if (!cb) { if (this.failed) { b.asm.sb.vel.add(dv); this.wake(b.asm.sb); } return; }
+    const C = this.lib, w = cb.angularVelocity, r = this._kr || (this._kr = new C.Vec3()), t = this._kt || (this._kt = new C.Vec3());
+    cb.wakeUp();
+    cb.velocity.x += dv.x; cb.velocity.y += dv.y; cb.velocity.z += dv.z;
+    r.set(at.x - cb.position.x, at.y - cb.position.y, at.z - cb.position.z);
+    const k = cb.mass * spin;
+    t.set((r.y * dv.z - r.z * dv.y) * k, (r.z * dv.x - r.x * dv.z) * k, (r.x * dv.y - r.y * dv.x) * k);
+    cb.invInertiaWorld.vmult(t, t);
+    const was = w.length();
+    w.vadd(t, w);
+    const l = w.length(), top = Math.max(PHYS_SPIN_MAX, was);
+    if (l > top) w.scale(top / l, w);
+  },
+  /** the point of a part nearest to p (p itself, if it's in it) */
+  nearest(b, p, out) {
+    const t = b.t;
+    out.copy(p).sub(b.pos);
+    if (t.sh === 'ball') { const R = Math.min(t[3], t[4], t[5]) / 2; if (out.length() > R) out.setLength(R); return out.add(b.pos); }
+    out.applyQuaternion(_phQ.copy(b.quat).invert());
+    out.set(clamp(out.x, -t[3] / 2, t[3] / 2), clamp(out.y, -t[4] / 2, t[4] / 2), clamp(out.z, -t[5] / 2, t[5] / 2));
+    return out.applyQuaternion(b.quat).add(b.pos);
+  },
+  /** a blast at p, reaching R: each part in it is thrown as people are (Combat.detonate: the same speeds), a big one less,
+      tumbling from where it caught it. A wall between them keeps it off; another loose part doesn't */
+  blast(p, R) {
+    const dyn = World.dyn;
+    for (const A of this.asms) {
+      // (of parts welded together, the one nearest to it is what it catches)
+      const n = _phN;
+      let b = null, d = R;
+      for (const x of A.bs) { const e = this.nearest(x, p, _phn).distanceTo(p); if (e < d) { d = e; b = x; n.copy(_phn); } }
+      if (!b) continue;
+      if (d > 0.4) {
+        World.dyn = [];
+        const w = World.raycast(p, _phv.copy(n).sub(p).multiplyScalar(1 / d), d);
+        World.dyn = dyn;
+        if (w < d - 0.3) continue;
+      }
+      const k = 1 - d / R, f = Math.min(1, Math.pow(4 / A.mass, 0.4)), to = _phw.copy(A.pos).sub(p);
+      if (to.lengthSq() < 1e-6) to.set(0, 1, 0);
+      to.normalize();
+      // (one under it is pushed down as much as up: it hops, no more)
+      const up = (8 + 24 * k) * Math.max(0.35, clamp(1 + 1.2 * to.y, 0, 1));
+      this.knock(b, n, _phD.set(to.x * 22 * k * f, up * f, to.z * 22 * k * f), 0.5);
+    }
+  },
+  /** what a swing from eye along dir meets, if it's one of these parts before any wall: it's knocked there. The point, or null */
+  swing(eye, dir, reach, J) {
+    if (!this.bodies.length) return null;
+    const t = World.surface(eye, dir, reach, _phN), b = t >= 0 && World.hitCol && World.hitCol.body;
+    if (!b || !b.asm) return null;
+    const at = new THREE.Vector3().copy(eye).addScaledVector(dir, t);
+    this.hit(b, at, dir, J);
+    return at;
   },
 
   // ---------------------------------------------------------------- the simple one (the solver not loaded)
   wake(b) { b.sleep = false; b.still = 0; },
-  /** what's solid round a body (its own collider left out) */
+  /** what's solid round a body (its own collider left out, and those of what it's welded to) */
   near(b, pad) {
     const list = World.query(b.pos.x - b.half.x - pad, b.pos.z - b.half.z - pad, b.pos.x + b.half.x + pad, b.pos.z + b.half.z + pad, _phq);
-    return list.filter(c => c !== b.col);
+    return list.filter(c => !c.body || !c.body.asm || c.body.asm !== b.asm);
   },
   /** a collider's top over (x, z): its slope on a ramp, its box's top otherwise */
   top(c, x, z) { return c.ramp ? World.rampTop(c, x, z) : c.maxY; },
@@ -388,7 +574,7 @@ const Physics = {
   },
   step(b, h) {
     const p = b.pos, v = b.vel, H = b.half;
-    v.y = Math.max(v.y + GRAVITY * h, -60);
+    v.y = Math.max(v.y + GRAVITY * Rules.grav * h, -60);
     // Y: down onto what's under it (or the ground), up into what's over it
     const bot0 = p.y - H.y;
     p.y += v.y * h;
@@ -413,7 +599,7 @@ const Physics = {
         const lo = ax === 'x' ? c.minX : c.minZ, hi = ax === 'x' ? c.maxX : c.maxZ, hh = ax === 'x' ? H.x : H.z;
         if (v[ax] > 0) p[ax] = lo - hh - 0.0005; else p[ax] = hi + hh + 0.0005;
         // (another that fell: pushed on a little, as it was pushed)
-        if (c.body) { c.body.vel[ax] += v[ax] * 0.5 / Math.max(1, c.body.mass / b.mass); this.wake(c.body); }
+        if (c.body && c.body.asm) { const s = c.body.asm.sb; s.vel[ax] += v[ax] * 0.5 / Math.max(1, s.mass / b.mass); this.wake(s); }
         v[ax] = 0;
       }
     }
@@ -438,9 +624,9 @@ const Physics = {
         _pv.normalize();
         const into = (a.wish.x * _pv.x + a.wish.z * _pv.z) / Math.max(1, wl);
         if (into <= 0.2) continue;
-        const k = clamp(1.4 / (b.mass + 0.4), 0.05, 1), want = PHYS_PUSH * into * k;
-        const along = b.vel.x * _pv.x + b.vel.z * _pv.z;
-        if (along < want) { b.vel.x += _pv.x * (want - along); b.vel.z += _pv.z * (want - along); this.wake(b); }
+        const s = b.asm.sb, k = clamp(1.4 / (s.mass + 0.4), 0.05, 1), want = PHYS_PUSH * into * k;
+        const along = s.vel.x * _pv.x + s.vel.z * _pv.z;
+        if (along < want) { s.vel.x += _pv.x * (want - along); s.vel.z += _pv.z * (want - along); this.wake(s); }
       }
     }
   }

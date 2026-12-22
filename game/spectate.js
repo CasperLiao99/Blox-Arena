@@ -227,8 +227,10 @@ const Spec = {
     if (G.state !== 'spec') return;
     const v = Net.agentOf(m.v), a = Net.agentOf(m.a), n = Math.max(0, +m.n || 0);
     if (!v) return;
+    if (m.m > 0) v.maxHp = +m.m;
     v.hp = clamp(+m.hp || 0, 0, v.maxHp);
-    v.lastHitBy = a; v.taken += n;
+    if (a !== v) v.lastHitBy = a;
+    v.taken += n;
     if (a && a !== v) { a.damage += n; v.hitters.add(a); }
   },
   netKill(m) {

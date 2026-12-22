@@ -260,6 +260,7 @@ class Agent {
   }
 
   spawn(sp) {
+    this.lives = (this.lives || 0) + 1;          // (which body this is: a map's scripts have each as a Character of its own, rbx_game.js)
     this.pos.set(sp.x, sp.y || 0, sp.z);
     this.vel.set(0, 0, 0);
     this.yaw = this.bodyYaw = sp.yaw || 0;
@@ -396,7 +397,7 @@ class Agent {
     for (const e of ends) {
       if (!Array.isArray(e)) continue;
       FX.tracer(from, _fe.set(+e[0] || 0, +e[1] || 0, +e[2] || 0), sn ? 0xcdebff : 0xfff1a8, sn ? 0.06 : 0.035, sn ? 5 : 2.6);
-      FX.bulletHole(from, _fe);                       // (a mark if it ended on the wall or the floor)
+      FX.bulletHole(from, _fe, Physics.force(def));   // (a mark if it ended on the wall or the floor)
     }
     this.muzzleT = 0.05;
     FX.muzzleFx(from, this);
@@ -547,11 +548,11 @@ class Agent {
     if (this.ammo[def.id] <= 0) {
       if (this.spareAmmo(def) > 0) this.reload();
       if (this.isPlayer) Sfx.play('empty', 0.6);
-      this.fireCd = def.cooldown;
+      this.fireCd = def.cooldown; this.dry = true;          // (dry: nothing went off, so a Sniper stays in its scope: player.js)
       return false;
     }
     if (!(this.isPlayer && AdminTools.get('ammo'))) this.ammo[def.id]--;      // (Infinite Ammo: admin.js)
-    this.fireCd = def.cooldown;
+    this.fireCd = def.cooldown; this.dry = false;
     this.inspecting = 0;
     if (def.proj) return this.fireProj(origin, dir);
     const octo = this.isPlayer ? AdminTools.octo() : 1, pellets = (def.pellets || 1) * octo;     // (Octo Mode: admin.js)
@@ -590,7 +591,7 @@ class Agent {
       const endDist = hits ? hits.wall : res.dist;
       const end = _fe.copy(o).addScaledVector(d, endDist);
       if (!list.length && endDist < def.range - 0.5) FX.sparks(end, 0xf1f5f9, 3);
-      if (endDist < def.range - 0.5 && (hits || !res.agent)) FX.bulletHole(o, end);     // (a mark where it hit the wall or the floor)
+      if (endDist < def.range - 0.5 && (hits || !res.agent)) FX.bulletHole(o, end, Physics.force(def));     // (a mark where it hit the wall or the floor; a part that isn't Anchored is knocked)
       if (p === 0 && this.isPlayer && AdminTools.get('boom')) boomAt = end.clone();     // (Explosive Hands: admin.js)
       if (p < 4 * octo || pellets === 1) {
         const sn = def.id === 'sniper';
@@ -820,6 +821,17 @@ class Agent {
     if (VM.of(this)) VM.play('raise');
   }
 
+  /** a swing that hit nobody: a part that isn't Anchored in front of them is knocked (their ask, 2026-12-22: "effected by hit") */
+  meleePart() {
+    const def = this.weapon, heavy = this.meleeHeavy;
+    if (!def.melee || !this.alive) return;
+    const eye = _v1.set(this.pos.x, this.pos.y + (this.isPlayer ? PlayerCtl.eyeHeight : this.height * 0.75), this.pos.z);
+    const at = Physics.swing(eye, _v2.copy(this.meleeDir).normalize(), (heavy ? def.stabRange : def.range) + 0.6, Physics.force(def) * PHYS_SWING * (heavy ? 1.4 : 1));
+    if (!at) return;
+    FX.sparks(at, 0xf1f5f9, 4);
+    Sfx.play(def.cls === 'knife' ? 'slashHit' : 'punchHit', this.isPlayer ? 0.7 : 0.35, this.isPlayer ? null : this.pos);
+  }
+
   /** returns true when it hit somebody */
   doMeleeHit() {
     const def = this.weapon;
@@ -1014,6 +1026,8 @@ class Agent {
   /** fresh = Space was just pressed (holding Space keeps hopping, but air jumps need a fresh press) */
   jump(fresh) {
     if (!this.alive || this.frozen) return;          // frozen: before the round starts (and in a menu), no jumping
+    const jk = this.jumpK();
+    if (!(jk > 0)) return;                            // (a map's script: JumpHeight 0)
     // (a slide jump is off the floor: a slide carried off a ledge is in the air, where only an air jump goes)
     if (this.sliding && (this.grounded || this.airTime < 0.12)) {
       if (!fresh) return;
@@ -1023,7 +1037,7 @@ class Agent {
       // jump early in the slide for the most (~1.12x what it had, up to SLIDE_JUMP_MAX); late, the speed is mostly
       // gone. Faster than that already (down a ramp), the jump keeps what the slide had
       const boost = Math.max(this.slideSpeed, clamp(this.slideSpeed * 1.12, run * 1.15, run * SLIDE_JUMP_MAX));
-      this.vel.x = this.slideDir.x * boost; this.vel.z = this.slideDir.z * boost; this.vel.y = JUMP_VEL * 1.04;
+      this.vel.x = this.slideDir.x * boost; this.vel.z = this.slideDir.z * boost; this.vel.y = JUMP_VEL * 1.04 * jk;
       this.grounded = false;
       Sfx.play('jump', this.isPlayer ? 0.7 : 0.3, this.isPlayer ? null : this.pos);     // a jump, not the double jump
       return;
@@ -1033,7 +1047,7 @@ class Agent {
         if (!World.boxFree(this.pos.x, this.pos.y, this.pos.z, PLAYER_RADIUS - 0.02, STAND_HEIGHT)) return;
         this.crouching = false; this.height = STAND_HEIGHT;
       }
-      this.vel.y = JUMP_VEL; this.grounded = false;
+      this.vel.y = JUMP_VEL * jk; this.grounded = false;
       if (this.isPlayer) Sfx.play('jump', 0.6);
       return;
     }
@@ -1053,7 +1067,7 @@ class Agent {
       }
       this.airUsed.add(this.weapon.id);
       this.djAir = true;
-      this.vel.y = Math.max(this.vel.y, AIR_JUMP_VEL);
+      this.vel.y = Math.max(this.vel.y, AIR_JUMP_VEL * jk);
       const hs = Math.hypot(this.vel.x, this.vel.z), keys = this.wish.lengthSq() > 0.01;
       const dx = keys ? this.wish.x : -Math.sin(this.yaw), dz = keys ? this.wish.z : -Math.cos(this.yaw), dl = Math.hypot(dx, dz) || 1;
       this.vel.x = dx / dl * hs; this.vel.z = dz / dl * hs;
@@ -1066,7 +1080,11 @@ class Agent {
   canAirJump() { return !this.grounded && !this.unarmed && !!this.weapon.airJump && !this.airUsed.has(this.weapon.id); }
 
   /** how fast this body runs: the weapon in hand's speed (heavy guns slower, the knife faster), an admin's boost */
-  runSpeed() { return RUN_SPEED * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1); }
+  runSpeed() { return RUN_SPEED * this.walkK() * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1); }
+  /** its WalkSpeed and its jump as so many times the game's own: what a script gave its Humanoid (rbx_game.js: ws, jp), else the
+      map's (Rules) */
+  walkK() { return this.ws === undefined || this.ws === null ? Rules.walk : this.ws; }
+  jumpK() { return this.jp === undefined || this.jp === null ? Rules.jump : this.jp; }
 
   /** slide on the ground. Running, it goes the way you're going. Given faceYaw (the slide key; not
       bots, not the easy-slide crouch key) it also starts from standing still (2026-12-08, their
@@ -1105,6 +1123,9 @@ class Agent {
 
   /** controllers set this.wish (world XZ direction, length 0..1) before calling update */
   update(dt, frozen) {
+    // (a map's script: told where to walk (Humanoid:MoveTo), or kept where it is (its HumanoidRootPart Anchored): rbx_game.js)
+    if (this.goal && RbxGame.steer(this, dt) && this.mapRig) frozen = false;
+    if (this.held) frozen = true;
     this.frozen = !!frozen;
     // the slide's sound lasts only as long as the slide (jumped out of, ran out, died, respawned)
     if (this.slideSnd && (!this.sliding || !this.alive)) { this.slideSnd = false; Sfx.stop('slide' + this.id); }
@@ -1129,7 +1150,7 @@ class Agent {
     if (this.burstLeft > 0) this.updateBurst(dt);
     // a knife stab that misses keeps looking for 0.3 s more (the lunge), so a backstab
     // lands as you slip in behind someone, not only on one exact frame
-    if (this.meleeT > 0) { this.meleeT -= dt; if (this.meleeT <= 0 && !this.doMeleeHit() && this.meleeHeavy) this.stabWin = 0.3; }
+    if (this.meleeT > 0) { this.meleeT -= dt; if (this.meleeT <= 0 && !this.doMeleeHit()) { this.meleePart(); if (this.meleeHeavy) this.stabWin = 0.3; } }
     else if (this.stabWin > 0) { this.stabWin -= dt; if (this.doMeleeHit()) this.stabWin = 0; }
     if (this.quickBackT > 0) {
       this.quickBackT -= dt;
@@ -1160,7 +1181,7 @@ class Agent {
         // the floor's friction goes with the weight on it, cos a, so cos² a across the ground. On the flat there's no
         // pull and all of the friction)
         const s = World.slopeAt(this.pos.x, this.pos.y, this.pos.z, _slope), c2 = 1 / (1 + s.x * s.x + s.z * s.z);
-        vx += s.x * GRAVITY * c2 * dt; vz += s.z * GRAVITY * c2 * dt;
+        vx += s.x * GRAVITY * Rules.grav * c2 * dt; vz += s.z * GRAVITY * Rules.grav * c2 * dt;
         sp = Math.hypot(vx, vz);
         const k = sp > 1e-4 ? Math.max(0, sp - SLIDE_FRICTION * c2 * dt) / sp : 0;
         vx *= k; vz *= k; sp *= k;
@@ -1178,14 +1199,15 @@ class Agent {
         else { this.crouching = true; this.height = CROUCH_HEIGHT; }
       }
     } else if (!frozen) {
-      const sp = (this.crouching ? CROUCH_SPEED : RUN_SPEED) * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1) * (this.ads > 0.5 ? 0.72 : 1);
+      const sp = (this.crouching ? CROUCH_SPEED : RUN_SPEED) * this.walkK() * (this.unarmed ? 1 : this.speedMul) * (this.isPlayer ? AdminTools.boost() : 1) * (this.ads > 0.5 ? 0.72 : 1);
       const hs = Math.hypot(this.vel.x, this.vel.z);
       if (this.grounded) {
         // faster than a run (landed from a slide-jump / blast): bleed it off instead of snapping,
         // so a jump straight off the landing keeps the speed
-        const k = Math.min(1, (hs > sp + 0.5 ? 5 : 16) * dt);
-        this.vel.x += (this.wish.x * sp - this.vel.x) * k;
-        this.vel.z += (this.wish.z * sp - this.vel.z) * k;
+        // (on a part that carries whoever stands on it (its AssemblyLinearVelocity, a script's: Roblox's conveyor): with it)
+        const k = Math.min(1, (hs > sp + 0.5 ? 5 : 16) * dt), on = this.belt;
+        this.vel.x += (this.wish.x * sp + (on ? on.x : 0) - this.vel.x) * k;
+        this.vel.z += (this.wish.z * sp + (on ? on.z : 0) - this.vel.z) * k;
       } else {
         // air: you keep your speed (Rivals' momentum; their ask, 2026-12-09). The keys steer it the
         // way they point at the fastest you've gone since leaving the ground (a turn that dips it
@@ -1206,7 +1228,7 @@ class Agent {
     this.hitWall = false;
     this.landSpeed = 0;
     const wasGrounded = this.grounded;
-    World.stepCharacter(this, dt);
+    if (this.held) this.vel.set(0, 0, 0); else World.stepCharacter(this, dt);
     if (this.grounded) { if (this.airUsed.size) this.airUsed.clear(); this.airTime = 0; this.airSpeed = 0; } else this.airTime += dt;
     if (!wasGrounded && this.grounded && !this.sliding) {
       // landing loses most of the speed above a run, so hopping doesn't keep a slide jump's
@@ -1485,6 +1507,7 @@ const Combat = {
       PlayerCtl.shake(near * 0.7);
       PlayerCtl.impact(near * 0.05, (Math.random() < 0.5 ? -1 : 1) * near * 0.06, 0.35);   // blast jolt
     }
+    Physics.blast(p, def.radius);          // (and the parts that aren't Anchored: their ask, 2026-12-22)
     // everyone in range gets thrown (you and teammates too: grenade jumps, rocket jumps), but only
     // enemies take damage — a grenade never hurts its thrower or their team. skip: a rocket's direct hit
     // (they took its full damage already: projectiles.js)

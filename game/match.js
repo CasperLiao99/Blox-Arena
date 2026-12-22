@@ -221,11 +221,12 @@ const Match = {
     if (!this.net || G.state !== 'match') return;
     const v = Net.agentOf(m.v), a = Net.agentOf(m.a), n = Math.max(0, +m.n || 0);
     if (!v) return;
+    if (m.m > 0) v.maxHp = +m.m;                           // (a script's Humanoid.MaxHealth, server.js rbHear)
     v.hp = clamp(+m.hp || 0, 0, v.maxHp);
-    v.lastHitBy = a;
+    if (a !== v) v.lastHitBy = a;                          // (themselves: a script's doing, nobody's hit; n 0: healed)
     v.taken += n;
     if (a && a !== v) { a.damage += n; v.hitters.add(a); }
-    if (v === G.player) { UI.hurt(n, a); Sfx.play('hurt', 0.5); }
+    if (v === G.player && n > 0) { UI.hurt(n, a === v ? null : a); Sfx.play('hurt', 0.5); }
   },
   netKill(m) {
     if (!this.net || G.state !== 'match') return;
@@ -440,6 +441,7 @@ const Match = {
     if (G.state !== 'match' || !this.watching) return;
     const p = G.player, pre = this.phase === 'pick';
     this.watching = false;
+    RbxGame.joined();                                 // (the map's scripts: yours run too now)
     p.team = team;
     if (!this.teams.includes(team)) this.teams.push(team);
     this.scores[team] = (sc && sc[team]) | 0;
@@ -788,7 +790,7 @@ const Match = {
       this.wantUp = false;
       // (one opened while you were down: what you picked counts. Joining's own pick is over too: no second call back)
       if (G.uiOpen === 'picker') { if (UI.picker) UI.picker.onDone = null; this.joinPick = false; UI.closePicker(true); }
-      const s = this.safeSpawn(a);
+      const s = Combat.ffa ? this.safeSpawn(a) : this.startOf(a);          // (in a round: a script's LoadCharacter)
       a.loadout = a.kit(matchLoadout()); a.baseN = 4;
       Progress.rollWraps();                       // (a weapon on Random wrap: a new one each life)
       a.spawn(s);
@@ -844,11 +846,16 @@ const Match = {
     return this.teams.filter(t => G.agents.some(a => a.team === t))
       .sort((x, y) => (this.scores[y] | 0) - (this.scores[x] | 0) || by(y).kills - by(x).kills || by(x).deaths - by(y).deaths);
   },
-  /** online: someone is back up (the server's clock) */
-  netSpawn(id) {
+  /** online: someone is back up (the server's clock). now: even if they're up (a script's LoadCharacter) */
+  netSpawn(id, now) {
     if (!this.net || G.state !== 'match' || (this.phase !== 'fight' && this.phase !== 'countdown')) return;
     const a = Net.agentOf(id);
-    if (a && !a.alive) this.respawn(a);
+    if (a && (!a.alive || (now && a === G.player))) this.respawn(a);
+  },
+  /** where you start in a round: online the spot the server gave you, else your place in your team */
+  startOf(a) {
+    const l = this.spawnsFor(a.team);
+    return l[(this.net ? (this.net.sp[Net.id] | 0) + (this.net.off | 0) : Math.max(0, G.agents.filter(o => o.team === a.team).indexOf(a))) % l.length];
   },
 
   /** called by the picker when the player confirms new weapons (pk: the picker that shut). One kept open

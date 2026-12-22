@@ -116,7 +116,7 @@ const Boot = {
     const t0 = performance.now(), auto = new URLSearchParams(location.search).has('autostart');
     try {
       // the title's letters pop up one after another (CSS: #loading .t span)
-      $('load-title').innerHTML = [...(StudioPage.on ? 'MAP STUDIO' : GAME_TITLE)].map((ch, i) => `<span style="--i:${i}">${ch === ' ' ? '&nbsp;' : escapeHtml(ch)}</span>`).join('');
+      $('load-title').innerHTML = [...(StudioPage.on ? 'Map Studio' : GAME_TITLE)].map((ch, i) => `<span style="--i:${i}">${ch === ' ' ? '&nbsp;' : escapeHtml(ch)}</span>`).join('');
       if (!window.THREE) throw new Error('Three.js did not load (check your internet connection).');
       if (!THREE.GLTFLoader) throw new Error('GLTFLoader did not load (check your internet connection).');
       this.progress(0.15);
@@ -148,6 +148,7 @@ const Boot = {
       Party.init(); Profile.init();         // (parties, a player's small profile: party.js, profile.js)
       GameMenu.init();                      // (the Esc menu: gamemenu.js)
       Inst.init();                          // (the maps' ProximityPrompts: a tap on the prompt, on a phone. instances.js)
+      RbxGame.init();                       // (the maps' scripts: the keys, the mouse, fingers: rbx_game.js)
       MapStore.init(); Studio.init();       // (maps made in the Map Studio, and the Studio: mapstore.js, studio.js)
       Lobby.enter();
       World.prewarm();
@@ -271,6 +272,7 @@ const Boot = {
     else if (G.state === 'spec') Spec.update(dt);          // watching someone's match from the lobby
     else if (G.state === 'studio') Studio.update(dt);      // the Map Studio (studio.js)
     Physics.update(dt);                 // (parts that aren't Anchored fall and get pushed: physics.js)
+    RbxGame.frame(dt);                  // (the map's scripts, once everything's where it is this frame: rbx_game.js)
     FFA.frame(dt);                      // (the FFA server: its lobby's panel, the made-up one's clock offline: ffa.js)
     FX.update(dt);
     Net.flush();                        // online: this frame's hits (shots above, grenades in FX) go out
@@ -279,7 +281,7 @@ const Boot = {
     // (out of the round, or watching someone's match, through their eyes: their arms;
     // Match.spectateCamera, Spec.update)
     const w = VM.owner() !== p ? VM.owner() : null;
-    const showVM = w ? !w.unarmed && !VM.scoped() : p.alive && G.cam.mode === 'fp' && !p.unarmed && !VM.scoped();
+    const showVM = RbxGame.ownCam ? false : w ? !w.unarmed && !VM.scoped() : p.alive && G.cam.mode === 'fp' && !p.unarmed && !VM.scoped();     // (ownCam: a script has the camera)
     if (showVM || VM.scoped()) VM.update(dt, w || p, w ? (w.ads > 0.5 ? 1 : 0) : (PlayerCtl.adsHeld ? 1 : 0), w ? Match.watchLook : null);
     UI.update(dt);
     Tasks.update(dt);

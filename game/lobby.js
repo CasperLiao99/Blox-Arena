@@ -68,9 +68,10 @@ const Lobby = {
     if (G.state !== 'lobby') return;
     const v = this.netAgent(+m.v), by = this.netAgent(+m.a);
     if (!v) return;
+    if (m.m > 0) v.maxHp = +m.m;                      // (a script's Humanoid.MaxHealth)
     const was = v.hp, hp = Math.max(0, +m.hp || 0);
     v.hp = hp;
-    if (v === G.player && was > hp) { UI.hurt(was - hp, by); Sfx.play('hurt', 0.5); }
+    if (v === G.player && was > hp) { UI.hurt(was - hp, by === v ? null : by); Sfx.play('hurt', 0.5); }
   },
   /** someone killed in the lobby: they go limp (the ragdoll) and get up again in a moment (theirs: update) */
   netKill(m) {

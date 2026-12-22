@@ -202,8 +202,9 @@ const PlayerCtl = {
     } else this.adsHeld = fpLook && Input.mouse.rmb && canAim;
     this.aimWant = this.adsHeld;                             // (the button: third person goes first person for it)
     // scoped guns (sniper) drop out of the scope while they can't fire (bolt cycling after a
-    // shot); holding right-click scopes back in once the next shot is ready
-    const boltDown = p.weapon.scope && p.fireCd > 0.05;
+    // shot); holding right-click scopes back in once the next shot is ready. An empty one's trigger works no bolt: it stays
+    // in the scope (their ask, 2026-12-22: "if the sniper dont have any ammo it still should be able to scope")
+    const boltDown = p.weapon.scope && p.fireCd > 0.05 && !p.dry;
     if (boltDown) this.adsHeld = false;
     const aimNow = this.adsHeld && p.reloadT <= 0;
     if (aimNow !== !!this.aimWas) { this.aimWas = aimNow; if (p.alive) Sfx.play(aimNow ? 'aimIn' : 'aimOut', 0.8); }
@@ -344,8 +345,8 @@ const PlayerCtl = {
     cam.updateMatrixWorld();
   },
 
-  /** the local body hides when the camera is inside it (first person, or zoomed right in) */
-  showBody() { return !!this.watchA || (G.cam.mode === 'tp' && G.cam.colDist > 1.1); },
+  /** the local body hides when the camera is inside it (first person, or zoomed right in); not when a map's script has the camera */
+  showBody() { return !!this.watchA || RbxGame.ownCam || (G.cam.mode === 'tp' && G.cam.colDist > 1.1); },
 
   /** Quick Attack Keeping (Settings): the quick melee's key still held as it ends (F, or 3 with Easy
       Quick Attack), so the melee stays in your hand (character.js) */

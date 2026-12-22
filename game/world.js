@@ -47,8 +47,10 @@ function softSprite(mat) {
      cs: 0, casts no shadow (Roblox's CastShadow off). l: 1, Locked (the Map Studio won't select it in the 3D view).
    With it there, the 11th (name) and 12th (orientation) entries are '' and 0 when it has neither. */
 function partProps(b) { const p = b && b[12]; return p && typeof p === 'object' ? p : null; }
-/** a ThumbnailCamera (the Map Studio's: a part whose ClassName is that) */
-const isThumbCam = b => !!(b && b[12] && typeof b[12] === 'object' && b[12].cn === 'ThumbnailCamera');
+/** a Camera (the Map Studio's: a part whose ClassName is that; view3d.js). One named ThumbnailCamera takes the map's picture, as
+    Roblox's (before 2026-12-22 that was a ClassName of its own) */
+const isCam = b => !!(b && b[12] && typeof b[12] === 'object' && (b[12].cn === 'Camera' || b[12].cn === 'ThumbnailCamera'));
+const isThumbCam = b => isCam(b) && (b[12].cn === 'ThumbnailCamera' || b[10] === 'ThumbnailCamera');
 function partShape(b) { const p = partProps(b); return p && (p.s === 'ball' || p.s === 'cyl' || p.s === 'cw') ? p.s : null; }
 /** how see-through a part is: its Transparency; the old maps' glass (made before there was one, see-through by itself) 0.62 */
 function partTr(b, pr) {
@@ -83,6 +85,14 @@ const OBB_WALK = 0.5;
 /** where an angled part's top is looked for under a footprint when it isn't under its middle: the corners, the sides' middles */
 const OBB_FOOT = [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]];
 
+/* a Ball's six sides (World.shapeFaces): [the face a Decal has there (instances.js INST_FACES), out, across, up, where its
+   picture starts (quarters of the way round: across, up)]. The four round its middle one after the other, its top and its
+   bottom on from its front */
+const BALL_SIDES = [
+  ['F', [0, 0, -1], [-1, 0, 0], [0, 1, 0], 0, 0], ['L', [-1, 0, 0], [0, 0, 1], [0, 1, 0], 1, 0], ['B', [0, 0, 1], [1, 0, 0], [0, 1, 0], 2, 0], ['R', [1, 0, 0], [0, 0, -1], [0, 1, 0], 3, 0],
+  ['T', [0, 1, 0], [-1, 0, 0], [0, 0, 1], 0, 1], ['U', [0, -1, 0], [-1, 0, 0], [0, 0, -1], 0, -1]
+];
+
 const World = {
   renderer: null, scene: null, camera: null, vmScene: null, vmCamera: null,
   sun: null, hemi: null, vmSun: null, mapGroup: null, sky: null, ground: null,
@@ -112,24 +122,14 @@ const World = {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(Settings.data.fov, innerWidth / innerHeight, 0.05, q.far);
     this.scene.add(this.camera);
-    // daylight: a sky/ground hemisphere fill, a warm sun with soft shadows, and a faint cool
-    // bounce from the opposite side so shaded faces never go flat
-    // fill kept low so shadows read dark; the sun carries the lit faces
-    this.hemi = new THREE.HemisphereLight(0xd6e6ff, 0x8a8478, 0.5);
-    this.scene.add(this.hemi);
-    this.sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
-    this.sun.shadow.normalBias = 0.04;
-    this.sun.shadow.radius = 3;
+    // the light: the sun (the moon at night) with its shadows; the ambient, the map's own lights and the sky are lighting.js's
+    this.sun = new THREE.DirectionalLight(0xfff0d8, 2);
     this.scene.add(this.sun, this.sun.target);
-    this.bounce = new THREE.DirectionalLight(0xbfd2ff, 0.12);
-    this.scene.add(this.bounce, this.bounce.target);
     // first-person arms render in their own scene (no wall clipping, own FOV) with the same
     // light, their own shadows, and the world's shadow when you stand in it
     this.vmScene = new THREE.Scene();
     this.vmCamera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.02, 10);
-    this.vmHemi = new THREE.HemisphereLight(0xd6e6ff, 0x8a8478, 0.5);
-    this.vmScene.add(this.vmHemi);
-    this.vmSun = new THREE.DirectionalLight(0xfff0d8, 2.2);
+    this.vmSun = new THREE.DirectionalLight(0xfff0d8, 2);
     this.vmSun.shadow.mapSize.set(1024, 1024);
     const vc = this.vmSun.shadow.camera;
     vc.left = -1.6; vc.right = 1.6; vc.top = 1.6; vc.bottom = -1.6; vc.near = 1; vc.far = 12;
@@ -223,12 +223,13 @@ const World = {
       // the depth offset: a hundredth of a stud, whatever the box's depth. It was 0.0005 of the box's whole
       // depth, about 0.15 studs, so the ground that near a wall's foot came out lit inside the wall's
       // shadow: a bright, stepped strip along the foot of every wall (their screenshot, 2026-12-14: "fix the
-      // lighting"). Lit faces don't need more: three.js draws the far sides of things into the shadow map
+      // lighting"). What keeps lit faces from shading themselves is lighting.js's normalBias (shade)
       s.bias = -0.01 / (s.camera.far - s.camera.near);
       s.camera.updateProjectionMatrix();
     }
     this.camera.far = q.far;
     this.camera.updateProjectionMatrix();
+    if (Lighting.def) Lighting.apply();           // (its shadow picture's size, how far it draws: the quality's too)
     this.scene.environment = this.vmScene.environment = q.env ? this.envTex : null;
     // (the map's materials: shiny and bumpy, or flat-lit on Low; the map's meshes take the new ones)
     const low = Settings.data.quality === 'low';
@@ -277,39 +278,25 @@ const World = {
     } catch (e) { return null; }       // (an old GPU without float targets: no sheen)
   },
 
-  /** the sky the map's shiny materials show (their Reflectance, a metal's sheen, glass): the map's own sky over its ground,
-      the sun in it, as a cube (MeshPhongMaterial's envMap takes no PMREM). Painted again for each map: paintEnv */
+  /** the sky the map's shiny materials show (their Reflectance, a metal's sheen, glass): the sky as it's drawn (lighting.js) over
+      the map's ground, as a cube (MeshPhongMaterial's envMap takes no PMREM). Painted again when the sky changes: paintEnv */
   makeEnvCube() {
     try {
-      const g = new THREE.SphereGeometry(10, 32, 16), col = new Float32Array(g.attributes.position.count * 3);
-      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      const sc = new THREE.Scene();
-      sc.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, toneMapped: false })));
-      const sun = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 5.6, 5), toneMapped: false }));
-      sc.add(sun);
       const rt = new THREE.WebGLCubeRenderTarget(128, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-      this.envRig = { g, sun, sc, rt, cam: new THREE.CubeCamera(0.1, 40, rt) };
-      this.paintEnv({});
+      this.envRig = { sc: new THREE.Scene(), rt, cam: new THREE.CubeCamera(0.1, 40, rt) };
       return rt.texture;
     } catch (e) { return null; }
   },
-  paintEnv(th) {
-    const E = this.envRig;
-    if (!E) return;
-    const lin = (h, k) => new THREE.Color(h).convertSRGBToLinear().multiplyScalar(k);
-    const top = lin(th.skyTop || '#5aa7ff', 1), hor = lin(th.skyHorizon || '#d6ecff', 1.05), gnd = lin(th.ground || '#7c7a72', 0.45), c = new THREE.Color();
-    const pos = E.g.attributes.position, col = E.g.attributes.color;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i) / 10;
-      if (y >= 0) c.copy(hor).lerp(top, Math.pow(y, 0.6)); else c.copy(hor).lerp(gnd, Math.min(1, -y * 4));
-      col.setXYZ(i, c.r, c.g, c.b);
-    }
-    col.needsUpdate = true;
-    E.sun.position.copy(this.sunDir).multiplyScalar(8);
-    const r = this.renderer, tm = r.toneMapping, oe = r.outputEncoding;
-    r.toneMapping = THREE.NoToneMapping; r.outputEncoding = THREE.LinearEncoding;
+  paintEnv() {
+    const E = this.envRig, S = Lighting.sky;
+    if (!E || !S) return;
+    if (!E.sky) { E.sky = new THREE.Mesh(S.geometry, Lighting.skyMat); E.sky.frustumCulled = false; E.sc.add(E.sky); }
+    const u = Lighting.skyU, ex = u.uExp.value, g = u.uGround.value.clone(), r = this.renderer, oe = r.outputEncoding;
+    u.uLin.value = 1; u.uExp.value = 1; u.uGround.value.set(((this.def && this.def.theme) || {}).ground || '#7c7a72').convertSRGBToLinear().multiplyScalar(0.05 + 0.4 * Lighting.day);
+    r.outputEncoding = THREE.LinearEncoding;
     try { E.cam.update(r, E.sc); } catch (e) { /* (not fatal: no sky in them) */ }
-    r.toneMapping = tm; r.outputEncoding = oe;
+    r.outputEncoding = oe;
+    u.uLin.value = 0; u.uExp.value = ex; u.uGround.value.copy(g);
     r.setRenderTarget(null);
   },
 
@@ -358,6 +345,9 @@ const World = {
         m.customProgramCacheKey = () => 'vcEm';
       }
     }
+    // (into the shadow picture by the sides toward the sun: by the far ones, three.js's own way, a wall's top right under a slab came
+    // out lit, a jagged bright line all along it (their report, 2026-12-22: "the weird light line"))
+    m.shadowSide = THREE.FrontSide;
     this.matBase.set(kind, m);
     return m;
   },
@@ -458,60 +448,6 @@ const World = {
     return t;
   },
 
-  /** Sky dome drawn by a shader: zenith-to-horizon gradient, a sun with a soft glow and
-      drifting cumulus clouds from layered noise (no texture, so nothing stretches). */
-  makeSky(top, horizon, clouds) {
-    const lin = c => new THREE.Color(c).convertSRGBToLinear();
-    if (!this.sky) {
-      this.skyU = {
-        uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uGround: { value: new THREE.Color() },
-        uSun: { value: new THREE.Vector3() }, uTime: { value: 0 }, uClouds: { value: 1 }
-      };
-      const mat = new THREE.ShaderMaterial({
-        uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
-        vertexShader: `varying vec3 vDir;
-          void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
-        fragmentShader: `uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uGround; uniform vec3 uSun; uniform float uTime; uniform float uClouds;
-          varying vec3 vDir;
-          float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-          float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
-          float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return v; }
-          void main() {
-            vec3 d = normalize(vDir);
-            float h = d.y;
-            vec3 col = mix(uHor, uTop, pow(clamp(h, 0.0, 1.0), 0.5));
-            col = mix(col, uGround, smoothstep(0.0, -0.2, h));
-            float sd = max(dot(d, normalize(uSun)), 0.0);
-            col += vec3(1.0, 0.9, 0.7) * pow(sd, 6.0) * 0.12;
-            col += vec3(1.0, 0.95, 0.85) * pow(sd, 120.0) * 0.8;
-            col = mix(col, vec3(1.0, 0.98, 0.92) * 1.6, smoothstep(0.9982, 0.9992, sd));
-            if (h > 0.0 && uClouds > 0.0) {
-              vec2 uv = d.xz / (h + 0.18) * 1.1 + vec2(uTime * 0.008, uTime * 0.003);
-              float base = fbm(uv * 1.3);
-              float detail = fbm(uv * 4.2 + 3.1);
-              float dens = base * 0.8 + detail * 0.3;
-              float m = smoothstep(0.55, 0.75, dens) * smoothstep(0.03, 0.25, h) * uClouds;
-              float lit = clamp(0.55 + (dens - 0.55) * 1.6 + pow(sd, 3.0) * 0.35, 0.0, 1.0);
-              vec3 cc = mix(vec3(0.62, 0.68, 0.78), vec3(1.05, 1.04, 1.02), lit);
-              col = mix(col, cc, m * 0.95);
-            }
-            gl_FragColor = vec4(col, 1.0);
-            #include <encodings_fragment>
-          }`
-      });
-      this.sky = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), mat);
-      this.sky.renderOrder = -10;
-      this.sky.frustumCulled = false;
-      this.scene.add(this.sky);
-    }
-    this.skyU.uTop.value.copy(lin(top));
-    this.skyU.uHor.value.copy(lin(horizon));
-    this.skyU.uGround.value.copy(lin(horizon)).multiplyScalar(0.85);
-    this.skyU.uSun.value.copy(this.sunDir);
-    this.skyU.uClouds.value = clouds ? 1 : 0;
-  },
-
   // ------------------------------------------------------------------ maps
   clearMap() {
     if (this.mapGroup) {
@@ -526,33 +462,25 @@ const World = {
     this.skinGrid.clear();
     this.boxMeshes = [];
     if (typeof Physics !== 'undefined') Physics.clear();
+    if (typeof Live !== 'undefined') Live.clear();
   },
   dyn: [],              // the colliders of the parts that fall (physics.js): in every query's answer
+  idOf: null,           // each of the map's parts -> its id, if it came with them (setBoxes)
 
   /** def: {boxes:[[x,y,z,sx,sy,sz,color,kind,collide]], sky, ground, size, ...} */
   load(def) {
+    RbxGame.stop();             // (the last one's scripts: rbx_game.js)
     this.clearMap();
     this.def = def;
+    Rules.set(def.start);       // (its walk, jump and pull: core.js)
     // (a built-in map keeps you in by its size; one from the Map Studio has no edge but the walls its makers put up:
     // their ask, 2026-12-17, def.open)
     this.bounds = def.open ? null : { x: def.size[0] / 2, z: def.size[1] / 2 };
     const th = def.theme || {};
-    this.scene.fog = new THREE.Fog(new THREE.Color(th.fog || th.skyHorizon || '#d6ecff'), th.fogNear || 80, th.fogFar || 210);
-    if (th.sunDir) this.sunDir.set(...th.sunDir).normalize();
-    this.hemi.color.set(th.hemiSky || 0xd6e6ff);
-    // (the light from below: a light grey, as Roblox's outdoor ambient is the same from every side; it was a dim brown, so
-    // a ceiling's or a tipped part's underside went nearly black (their report, 2026-12-22: "the shaddow like its weird"))
-    this.hemi.groundColor.set(th.hemiGround || 0xc6c4bf);
-    // less fill and a little more sun than before: shade reads darker against the lit faces
-    // (it used to be nearly as bright, so everything looked washed out)
-    this.hemi.intensity = th.hemi || 0.55;
-    this.sun.intensity = th.sun || 2.0;
-    this.vmHemi.color.copy(this.hemi.color); this.vmHemi.groundColor.copy(this.hemi.groundColor); this.vmHemi.intensity = this.hemi.intensity;
-    this.makeSky(th.skyTop || '#5aa7ff', th.skyHorizon || '#d6ecff', th.clouds !== false);
-    this.paintEnv(th);          // (its sky in what's shiny)
+    Lighting.set(def);          // (its light: the sun, the ambient, the sky, the fog: lighting.js)
     // baseplate
-    // (an open one's ground goes on for ever: as big as the fog lets you see, kept under the camera: updateSun)
-    const gsize = def.open ? Math.max(1400, Math.ceil((th.fogFar || 210) * 2.6)) : Math.max(def.size[0], def.size[1]) + 260;
+    // (an open one's ground goes on for ever: past where the camera draws, kept under it: updateSun)
+    const gsize = def.open ? 5400 : Math.max(def.size[0], def.size[1]) + 260;
     const ggeo = new THREE.PlaneGeometry(gsize, gsize);
     ggeo.rotateX(-Math.PI / 2);
     const uv = ggeo.attributes.uv;
@@ -566,48 +494,71 @@ const World = {
     this.mapGroup.add(ground);
     this.ground = ground;
     ground.userData.follow = !!def.open;
-    this.setBoxes(def.boxes, !!th.roofShadow);
-    if (typeof Inst !== 'undefined') Inst.setScreen(def.ui);      // (its ScreenGuis, the Map Studio's StarterGui: instances.js)
+    this.setBoxes(def.boxes, !!th.roofShadow, def.ids);
+    if (typeof Inst !== 'undefined') Inst.setScreen(def.ui, true);      // (its ScreenGuis, the Map Studio's StarterGui: instances.js)
     if (def.extras) def.extras(this.mapGroup);
     this.softTag(this.mapGroup);
+    RbxGame.loaded(def);        // (its scripts start with the next frame)
   },
 
   /** the map you're in, its parts changed round you (a lobby published while you're in it: mapstore.js placeChanged):
-      only its parts; the sky, the ground and what the place put up itself (the lobby's queue screens) stay */
+      its parts and its light; what the place put up itself (the lobby's queue screens) stays */
   swapBoxes(def) {
+    RbxGame.stop();
     this.def = def;
+    Rules.set(def.start);
+    Lighting.set(def);
+    if (this.ground) this.ground.material.color.set((def.theme || {}).ground || '#7cb368');
     this.bounds = def.open ? null : { x: def.size[0] / 2, z: def.size[1] / 2 };
-    this.setBoxes(def.boxes, !!(def.theme || {}).roofShadow);
+    this.setBoxes(def.boxes, !!(def.theme || {}).roofShadow, def.ids);
+    RbxGame.loaded(def);
   },
   /** the map's boxes (and ramps: a 10th entry, the side they rise toward): their colliders and merged meshes, built
-      again. load's, and the Map Studio's after every change (studio.js): the sky, the ground and the rest stay */
-  setBoxes(boxes, roofShadow) {
+      again. load's, and the Map Studio's after every change (studio.js): the sky, the ground and the rest stay. ids: each
+      one's id, if the map has something that goes by them (a weld's Part0 and Part1: welds.js) */
+  setBoxes(boxes, roofShadow, ids) {
     for (const m of this.boxMeshes || []) { this.mapGroup.remove(m); m.geometry.dispose(); }
     this.colliders = []; this.grid.clear(); this.skins = []; this.skinGrid.clear();
     if (typeof Physics !== 'undefined') Physics.clear();
-    // (a ThumbnailCamera: the Map Studio's alone (where the map's picture is taken from: ui.js makeMapThumb), never in the game)
-    if (!(typeof Studio !== 'undefined' && Studio.on && !Studio.testing) && boxes.some(isThumbCam)) boxes = boxes.filter(b => !isThumbCam(b));
+    if (typeof Live !== 'undefined') Live.clear();          // (what the map's scripts had changed: liveparts.js)
+    const idOf = this.idOf = ids && ids.length === boxes.length ? new Map(boxes.map((b, i) => [b, ids[i]])) : null;
+    // (a Camera: the Map Studio's alone (where the map's picture is taken from: ui.js makeMapThumb), never in the game)
+    if (!(typeof Studio !== 'undefined' && Studio.on && !Studio.testing) && boxes.some(isCam)) { const on = boxes.map(b => !isCam(b)); if (ids) ids = ids.filter((x, i) => on[i]); boxes = boxes.filter((b, i) => on[i]); }
     let list = this.prepParts(boxes);
     // (a part that isn't Anchored (their ask, 2026-12-21): a body of its own that falls, physics.js. Not while the Map
-    // Studio's editing the map: there, everything stays where it's put)
-    const still = typeof Studio !== 'undefined' && Studio.on && !Studio.testing;
+    // Studio's editing the map: there, everything stays where it's put. Those welded together (their ask, 2026-12-22): one
+    // thing; one of them Anchored: all of them stay)
+    const still = typeof Studio !== 'undefined' && Studio.on && !Studio.testing, sets = still ? null : Welds.sets(boxes, idOf), of = b => (sets && sets.get(b.src || b)) || null;
+    const falls = [];
     let dyn = null;
     if (!still && typeof Physics !== 'undefined') {
-      const d = list.filter(b => b.pr && b.pr.a === 0);
-      if (d.length) { dyn = d.slice(0, PHYS_MAX); const ds = new Set(dyn); list = list.filter(b => !ds.has(b)); }
+      const as = [];
+      for (const b of list) {
+        if (!b.pr || b.pr.a !== 0 || (of(b) && of(b).anchored)) continue;
+        const S = of(b);
+        if (S && S.dyn) S.dyn.push(b); else { const g = [b]; if (S) S.dyn = g; as.push(g); }
+      }
+      let n = 0;
+      for (const g of as) if (n + g.length <= PHYS_MAX) { n += g.length; falls.push(g); }
+      if (n) { dyn = [].concat(...falls); const ds = new Set(dyn); list = list.filter(b => !ds.has(b)); }
     }
     for (const b of list) {
       const [x, y, z, sx, sy, sz, , , collide, shape] = b;
       const solid = partSolid(b, b.pr || null);
       // (at an angle, or a ball, a cylinder, a corner wedge: its own shape, no shot-mark skin)
-      if (b.rm) { if (solid) this.addObb(x, y, z, sx, sy, sz, b.rm, shape, b.sh); continue; }
-      if (solid) this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
-      else if (collide === false && !shape && sy <= 0.2 && partTr(b, b.pr || null) < 1) this.addSkin(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
+      let c = null;
+      if (b.rm) { if (solid) c = this.addObb(x, y, z, sx, sy, sz, b.rm, shape, b.sh); }
+      else if (solid) c = this.addCollider(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, null, shape);
+      else if (collide === false && !shape && sy <= 0.2 && partTr(b, b.pr || null) < 1) c = this.addSkin(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2);
+      if (c) c.src = b.src || b;          // (whose it is: a script that changes the part takes it out, dropCollider)
     }
+    this.boxList = list;
     this.boxMeshes = this.meshesFor(list, roofShadow, true);
     for (const m of this.boxMeshes) this.mapGroup.add(m);
-    if (dyn) for (const t of dyn) Physics.add(t, this.mapGroup);
-    // (what's in the parts: SurfaceGuis, BillboardGuis, ProximityPrompts, PointLights: instances.js; a falling part's go with it)
+    for (const g of falls) Physics.join(g, this.mapGroup);
+    Lighting.clearLights();
+    Lighting.changed(list);
+    // (what's in the parts: SurfaceGuis, BillboardGuis, ProximityPrompts, lights: instances.js; a falling part's go with it)
     if (typeof Inst !== 'undefined') Inst.build(boxes, this.mapGroup, dyn ? b => Physics.bodyOf(b) : null);
   },
   /** the parts as the map is built from them: one turned only in quarter turns as the plain box it is (axisPart), one at
@@ -660,8 +611,8 @@ const World = {
     const u = { tDepth: { value: null }, softRes: { value: new THREE.Vector2(1, 1) }, softCam: { value: new THREE.Vector2(0.05, 1000) }, softOn: { value: 0 },
                 softD: { value: new THREE.Vector3(0.15, 0.25, 1.0) } };
     this.soft = { u, rt: null, want: false, size: new THREE.Vector2(), mat: new THREE.MeshBasicMaterial({ colorWrite: false }), ok: true };
-    // (the lights seen by it too: the same lights both times, or every lit material would be checked over again each frame)
-    for (const l of [this.hemi, this.sun, this.bounce]) l.layers.enable(1);
+    // (the light seen by it too: the same lights both times, or every lit material would be checked over again each frame)
+    this.sun.layers.enable(1);
   },
   /** the map's solid meshes, drawn into the depth (layer 1): not glass or anything else see-through */
   softTag(root) {
@@ -707,21 +658,23 @@ const World = {
 
   /** one merged mesh per material for a list of boxes (the map, and the vote's map pictures). roofShadow: the roof
       slabs cast a shadow too (a map's theme.roofShadow: the lobby's) */
-  meshesFor(boxes, roofShadow, prepped) {
+  meshesFor(boxes, roofShadow, prepped, cutUp) {
     if (!prepped) boxes = this.prepParts(boxes);
     // one mesh per material and look (how see-through, how reflective, whether it casts a shadow: each part's own)
     const map = new Map(), out = [];
-    let look = null, lk = '';
+    let look = null, lk = '', now = -1;
     const buckets = {
       get(k) {
         const key = k + '|' + lk;
         let q = map.get(key);
-        if (!q) { q = []; q.k = k; q.look = look; map.set(key, q); }
+        if (!q) { q = []; q.k = k; q.look = look; q.sp = []; q.at = -1; map.set(key, q); }
+        if (q.at !== now) { q.at = now; q.sp.push(now, q.length); }          // (which faces are whose: liveparts.js)
         return q;
       }
     };
-    const cuts = this.zCuts(boxes);
+    const cuts = cutUp || this.zCuts(boxes);
     boxes.forEach((b, i) => {
+      now = i;
       const pr = b.pr !== undefined ? b.pr : partProps(b), t = partTr(b, pr);
       if (t >= 1) return;                     // (Transparency 1: not drawn, but solid if it collides: setBoxes)
       const kind = MatLib.has(b[7]) ? b[7] : 'stud', r = pr && pr.r > 0 ? Math.min(1, +pr.r) : 0, cs = pr && pr.cs === 0 ? 0 : 1;
@@ -731,10 +684,11 @@ const World = {
     for (const q of map.values()) {
       const k = q.k, L = q.look;
       const mesh = new THREE.Mesh(this.buildGeometry(q), this.matFor(k, L.t, L.r));
-      mesh.userData.kind = k; mesh.userData.look = L;
+      mesh.userData.kind = k; mesh.userData.look = L; mesh.userData.sp = q.sp;
       // everything casts a shadow but what you see through (the old maps' glass), roof slabs (but the lobby's), the lights on
       // them, a force field, and what's had its Cast shadow turned off
       mesh.castShadow = L.cs === 1 && L.t < 0.3 && (k !== 'ceil' || !!roofShadow) && k !== 'ceilLight' && k !== 'field';
+      if (mesh.castShadow) mesh.layers.enable(2);          // (in the map's lights' own shadows too: lighting.js tiles)
       mesh.receiveShadow = k !== 'neon' && k !== 'ceilLight' && k !== 'field';
       if (L.t > 0 || k === 'field') mesh.renderOrder = 1;          // (see-through: after the solid ones)
       mesh.matrixAutoUpdate = false;
@@ -784,20 +738,24 @@ const World = {
     const turn = p => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
     const shadeOf = w => (w[1] < 0 ? (kind === 'ceil' ? 1.0 : 0.9 + 0.1 * w[1]) : 0.9 + 0.1 * w[1]);
     const tile = MatLib.uv(kind);
+    // (its picture a whole number of times round a ball or a cylinder, where that's near enough as it is: no join there)
+    let fit = 1;
+    if (tile && (sh === 'ball' || sh === 'cyl')) { const l = Math.PI * (sh === 'ball' ? Math.min(sx, sy, sz) : Math.min(sy, sz)) * tile, k = Math.max(1, Math.round(l)) / l; if (k > 0.8 && k < 1.25) fit = k; }
     for (const f of faces) {
-      const n = f[0], vs = f[1], top = f[2], ns = f[4], uvs = f[5];
+      const n = f[0], vs = f[1], ns = f[4], uvs = f[5], top = f[2] || !!ns;          // (a curved one: the same all over, a Plastic one's grain too)
       const wn = turn(n), shade = shadeOf(wn);
       const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]), flat = ay >= ax && ay >= az;
       const q = { n: wn, v: vs.map(p => { const w = turn(p); return [w[0] + x, w[1] + y, w[2] + z]; }), c: [col.r * shade, col.g * shade, col.b * shade], top,
         tile, U: flat ? own[0] : (ax >= az ? own[2] : own[0]), V: flat ? own[2] : own[1] };
       // (a curved one's corners each face their own way, lit and shaded so: smooth; laid on its picture round it: uv)
       if (ns) { q.ns = ns.map(turn); q.cs = q.ns.map(w => { const s = shadeOf(w); return [col.r * s, col.g * s, col.b * s]; }); }
-      if (uvs) q.uv = uvs;
-      this.bucketOf(buckets, kind, sh ? wn[1] > 0.7 : top).push(q);
+      if (uvs) q.uv = fit === 1 ? uvs : uvs.map(p => [sh === 'ball' ? p[0] * fit : p[0], p[1] * fit]);
+      this.bucketOf(buckets, kind, sh && !ns ? wn[1] > 0.7 : top).push(q);
     }
   },
   /** a Ball, a Cylinder or a CornerWedge round its middle, as Roblox's (their ask, 2026-12-17): its faces, [normal, corners
-      (outside: counterclockwise), top, -, each corner's normal (curved ones), each corner's place on its picture (units)] */
+      (outside: counterclockwise), top, -, each corner's normal (curved ones), each corner's place on its picture (units), a
+      Ball's side (INST_FACES' key)] */
   shapeFaces(sx, sy, sz, sh) {
     const out = [];
     if (sh === 'cw') {
@@ -822,16 +780,19 @@ const World = {
       }
       return out;
     }
-    // Roblox's Ball: as big as its smallest size. Round enough not to look cut (it had 16 sides: a small one was a lumpy
-    // thing that jumped as it rolled, their report 2026-12-22 "the ball is buggy"); its material laid on it as on a box's
-    // sides, each bit from the side it faces, along the part's own axes (pushTurned's U, V): as dense all round as on a
-    // block, where wrapped round like a globe one picture was stretched round its middle and squeezed at its top and bottom
-    // ("only top and bottom has material and the side of it just dont have")
-    const R = Math.min(sx, sy, sz) / 2, N = clamp(Math.round(R * 16), 32, 64), M = N >> 1;
-    const pt = (i, j) => { const ph = j / M * Math.PI, th = i / N * Math.PI * 2; return [Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th)]; };
-    for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) {
-      const ns = [pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)], mid = pt(i + 0.5, j + 0.5);
-      out.push([mid, ns.map(n => [n[0] * R, n[1] * R, n[2] * R]), mid[1] > 0.7, null, ns]);
+    // Roblox's Ball: as big as its smallest size. Six sides, a cube's swelled out round (BALL_SIDES), its material laid on
+    // each by how far round the ball it is: as dense all over as on a block, straight on from one side to the next round its
+    // middle and up over its front, with a clean join at the others, as Roblox's has. (Before (their asks, 2026-12-22, "the
+    // ball is buggy", then "fix the Ball's texture"): wrapped like a globe, then each little facet from whichever side it
+    // faced most, which left torn edges where they changed over and stretched the picture between)
+    const R = Math.min(sx, sy, sz) / 2, N = clamp(Math.round(R * 5) + 6, 9, 16), Q = Math.PI / 2;
+    for (const [key, n, r, u, qa, qb] of BALL_SIDES) {
+      const at = (i, j) => { const x = Math.tan((i / N - 0.5) * Q), y = Math.tan((j / N - 0.5) * Q), l = 1 / Math.hypot(1, x, y); return [0, 1, 2].map(k => (n[k] + r[k] * x + u[k] * y) * l); };
+      const uv = (i, j) => [(i / N - 0.5 + qa) * Q * R, (j / N - 0.5 + qb) * Q * R];
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const ns = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+        out.push([at(i + 0.5, j + 0.5), ns.map(p => [p[0] * R, p[1] * R, p[2] * R]), true, null, ns, [uv(i, j), uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)], key]);
+      }
     }
     return out;
   },
@@ -842,10 +803,11 @@ const World = {
         light strip laid on a floor, a pad's layers): that part of the lower face is hidden anyway;
       - a box whose face lies in the same plane, facing the same way (walls overlapping at a
         corner, a light strip flush with a lintel): the later box in the list keeps its face.
+      only: just these boxes' (their places in the list); gone: those that aren't there any more (liveparts.js).
       Returns per box: undefined (drawn whole) or, per face (pushBox's order), the pieces left as
       [lo, hi, lo, hi] on the face's two other axes (lower axis first). Ramps aren't cut and don't
       cut (a wedge isn't a box); glass doesn't cut (you see through it). */
-  zCuts(boxes) {
+  zCuts(boxes, only, gone) {
     const TOL = 0.002, NEAR = 0.1, AX = [1, 1, 0, 0, 2, 2];
     // (a part at an angle neither cuts nor is cut, as a ramp)
     const bx = boxes.map(b => ({ lo: [b[0] - b[3] / 2, b[1] - b[4] / 2, b[2] - b[5] / 2], hi: [b[0] + b[3] / 2, b[1] + b[4] / 2, b[2] + b[5] / 2],
@@ -863,7 +825,7 @@ const World = {
       return out.filter(r => r[1] - r[0] > 1e-4 && r[3] - r[2] > 1e-4);
     };
     return bx.map((A, ia) => {
-      if (A.ramp) return undefined;
+      if (A.ramp || (only && !only.has(ia))) return undefined;
       let res;
       for (let f = 0; f < 6; f++) {
         const a = AX[f], out = f % 2 === 0, i = a === 0 ? 1 : 0, j = a === 2 ? 1 : 2;
@@ -871,7 +833,7 @@ const World = {
         let rects = null;
         for (let ib = 0; ib < bx.length; ib++) {
           const B = bx[ib];
-          if (ib === ia || !B.solid) continue;
+          if (ib === ia || !B.solid || (gone && gone.has(ib))) continue;
           const u0 = Math.max(A.lo[i], B.lo[i]), u1 = Math.min(A.hi[i], B.hi[i]);
           if (u1 - u0 <= TOL) continue;
           const v0 = Math.max(A.lo[j], B.lo[j]), v1 = Math.min(A.hi[j], B.hi[j]);
@@ -1210,7 +1172,7 @@ const World = {
   /** out of an angled part sideways (its wall, a face too steep to stand on, a slanted underside over you): the shortest way
       along the ground (each of its axes: how far in along it, over how level it is), the move into it stopped, so you slide
       along it as along a wall. (A box is pushed back along the axis moved: stepCharacter) */
-  obbPush(a, b, r, h) {
+  obbPush(a, b, r, h, list) {
     if (b.o.k === 'ball') {
       const o = b.o, hh = (h - 0.04) / 2, cy = a.pos.y + 0.02 + hh, qy = clamp(o.y, cy - hh, cy + hh), dy = qy - o.y;
       if (Math.abs(dy) >= o.R) return;
@@ -1220,7 +1182,7 @@ const World = {
       ux /= l; uz /= l;
       const need = rh + r * (Math.abs(ux) + Math.abs(uz)) - l;
       if (need <= 0) return;
-      a.pos.x += ux * (need + 0.0005); a.pos.z += uz * (need + 0.0005);
+      this.shove(a, ux * (need + 0.0005), uz * (need + 0.0005), r, h, list);
       const vn = a.vel.x * ux + a.vel.z * uz;
       if (vn < 0) { a.vel.x -= vn * ux; a.vel.z -= vn * uz; }
       a.hitWall = true;
@@ -1239,9 +1201,38 @@ const World = {
       if (down / l < best) { best = down / l; ux = -nx / l; uz = -nz / l; }
     }
     if (best === Infinity) return;
-    a.pos.x += ux * (best + 0.0005); a.pos.z += uz * (best + 0.0005);
+    this.shove(a, ux * (best + 0.0005), uz * (best + 0.0005), r, h, list);
     const vn = a.vel.x * ux + a.vel.z * uz;
     if (vn < 0) { a.vel.x -= vn * ux; a.vel.z -= vn * uz; }
+    a.hitWall = true;
+  },
+  /** what an angled part (a rolling ball) moves you by, as far as the walls let it (list: what's near): never into one. It did,
+      and the wall then put you out at its other end: standing on a rolling ball, touching a wall, you were teleported away
+      (their report, 2026-12-22) */
+  shove(a, dx, dz, r, h, list) {
+    const y = a.pos.y + 0.02, top = y + h - 0.04;
+    for (const axis of ['x', 'z']) {
+      const d = axis === 'x' ? dx : dz, at = a.pos[axis], X = axis === 'x', across = X ? a.pos.z : a.pos.x;
+      if (!d) continue;
+      let to = at + d;
+      for (const c of list) {
+        if (c.o || c.ramp || top <= c.minY || y >= c.maxY) continue;
+        if (across + r <= (X ? c.minZ : c.minX) || across - r >= (X ? c.maxZ : c.maxX)) continue;
+        const lo = X ? c.minX : c.minZ, hi = X ? c.maxX : c.maxZ;
+        if (d > 0) { if (at + r <= lo && to + r > lo) to = Math.max(at, lo - r - 0.0005); }
+        else if (at - r >= hi && to - r < hi) to = Math.min(at, hi + r + 0.0005);
+      }
+      a.pos[axis] = to;
+    }
+  },
+  /** out of a plain box the shortest way sideways: one you were already in before you moved (it came at you, or something put
+      you in it). By the way you're going, as when you walk into one, would be its far end */
+  boxOut(a, b, r) {
+    const p = a.pos, v = a.vel, x0 = p.x + r - b.minX, x1 = b.maxX - p.x + r, z0 = p.z + r - b.minZ, z1 = b.maxZ - p.z + r, m = Math.min(x0, x1, z0, z1);
+    if (m === x0) { p.x = b.minX - r - 0.0005; v.x = Math.min(0, v.x); }
+    else if (m === x1) { p.x = b.maxX + r + 0.0005; v.x = Math.max(0, v.x); }
+    else if (m === z0) { p.z = b.minZ - r - 0.0005; v.z = Math.min(0, v.z); }
+    else { p.z = b.maxZ + r + 0.0005; v.z = Math.max(0, v.z); }
     a.hitWall = true;
   },
   /** the up-and-down move into an angled part (yPrev: the feet before it): landed on its top if that can be stood on and was
@@ -1313,6 +1304,20 @@ const World = {
     const b = { minX, minY, minZ, maxX, maxY, maxZ, s: 0 };
     this.skins.push(b);
     this.gridPut(b, this.skinGrid);
+    return b;
+  },
+  /** a collider (or a skin) taken out: its part isn't there any more, or is one that moves now (liveparts.js) */
+  dropCollider(b) {
+    const c = this.cell;
+    for (const [list, grid] of [[this.colliders, this.grid], [this.skins, this.skinGrid]]) {
+      const i = list.indexOf(b);
+      if (i < 0) continue;
+      list.splice(i, 1);
+      for (let gx = Math.floor(b.minX / c); gx <= Math.floor(b.maxX / c); gx++) for (let gz = Math.floor(b.minZ / c); gz <= Math.floor(b.maxZ / c); gz++) {
+        const l = grid.get(gx * 4096 + gz), j = l ? l.indexOf(b) : -1;
+        if (j >= 0) l.splice(j, 1);
+      }
+    }
   },
   /** the top of what's drawn over (x, z) lying on a floor at height y: a skin (addSkin) resting there, up to 0.2
       thick (the highest, if they're stacked); y if there's none */
@@ -1406,9 +1411,12 @@ const World = {
     return best;
   },
   /** as raycast, for a shot's mark (effects.js bulletHole): the distance along d (normalised) to the first collider
-      or the ground within maxDist, its face's outward normal into n; -1 for nothing */
+      or the ground within maxDist, its face's outward normal into n; -1 for nothing. hitCol: which collider (null: the
+      ground; a part that isn't Anchored has its body: physics.js) */
+  hitCol: null,
   surface(o, d, maxDist, n) {
     let best = maxDist, hit = false;
+    this.hitCol = null;
     if (d.y < -1e-6 && o.y > 0) { const tg = -o.y / d.y; if (tg < best) { best = tg; hit = true; n.set(0, 1, 0); } }
     const ex = o.x + d.x * maxDist, ez = o.z + d.z * maxDist;
     const list = this.query(Math.min(o.x, ex), Math.min(o.z, ez), Math.max(o.x, ex), Math.max(o.z, ez), this._rq);
@@ -1417,7 +1425,7 @@ const World = {
       const b = list[i];
       if (b.o) {           // (at an angle: its own face's normal)
         const sn = this._sn, t = this.obbRay(b, o, d, sn);
-        if (t > 0 && t < best) { best = t; hit = true; n.set(sn.x, sn.y, sn.z); }
+        if (t > 0 && t < best) { best = t; hit = true; this.hitCol = b; n.set(sn.x, sn.y, sn.z); }
         continue;
       }
       let t1 = (b.minX - o.x) * ix, t2 = (b.maxX - o.x) * ix;
@@ -1435,7 +1443,7 @@ const World = {
         else { e = -g0 / g1; if (e > tmin) { tmin = e; ax = 3; } }
       }
       if (tmax >= tmin && tmin > 0 && tmin < best) {
-        best = tmin; hit = true;
+        best = tmin; hit = true; this.hitCol = b;
         if (ax === 0) n.set(-Math.sign(d.x), 0, 0);
         else if (ax === 1) n.set(0, -Math.sign(d.y), 0);
         else if (ax === 2) n.set(0, 0, -Math.sign(d.z));
@@ -1505,8 +1513,9 @@ const World = {
           }
         }
         // (at an angle: out of it sideways, the shortest way, not back along this move)
-        if (b.o) { this.obbPush(a, b, r, h); continue; }
+        if (b.o) { this.obbPush(a, b, r, h, list); continue; }
         const minK = axis === 'x' ? b.minX : b.minZ, maxK = axis === 'x' ? b.maxX : b.maxZ;
+        if (!b.ramp && from + r > minK && from - r < maxK) { this.boxOut(a, b, r); continue; }          // (in it before this move)
         if (a.vel[axis] > 0) a.pos[axis] = minK - r - 0.0005;
         else if (a.vel[axis] < 0) a.pos[axis] = maxK + r + 0.0005;
         else {
@@ -1521,24 +1530,28 @@ const World = {
       }
     }
     // Y
-    a.vel.y += GRAVITY * dt;
+    a.vel.y += GRAVITY * Rules.grav * dt;
     if (a.vel.y < -60) a.vel.y = -60;
     const yPrev = a.pos.y;
     a.pos.y += a.vel.y * dt;
     const wasGrounded = a.grounded;
     a.grounded = false;
     if (a.pos.y <= 0) { a.pos.y = 0; if (a.vel.y < 0) a.landSpeed = -a.vel.y; a.vel.y = 0; a.grounded = true; }
-    let beside = false;
+    let beside = false, inside = null;
     for (const b of list) {
       if (!over(a.pos.x, a.pos.y, a.pos.z, r - 0.01, h, b)) continue;
       if (b.o) { if (this.obbVertical(a, b, r - 0.01, h, yPrev)) beside = true; continue; }     // (landed on, the head on it, or beside it)
       const top = this.topAt(b, a.pos.x, a.pos.z);
       if (b.ramp && a.vel.y > 0) { a.pos.y = top; continue; }         // jumping up a slope: ride over it
+      // (its top well over where the feet were, its underside under the body's middle: not landed on nor the head on it. In it
+      // from the side, and out that way, not up on top of the wall)
+      if (!b.ramp && (a.vel.y <= 0 ? top > yPrev + maxStep : b.minY < yPrev + h * 0.5)) { inside = b; continue; }
       if (a.vel.y <= 0) { a.pos.y = top; if (a.vel.y < 0) a.landSpeed = -a.vel.y; a.vel.y = 0; a.grounded = true; }
       else { a.pos.y = b.minY - h - 0.001; a.vel.y = 0; }
     }
     // (beside an angled part after the fall or the jump: a face too steep to stand on slid down, its edge: out sideways)
-    if (beside) for (const b of list) if (b.o && over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, b)) this.obbPush(a, b, r, h);
+    if (beside) for (const b of list) if (b.o && over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, b)) this.obbPush(a, b, r, h, list);
+    if (inside && over(a.pos.x, a.pos.y + 0.02, a.pos.z, r, h - 0.04, inside)) this.boxOut(a, inside, r);
     // stick to ground when walking down small steps (and down ramps)
     if (!a.grounded && wasGrounded && a.vel.y <= 0 && a.vel.y > -8) {
       let best = -1;
@@ -1565,19 +1578,18 @@ const World = {
       so far-away shadows in view still draw */
   updateSun(focus, dt) {
     const s = this.sun;
-    const r = this.shadowR || 80, texel = (2 * r) / (s.shadow.mapSize.x || 1024);
+    const r = this.shadowR || 80, texel = (2 * r) / (s.shadow.mapSize.x || 1024), D = this.sunDir;
     const fwd = this._sunFwd || (this._sunFwd = new THREE.Vector3());
     this.camera.getWorldDirection(fwd); fwd.y = 0;
     if (fwd.lengthSq() > 1e-4) fwd.normalize().multiplyScalar(r * 0.6);
-    const fx = Math.round((focus.x + fwd.x) / texel) * texel, fz = Math.round((focus.z + fwd.z) / texel) * texel;
-    s.target.position.set(fx, 0, fz);
-    const h = 60 + r;
-    s.position.set(fx + this.sunDir.x * h, this.sunDir.y * h, fz + this.sunDir.z * h);
+    // (moved a whole texel at a time across the shadow picture itself, so the shadows' edges stay still as you walk)
+    const T = s.target.position.set(focus.x + fwd.x, 0, focus.z + fwd.z), X = this._sunX || (this._sunX = new THREE.Vector3()), Y = this._sunY || (this._sunY = new THREE.Vector3());
+    X.set(D.z, 0, -D.x); if (X.lengthSq() < 1e-8) X.set(1, 0, 0); X.normalize(); Y.crossVectors(D, X);
+    const a = T.dot(X), b = T.dot(Y);
+    T.addScaledVector(X, Math.round(a / texel) * texel - a).addScaledVector(Y, Math.round(b / texel) * texel - b);
+    s.position.copy(T).addScaledVector(D, 60 + r);
     s.target.updateMatrixWorld();
-    this.bounce.target.position.set(fx, 0, fz);
-    this.bounce.position.set(fx - this.sunDir.x * 40, 25, fz - this.sunDir.z * 40);
-    this.bounce.target.updateMatrixWorld();
-    if (this.sky) { this.sky.position.copy(this.camera.position); this.skyU.uTime.value += dt || 0; }
+    Lighting.update(dt);
     // (an open map's ground: under the camera, moved a whole tile at a time so its grain stays put)
     const gr = this.ground;
     if (gr && gr.userData.follow) { gr.position.x = Math.round(this.camera.position.x); gr.position.z = Math.round(this.camera.position.z); gr.updateMatrix(); }
@@ -1588,7 +1600,7 @@ const World = {
     this.vmLitT -= dt || 0;
     if (this.vmLitT <= 0) {
       this.vmLitT = 0.08;
-      this.vmLitTarget = this.raycast(this.camera.position, this.sunDir, 120) < 119 ? 0.18 : 1;
+      this.vmLitTarget = Lighting.shadows !== false && this.raycast(this.camera.position, this.sunDir, 120) < 119 ? 0.18 : 1;
     }
     this.vmLit = damp(this.vmLit, this.vmLitTarget === undefined ? 1 : this.vmLitTarget, 10, dt || 0.016);
     this.vmSun.intensity = this.sun.intensity * this.vmLit;
@@ -1600,7 +1612,6 @@ const World = {
     L.target.position.set(0.15, -0.45, -1.0);
     L.position.copy(this.sunDir).applyQuaternion(camQuatInv).multiplyScalar(6).add(L.target.position);
     L.target.updateMatrixWorld();
-    this.vmHemi.position.set(0, 1, 0).applyQuaternion(camQuatInv);
   },
 
   render(showVM) {
@@ -1608,14 +1619,19 @@ const World = {
     this.lastVM = showVM;
     r.info.autoReset = false;
     r.info.reset();
-    if (this.soft.want && this.soft.ok) this.depthPass();
+    if ((this.soft.want || PostFX.depth) && this.soft.ok) this.depthPass();
     else this.soft.u.softOn.value = 0;
     this.soft.want = false;
-    r.clear();
-    r.render(this.scene, this.camera);
-    if (showVM) {
-      r.clearDepth();
-      r.render(this.vmScene, this.vmCamera);
+    Lighting.begin(this.camera);
+    if (PostFX.on) PostFX.render(showVM);          // (the map has a BloomEffect, a BlurEffect...: postfx.js)
+    else {
+      r.clear();
+      r.render(this.scene, this.camera);
+      if (showVM) {
+        r.clearDepth();
+        r.render(this.vmScene, this.vmCamera);
+      }
     }
+    Lighting.end();
   }
 };
