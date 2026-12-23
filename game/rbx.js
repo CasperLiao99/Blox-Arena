@@ -266,6 +266,10 @@ const Rbx = ((L, T, D) => {
         // (what's kept beside its properties: a Model's scale, that it's a character, a Sound that plays as the game starts)
         if (o.scale) c.scale = o.scale;
         if (o.body) c.body = true;
+        if (o.std) c.std = o.std;          // (which of a body's own things: rbx_map.js character)
+        if (o.turned) c.turned = o.turned;
+        if (o.touched) c.touched = new Set(o.touched);
+        if (o.cols) c.cols = o.cols;
         if (o.auto) c.auto = true;
         if (o.onClone) o.onClone(c);
         of.set(o, c);

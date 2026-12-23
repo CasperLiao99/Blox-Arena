@@ -112,13 +112,13 @@ const Assets = {
       t.updateMatrix();
       const nm = new THREE.Matrix3().getNormalMatrix(t.matrix);
       const r = ROLE[t.material && t.material.name] !== undefined ? ROLE[t.material.name] : 1;
-      const P = g.attributes.position, N = g.attributes.normal;
+      const P = g.attributes.position, N = g.attributes.normal, start = role.length;
       for (let i = 0; i < P.count; i++) {
         v.fromBufferAttribute(P, i).applyMatrix4(t.matrix); pos.push(v.x, v.y, v.z);
         v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor.push(v.x, v.y, v.z);
         si.push(ji, 0, 0, 0); sw.push(1, 0, 0, 0); role.push(r);
       }
-      this.r15Parts.push({ mesh: p.mesh, joint: p.joint, role: t.material ? t.material.name : 'Shirt' });
+      this.r15Parts.push({ mesh: p.mesh, joint: p.joint, role: t.material ? t.material.name : 'Shirt', start, count: P.count });          // (start, count: its corners in the one mesh)
     }
     this.r15Base = {
       position: new THREE.Float32BufferAttribute(pos, 3),
@@ -240,9 +240,13 @@ const Assets = {
     return m;
   },
 
+  /** colors: a look; and, where a body's parts aren't what that makes them (a Rig's in the Map Studio, a script's doing: rbx_map.js lookOf): limbs
+      { a part: its own colour }, tr { a part: how see-through; 1: it isn't seen, or isn't there }, faceT: its face's */
   colorRig(rig, colors) {
-    const pick = { Skin: colors.skin || '#f5cd30', Shirt: colors.shirt || '#2f6fdb', Pants: colors.pants || '#2b3445' };
-    rig.colors = pick;
+    const pick = { Skin: colors.skin || '#f5cd30', Shirt: colors.shirt || '#2f6fdb', Pants: colors.pants || '#2b3445' }, limbs = colors.limbs || null;
+    // (first person: the hands and arms you see are those of that name)
+    if (rig.type === 'vm' && limbs) { pick.Skin = limbs.RightHand || pick.Skin; pick.Shirt = limbs.RightLowerArm || pick.Shirt; }
+    rig.colors = pick; rig.limbs = limbs;
     if (rig.type === 'vm') {
       for (const role in rig.roles) {
         const mat = this.vmMaterial(role, pick[role] || pick.Shirt);
@@ -252,8 +256,8 @@ const Assets = {
     }
     if (rig.skin) {
       const cs = [new THREE.Color(pick.Skin), new THREE.Color(pick.Shirt), new THREE.Color(pick.Pants)];
-      const attr = rig.skin.geometry.attributes.color, roles = this.r15Base.role;
-      for (let i = 0; i < roles.length; i++) { const c = cs[roles[i]]; attr.array[i * 3] = c.r; attr.array[i * 3 + 1] = c.g; attr.array[i * 3 + 2] = c.b; }
+      const attr = rig.skin.geometry.attributes.color, roles = this.r15Base.role, at = this.r15Base.skinIndex.array, own = limbs && rig.jointList.map(j => (limbs[j.name] ? new THREE.Color(limbs[j.name]) : null));
+      for (let i = 0; i < roles.length; i++) { const c = (own && own[at[i * 4]]) || cs[roles[i]]; attr.array[i * 3] = c.r; attr.array[i * 3 + 1] = c.g; attr.array[i * 3 + 2] = c.b; }
       attr.needsUpdate = true;
     }
     for (const role in rig.roles) {
@@ -261,6 +265,61 @@ const Assets = {
       for (const m of rig.roles[role]) m.material = mat;
     }
     if (typeof Avatar !== 'undefined') Avatar.dress(rig, colors);     // (its face, hat and glasses: avatar.js)
+    if (rig.skin) this.showLimbs(rig, colors.tr || null, colors.faceT || 0);
+  },
+  /** which of a body's parts are seen, and how well (colorRig's tr): each is a stretch of its one mesh, drawn or not. Its face, hat and glasses go with its Head */
+  showLimbs(rig, tr, faceT) {
+    const g = rig.skin.geometry, of = n => Math.min(1, Math.max(0, (tr && tr[n]) || 0)), some = !!tr && this.r15Parts.some(p => of(p.joint) > 0), head = of('Head');
+    if (some || rig.tr) {
+      const see = [];
+      g.clearGroups();
+      if (some) for (const p of this.r15Parts) { const t = of(p.joint); if (t >= 1) continue; let i = 0; if (t > 0) { i = see.indexOf(t) + 1; if (!i) i = see.push(t); } g.addGroup(p.start, p.count, i); }
+      rig.tr = some ? tr : null; rig.see = see;
+      this.skinOf(rig);
+    }
+    if (rig.face) { const t = Math.max(faceT, head); rig.face.visible = t < 1; rig.face.material.opacity = 1 - t; }
+    for (const m of rig.acc || []) m.visible = head < 1;
+  },
+  /** what a body's drawn with: its own colours, or the Fists' wrap on its hands (rig.wrap: wraps.js); its see-through parts each by how much */
+  skinOf(rig) {
+    const base = rig.wrap || this.skinMat;
+    rig.skin.material = rig.tr ? [base, ...rig.see.map(t => {
+      const k = 'see' + Math.round(t * 50);
+      return this.matCache[k] || (this.matCache[k] = Object.assign(this.skinMat.clone(), { transparent: true, opacity: 1 - Math.round(t * 50) / 50 }));
+    })] : base;
+  },
+
+  // ---------------------------------------------------------------- joints that hold their part otherwise than a body's do
+  /** l: [[a part's name, [C0's place, its turn (a quaternion)] as it is from what a body has there, C1's the same, what it's turned by instead of what the
+      body's playing (a Motor6D's Transform) or null] ...], units: as bendRig has them */
+  bends(l) {
+    const V = p => new THREE.Vector3(p[0], p[1], p[2]), Q = q => new THREE.Quaternion(q[0], q[1], q[2], q[3]);
+    return l.map(([n, a, b, t]) => ({ n, p0: V(a[0]), q0: Q(a[1]), p1: V(b[0]), q1: Q(b[1]), t: t ? { p: V(t[0]), q: Q(t[1]) } : null }));
+  },
+  /** a Rig's, as the map says it (instances.js rigLook j: { a part: [C0's place, Orientation, C1's place, Orientation] }) */
+  bendsOf(j) {
+    const D = Math.PI / 180, q = o => new THREE.Quaternion().setFromEuler(new THREE.Euler(o[0] * D, o[1] * D, o[2] * D, 'YXZ')), l = [];
+    for (const n of Object.keys(j)) {
+      const s = RIG_OWN.get(n), m = s && s.k.find(k => k.c === 'Motor6D'), v = j[n];
+      if (!m || !Array.isArray(v) || v.length !== 4) continue;
+      // (from what a body has there: C0r:Inverse() * C0, C1:Inverse() * C1r)
+      const q0 = q(v[1]), q1 = q(v[3]).invert(), p1 = new THREE.Vector3(m.c1[0] - v[2][0], m.c1[1] - v[2][1], m.c1[2] - v[2][2]).applyQuaternion(q1);
+      l.push([n, [v[0].map((x, i) => x - m.c0[i]), q0.toArray()], [p1.toArray(), q1.toArray()], null]);
+    }
+    return l.length ? this.bends(l) : null;
+  },
+  /** the joints of bend, once the body's in its pose: where a part always is * C0 * what's playing (or t) * C1 */
+  bendRig(rig, bend) {
+    const was = rig.posed || (rig.posed = {}), R = rig.rest;
+    for (const b of bend) {
+      const J = rig.joints[b.n], i = rig.jointIndex[b.n] * 3;
+      if (!J) continue;
+      const w = was[b.n] || (was[b.n] = { p: new THREE.Vector3(), q: new THREE.Quaternion() }), t = b.t || w;          // (what it's playing: a script may ask, rbx_game.js pose)
+      w.p.set(J.position.x - R[i], J.position.y - R[i + 1], J.position.z - R[i + 2]); w.q.copy(J.quaternion);
+      J.position.copy(b.p1).applyQuaternion(t.q).add(t.p).applyQuaternion(b.q0).add(b.p0);
+      J.position.x += R[i]; J.position.y += R[i + 1]; J.position.z += R[i + 2];
+      J.quaternion.copy(b.q0).multiply(t.q).multiply(b.q1);
+    }
   },
 
   setShadows(rig, cast) {

@@ -60,11 +60,11 @@ const View3D = {
     return [...f.pos, ...f.sz, f.col, f.mat, f.cc, ramp, f.n || '', ori, p];
   },
   /** objects as the Workspace's items, in pid (a Model or a Folder; null: the Workspace): { list: [[id, item]], roots }. used(id): is
-      it taken (then it gets a new one, and what went by it goes by that) */
+      it taken (then it gets a new one, and what went by it goes by that); so does a part of a Rig's body (its id is its name) */
   toItems(objs, pid, used) {
     const list = [], ids = new Map(), mine = new Set();
     const walk = (x, p) => {
-      const id = used(x.i) || mine.has(x.i) ? sdNewId() : x.i;
+      const id = used(x.i) || mine.has(x.i) || RIG_ROLE[x.i] !== undefined ? sdNewId() : x.i;
       ids.set(x.i, id); mine.add(id);
       if (x.c === 'Part' || x.c === 'Camera') { list.push([id, sdWithParent(sdWithProps(this.part(x), {}), p)]); return id; }
       const f = instFull(x), g = { g: x.c === 'Folder' ? 'f' : 'm', n: x.n || x.c };

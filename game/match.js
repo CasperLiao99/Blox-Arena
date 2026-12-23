@@ -436,7 +436,8 @@ const Match = {
       where none of the others can see it, empty-handed while you pick your weapons (their asks: "when player just spawn
       in player have to choose weapons first like other match", 2026-12-14; "while player is choosing the weapon they
       should already spawn in with player's character and empty", 2026-12-15), behind the shield (held while you pick:
-      stepShield). The pick has a match's clock (JOIN_PICK_S); what you picked is in your hands as it shuts */
+      stepShield). The pick stays up till you're done with it (their ask, 2026-12-23; it had a match's clock); what you
+      picked is in your hands as it shuts */
   joined(team, sc, r) {
     if (G.state !== 'match' || !this.watching) return;
     const p = G.player, pre = this.phase === 'pick';
@@ -451,7 +452,7 @@ const Match = {
     p.loadout = p.kit(matchLoadout()); p.baseN = 4;
     Progress.rollWraps();
     p.spawn(s); p.roundKills = 0; p.backT = 0;
-    p.shieldT = pre ? 0 : FFA_SHIELD;
+    p.shieldT = pre ? 0 : FFA_SHIELD; p.shieldUp = 0;
     G.cam.yaw = s.yaw; G.cam.pitch = 0;
     this.spectate = null;
     UI.spectating(null); UI.killerCard(null);
@@ -459,9 +460,9 @@ const Match = {
     UI.renderHotbar();
     Sfx.play('go', 0.6);
     if (!pre) Sfx.play('shield', 0.7);
-    this.joinPick = true; this.joinT = JOIN_PICK_S;
-    UI.openPicker({ mode: 'match', join: true, live: !pre, onDone: () => this.afterJoinPick(),
-      sub: pre ? '' : 'You\'re in, behind your shield: it holds while you pick, moving drops it. Esc shuts this (slots you haven\'t picked keep theirs).' });
+    this.joinPick = true;
+    UI.openPicker({ mode: 'match', live: !pre, onDone: () => this.afterJoinPick(),
+      sub: pre ? '' : `You're in, behind your shield: it holds while you pick${Input.scheme === 'mkb' ? ', moving drops it' : ''}. ${UI.pickOut()} shuts this (slots you haven't picked keep theirs).` });
   },
   afterJoinPick() {
     this.joinPick = false;
@@ -651,8 +652,9 @@ const Match = {
     UI.updateScore(this);
   },
   beginFight() {
-    // (the first pick still open stays open, live: startRound. Switch Weapons shuts: it's only before the round)
-    if (G.uiOpen === 'picker') { if (UI.picker && UI.picker.mode === 'repick' && !Combat.ffa) UI.closePicker(true); else UI.pickerLive(); }
+    // (a picker still open stays open, live, till you're done with it: the first pick (startRound), and since 2026-12-23
+    // Switch Weapons too, which the fight used to shut: "keep visible to the player that hasnt done pick weapon")
+    if (G.uiOpen === 'picker') UI.pickerLive();
     // no "FIGHT!" (their video): the round box goes, the clock pulses and runs; MATCH POINT stays a
     // moment longer
     this.phase = 'fight'; Sfx.play('go', 0.8); UI.phasePill(null);
@@ -664,7 +666,7 @@ const Match = {
 
   update(dt) {
     const p = G.player;
-    Inst.tickUi(dt, this.phase === 'fight' ? p : null);      // (the map's ProximityPrompts, in a round: a Teleport, a Message. instances.js)
+    Inst.tick(dt, this.phase === 'fight' ? p : null);      // (the map's ProximityPrompts, in a round: a Teleport, a Message. instances.js)
     // online every clock runs to the server's end of its phase (the same on everyone's screen, even
     // after the window was minimized a while); with bots, frame by frame
     const left = this.net && this.endsAt ? (this.endsAt - Date.now()) / 1000 : null;
@@ -721,12 +723,7 @@ const Match = {
     PlayerCtl.update(dt);
     p.update(dt, p.frozen);
     if (ffaSrv && p.alive && p.shieldT > 0) this.stepShield(p, dt);
-    // (joining the FFA server's match: its pick shuts by itself when its clock runs out, as a match's; the pick phase's
-    // own clock is the top bar's)
-    if (this.joinPick && G.uiOpen === 'picker' && UI.picker && UI.picker.join && this.phase !== 'pick') {
-      this.joinT -= dt; UI.pickerTimer(this.joinT);
-      if (this.joinT <= 0) UI.closePicker(true);
-    }
+
     // (FFA: a bot just back up stands a moment before it moves off, its shield going as it does: ffaStep)
     for (const b of this.bots) Bots.updateMatchBot(b, dt, frozen || (b.shieldT > 0 && b.ai.holdT > 0));
     if (Combat.ffa) Drops.update(dt);
@@ -773,14 +770,17 @@ const Match = {
     }
   },
   /** your shield, just back up (FFA, their ask, 2026-12-14): FFA_SHIELD s, held while the weapon picker opened from
-      it is up; it goes as soon as you move or attack. Online the others are told (they show it till then) */
+      it is up (SHIELD_CAP s at the most, as the server has it); it goes as soon as you move or attack. Online the
+      others are told (they show it till then) */
   stepShield(p, dt) {
     const moved = p.wish.lengthSq() > 0.01 || Input.down('Space');
     const attacked = p.fireCd > 0 || p.meleeT > 0 || !!p.nadeState || p.drawing;
+    p.shieldUp = (p.shieldUp || 0) + dt;
     if (G.uiOpen !== 'picker') p.shieldT -= dt;
-    if (moved || attacked) p.shieldT = 0;
+    if (moved || attacked || p.shieldUp > SHIELD_CAP) p.shieldT = 0;
     if (p.shieldT > 0) return;
-    p.shieldT = 0;
+    p.shieldT = 0; p.shieldUp = 0;
+    if (G.uiOpen === 'picker') UI.pickerLive();          // (what it says there: the shield's gone)
     if (this.net) Net.send({ t: 'unshield' });
   },
   /** back up where nobody's near (you: with what you picked while down: M) */
@@ -788,8 +788,8 @@ const Match = {
     a.backT = 0;
     if (a.isPlayer) {
       this.wantUp = false;
-      // (one opened while you were down: what you picked counts. Joining's own pick is over too: no second call back)
-      if (G.uiOpen === 'picker') { if (UI.picker) UI.picker.onDone = null; this.joinPick = false; UI.closePicker(true); }
+      // (a picker open while you were down stays open (their ask, 2026-12-23: "wont interrupt player choose the weapon"; it
+      // shut here): you're up with empty hands, and what you pick is in them as it shuts, as in a match's first round)
       const s = Combat.ffa ? this.safeSpawn(a) : this.startOf(a);          // (in a round: a script's LoadCharacter)
       a.loadout = a.kit(matchLoadout()); a.baseN = 4;
       Progress.rollWraps();                       // (a weapon on Random wrap: a new one each life)
@@ -808,10 +808,11 @@ const Match = {
     // (FFA: behind a shield a moment, their ask, 2026-12-14: nothing hurts them, "IMMUNE" for a hit. Online another's
     // lasts till the server says it's down; a bot stands a moment, then moves off and drops it, as a player would)
     if (Combat.ffa) {
-      a.shieldT = a.kind === 'remote' ? SHIELD_CAP : FFA_SHIELD;
+      a.shieldT = a.kind === 'remote' ? SHIELD_CAP : FFA_SHIELD; a.shieldUp = 0;
       if (a.kind === 'bot' && a.ai) a.ai.holdT = rand(0.5, 2.2);
       if (a.isPlayer) Sfx.play('shield', 0.7);
     }
+    if (a.isPlayer) UI.pickerLive();
     UI.updateScore(this);
   },
   /** the FFA spot none of the others who are up can see (their ask, 2026-12-14), farthest from them

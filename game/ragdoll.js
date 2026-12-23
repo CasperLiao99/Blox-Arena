@@ -75,9 +75,10 @@ class Ragdoll {
     this.mats = {};
     this.parts = [];
     for (const part of Assets.r15Parts) {
-      const t = Assets.templates[part.mesh], j = J[part.joint];
-      let m = this.mats[part.role];
-      if (!m) { m = this.mats[part.role] = Assets.material(part.role, (rig.colors && rig.colors[part.role]) || '#cccccc').clone(); m.transparent = true; }
+      if (rig.tr && rig.tr[part.joint] >= 1) continue;          // (one that isn't there, or that nobody sees)
+      const t = Assets.templates[part.mesh], j = J[part.joint], own = (rig.limbs && rig.limbs[part.joint]) || '', key = part.role + own;
+      let m = this.mats[key];
+      if (!m) { m = this.mats[key] = Assets.material(part.role, own || (rig.colors && rig.colors[part.role]) || '#cccccc').clone(); m.transparent = true; }
       const mesh = new THREE.Mesh(t.geometry, m);
       mesh.castShadow = true;
       mesh.position.copy(t.position).sub(def.worldPivot[part.joint]).applyMatrix4(j.matrixWorld);
@@ -86,7 +87,7 @@ class Ragdoll {
       this.parts.push({ mesh, f: RAG_FRAME_OF[part.joint] || 0, op: new THREE.Vector3(), oq: new THREE.Quaternion() });
     }
     // their face (assets.js: its own mesh on the head), on the head; it keeps its look whatever they turn to
-    if (rig.face) {
+    if (rig.face && rig.face.visible) {
       const fm = this.mats.face = rig.face.material.clone(), mesh = new THREE.Mesh(rig.face.geometry, fm);
       rig.face.matrixWorld.decompose(mesh.position, mesh.quaternion, _rgV);
       mesh.renderOrder = 1;               // (after the head: the parts are see-through too, so they can fade)
@@ -95,6 +96,7 @@ class Ragdoll {
     }
     // what they wear on their head (avatar.js: a hat, glasses), with the head; it goes as the face does
     for (const acc of rig.acc || []) {
+      if (!acc.visible) continue;
       const am = this.mats['acc' + this.parts.length] = acc.material.clone(), mesh = new THREE.Mesh(acc.geometry, am);
       am.transparent = true;
       acc.matrixWorld.decompose(mesh.position, mesh.quaternion, _rgV);

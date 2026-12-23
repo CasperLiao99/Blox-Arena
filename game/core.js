@@ -57,7 +57,7 @@ const FFA_RESPAWN = 25, FFA_SHIELD = 3, FFA_WAIT = 10, FFA_END = 14, DROP_LIFE =
 const FFA_HP = 100;               // the FFA's full health (their ask, 2026-12-15: "in FFA every player's max health is set to 100"); 150 elsewhere
 /** a full health bar where you are: the FFA's (in a match of it, or watching one), else 150. Agent.spawn sets it */
 const fullHp = () => (typeof Combat !== 'undefined' && Combat.ffa && (G.state === 'match' || G.state === 'spec') ? FFA_HP : 150);
-const JOIN_PICK_S = 15;           // s: joining the FFA server's match, in at once: its weapon pick's clock (a match's)
+
 const FPS_CAPS = [0, 60, 120, 144, 165, 240];   // 0 = VSync (match the monitor)
 
 const TEAMS = {
@@ -79,6 +79,33 @@ const G = {
   agents: [],             // every live Agent in the current place
   cam: { yaw: 0, pitch: -0.15, dist: 6.25, targetDist: 6.25, colDist: 6.25, mode: 'tp' },
   uiOpen: null            // name of a modal that owns the mouse (picker, avatar, vote, menu, auth, results)
+};
+
+// --- the game's room on the page --------------------------------------------
+/* Where the 3D view and the HUD are, in the page's own pixels: the whole window. In the Map Studio's Play Test the room between
+   its panels (their ask, 2026-12-23: "make my studio's play test the same as roblox studio like dont close all the UI while play
+   testing"). What the game draws, and where it takes the pointer to be (Input.mouse), goes by this, never by innerWidth */
+const UI_REF_W = 1366, UI_REF_H = 768;          // the screen the UI is laid out for (it scales to yours)
+/** the UI's scale in a room w x h pixels big: laid out for 1366 x 768, it fits it to yours, keeping its shape (ui.js) */
+const uiFit = (w, h) => Math.max(0.5, Math.min(3, w / UI_REF_W, h / UI_REF_H));
+const View = {
+  r: null,          // { x, y, w, h }; null: the window
+  get x() { return this.r ? this.r.x : 0; }, get y() { return this.r ? this.r.y : 0; },
+  get w() { return this.r ? this.r.w : innerWidth; }, get h() { return this.r ? this.r.h : innerHeight; },
+  /** how big the HUD is drawn in it (UI.scale, the page's, when it's the window) */
+  get scale() { return uiFit(this.w, this.h); },
+  /** the game's room from now on (null: the window again). index.html's body.in-view puts what's the game's in it */
+  set(r) {
+    if (r) r = { x: Math.round(r.x), y: Math.round(r.y), w: Math.max(1, Math.round(r.w)), h: Math.max(1, Math.round(r.h)), s: UI.scale || 1 };
+    const o = this.r;
+    if (o === r || (o && r && o.x === r.x && o.y === r.y && o.w === r.w && o.h === r.h && o.s === r.s)) return false;
+    this.r = r;
+    const b = document.body, v = (k, x) => b.style.setProperty(k, x);
+    b.classList.toggle('in-view', !!r);
+    if (r) { v('--vx', r.x + 'px'); v('--vy', r.y + 'px'); v('--vw', r.w + 'px'); v('--vh', r.h + 'px'); v('--vs', this.scale.toFixed(4)); v('--vz', (this.scale / r.s).toFixed(4)); v('--pui', r.s.toFixed(4)); }
+    World.resize(); Mobile.place(); Inst.screenDirty = true;
+    return true;
+  }
 };
 
 // --- helpers ---------------------------------------------------------------
@@ -292,7 +319,7 @@ const Input = {
       this.move(e);
     });
     addEventListener('mousemove', e => {
-      if (!this.locked) { this.mouse.x = e.clientX; this.mouse.y = e.clientY; return; }
+      if (!this.locked) { this.mouse.x = e.clientX - View.x; this.mouse.y = e.clientY - View.y; return; }
       if (this.rawMoves && e.timeStamp - this.rawT < 250) return;
       this.rawMoves = false;
       this.move(e);

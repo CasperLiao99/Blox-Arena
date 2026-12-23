@@ -126,7 +126,7 @@ const MapStore = {
     if (!b || !Array.isArray(d.boxes)) return null;
     const st = (Array.isArray(d.starts) ? d.starts : []).find(s => s && Number.isFinite(s.x) && Number.isFinite(s.z));
     return Object.assign({}, b, {
-      boxes: d.boxes, ids: Array.isArray(d.ids) ? d.ids : null, cams: Array.isArray(d.cams) ? d.cams : null, theme: Object.assign({}, b.theme, d.theme || {}), open: true,
+      boxes: d.boxes, ids: Array.isArray(d.ids) ? d.ids : null, cams: Array.isArray(d.cams) ? d.cams : null, loose: Array.isArray(d.loose) ? d.loose : null, theme: Object.assign({}, b.theme, d.theme || {}), open: true,
       size: Array.isArray(d.size) && d.size.length === 2 ? [+d.size[0] || b.size[0], +d.size[1] || b.size[1]] : b.size,
       spawn: st ? { x: st.x, y: +st.y || 0, z: st.z, yaw: +st.yaw || 0 } : b.spawn,
       custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.id,
@@ -147,7 +147,9 @@ const MapStore = {
     const a = list(sp.a), b = list(sp.b), c = list(sp.c), y = list(sp.d);
     if (!a.length || !b.length) return null;
     const ffa = list(sp.ffa);
-    const out = { id: d.id, name: String(d.name || d.id).slice(0, 24), size: [+d.size[0] || 80, +d.size[1] || 80], boxes: d.boxes, ids: Array.isArray(d.ids) ? d.ids : null, cams: Array.isArray(d.cams) ? d.cams : null,
+    // (no Rigs in a match, nor what's in one: a sword in its hand. Those parts are the last of its boxes: server.js sdDef. loose: its Attachments that are in no part)
+    const n = d.inRigs > 0 ? Math.max(0, d.boxes.length - d.inRigs) : d.boxes.length, loose = Array.isArray(d.loose) ? d.loose.filter(l => l && l.rig === undefined) : [];
+    const out = { id: d.id, name: String(d.name || d.id).slice(0, 24), size: [+d.size[0] || 80, +d.size[1] || 80], boxes: n < d.boxes.length ? d.boxes.slice(0, n) : d.boxes, ids: Array.isArray(d.ids) ? d.ids.slice(0, n) : null, cams: Array.isArray(d.cams) ? d.cams : null, loose: loose.length ? loose : null,
       theme: Object.assign({ skyTop: '#4a86d8', skyHorizon: '#dbe8f5', ground: '#bfc2c0' }, d.theme || {}),
       spawns: { a, b, ffa: ffa.length ? ffa : a.concat(b) }, exits: Array.isArray(d.exits) ? d.exits : [],
       waypoints: Array.isArray(d.waypoints) && d.waypoints.length ? d.waypoints : [[0, 0]], custom: true, rev: d.rev | 0, at: +d.at || 0, by: d.by || '', base: d.base || null,

@@ -180,11 +180,6 @@
   #hitmarker.head i { background: var(--accent); }
   #prompt { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 8px 16px; font: 600 15px Inter; border-radius: 999px; }
   #prompt b { background: var(--accent); color: #121620; padding: 1px 7px; border-radius: 6px; margin-right: 4px; }
-  /* a map's ProximityPrompt (instances.js): what it's on, smaller; held, its bar fills; on a phone, tapped */
-  #prompt .pp-ot { font-weight: 600; font-size: 12px; opacity: .7; margin-left: 4px; }
-  #prompt .pp-bar { display: block; height: 4px; margin: 6px 2px 0; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
-  #prompt .pp-bar i { display: block; height: 100%; background: rgb(85,255,127); border-radius: 3px; }
-  #prompt.tap { pointer-events: auto; cursor: pointer; }
   #banner { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
   #banner .t { font: 700 64px Fredoka, sans-serif; letter-spacing: 1px; text-shadow: 0 5px 0 rgba(0,0,0,.4); }
   #banner .s { font: 700 20px Fredoka, sans-serif; color: var(--accent); text-shadow: 0 2px 0 rgba(0,0,0,.4); }
@@ -306,6 +301,7 @@
   .pk-slot.on { border-color: #fff; transform: scale(1.06); }
   .pk-slot.on span { color: #fff; }
   #pk-slotname { font: 700 16px Fredoka; color: var(--accent); }
+  #pk-keep { min-width: 150px; font-size: 19px; } #pk-keep.hidden { display: none; } #picker.pk-done #pk-keep { visibility: hidden; }
   /* (a grid, the block of columns in the middle: a short last row starts on the left under the first, their ask 2026-12-14;
      fewer tiles than columns: the empty ones fold away, so they sit in the middle) */
   .pk-grid { display: grid; grid-template-columns: repeat(auto-fit, 128px); justify-content: center; align-content: start; gap: 12px; max-width: calc(5 * 128px + 4 * 12px); }
@@ -2166,17 +2162,38 @@
   .pf-b:not(:disabled):hover { filter: brightness(1.1); } .pf-b:not(:disabled):active { scale: .95; }
   /* ===== what a map has in the game itself (not the Studio's look, which is the next block): its prompts, its ScreenGuis, its
      TextBoxes, a DPS Rig's sign ===== */
-  /* a map's ProximityPrompt on its part, as Roblox's (instances.js placePrompt): its key in a box on the left (a hold fills a
-     ring round it), ObjectText small over ActionText */
-  #prompt.world { left: 0 !important; top: 0 !important; bottom: auto !important; height: auto; display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border: 0; border-radius: 12px; background: rgba(15,18,26,.62); box-shadow: 0 0 16px rgba(0,0,0,.3); white-space: nowrap; will-change: transform; transition: opacity .12s var(--sine); }
-  #prompt.world.off { opacity: 0; pointer-events: none; }
-  #prompt .pp-k { position: relative; flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; }
-  #prompt .pp-k.hold { background: conic-gradient(#fff var(--pp), rgba(255,255,255,.18) 0); -webkit-mask: radial-gradient(circle, transparent 17px, #000 18px); mask: radial-gradient(circle, transparent 17px, #000 18px); }
-  #prompt .pp-k b { position: absolute; inset: 6px; display: grid; place-items: center; margin: 0; padding: 0; border: 2px solid #fff; border-radius: 8px; background: rgba(0,0,0,.25); color: #fff; font: 700 15px Inter, sans-serif; }
-  #prompt .pp-k.hold b { -webkit-mask: none; mask: none; }
-  #prompt .pp-t { display: flex; flex-direction: column; line-height: 1.15; }
-  #prompt .pp-t .pp-ot { margin: 0; font: 600 12px Inter, sans-serif; color: rgba(255,255,255,.7); opacity: 1; }
-  #prompt .pp-at { font: 700 16px Inter, sans-serif; color: #fff; }
+  /* a map's ProximityPrompts, on their parts (prompts.js; their ask, 2026-12-23: Roblox's own look, its appearing and its going).
+     The numbers are Roblox's own pixels (its ProximityPrompt.lua), .8 of them here: 72 high, the key in a round 48 across, a
+     hold's ring 58, the words 19 and 14; the key comes in .06 s, the box and the words in .2 (Quad Out: --qo), the words
+     from under the key: the box a fifth narrower till they're out */
+  #prompts { position: fixed; inset: 0; z-index: 10; pointer-events: none; overflow: hidden; --qo: cubic-bezier(.3333,.6667,.6667,1); }
+  .ppx { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+  .ppx.off { visibility: hidden; }
+  .ppx-f { position: absolute; left: 0; top: 0; zoom: .8; height: 72px; display: flex; border-radius: 8px; white-space: nowrap; color: #fff; font-family: Inter, sans-serif; translate: -40% -50%; transition: translate .2s var(--qo); }
+  .ppx.in .ppx-f { translate: -50% -50%; }
+  .ppx-f::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; right: 20%; border-radius: 8px; background: rgb(18,18,18); opacity: 0; transition: opacity .2s var(--qo), right .2s var(--qo); }
+  .ppx.in .ppx-f::before { right: 0; opacity: .8; }
+  .ppx.tap.in .ppx-f { pointer-events: auto; cursor: pointer; touch-action: none; }
+  .ppx-in { position: relative; z-index: 1; flex: none; width: 72px; height: 72px; }
+  .ppx-sc { position: absolute; inset: 0; transition: scale .2s var(--qo); }
+  .ppx-sc > * { position: absolute; left: 50%; top: 50%; translate: -50% -50%; opacity: 0; transition: opacity .06s linear; }
+  .ppx.in .ppx-sc > * { opacity: 1; }
+  .ppx-o { width: 48px; height: 48px; border-radius: 50%; background: rgb(163,162,165); }
+  .ppx.in .ppx-sc > .ppx-o { opacity: .5; }
+  .ppx-r { overflow: visible; width: 58px; height: 58px; rotate: -90deg; fill: none; stroke: #fff; stroke-width: 5; }
+  .ppx-k { box-sizing: border-box; min-width: 28px; height: 30px; display: grid; place-items: center; border: 2px solid #fff; border-bottom-width: 4px; border-radius: 6px; font-weight: 600; }
+  .ppx-k span { font-size: 14px; line-height: 1; }
+  .ppx-k svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ppx-k.pad { min-width: 30px; padding: 0 5px; border-bottom-width: 2px; border-radius: 15px; }
+  .ppx-t { position: relative; display: grid; align-items: center; padding-right: 24px; margin-left: -20%; opacity: 0; transition: opacity .2s var(--qo), margin-left .2s var(--qo); }
+  .ppx-t.two { padding-right: 15px; }
+  .ppx.in .ppx-t { margin-left: 0; opacity: 1; }
+  .ppx-t span { grid-area: 1 / 1; }
+  .ppx-at { font-size: 19px; font-weight: 600; } .ppx-t.two .ppx-at { translate: 0 9px; }
+  .ppx-ot { font-size: 14px; font-weight: 600; color: rgb(179,179,179); translate: 0 -10px; }
+  /* (held: the key grows, its ring fills round it, the box and the words go) */
+  .ppx.held .ppx-sc { scale: 1.33; } body.touch .ppx.held .ppx-sc { scale: 1.6; }
+  .ppx.in.held .ppx-f { translate: -40% -50%; } .ppx.in.held .ppx-f::before { right: 20%; opacity: 0; } .ppx.in.held .ppx-t { margin-left: -20%; opacity: 0; }
   /* the map's ScreenGuis (its StarterGui: instances.js drawScreen), over the 3D view and the name tags, under the HUD */
   /* (a map's TextBox being typed in: the field that has the keyboard, not seen; guis.js draws the words. 16px: iOS zooms in on less) */
   .gui-type { position: fixed; left: 50%; top: 40%; width: 2px; height: 20px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; resize: none; z-index: 1; }
@@ -2206,13 +2223,25 @@
   body.in-studio #keystrip, body.in-studio #nametags, body.in-studio #bubbles, body.in-studio #scbub, body.in-studio #acct, body.in-studio #tr,
   body.in-studio #t-pad, body.in-studio #t-btns, body.in-studio #mb-search, body.in-studio #wstat, body.in-studio #lockhint, body.sd-page #chat,
   body.sd-page #vsbar, body.sd-page #pf-pill { display: none !important; }
-  body.sd-page:not(.sd-testing) #prompt { display: none !important; }      /* (a test's ProximityPrompts show: instances.js) */
+  body.sd-page #prompt { display: none !important; }
   body.in-studio.sd-testing #hud { display: block !important; }
   body.in-studio.sd-testing #nametags { display: block !important; }      /* (a test's rigs: their names, a DPS Rig's numbers) */
   /* (Test on a touch screen: the game's own touch controls, mobile.js; the 3D view's fingers are the studio's, studio.js) */
   body.in-studio.sd-testing #t-pad, body.in-studio.sd-testing #t-btns { display: block !important; }
   body.in-studio #game-canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  body.in-studio.sd-testing #studio > :not(.sd-test):not(.sd-tags) { display: none; }
+  /* the Studio's Play Test (their ask, 2026-12-23: "the same as roblox studio like dont close all the UI while play testing"): the
+     game in the room between the panels (core.js View: --vx --vy --vw --vh, the page's pixels). What's drawn at the page's own
+     pixels just goes there; the HUD is zoomed to it, as it is to a window (--vs its scale, --vz that over the page's, --pui) */
+  body.in-view #game-canvas, body.in-view #scope, body.in-view #nametags, body.in-view #bubbles, body.in-view #damage-layer, body.in-view #screengui { inset: auto; left: var(--vx); top: var(--vy); width: var(--vw); height: var(--vh); }
+  body.in-view #scope, body.in-view #nametags, body.in-view #bubbles, body.in-view #damage-layer { --ui: var(--vs); zoom: calc(1 / var(--pui)); overflow: hidden; }
+  body.in-view #scope::before, body.in-view #scope::after { width: calc(var(--vh) * .9); height: calc(var(--vh) * .9); }
+  body.in-view #hud, body.in-view #prompts, body.in-view #hurt, body.in-view #flash, body.in-view #lowhp, body.in-view #adsvig, body.in-view #shieldfx, body.in-view #pickfx, body.in-view #speedlines,
+  body.in-view #t-pad, body.in-view #t-btns, body.in-view #t-stick { --ui: var(--vs); zoom: var(--vz); inset: auto; left: calc(var(--vx) / var(--vs)); top: calc(var(--vy) / var(--vs)); width: calc(var(--vw) / var(--vs)); height: calc(var(--vh) / var(--vs)); }
+  /* (its panels on the server's game: the camera's the editor's, no player's screen over the 3D view) */
+  body.in-studio.sd-testing.sd-server #hud { display: none !important; }
+  body.sd-server #screengui, body.sd-server #prompts, body.sd-server #scope, body.sd-server #lowhp, body.sd-server #adsvig, body.sd-server #shieldfx, body.sd-server #speedlines { visibility: hidden !important; }
+  /* (what's drawn over the 3D view to edit with: not over the game) */
+  body.sd-testing #studio .sd-gsv, body.sd-testing #studio .sd-tags, body.sd-testing #studio .sd-mq, body.sd-testing #studio .sd-tip, body.sd-testing #studio .sd-tpad, body.sd-testing #studio .sd-stick { display: none; }
   #studio { position: fixed; inset: 0; z-index: 40; pointer-events: none; color: var(--sd-tx); font: 400 12px var(--sd-f); letter-spacing: 0; text-shadow: none; -webkit-font-smoothing: antialiased; }
   #studio.hidden { display: none; }
   #studio > * { pointer-events: auto; }
@@ -2235,6 +2264,9 @@
   .sd-qa { display: flex; gap: 1px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--sd-l2); }
   .sd-qb { width: 26px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--sd-t2); cursor: pointer; }
   .sd-qb:hover { background: var(--sd-b3); color: #fff; } .sd-qb .sdi { width: 15px; height: 15px; }
+  .sd-qb.go .sdi { color: var(--sd-ok); } .sd-qb.no .sdi { color: var(--sd-red); }
+  /* (in a test: what's the map's own waits till it's over) */
+  .sd-top button:disabled, .sd-s:disabled { opacity: .35; cursor: default; } .sd-qb:disabled:hover, .sd-s:disabled:hover { background: transparent; color: var(--sd-t2); }
   .sd-name { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .sd-name b { font: 500 12.5px var(--sd-f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sd-tc { padding: 1px 6px; border: 1px solid var(--sd-l3); border-radius: 3px; color: var(--sd-t2); font: 400 10.5px var(--sd-f); white-space: nowrap; }
@@ -2409,6 +2441,16 @@
   .sdq-mat .sdi, .sd-imgb .sdi, .sd-ref .sdi { width: 13px; height: 13px; flex: none; color: var(--sd-t2); }
   .sd-n, .sd-t { min-width: 0; width: 100%; height: 21px; padding: 0 5px; border-radius: 2px; border: 1px solid transparent; background: transparent; color: var(--sd-tx); font: 400 12px var(--sd-f); outline: none; }
   .sd-n:hover, .sd-t:hover { border-color: var(--sd-l3); }
+  /* (a slider beside its number, as Roblox Studio's: a thin line, a small handle) */
+  .sd-n.hs { flex: none; width: 48px; }
+  .sd-sl { flex: 1; min-width: 0; height: 21px; margin: 0 5px 0 2px; padding: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; outline: none; }
+  .sd-sl::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: #5c5c5c; }
+  .sd-sl::-webkit-slider-thumb { -webkit-appearance: none; width: 5px; height: 13px; margin-top: -5.5px; border: 0; border-radius: 2px; background: #b4b4b4; }
+  .sd-sl::-moz-range-track { height: 2px; border-radius: 1px; background: #5c5c5c; }
+  .sd-sl::-moz-range-thumb { width: 5px; height: 13px; border: 0; border-radius: 2px; background: #b4b4b4; }
+  .sd-sl:hover::-webkit-slider-thumb, .sd-sl:active::-webkit-slider-thumb { background: #fff; } .sd-sl:hover::-moz-range-thumb, .sd-sl:active::-moz-range-thumb { background: #fff; }
+  .sd-sl:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--sd-hi); } .sd-sl.mix::-webkit-slider-thumb { background: #6f6f6f; } .sd-sl.mix::-moz-range-thumb { background: #6f6f6f; }
+  body.sd-touch .sd-sl { height: 30px; } body.sd-touch .sd-sl::-webkit-slider-thumb { width: 9px; height: 19px; margin-top: -8.5px; }
   .sd-n:focus, .sd-t:focus { border-color: var(--sd-hi); background: var(--sd-in); }
   .sdq-r input[type=color] { width: 26px; height: 15px; margin-left: 4px; padding: 0; border: 1px solid #111; border-radius: 1px; background: none; cursor: pointer; }
   .sdq-r input[type=color]::-webkit-color-swatch-wrapper, .sd-ci::-webkit-color-swatch-wrapper { padding: 0; }
@@ -2537,6 +2579,7 @@
   .sc-plain { width: 100%; height: 100%; padding: 8px 10px; border: 0; outline: none; resize: none; background: var(--sd-in); color: #ccc; font: 400 1em/1.45 Consolas, "Cascadia Mono", Menlo, monospace; tab-size: 4; white-space: pre; }
   .sc-st { flex: none; display: flex; gap: 16px; justify-content: space-between; height: 22px; align-items: center; padding: 0 10px; background: var(--sd-b1); border-top: 1px solid var(--sd-ln); font: 400 11.5px var(--sd-f); color: var(--sd-t3); white-space: pre; overflow: hidden; }
   .sc-st b { font-weight: 400; color: #f27a73; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+  :is(.sc, .sd-cmd) :is(.CodeMirror-scrollbar-filler, .CodeMirror-gutter-filler) { background: transparent; }          /* (the corner between its two scrollbars: white, else) */
   :is(.sc, .sd-cmd) .CodeMirror { height: 100%; background: var(--sd-in); color: #ccc; font: 400 1em/1.45 Consolas, "Cascadia Mono", Menlo, monospace; -webkit-user-select: text; user-select: text; }
   :is(.sc, .sd-cmd) .CodeMirror-gutters { background: var(--sd-in); border-right: 1px solid #2f2f2f; }
   :is(.sc, .sd-cmd) .CodeMirror-linenumber { color: #6d6d6d; padding: 0 6px 0 10px; }
@@ -2612,7 +2655,7 @@
   /* the status line */
   .sd-stat { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; display: flex; align-items: center; gap: 18px; padding: 0 10px; background: var(--sd-b0);
     border-top: 1px solid var(--sd-ln); font: 400 11.5px var(--sd-f); color: var(--sd-t2); white-space: nowrap; overflow: hidden; }
-  .sd-sv { display: flex; align-items: center; gap: 6px; } .sd-sv::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--sd-ok); } .sd-sv.busy::before { background: var(--sd-yl); }
+  .sd-sv { display: flex; align-items: center; gap: 6px; } .sd-sv::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--sd-ok); } .sd-sv.busy::before { background: var(--sd-yl); } .sd-sv.live::before { background: var(--sd-red); }
   .sd-keys { margin-left: auto; color: #757575; overflow: hidden; text-overflow: ellipsis; }
   .sd-tags { position: absolute; inset: 0; overflow: hidden; }
   .sd-tag { position: absolute; left: 0; top: 0; padding: 1px 6px; border-radius: 2px; background: var(--wc); color: #fff; font: 500 11.5px var(--sd-f); text-shadow: 0 1px 1px rgba(0,0,0,.35); white-space: nowrap; }
@@ -2630,9 +2673,10 @@
     background: #252525; border: 1px solid #4b4b4b; box-shadow: 0 4px 14px rgba(0,0,0,.4); color: #e6e6e6; font: 400 12.5px/1.4 var(--sd-f); opacity: 0; transition: opacity .15s linear; }
   .sd-note.on { opacity: 1; } .sd-note.err { border-color: rgba(229,100,92,.75); }
   body.sd-nopanels .sd-note { left: 50%; bottom: 36px; }
-  .sd-test { position: absolute; left: 50%; top: 10px; translate: -50% 0; display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 11px; border-radius: 4px;
+  .sd-test { position: absolute; left: 50%; top: 1px; translate: -50% 0; display: flex; align-items: center; gap: 12px; padding: 2px 2px 2px 11px; border-radius: 4px;
     background: rgba(37,37,37,.94); border: 1px solid #505050; box-shadow: 0 4px 14px rgba(0,0,0,.35); font: 400 12.5px var(--sd-f); }
-  .sd-test.hidden { display: none; }
+  .sd-test.hidden, body:not(.sd-touch) .sd-test { display: none; }
+  body.sd-touch.sd-testing .sd-name { visibility: hidden; }          /* (a phone's test: the pill is where the map's name was) */
   .sd-test span { display: flex; align-items: center; gap: 6px; color: var(--sd-tx); } .sd-test span .sdi { width: 14px; height: 14px; color: var(--sd-ok); }
   .sd-test button { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 8px; border: 0; border-radius: 3px; background: #b9403a; color: #fff; font: 500 12px var(--sd-f); cursor: pointer; }
   .sd-test button:hover { background: #cb4a43; } .sd-test button .sdi { width: 12px; height: 12px; }
@@ -2696,11 +2740,11 @@
   .sdg-b .sdg-spin { width: 26px; height: 26px; margin: 2px auto 14px; border-radius: 50%; border: 2.5px solid #474747; border-top-color: var(--sd-hi); animation: sdSpin .8s linear infinite; }
   @keyframes sdSpin { to { rotate: 360deg; } }
   /* (the lists of its dropdowns: dropdown.js, below) */
-  body.in-studio:not(.sd-testing) .dd-list { padding: 3px 0; border-radius: 4px; border: 1px solid #4b4b4b; background: #2d2d2d; box-shadow: 0 8px 24px rgba(0,0,0,.5); backdrop-filter: none; color: #dadada; font: 400 12px var(--sd-f); text-shadow: none; transition: none; }
-  body.in-studio:not(.sd-testing) .dd-o { height: 24px; padding: 0 9px 0 10px; border-radius: 0; }
-  body.in-studio:not(.sd-testing) .dd-o.hi { background: #404040; }
-  body.in-studio:not(.sd-testing) .dd-o.on { color: #fff; } body.in-studio:not(.sd-testing) .dd-o .dd-ck { width: 13px; height: 13px; color: #3794ee; filter: none; }
-  body.in-studio:not(.sd-testing) .dd-g { font: 500 11px var(--sd-f); letter-spacing: 0; text-transform: none; }
+  body.in-studio .dd-list { padding: 3px 0; border-radius: 4px; border: 1px solid #4b4b4b; background: #2d2d2d; box-shadow: 0 8px 24px rgba(0,0,0,.5); backdrop-filter: none; color: #dadada; font: 400 12px var(--sd-f); text-shadow: none; transition: none; }
+  body.in-studio .dd-o { height: 24px; padding: 0 9px 0 10px; border-radius: 0; }
+  body.in-studio .dd-o.hi { background: #404040; }
+  body.in-studio .dd-o.on { color: #fff; } body.in-studio .dd-o .dd-ck { width: 13px; height: 13px; color: #3794ee; filter: none; }
+  body.in-studio .dd-g { font: 500 11px var(--sd-f); letter-spacing: 0; text-transform: none; }
   #studio .dd-btn:active:not(:disabled) { scale: 1; } #studio .dd-btn .dd-ar { width: 8px; height: 5px; color: #a9a9a9; transition: none; }
   /* ===== dropdowns (dropdown.js; their ask, 2026-12-17): ours, not the browser's. The button keeps the select's own
      classes (its look where it is), our arrow turning over when it's open; the list their panel, white rows, the one
@@ -2949,6 +2993,7 @@
   <div id="pickword"></div>
   <div id="spec" class="panel hidden"><button class="spec-arr" id="spec-prev" aria-label="Watch the previous one"><svg viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button><div class="spec-mid"><div class="hint">SPECTATING</div><div class="who" id="spec-who"></div><div class="hint" id="spec-keys">Click / E next · Q previous</div></div><button class="spec-arr" id="spec-next" aria-label="Watch the next one"><svg viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></button></div>
 </div>
+<div id="prompts"></div>
 <div id="hint-range" class="hidden"></div>
 <!-- bottom-right key strip under the hotbar, as in Rivals: the quick key of whatever you're holding hides -->
 <div id="keystrip"><span class="ks-range" data-hk="leave">Leave Shooting Range <kbd>M</kbd></span><span data-hk="emote">Emote <kbd>Y</kbd></span><span class="ks-melee" data-hk="melee">Quick Melee <kbd>F</kbd></span><span class="ks-util" data-hk="util">Quick Utility <kbd>G</kbd></span></div>
@@ -2998,6 +3043,7 @@
   <div class="pk-slots" id="pk-slots"></div>
   <div id="pk-slotname"></div>
   <div class="pk-grid" id="pk-grid"></div>
+  <button class="btn dark hidden" id="pk-keep">Done</button>
 </div></div>
 
 <!-- online: the server list (like Roblox's Servers tab) -->
@@ -3080,6 +3126,7 @@
 <script src="game/postfx.js"></script>
 <script src="game/world.js"></script>
 <script src="game/instances.js"></script>
+<script src="game/prompts.js"></script>
 <script src="game/view3d.js"></script>
 <script src="game/guis.js"></script>
 <script src="game/maps.js"></script>
@@ -3130,6 +3177,7 @@
 <script src="game/studiocode.js"></script>
 <script src="game/rbx_edit.js"></script>
 <script src="game/studiocmd.js"></script>
+<script src="game/studiolive.js"></script>
 <script src="game/studiopage.js"></script>
 <script src="game/spectate.js"></script>
 <script src="game/ffa.js"></script>

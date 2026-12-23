@@ -71,7 +71,7 @@ function instExpand(S) {
   for (const c of Object.keys(S)) S[c].in = [...new Set([].concat(...S[c].in.map(of)))];
   // (what goes in a part goes in a Part that's an object too: one in a ViewportFrame, in ReplicatedStorage; what goes in a Model or
   // a Folder of the Workspace ('grp') goes in one that's an object)
-  if (S.Part) for (const c of Object.keys(S)) { const l = S[c].in; if (l.includes('part') && !l.includes('Part')) l.push('Part'); if (l.includes('grp')) for (const m of ['Model', 'Folder']) if (!l.includes(m)) l.push(m); }
+  if (S.Part) for (const c of Object.keys(S)) { const l = S[c].in; if (l.includes('part') && !l.includes('Part')) l.push('Part'); if (l.includes('grp')) for (const m of ['Model', 'Folder', 'rig']) if (!l.includes(m)) l.push(m); }
   return S;
 }
 const instNum = (v, o) => { const p = 10 ** o[2]; return Math.round((v < o[0] ? o[0] : v > o[1] ? o[1] : v) * p) / p; };
@@ -103,8 +103,8 @@ function instVal(v, ty, op, def) {
     case 'text': return typeof v === 'string' ? instTxt(v, op) : def;
     case 'src': return typeof v === 'string' ? instSrc(v, op) : def;
     case 'img': return typeof v === 'string' && (INST_IMG_BUILTIN.includes(v) || /^[a-f0-9]{16}$/.test(v)) ? v : def;
-    // (another thing, by its id: a weld's Part0; '': none)
-    case 'ref': return typeof v === 'string' && /^[a-z0-9]{0,16}$/i.test(v) ? v : def;
+    // (another thing, by its id: a weld's Part0; '': none. One of a Rig's body: the Rig's id and which: 'k3f0a1/RightHand')
+    case 'ref': return typeof v === 'string' && /^[a-z0-9]{0,32}(\/[a-z0-9]{1,32}){0,4}$/i.test(v) ? v : def;
     // (a Material: matlib.js's names. One it hasn't is drawn as Plastic)
     case 'mat': return typeof v === 'string' && /^[a-z]{1,20}$/i.test(v) ? v : def;
     case 'v2': case 'v3': {
@@ -148,6 +148,140 @@ function instVal(v, ty, op, def) {
   }
   return def;
 }
+/* a body (their ask, 2026-12-23: "make the Rigs the same way as roblox studio like Motor6D and character as a model and primarypart is
+   HumanoidRootPart you can check how should a character model look like and player's character and use Humanoid"): a Rig's and a player's, as
+   Roblox's own R15 characters are (the ones Roblox Studio comes with): their parts, Motor6Ds and Attachments by the same names, in the same
+   places, as big as the game draws its body (assets.js has the same fifteen). In studs, from between its feet; its front is -z, its left -x.
+     RIG_PARTS   [name, size, its middle, whose colour it has (0 the skin, 1 the shirt, 2 the pants; -1: it isn't seen), CanCollide]
+     RIG_JOINTS  [a Motor6D, its Part0, its Part1 (which it's in), where the two turn on each other]: in both there's an Attachment too, <its name>RigAttachment
+     RIG_ATTS    a part's other Attachments: [name, from the part's middle, Orientation] */
+const RIG_PARTS = [
+  ['HumanoidRootPart', [2, 2, 1], [0, 3, 0], -1, true],
+  ['LeftHand', [0.92, 0.38, 0.92], [-1.5, 2.19, 0], 0, false], ['LeftLowerArm', [0.96, 1.22, 0.96], [-1.5, 2.91, 0], 1, false], ['LeftUpperArm', [0.96, 1.44, 0.96], [-1.5, 3.28, 0], 1, false],
+  ['RightHand', [0.92, 0.38, 0.92], [1.5, 2.19, 0], 0, false], ['RightLowerArm', [0.96, 1.22, 0.96], [1.5, 2.91, 0], 1, false], ['RightUpperArm', [0.96, 1.44, 0.96], [1.5, 3.28, 0], 1, false],
+  ['UpperTorso', [1.96, 1.72, 0.98], [0, 3.14, 0], 1, true],
+  ['LeftFoot', [0.96, 0.34, 1], [-0.5, 0.17, -0.02], 2, false], ['LeftLowerLeg', [0.96, 1.36, 0.96], [-0.5, 0.92, 0], 2, false], ['LeftUpperLeg', [0.96, 1.84, 0.96], [-0.5, 1.56, 0], 2, false],
+  ['RightFoot', [0.96, 0.34, 1], [0.5, 0.17, -0.02], 2, false], ['RightLowerLeg', [0.96, 1.36, 0.96], [0.5, 0.92, 0], 2, false], ['RightUpperLeg', [0.96, 1.84, 0.96], [0.5, 1.56, 0], 2, false],
+  ['LowerTorso', [2, 0.64, 1.02], [0, 2.22, 0], 1, true], ['Head', [1.2, 1.2, 1.2], [0, 4.62, 0], 0, true]
+];
+const RIG_JOINTS = [['Root', 'HumanoidRootPart', 'LowerTorso', [0, 2, 0]], ['Waist', 'LowerTorso', 'UpperTorso', [0, 2.4, 0]], ['Neck', 'UpperTorso', 'Head', [0, 4, 0]]];
+for (const [s, x] of [['Left', -1], ['Right', 1]]) RIG_JOINTS.push([s + 'Shoulder', 'UpperTorso', s + 'UpperArm', [x * 1.5, 3.8, 0]], [s + 'Elbow', s + 'UpperArm', s + 'LowerArm', [x * 1.5, 3.04, 0]], [s + 'Wrist', s + 'LowerArm', s + 'Hand', [x * 1.5, 2.28, 0]],
+  [s + 'Hip', 'LowerTorso', s + 'UpperLeg', [x * 0.5, 2, 0]], [s + 'Knee', s + 'UpperLeg', s + 'LowerLeg', [x * 0.5, 1.12, 0]], [s + 'Ankle', s + 'LowerLeg', s + 'Foot', [x * 0.5, 0.28, 0]]);
+const RIG_ATTS = {
+  HumanoidRootPart: [['RootAttachment', [0, 0, 0]]], LeftHand: [['LeftGripAttachment', [0, -0.05, 0], [-90, 0, 0]]], RightHand: [['RightGripAttachment', [0, -0.05, 0], [-90, 0, 0]]],
+  LeftUpperArm: [['LeftShoulderAttachment', [0, 0.72, 0]]], RightUpperArm: [['RightShoulderAttachment', [0, 0.72, 0]]],
+  UpperTorso: [['BodyFrontAttachment', [0, -0.2, -0.49]], ['BodyBackAttachment', [0, -0.2, 0.49]], ['LeftCollarAttachment', [-0.98, 0.86, 0]], ['RightCollarAttachment', [0.98, 0.86, 0]], ['NeckAttachment', [0, 0.86, 0]]],
+  LeftFoot: [['LeftFootAttachment', [0, -0.17, 0]]], RightFoot: [['RightFootAttachment', [0, -0.17, 0]]],
+  LowerTorso: [['WaistCenterAttachment', [0, -0.32, 0]], ['WaistFrontAttachment', [0, -0.32, -0.51]], ['WaistBackAttachment', [0, -0.32, 0.51]]],
+  Head: [['FaceCenterAttachment', [0, 0, 0]], ['FaceFrontAttachment', [0, 0, -0.6]], ['HairAttachment', [0, 0.6, 0]], ['HatAttachment', [0, 0.6, 0]]]
+};
+const RIG_ROLE = {}, RIG_KINDS = { d: '#8f45d6', n: '#a3a2a5' };          // (each part's colour's place; what a DPS Rig and a Rig are where nothing says)
+for (const p of RIG_PARTS) RIG_ROLE[p[0]] = p[3];
+/** a BodyColors' colours: whose they are, the first the one it says */
+const RIG_SKINS = { h: ['Head'], la: ['LeftUpperArm', 'LeftLowerArm', 'LeftHand'], ll: ['LeftUpperLeg', 'LeftLowerLeg', 'LeftFoot'], ra: ['RightUpperArm', 'RightLowerArm', 'RightHand'], rl: ['RightUpperLeg', 'RightLowerLeg', 'RightFoot'], tc: ['UpperTorso', 'LowerTorso'] };
+/** the body as objects of the schema's (lengths in the game's units), the parts from its feet. Each one's id is its name: what's changed in a Rig's
+    body, or put in it, is kept in the Rig's k under those (rigList) */
+const RIG_BODY = (() => {
+  const u = v => v.map(x => Math.round(x * 500) / 1000 || 0), mid = n => RIG_PARTS.find(p => p[0] === n)[2], on = (j, n) => u(j[3].map((x, i) => x - mid(n)[i]));
+  const out = RIG_PARTS.map(([n, sz, m, z, cc]) => {
+    const mine = RIG_JOINTS.filter(j => j[2] === n), k = mine.concat(RIG_JOINTS.filter(j => j[1] === n)).map(j => ({ i: j[0] + 'RigAttachment', c: 'Attachment', pos: on(j, n) }));
+    for (const [a, p, o] of RIG_ATTS[n] || []) k.push(Object.assign({ i: a, c: 'Attachment', pos: u(p) }, o ? { ori: o } : {}));
+    if (n === 'Head') k.push({ i: 'face', c: 'Decal' });
+    for (const j of mine) k.push({ i: j[0], c: 'Motor6D', p0: j[1], p1: n, c0: on(j, j[1]), c1: on(j, n), mv: 0.1 });
+    return { i: n, c: 'Part', pos: u(m), sz: u(sz), anc: false, cc, tr: z < 0 ? 1 : 0, k };
+  });
+  out.push({ i: 'Humanoid', c: 'Humanoid', k: [{ i: 'Animator', c: 'Animator' }] }, { i: 'BodyColors', c: 'BodyColors', n: 'Body Colors' });
+  const name = l => { for (const o of l) { if (!o.n) o.n = o.i; if (o.k) name(o.k); } };
+  name(out);
+  return out;
+})();
+const RIG_OWN = new Map(RIG_BODY.map(o => [o.i, o]));
+/** a Rig's three colours: its skin, shirt, pants */
+const rigCols = v => (Array.isArray(v.c) && v.c.length === 3 ? v.c : [0, 1, 2].map(() => RIG_KINDS[v.rg || v.t] || RIG_KINDS.n));
+/** all that's in a Rig, v as the map keeps it (or anybody's body: { c: its colours }): its body, each thing with what's been changed or put in it
+    (v's k has those under their ids), less what's been taken out (rm: 'Head', 'Head/face'), then what was put in the Rig itself. feet: its parts'
+    places from its feet; else in the world */
+function rigList(v, feet) {
+  const C = rigCols(v), some = k => (Array.isArray(k) ? k.filter(o => o && typeof o === 'object' && typeof o.i === 'string') : []), gone = new Set(Array.isArray(v.rm) ? v.rm : []), mine = some(v.k), out = [];
+  const lay = (s, o, p) => {
+    const q = Object.assign({}, s, o), own = some(o && o.k), k = [];
+    q.n = s.n; q.c = s.c;
+    for (const x of s.k || []) if (!gone.has(p + x.i)) k.push(lay(x, own.find(y => y.i === x.i), p + x.i + '/'));
+    for (const y of own) if (!(s.k || []).some(x => x.i === y.i)) k.push(y);
+    if (k.length) q.k = k; else delete q.k;
+    return q;
+  };
+  for (const s of RIG_BODY) {
+    if (gone.has(s.i) && s.i !== 'HumanoidRootPart' && s.i !== 'Humanoid') continue;
+    const o = mine.find(x => x.i === s.i), q = lay(s, o, s.i + '/');
+    if (s.c === 'Part') { q.pos = s.pos; q.sz = s.sz; q.ori = [0, 0, 0]; q.shp = 'block'; if (!(o && typeof o.col === 'string')) q.col = RIG_ROLE[s.i] < 0 ? '#a3a2a5' : C[RIG_ROLE[s.i]]; }
+    out.push(q);
+  }
+  const bc = out.find(o => o.i === 'BodyColors');
+  if (bc) for (const k of Object.keys(RIG_SKINS)) { const o = out.find(x => x.i === RIG_SKINS[k][0]); bc[k] = o ? o.col : C[RIG_ROLE[RIG_SKINS[k][0]]]; }
+  // (a changed Motor6D: its part, and what hangs on that, somewhere else)
+  const at = rigStand(out);
+  for (const q of out) {
+    const a = at.get(q.i);
+    if (!a) continue;
+    if (feet) { q.pos = a.slice(0, 3); q.ori = rigTurn(a[3]); continue; }
+    const m = instRot([0, (v.yaw || 0) * 180 / Math.PI, 0]) || RIG_I, r = x => Math.round(x * 1000) / 1000 || 0;
+    q.pos = [(v.x || 0) + m[0] * a[0] + m[2] * a[2], (v.y || 0) + a[1], (v.z || 0) + m[6] * a[0] + m[8] * a[2]].map(r); q.ori = rigTurn(rigMul(m, a[3]));
+  }
+  return out.concat(mine.filter(o => !RIG_OWN.has(o.i)));
+}
+const RIG_I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const rigMul = (a, b) => [0, 3, 6].flatMap(r => [0, 1, 2].map(c => a[r] * b[c] + a[r + 1] * b[3 + c] + a[r + 2] * b[6 + c])), rigVec = (m, v) => [0, 3, 6].map(r => m[r] * v[0] + m[r + 1] * v[1] + m[r + 2] * v[2]);
+/** nine numbers as an Orientation (instRot's way back) */
+function rigTurn(m) {
+  const D = 180 / Math.PI, r = x => Math.round(x * D * 100) / 100 || 0, s = -m[5];
+  return Math.abs(s) > 0.99999 ? [r(Math.sign(s) * Math.PI / 2), r(Math.atan2(-m[6], m[0])), 0] : [r(Math.asin(s)), r(Math.atan2(m[2], m[8])), r(Math.atan2(m[3], m[4]))];
+}
+/** where each part of a body (rigList's) is as its Motor6Ds hold it, from its feet: its name: [x, y, z, its turn (nine numbers)] (Part1 = Part0 * C0 * C1:Inverse()).
+    One that nothing holds: where it always is */
+function rigStand(list) {
+  const by = new Map(), J = [], at = new Map();
+  for (const o of list) if (RIG_ROLE[o.i] !== undefined) { by.set(o.i, o); for (const k of o.k || []) if ((k.c === 'Motor6D' || k.c === 'Weld') && k.on !== false) J.push(k); }
+  if (by.has('HumanoidRootPart')) at.set('HumanoidRootPart', [0, 1.5, 0, RIG_I]);
+  for (let more = true; more;) {
+    more = false;
+    for (const k of J) {
+      if (!at.has(k.p0) || !by.has(k.p1) || at.has(k.p1)) continue;
+      const a = at.get(k.p0), r0 = instRot(k.r0), r1 = instRot(k.r1), t = r0 ? rigMul(a[3], r0) : a[3], i = r1 ? [0, 1, 2].flatMap(r => [r1[r], r1[3 + r], r1[6 + r]]) : null, m = i ? rigMul(t, i) : t;
+      const p = rigVec(a[3], k.c0 || [0, 0, 0]), q = rigVec(m, k.c1 || [0, 0, 0]);
+      at.set(k.p1, [0, 1, 2].map(x => Math.round((a[x] + p[x] - q[x]) * 1e5) / 1e5).concat([m]));
+      more = true;
+    }
+  }
+  at.off = [...by.keys()].filter(n => !at.has(n));
+  for (const n of at.off) at.set(n, RIG_OWN.get(n).pos.concat([RIG_I]));
+  return at;
+}
+/** how a Rig looks where its three colours don't say it, as a map is published with it: { l: { a part: its colour }, t: { a part: how see-through (1: it isn't
+    there) }, f: its face's Transparency, j: { a part: its Motor6D's [C0's place, turn, C1's] }, h: [its Humanoid's DisplayDistanceType, HealthDisplayType] };
+    null: as any other */
+function rigLook(v) {
+  if (!(v.k && v.k.length) && !(v.rm && v.rm.length)) return null;
+  const list = rigList(v, true), C = rigCols(v), out = {}, put = (g, k, x) => { (out[g] = out[g] || {})[k] = x; }, eq = (a, b) => JSON.stringify(a || [0, 0, 0]) === JSON.stringify(b || [0, 0, 0]);
+  for (const s of RIG_BODY) {
+    if (s.c !== 'Part') continue;
+    const o = list.find(x => x.i === s.i);
+    if (RIG_ROLE[s.i] >= 0) { if (!o) put('t', s.i, 1); else { if (o.col !== C[RIG_ROLE[s.i]]) put('l', s.i, o.col); if (o.tr > 0) put('t', s.i, o.tr); } }
+    for (const k of s.k) if (k.c === 'Motor6D') { const q = o && (o.k || []).find(x => x.i === k.i); if (q && q.on !== false && q.p0 === k.p0 && q.p1 === k.p1 && !(eq(q.c0, k.c0) && eq(q.r0, k.r0) && eq(q.c1, k.c1) && eq(q.r1, k.r1))) put('j', s.i, [q.c0, q.r0 || [0, 0, 0], q.c1, q.r1 || [0, 0, 0]]); }
+    if (s.i === 'Head') { const q = o && (o.k || []).find(x => x.i === 'face'); if (!q || q.tr > 0 || (q.tex && q.tex !== 'none')) out.f = q && !(q.tex && q.tex !== 'none') ? q.tr : 1; }
+  }
+  const h = list.find(x => x.i === 'Humanoid');
+  if (h && ((h.ddt && h.ddt !== 'v') || (h.hdt && h.hdt !== 'd'))) out.h = [h.ddt || 'v', h.hdt || 'd'];
+  return Object.keys(out).length ? out : null;
+}
+/** what holds two parts to each other */
+const instWelds = c => c === 'Weld' || c === 'WeldConstraint' || c === 'Motor6D';
+/** has item v a weld that holds part of somebody's body (a sword in a Rig's hand)? The game of a map's scripts does that (rbx_map.js), so it has one then */
+function instHeld(v) {
+  const any = (l, rig, s) => (l || []).some(k => (instWelds(k.c) && (rig ? !(s && s.some(x => x.i === k.i)) : [k.p0, k.p1].some(p => typeof p === 'string' && p.includes('/')))) || any(k.k, rig, null));
+  if (Array.isArray(v)) return !!v[12] && any(v[12].k, false);
+  return !!v && !!v.rg && (v.k || []).some(o => { const s = RIG_OWN.get(o.i); return any(o.k, true, s && s.k); });
+}
 /** the checker for schema S: clean(o, inside, ids, pack, cnt) an object as it's kept (pack: only what's not its default, as
     it's stored; else every property, as it's drawn), null if it can't go there; list(list, inside, pack) a list of them */
 function instCleanWith(S) {
@@ -156,7 +290,7 @@ function instCleanWith(S) {
   function clean(o, inside, ids, pack, cnt, depth) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
     const s = S[o.c];
-    if (!s || !s.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,16}$/i.test(o.i) || (ids && ids.has(o.i))) return null;
+    if (!s || !s.in.includes(inside) || typeof o.i !== 'string' || !/^[a-z0-9]{1,32}$/i.test(o.i) || (ids && ids.has(o.i))) return null;
     if (cnt) { if (cnt.n >= INST_ALL) return null; cnt.n++; }
     if (ids) ids.add(o.i);
     const out = { i: o.i, c: o.c };
@@ -202,7 +336,44 @@ function instCleanWith(S) {
     if (same(x, e[3])) delete o[key]; else o[key] = x;
     return n;
   }
-  return { clean, list, svc, svcs, set };
+  /** Rig v (a copy) with list (rigList's, changed) as what's in it, as the map keeps it: k only what isn't as the body has it by itself, and what's been
+      put in it; rm which of the body's own are gone (not its HumanoidRootPart, nor its Humanoid); c its colours (all of the skin, the shirt or the
+      pants one colour: that's it; a BodyColors that says another than it did: those parts') */
+  function rig(v, list) {
+    const n = Object.assign({}, v), is = rigList(v), L = Array.isArray(list) ? list : is, rm = [], k = [], cnt = { n: 0 }, now = new Map(), C = rigCols(v).slice(), hex = /^#[0-9a-f]{6}$/i;
+    const get = i => L.find(o => o && o.i === i), bc = get('BodyColors'), bc0 = is.find(o => o.i === 'BodyColors');
+    for (const p of RIG_PARTS) { const o = get(p[0]) || (p[3] < 0 ? is.find(x => x.i === p[0]) : null); if (o) now.set(p[0], Object.assign({}, o, { col: String(o.col).toLowerCase() })); }
+    if (bc && bc0) for (const x of Object.keys(RIG_SKINS)) if (bc[x] !== bc0[x] && hex.test(bc[x])) for (const l of RIG_SKINS[x]) if (now.has(l)) now.get(l).col = bc[x].toLowerCase();
+    for (const z of [0, 1, 2]) { const s = new Set(RIG_PARTS.filter(p => p[3] === z && now.has(p[0])).map(p => now.get(p[0]).col)), x = [...s][0]; if (s.size === 1 && hex.test(x)) C[z] = x.toLowerCase(); }
+    const diff = (s, o, p) => {
+      const ins = S[s.c].in[0], f = clean(Object.assign({}, o, { i: s.i, c: s.c, k: 0 }), ins, null, false), b = clean(Object.assign({}, s, { k: 0 }), ins, null, false), q = { i: s.i, c: s.c }, own = Array.isArray(o.k) ? o.k.filter(Boolean) : [];
+      if (s.c === 'Part' && RIG_ROLE[s.i] >= 0) b.col = C[RIG_ROLE[s.i]];
+      for (const [x] of S[s.c].p) if (!(s.c === 'BodyColors' && RIG_SKINS[x]) && !(s.c === 'Part' && (x === 'pos' || x === 'ori' || x === 'sz' || x === 'shp')) && !same(f[x], b[x])) q[x] = f[x];
+      const l = [], ids = new Set();
+      for (const x of s.k || []) { const y = own.find(z => z.i === x.i); ids.add(x.i); if (!y || y.c !== x.c) rm.push(p + x.i); else { const d = diff(x, y, p + x.i + '/'); if (d) l.push(d); } }
+      if (holds(s.c)) for (const y of own) if (!ids.has(y.i) && l.length < INST_MAX) { const d = clean(y, s.c, ids, true, cnt, 1); if (d) l.push(d); }
+      if (l.length) q.k = l;
+      return Object.keys(q).length > 2 ? q : null;
+    };
+    // (one of its parts said to be somewhere else: all of it goes there with it, as when a part of a character's is moved. Its HumanoidRootPart turned: it faces that way)
+    const far = RIG_PARTS.map(([p]) => [get(p), is.find(x => x.i === p)]).find(([a, b]) => a && b && Array.isArray(a.pos) && a.pos.some((x, i) => Math.abs(x - b.pos[i]) > 5e-4));
+    if (far) ['x', 'y', 'z'].forEach((x, i) => { n[x] = Math.round((n[x] + far[0].pos[i] - far[1].pos[i]) * 1000) / 1000 || 0; });
+    const r1 = get('HumanoidRootPart'), r0 = is.find(o => o.i === 'HumanoidRootPart');
+    if (r1 && Array.isArray(r1.ori) && Number.isFinite(r1.ori[1]) && Math.abs(r1.ori[1] - r0.ori[1]) > 5e-3) n.yaw = Math.round(((r1.ori[1] + 540) % 360 - 180) * Math.PI / 180 * 1e4) / 1e4;
+    for (const s of RIG_BODY) {
+      const o = s.c === 'Part' ? now.get(s.i) : get(s.i) || (s.i === 'Humanoid' ? is.find(x => x.i === s.i) : null);
+      if (!o || o.c !== s.c) { rm.push(s.i); continue; }
+      const d = diff(s, o, s.i + '/');
+      if (d) k.push(d);
+    }
+    const ids = new Set(RIG_OWN.keys());
+    for (const o of L) if (o && !RIG_OWN.has(o.i) && k.length < INST_MAX) { const d = clean(o, 'grp', ids, true, cnt, 0); if (d) k.push(d); }
+    if (C.every(x => x === (RIG_KINDS[v.rg || v.t] || RIG_KINDS.n))) delete n.c; else n.c = C;
+    if (k.length) n.k = k; else delete n.k;
+    if (rm.length) n.rm = rm; else delete n.rm;
+    return n;
+  }
+  return { clean, list, svc, svcs, set, rig };
 }
 /** is there a script in these objects, however deep */
 function instScripted(l) { return (l || []).some(o => INST_SCRIPTS.includes(o.c) || instScripted(o.k)); }
@@ -230,27 +401,94 @@ function instMarks(from, to) {
 /** what a map's scripts need of it that the game alone doesn't: null if it has none. items: its items (a Map by id); parts, cams, rigs:
     the ids of those published, in their order. { n, p: each part's Name and what it's in (0: none, the Workspace), g: its Models and
     Folders [id, item], c, r: the Cameras' and the rigs' [id, Name, what it's in, what's in it, its Tags and Attributes], s: its services,
-    with what's in them } */
-function instTree(items, parts, cams, rigs) {
+    with what's in them }. all: scripts or not (a test in the Map Studio: its Explorer has everything there is, studiolive.js) */
+function instTree(items, parts, cams, rigs, all) {
   const kidsOf = v => (Array.isArray(v) ? v[12] && v[12].k : v && v.k) || [];
-  let any = false;
-  for (const v of items.values()) if (instScripted(kidsOf(v))) { any = true; break; }
+  let any = !!all;
+  // (a Rig with a part that nothing holds: it falls off, which is theirs to do too: rbx_game.js)
+  if (!any) for (const v of items.values()) if (instScripted(kidsOf(v)) || instHeld(v) || (v && v.rg && (v.k || v.rm) && rigStand(rigList(v, true)).off.length)) { any = true; break; }
   if (!any) return null;
   const up = v => (Array.isArray(v) ? (v[12] && v[12].p) || 0 : v.p || 0), row = id => { const v = items.get(id), k = kidsOf(v), m = instMarks((Array.isArray(v) ? v[12] : v) || {}, {}), r = [id, (Array.isArray(v) ? v[10] : v.n) || 0, up(v)]; if (m.tags || m.attrs) r.push(k.length ? k : 0, m); else if (k.length) r.push(k); return r; };
   const t = { n: parts.map(id => items.get(id)[10] || 0), p: parts.map(id => up(items.get(id))), g: [], c: cams.map(row), r: rigs.map(row), s: [] };
   for (const [id, v] of items) { if (v && (v.g === 'm' || v.g === 'f')) t.g.push([id, v]); else if (v && typeof v.u === 'string' && v.u !== 'light' && v.u !== 'sgui') t.s.push(v); }
   return t;
 }
+/** a turn (Roblox's Orientation: degrees round x, y and z, y first, then x, then z) as its nine numbers, row by row; null: none */
+function instRot(o) {
+  if (!Array.isArray(o) || !(o[0] || o[1] || o[2])) return null;
+  const R = Math.PI / 180, a = Math.cos(o[0] * R), b = Math.sin(o[0] * R), c = Math.cos(o[1] * R), d = Math.sin(o[1] * R), e = Math.cos(o[2] * R), f = Math.sin(o[2] * R);
+  return [c * e + d * b * f, d * b * e - c * f, d * a, a * f, a * e, -b, c * b * f - d * e, d * f + c * b * e, c * a];
+}
+/** what's drawn where an Attachment is; does Attachment k show anything: Visible, or something in it that's drawn */
+const INST_AT = ['ProximityPrompt', 'BillboardGui', 'PointLight', 'SpotLight', 'SurfaceLight'];
+const instShows = k => !!k.vis || (k.k || []).some(x => (x.c === 'Attachment' ? instShows(x) : INST_AT.includes(x.c)));
+/** the Attachments in these objects, not those in one another: straight there, or in a script, a Configuration, a Folder that's there
+    (those go by what that's in: Roblox's) */
+function instAtts(l, out) { out = out || []; for (const k of l || []) { if (k.c === 'Attachment') out.push(k); else if (k.k && (INST_SCRIPTS.includes(k.c) || k.c === 'Configuration' || k.c === 'Folder')) instAtts(k.k, out); } return out; }
+/** a map's Attachments that are in no part (their ask, 2026-12-23: "the attachment should be able to be add in anywhere like roblox studio"),
+    and the ProximityPrompts straight in a Model, for a game to draw: an Attachment goes by the nearest it's in of a part, an Attachment, a
+    Model (its pivot: its PrimaryPart, or the middle of what's in it, turned as it's been), a Rig (its HumanoidRootPart); in none of them,
+    by the world. Each as a part of no size that's there, with them in it: { b (as a map's boxes are), on (which of the map's parts, ids,
+    it goes along with), rig (which of its rigs), of (its id), limb (the part of that one's body it's on: as big as that, and with all that's drawn of
+    what's in it), own (the parts of the Model it's in: they don't hide its prompt) } */
+function instLoose(items, ids, rigs) {
+  const got = [], out = [], up = v => (Array.isArray(v) ? v[12] && v[12].p : v && v.p) || '', asks = l => (l || []).some(k => k.c === 'ProximityPrompt' || asks(k.k));
+  const drawn = k => (k.c === 'Attachment' ? instShows(k) : INST_AT.includes(k.c) || k.c === 'SurfaceGui' || ((k.c === 'Decal' || k.c === 'Texture') && !!k.tex && k.tex !== 'none'));
+  for (const [id, v] of items) {
+    if (!v || Array.isArray(v) || !v.k || !(v.g || v.rg || v.u === 'ws')) continue;
+    const own = v.rg ? v.k.filter(k => !RIG_OWN.has(k.i)) : v.k, at = instAtts(own).filter(instShows), pp = v.g === 'm' || v.rg ? own.filter(k => k.c === 'ProximityPrompt') : [];
+    if (at.length || pp.length || (v.rg && own.length < v.k.length)) got.push([id, v, at, pp]);
+  }
+  if (!got.length) return out;
+  const inG = new Map(), ix = new Map((ids || []).map((id, i) => [id, i])), I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  for (const [id, v] of items) { const p = up(v); if (p) { const l = inG.get(p); if (l) l.push(id); else inG.set(p, [id]); } }
+  const parts = (id, l, n) => { for (const c of inG.get(id) || []) { const v = items.get(c); if (Array.isArray(v)) { if (!(v[12] && v[12].cn === 'Camera')) l.push([c, v]); } else if (v && (v.g || v.rg) && n < 64) parts(c, l, n + 1); } return l; };
+  const box = (at, o, sz, k) => [at[0], at[1], at[2], sz[0], sz[1], sz[2], '#ffffff', 'smooth', false, null, '', o || 0, { k }];
+  const pivot = id => {
+    const g = items.get(id), l = parts(id, [], 0), own = l.map(([c]) => ix.get(c)).filter(i => i !== undefined), pp = g.pp && l.find(([c]) => c === g.pp);
+    if (pp) return { at: pp[1], o: pp[1][11], on: ix.get(g.pp), own, sz: pp[1].slice(3, 6) };
+    // (none: the middle of the box round its parts, along its own axes: studio.js pivotOf)
+    const m = instRot(g.o) || I, lo = [1 / 0, 1 / 0, 1 / 0], hi = [-1 / 0, -1 / 0, -1 / 0];
+    for (const [, v] of l) {
+      const r = instRot(v[11]) || I;
+      for (let i = 0; i < 3; i++) {
+        let c = 0, h = 0;
+        for (let j = 0; j < 3; j++) { c += m[j * 3 + i] * v[j]; h += Math.abs(m[i] * r[j] + m[3 + i] * r[3 + j] + m[6 + i] * r[6 + j]) * v[3 + j] / 2; }
+        lo[i] = Math.min(lo[i], c - h); hi[i] = Math.max(hi[i], c + h);
+      }
+    }
+    const c = l.length ? lo.map((x, i) => (x + hi[i]) / 2) : [0, 0, 0];
+    return { at: [0, 3, 6].map(j => m[j] * c[0] + m[j + 1] * c[1] + m[j + 2] * c[2]), o: g.o, own };
+  };
+  const base = id => { for (let i = id, n = 0; i && n < 64; i = up(items.get(i)), n++) { const g = items.get(i); if (!g || Array.isArray(g)) break; if (g.g === 'm') return pivot(i); if (g.rg) return { at: [g.x, g.y + 1.5, g.z], o: [0, g.yaw * 180 / Math.PI, 0], own: [] }; } return { at: [0, 0, 0], own: [] }; };
+  for (const [id, v, at, pp] of got) {
+    if (v.rg) {
+      const o = [0, v.yaw * 180 / Math.PI, 0], rig = (rigs || []).indexOf(id), list = at.length + pp.length < v.k.length ? rigList(v) : [];
+      if (at.length || pp.length) out.push({ b: box([v.x, v.y + 1.5, v.z], o, [1, 1, 0.5], at.concat(pp)), rig, of: id });
+      // (in a part of its body: on that)
+      for (const q of list) {
+        const mine = RIG_ROLE[q.i] !== undefined && v.k.some(k => k.i === q.i && k.k) ? (q.k || []).filter(k => k.c !== 'Attachment' && drawn(k)).concat(instAtts(q.k).filter(instShows)) : [];
+        if (mine.length) out.push({ b: box(q.pos, q.ori, q.sz, mine), rig, of: id, limb: q.i });
+      }
+      continue;
+    }
+    const b = base(v.u ? '' : id), put = (sz, k) => out.push(Object.assign({ b: box(b.at, b.o, sz, k) }, b.on !== undefined ? { on: b.on } : {}, b.own.length && asks(k) ? { own: b.own } : {}));
+    if (at.length) put([0, 0, 0], at);
+    // (one straight in a Model is at its PrimaryPart, as Roblox's: with none it doesn't show)
+    if (pp.length && b.sz) put(b.sz, pp);
+  }
+  return out;
+}
 /*SHAREDEND*/
 
 /* each class: t its kind (gui: holds GUI objects; obj: a GUI object; mod: a UI modifier; part: in a part; script, net, val), in: what it
-   goes in ('part', 'grp' a Model, a Folder or a rig of the Workspace, a service's u ('sgui' the StarterGui, 'light' Lighting), a class, "@gui"
+   goes in ('part', 'grp' a Model, a Folder or a rig of the Workspace ('rig': only that), a service's u ('sgui' the StarterGui, 'light' Lighting), a class, "@gui"
    / "@obj" any of that kind, "@box" anywhere a script goes, "@keep" the storages, "@hold" those and a Model or a Folder), b: the bases it has, p: [key, type,
    options, default] (num, v2, v3: [min, max, decimal places]; u2 (UDim2), ud (UDim): its Scale's; text: its longest; enum:
    its values). Kept plain JSON between the marks: server.js reads it */
 const INST_SCHEMA = instExpand(/*SCHEMA*/{
   "$": {
-    "@box": ["part", "grp", "ws", "sgui", "@keep", "sss", "sps", "scs", "snd", "Attachment", "Configuration", "@gui", "@obj", "@script"],
+    "@box": ["part", "grp", "ws", "sgui", "@keep", "sss", "sps", "scs", "snd", "Attachment", "Configuration", "Humanoid", "@gui", "@obj", "@script"],
     "@keep": ["rstore", "sstore", "rfirst", "spack", "Folder"],
     "@hold": ["@keep", "grp"],
     "val": [["v", "text", 2000, ""]],
@@ -322,7 +560,7 @@ const INST_SCHEMA = instExpand(/*SCHEMA*/{
   "UIFlexItem": { "t": "mod", "in": ["@obj"], "p": [["fm", "enum", ["n", "grow", "shrink", "fill", "custom"], "n"], ["gr", "num", [0, 100, 2], 0], ["sr", "num", [0, 100, 2], 0],
     ["ila", "enum", ["auto", "start", "center", "end", "stretch"], "auto"]] },
   "ProximityPrompt": { "t": "part", "in": ["part", "Attachment", "@hold"], "p": [["at", "text", 40, "Interact"], ["ot", "text", 40, ""], ["act", "enum", ["none", "avatar", "range", "lobby", "tp", "msg", "page"], "none"], ["arg", "text", 120, ""],
-    ["trig", "enum", ["key", "touch"], "key"], ["kc", "enum", ["use", "E", "F", "R", "Q", "G", "T", "X", "Z", "C", "V", "B"], "use"], ["hold", "num", [0, 10, 2], 0], ["dist", "num", [0.5, 60, 2], 5],
+    ["trig", "enum", ["key", "touch"], "key"], ["kc", "enum", ["E", "F", "R", "Q", "G", "T", "X", "Z", "C", "V", "B", "H", "J", "K", "L", "Y", "U", "I", "O", "P", "N", "M", "use"], "E"], ["hold", "num", [0, 10, 2], 0], ["dist", "num", [0.5, 60, 2], 5],
     ["rlos", "bool", 0, true], ["exc", "enum", ["one", "glob", "always"], "one"], ["cp", "bool", 0, true], ["sty", "enum", ["default", "custom"], "default"], ["uo", "v2", [-500, 500, 0], [0, 0]], ["on", "bool", 0, true]] },
   "Texture": { "t": "part", "in": ["part"], "p": [["face", "enum", ["F", "B", "R", "L", "T", "U"], "F"], ["tex", "img", 0, "none"], ["col", "col", 0, "#ffffff"], ["tr", "num", [0, 1, 2], 0],
     ["ou", "num", [-10000, 10000, 3], 0], ["ov", "num", [-10000, 10000, 3], 0], ["su", "num", [0.01, 10000, 3], 2], ["sv", "num", [0.01, 10000, 3], 2], ["z", "num", [-1000, 1000, 0], 1]] },
@@ -333,6 +571,12 @@ const INST_SCHEMA = instExpand(/*SCHEMA*/{
   "Weld": { "t": "weld", "in": ["part"], "p": [["p0", "ref", 0, ""], ["p1", "ref", 0, ""], ["c0", "v3", [-5000, 5000, 3], [0, 0, 0]], ["r0", "v3", [-360, 360, 2], [0, 0, 0]],
     ["c1", "v3", [-5000, 5000, 3], [0, 0, 0]], ["r1", "v3", [-360, 360, 2], [0, 0, 0]], ["on", "bool", 0, true]] },
   "WeldConstraint": { "t": "weld", "in": ["part"], "p": [["p0", "ref", 0, ""], ["p1", "ref", 0, ""], ["on", "bool", 0, true]] },
+  "Motor6D": { "t": "weld", "in": ["part"], "p": [["p0", "ref", 0, ""], ["p1", "ref", 0, ""], ["c0", "v3", [-5000, 5000, 3], [0, 0, 0]], ["r0", "v3", [-360, 360, 2], [0, 0, 0]],
+    ["c1", "v3", [-5000, 5000, 3], [0, 0, 0]], ["r1", "v3", [-360, 360, 2], [0, 0, 0]], ["da", "num", [-1000, 1000, 4], 0], ["mv", "num", [0, 1000, 4], 0], ["on", "bool", 0, true]] },
+  "Humanoid": { "t": "rig", "h": 1, "in": ["rig"], "p": [["ws", "num", [0, 1000, 3], 16], ["jh", "num", [0, 1000, 3], 7.2], ["jp", "num", [0, 1000, 3], 50], ["ujp", "bool", 0, false], ["hh", "num", [0, 100, 3], 2], ["ar", "bool", 0, true], ["rn", "bool", 0, true],
+    ["ddt", "enum", ["v", "s", "n"], "v"], ["hdt", "enum", ["d", "on", "off"], "d"]] },
+  "Animator": { "t": "rig", "in": ["Humanoid"], "p": [] },
+  "BodyColors": { "t": "rig", "in": ["rig"], "p": [["h", "col", 0, "#a3a2a5"], ["la", "col", 0, "#a3a2a5"], ["ll", "col", 0, "#a3a2a5"], ["ra", "col", 0, "#a3a2a5"], ["rl", "col", 0, "#a3a2a5"], ["tc", "col", 0, "#a3a2a5"]] },
   "StarterGui": { "t": "svc", "u": "sgui", "in": [], "h": 1, "p": [] },
   "Lighting": { "t": "svc", "u": "light", "in": [], "h": 1, "p": [["am", "col", 0, "#464646"], ["br", "num", [0, 10, 3], 3], ["cb", "col", 0, "#000000"], ["ct", "col", 0, "#000000"], ["ed", "num", [0, 1, 3], 1], ["es", "num", [0, 1, 3], 1],
     ["gs", "bool", 0, true], ["lam", "enum", ["leg", "real"], "leg"], ["ls", "enum", ["r", "s"], "r"], ["oa", "col", 0, "#464646"], ["pq", "bool", 0, true], ["ss", "num", [0, 1, 3], 0.2], ["ao", "num", [0, 4, 3], 1],
@@ -347,7 +591,7 @@ const INST_SCHEMA = instExpand(/*SCHEMA*/{
   "ColorGradingEffect": { "t": "light", "in": ["light"], "p": [["tp", "enum", ["def", "ret"], "def"], ["on", "bool", 0, true]] },
   "DepthOfFieldEffect": { "t": "light", "in": ["light"], "p": [["fi", "num", [0, 1, 3], 0.75], ["fd", "num", [0, 200, 2], 0.05], ["ir", "num", [0, 50, 2], 10], ["ni", "num", [0, 1, 3], 0.75], ["on", "bool", 0, true]] },
   "SunRaysEffect": { "t": "light", "in": ["light"], "p": [["in", "num", [0, 1, 3], 0.25], ["sp", "num", [0, 1, 3], 1], ["on", "bool", 0, true]] },
-  "Attachment": { "t": "part", "in": ["part"], "h": 1, "p": [["pos", "v3", [-2000, 2000, 3], [0, 0, 0]], ["ori", "v3", [-360, 360, 2], [0, 0, 0]], ["vis", "bool", 0, false]] },
+  "Attachment": { "t": "part", "in": ["@box"], "h": 1, "p": [["pos", "v3", [-2000, 2000, 3], [0, 0, 0]], ["ori", "v3", [-360, 360, 2], [0, 0, 0]], ["vis", "bool", 0, false]] },
   "ClickDetector": { "t": "part", "in": ["part", "@hold"], "p": [["mad", "num", [0, 1000, 2], 32]] },
   "Sound": { "t": "part", "in": ["@box"], "p": [["sid", "enum", ["none", "click", "hover", "pad", "count", "tick", "chat", "hit", "headshot", "kill", "hurt", "die", "jump", "airjump", "land", "slide", "equip", "empty", "throw", "pin", "bounce", "boom", "flash",
     "ak", "shotgun", "sniper", "rpg", "bow", "dagger", "g17", "mp", "revolver", "fist", "knife", "magout", "magin", "rack", "pump", "shell", "thunk", "punchHit", "slashHit"], "none"], ["vol", "num", [0, 10, 2], 0.5], ["pl", "bool", 0, false]] },
@@ -522,12 +766,12 @@ const INST_UI = {
   UIFlexItem: { ic: 'uiflex', tip: 'How it grows or shrinks in a UIListLayout', p: {
     fm: ['FlexMode', 'Data', '', [['n', 'None'], ['grow', 'Grow'], ['shrink', 'Shrink'], ['fill', 'Fill'], ['custom', 'Custom']]], gr: ['GrowRatio', 'Data'], sr: ['ShrinkRatio', 'Data'],
     ila: ['ItemLineAlignment', 'Data', '', INST_ENUM.ila] } },
-  ProximityPrompt: { ic: 'prompt', tip: 'Near its part, its key does its Action (shown on the part)', p: {
+  ProximityPrompt: { ic: 'prompt', tip: 'Near it, its key does its Action. In a part it\'s at the part\'s middle, in an Attachment where that is, in a Model at its PrimaryPart (one with none doesn\'t show it)', p: {
     at: ['ActionText', 'Data', 'What the prompt says it does'], ot: ['ObjectText', 'Data', 'What it\'s on (shown smaller)'],
     act: ['Action', 'Behavior', 'What it does by itself, with no script. A script\'s Triggered hears it either way', [['none', 'Nothing'], ['avatar', 'Avatar Editor'], ['range', 'Shooting Range'], ['lobby', 'Back to the Lobby'], ['tp', 'Teleport'], ['msg', 'Message'], ['page', 'Website page']]],
     arg: ['Target', 'Behavior'], trig: ['Trigger', 'Behavior', '', [['key', 'Its key'], ['touch', 'Walking into the part']]],
-    kc: ['KeyboardKeyCode', 'Input', 'use: the player\'s own use key (E unless they changed it)', [['use', 'Use key'], ['E', 'E'], ['F', 'F'], ['R', 'R'], ['Q', 'Q'], ['G', 'G'], ['T', 'T'], ['X', 'X'], ['Z', 'Z'], ['C', 'C'], ['V', 'V'], ['B', 'B']]],
-    hold: ['HoldDuration', 'Behavior', 'Seconds the key is held (0: a press)'], dist: ['MaxActivationDistance', 'Behavior', 'How near, in studs, from the middle of its part'],
+    kc: ['KeyboardKeyCode', 'Input', 'The key that does it: it\'s shown on the prompt. (Interact: whatever key each player has for Interact, in Settings)', [...'EFRQGTXZCVBHJKLYUIOPNM'].map(x => [x, x]).concat([['use', 'Interact']])],
+    hold: ['HoldDuration', 'Behavior', 'Seconds the key is held (0: a press)'], dist: ['MaxActivationDistance', 'Behavior', 'How near you have to be, in studs, to where it shows'],
     rlos: ['RequiresLineOfSight', 'Behavior', 'Not shown with a wall between'], exc: ['Exclusivity', 'Behavior', '', [['one', 'OnePerButton'], ['glob', 'OneGlobally'], ['always', 'AlwaysShow']]],
     cp: ['ClickablePrompt', 'Behavior', 'A click or tap on it works as its key'], sty: ['Style', 'Appearance', '', [['default', 'Default'], ['custom', 'Custom']]],
     uo: ['UIOffset', 'Appearance', 'Moves it on the screen, in pixels (X, Y)'], on: ['Enabled', 'Behavior'] } },
@@ -595,8 +839,20 @@ const INST_UI = {
     c1: ['C1.Position', 'Data', 'The joint on Part1, from its middle, in studs'], r1: ['C1.Orientation', 'Data', 'Degrees'], on: ['Enabled', 'Behavior', 'Off: it holds nothing'] } },
   WeldConstraint: { ic: 'weldc', tip: 'Holds two parts together as they are: they fall, turn and are pushed as one (one of them Anchored: both stay)', p: {
     p0: ['Part0', 'Parts', 'One of the two parts it holds together'], p1: ['Part1', 'Parts', 'The other'], on: ['Enabled', 'Behavior', 'Off: it holds nothing'] } },
-  Attachment: { ic: 'attach', tip: 'A point on its part, from its middle in its own frame: a ProximityPrompt, a PointLight or a BillboardGui in it is there', p: {
-    pos: ['Position', 'Data', 'From its part\'s middle, along its part\'s own X, Y and Z, in studs'], ori: ['Orientation', 'Data', 'Degrees round its part\'s X, Y and Z'],
+  Motor6D: { ic: 'motor', tip: 'A joint, as the ones in a character: Part1 where C0 and C1 say it is to Part0. Scripts turn it by its Transform, or its C0', p: {
+    p0: ['Part0', 'Data', 'The part that Part1 hangs on'], p1: ['Part1', 'Data', 'The part it turns: it goes where C0 and C1 say'],
+    c0: ['C0.Position', 'Data', 'The joint on Part0, from its middle, in studs. Part1.CFrame * C1 is Part0.CFrame * C0 (and its Transform)'], r0: ['C0.Orientation', 'Data', 'Degrees'],
+    c1: ['C1.Position', 'Data', 'The joint on Part1, from its middle, in studs'], r1: ['C1.Orientation', 'Data', 'Degrees'],
+    da: ['DesiredAngle', 'Data', 'It turns to this, round its own Z (radians), MaxVelocity a frame'], mv: ['MaxVelocity', 'Data', 'The most it turns in a frame (radians) on its way to DesiredAngle'], on: ['Enabled', 'Behavior', 'Off: it holds nothing'] } },
+  // (a body's own: RIG_BODY)
+  Humanoid: { ic: 'human', tip: 'What makes the Model somebody: its Health, its name, how fast it walks and how high it jumps', p: {
+    ws: ['WalkSpeed', 'Game', 'Studs a second'], jh: ['JumpHeight', 'Jump Settings', 'In studs (UseJumpPower off)'], jp: ['JumpPower', 'Jump Settings', 'With UseJumpPower on'], ujp: ['UseJumpPower', 'Jump Settings', 'On: it jumps by JumpPower. Off: by JumpHeight'],
+    hh: ['HipHeight', 'Game', 'From the ground to the bottom of its HumanoidRootPart, in studs'], ar: ['AutoRotate', 'Control', 'It turns the way it walks'], rn: ['RequiresNeck', 'Behavior', 'With its Neck gone it dies'],
+    ddt: ['DisplayDistanceType', 'Data', 'None: no name and no health bar over it', [['v', 'Viewer'], ['s', 'Subject'], ['n', 'None']]], hdt: ['HealthDisplayType', 'Data', 'When its health bar shows', [['d', 'DisplayWhenDamaged'], ['on', 'AlwaysOn'], ['off', 'AlwaysOff']]] } },
+  Animator: { ic: 'anim', tip: 'What plays a character\'s animations (the game\'s own, here)', p: {} },
+  BodyColors: { ic: 'bodyc', tip: 'The colours of its body: each is the parts\' of that name', p: { h: ['HeadColor3', 'Data'], la: ['LeftArmColor3', 'Data'], ll: ['LeftLegColor3', 'Data'], ra: ['RightArmColor3', 'Data'], rl: ['RightLegColor3', 'Data'], tc: ['TorsoColor3', 'Data'] } },
+  Attachment: { ic: 'attach', tip: 'A point: in a part, from its middle, in a Model from its pivot, in a Rig from its HumanoidRootPart, anywhere else in the world. A ProximityPrompt, a light or a BillboardGui in it is there', p: {
+    pos: ['Position', 'Data', 'From the middle of the part it\'s in (or its Model\'s pivot, or the Attachment it\'s in), along that one\'s own X, Y and Z, in studs. In none of them: in the world'], ori: ['Orientation', 'Data', 'Degrees round the X, Y and Z of what it\'s in'],
     vis: ['Visible', 'Appearance', 'A small ball where it is, in the game too'] } },
   // (scripts and what goes with them, the services: their ask, 2026-12-22, "script use Lua the same as roblox studio")
   ClickDetector: { ic: 'cdet', tip: 'Its part can be clicked: a script hears it by its MouseClick', p: { mad: ['MaxActivationDistance', 'Data', 'From this many studs away at most'] } },
@@ -630,10 +886,10 @@ const INST_UI = {
 const instLabel = (c, key) => (INST_UI[c] && INST_UI[c].p[key]) || (key === 'so' && INST_SCHEMA[c] && INST_SCHEMA[c].t === 'mod' ? INST_LBL.so2 : INST_LBL[key]) || [key, 'Data'];
 /** the properties that are lengths: kept in the game's units, shown and typed in studs (studio.js SD_STUD, their ask
     2026-12-21: "use studs instead of meters") */
-const INST_LEN = { Weld: ['c0', 'c1'], Part: ['pos', 'sz'], Camera: ['pos'], BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'], SpotLight: ['rg'], SurfaceLight: ['rg'], Attachment: ['pos'] };
+const INST_LEN = { Weld: ['c0', 'c1'], Motor6D: ['c0', 'c1'], Part: ['pos', 'sz'], Camera: ['pos'], BillboardGui: ['sz', 'off', 'far'], ProximityPrompt: ['dist'], PointLight: ['rg'], SpotLight: ['rg'], SurfaceLight: ['rg'], Attachment: ['pos'] };
 /*LABELSEND*/
 /** where a new one goes with nothing selected that can hold it (Insert Object): the service's key */
-const INST_HOME = { ScreenGui: 'sgui', Script: 'sss', LocalScript: 'sps', ModuleScript: 'rstore', RemoteEvent: 'rstore', UnreliableRemoteEvent: 'rstore', RemoteFunction: 'rstore', BindableEvent: 'rstore', BindableFunction: 'rstore', Sound: 'snd' };
+const INST_HOME = { ScreenGui: 'sgui', Script: 'sss', LocalScript: 'sps', ModuleScript: 'rstore', RemoteEvent: 'rstore', UnreliableRemoteEvent: 'rstore', RemoteFunction: 'rstore', BindableEvent: 'rstore', BindableFunction: 'rstore', Sound: 'snd', Attachment: 'ws' };
 for (const c of Object.keys(INST_SCHEMA)) if (INST_SCHEMA[c].t === 'light') INST_HOME[c] = 'light'; else if (INST_SCHEMA[c].t === 'val') INST_HOME[c] = 'rstore';
 /** what a prompt's Target is, by its Action (none: it has none) */
 const INST_ARG = { tp: ['Part Name', 'The Name of the part to land on'], msg: ['Message', 'Said in the chat, to whoever used it'], page: ['Page', 'A page of the website: /home, /my/avatar, /friends, /private-server, /account'] };
@@ -667,8 +923,10 @@ function instFreshAll(list) {
 /** objects (a list, changed in place) with what they go by an id for (a weld's Part0, Part1) made ids' (old -> new: what was copied
     with them); one that's not among them: none (keep: as it was) */
 function instRefs(list, ids, keep) {
+  // (a Rig's Head, 'k3f0a1/Head': its copy's)
+  const to = r => { const i = r.indexOf('/'), a = i < 0 ? r : r.slice(0, i); return ids.has(a) ? ids.get(a) + (i < 0 ? '' : r.slice(i)) : keep || RIG_ROLE[r] !== undefined ? r : ''; };          // (a Rig's own part, by its name alone: in it as it was)
   for (const o of list || []) {
-    for (const [k, ty] of (INST_SCHEMA[o.c] || { p: [] }).p) if (ty === 'ref' && o[k]) { if (ids.has(o[k])) o[k] = ids.get(o[k]); else if (!keep) o[k] = ''; }
+    for (const [k, ty] of (INST_SCHEMA[o.c] || { p: [] }).p) if (ty === 'ref' && o[k]) o[k] = to(o[k]);
     instRefs(o.k, ids, keep);
   }
   return list;
@@ -1235,7 +1493,7 @@ function instText(g, o, r, S, ctx, X) {
   g.globalAlpha = 1;
 }
 
-const _iv = new THREE.Vector3(), _iw = new THREE.Vector3(), _iq = new THREE.Quaternion(), _ie = new THREE.Euler(), _iOne = new THREE.Vector3(1, 1, 1), _ip = new THREE.Vector3();
+const _iv = new THREE.Vector3(), _iw = new THREE.Vector3(), _iq = new THREE.Quaternion(), _ie = new THREE.Euler(), _iOne = new THREE.Vector3(1, 1, 1), _ip = new THREE.Vector3(), _iUp = new THREE.Vector3(0, 1, 0);
 /** does what's on a part's face take the shadows other parts throw on it: as the part itself does (world.js) */
 function instShaded(b) { return b[7] !== 'neon' && b[7] !== 'ceilLight' && b[7] !== 'field'; }
 /** a face of a part that isn't a box (a Wedge, a CornerWedge, a Ball, a Cylinder) as Roblox lays a Texture, a Decal or a
@@ -1304,7 +1562,7 @@ function instFaceGeo(fc, e, uv) {
   g.computeBoundingSphere();
   return g;
 }
-/** an Attachment's point in the world: its Position in its part's own frame (part at pos, turned q) */
+/** an Attachment's point in the world: its Position in the frame of what it's in (that at pos, turned q) */
 function instAttPos(k, pos, q, out) {
   const p = Array.isArray(k.pos) ? k.pos : [0, 0, 0];
   return out.set(p[0], p[1], p[2]).applyQuaternion(q).add(pos);
@@ -1326,21 +1584,11 @@ const Inst = {
   guis: [],             // SurfaceGuis and BillboardGuis to be worked (guis.js): { gui, m (its mesh), e (its picture: texFor), top }
   screens: [],          // the ScreenGuis as last drawn, the front one last: { screen: true, gui, y0, hits, works, modal }
   tex: new Map(),       // drawn GUIs: key -> { tex, canvas, draw, used }
-  cur: null, hold: 0, needUp: false, had: false, tap: false, at: null,
+  ups: new Map(),       // the ProximityPrompts up now: k -> { k, pr, hold (s its key's been held), holding, needUp (till it's let go of), fired, tap (a finger on it), ask (a script's hold), el... (prompts.js) }
+  rel: [], tickF: -1,   // those used whose key isn't let go of yet though they've gone; the frame of the last tick
+  loose: [],            // the Attachments that are in no part (instLoose), as built: { of, grp, i (which Rig's: they go with it), id (its id), limb (on which part of it) }
 
   init() {
-    // (a phone: a tap on the prompt is the key; held, for one with a Hold Duration. A mouse: a click on it, ClickablePrompt)
-    const el = document.getElementById('prompt');
-    if (el) {
-      el.addEventListener('pointerdown', e => {
-        if (!this.cur || this.cur.k.trig !== 'key' || G.uiOpen || !this.html || UI.promptHtml !== this.html) return;
-        if (Input.scheme !== 'touch' && !this.cur.k.cp) return;
-        e.preventDefault(); e.stopPropagation();
-        this.tap = true;
-        if (!(this.cur.k.hold > 0)) { const pr = this.cur; this.cur = null; this.fire(pr); }
-      });
-      for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, () => { this.tap = false; });
-    }
     // (the fonts the signs use may come after the map's drawn: drawn again then)
     if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => this.fontsCame());
     addEventListener('resize', () => { this.screenDirty = true; });
@@ -1357,7 +1605,8 @@ const Inst = {
   clear() {
     for (const o of this.objs) this.trash(o);
     this.objs = []; this.prompts = []; this.bills = []; this.doors = []; this.qpads = []; this.qscreens = []; this.guis = [];
-    this.cur = null; this.hold = 0;
+    this.dropLoose();
+    this.stop();
   },
   trash(o) {
     if (o.parent) o.parent.remove(o);
@@ -1377,21 +1626,43 @@ const Inst = {
     Lighting.dropLights(of);
   },
   /** every part's objects, drawn (boxes: the map's parts, as World.setBoxes has them; bodyOf(b): a falling part's body,
-      whose objects go with it: physics.js) */
-  build(boxes, group, bodyOf) {
+      whose objects go with it: physics.js; loose: instLoose's, on and own the parts themselves) */
+  build(boxes, group, bodyOf, loose) {
     this.clear();
     for (const e of this.tex.values()) e.used = false;
     for (const b of boxes) this.buildPart(b, group, bodyOf ? bodyOf(b) : null);
+    for (const l of loose || []) {
+      const L = { of: l.b, i: l.rig, id: l.of, limb: l.limb };
+      let body = l.on && bodyOf ? bodyOf(l.on) : null;
+      if (l.rig !== undefined) { body = L; L.grp = new THREE.Group(); L.grp.visible = false; group.add(L.grp); }
+      this.buildPart(l.b, group, body, null, l.b, l.own);
+      this.loose.push(L);
+    }
     for (const [key, e] of this.tex) if (!e.used) { e.tex.dispose(); this.tex.delete(key); }
     for (const s of this.qscreens) this.drawQueue(s);          // (their QueuePads known now: what each shows)
     if (G.state === 'lobby' && typeof Lobby !== 'undefined' && Lobby.pads) Lobby.mapChanged();
   },
+  /** those of no part, gone: a map's scripts draw them themselves (rbx_game.js), or the map's built again */
+  dropLoose() { for (const L of this.loose) { this.drop(L.of); if (L.grp && L.grp.parent) L.grp.parent.remove(L.grp); } this.loose = []; },
+  /** each frame, what's on the Rigs goes with them (rigs.js; in the Map Studio, those it draws): from where the map has them (one part of one: where
+      its Motor6Ds hold that) to where they're drawn */
+  ride() {
+    const ed = typeof Studio !== 'undefined' && Studio.on && !Studio.testing;
+    for (const L of this.loose) {
+      if (!L.grp) continue;
+      const r = ed ? Studio.rigViews.get(L.id) : null, a = ed ? r && r.a : Rigs.list.find(x => x.rigI === L.i), b = L.of;
+      if (!(L.grp.visible = !!a && (ed || a.alive))) continue;
+      Rigs.limbAt(a, L.limb, L.grp.position, L.grp.quaternion);
+      L.grp.quaternion.multiply(instQuat(b[11], _iq).invert());
+      L.grp.position.sub(_iv.set(b[0], b[1], b[2]).applyQuaternion(L.grp.quaternion));
+    }
+  },
   /** list: its objects as a map's scripts have them (rbx_game.js: every property there, changed as they go), not the map's own;
-      of: whose they are, for drop */
-  buildPart(b, group, body, list, of) {
+      of: whose they are, for drop; own: the parts that don't hide its prompts (its Model's), or what gives them */
+  buildPart(b, group, body, list, of, own) {
     const pr = (b && b[12]) || (list ? {} : null);
     if (!pr || typeof pr !== 'object') return;
-    this.of = of || b;
+    this.of = of || b; this.own = own || null;
     const pos = new THREE.Vector3(b[0], b[1], b[2]), q = instQuat(b[11]), into = body ? body.grp : group;
     // (a RangeDoor (their ask, 2026-12-21: "Range Door shouldnt be activate by the proximityprompt it should be a new type of
     // part like ClassName == RangeDoor"): walked into, the Shooting Range)
@@ -1404,33 +1675,35 @@ const Inst = {
     if (!list && Array.isArray(pr.k) && pr.k.length) list = instCleanList(pr.k);
     if (list && list.length) this.buildKids(b, list, pos, q, into, body, pos);
   },
-  /** a part's objects (list), at = where they are: its middle, or an Attachment's point (one in an Attachment, att: there) */
-  buildKids(b, list, pos, q, into, body, at, att) {
+  /** a part's objects (list), at = where they are: its middle, or an Attachment's point (aq: that one's turn) */
+  buildKids(b, list, pos, q, into, body, at, aq) {
     for (const k of list) {
       if (k.c === 'Attachment') {
-        const p2 = instAttPos(k, pos, q, new THREE.Vector3());
+        // (one in another goes by that one)
+        const p2 = instAttPos(k, at, aq || q, new THREE.Vector3());
         if (k.vis) this.addAttBall(p2, into);
-        if (Array.isArray(k.k)) this.buildKids(b, k.k, pos, q, into, body, p2, k);
+        if (Array.isArray(k.k)) this.buildKids(b, k.k, pos, q, into, body, p2, (aq || q).clone().multiply(instQuat(k.ori)));
         continue;
       }
+      if (k.k && (INST_SCRIPTS.includes(k.c) || k.c === 'Configuration')) { const l = instAtts(k.k); if (l.length) this.buildKids(b, l, pos, q, into, body, at, aq); continue; }
       if (k.on === false) continue;
       if (k.c === 'SurfaceGui') this.addSurface(b, k, pos, q, into);
       else if (k.c === 'BillboardGui') this.addBillboard(k, at, into);
-      else if (k.c === 'ProximityPrompt') this.prompts.push({ of: this.of, k, b, c: at.clone(), pc: pos.clone(), q: q.clone(), body });
+      else if (k.c === 'ProximityPrompt') this.prompts.push({ of: this.of, k, b, c: at.clone(), pc: pos.clone(), q: q.clone(), body, own: this.own });
       else if (k.c === 'Texture' || k.c === 'Decal') this.addDecal(b, k, pos, q, into);
-      else if (INST_LIT[k.c] !== undefined && k.br > 0 && k.rg > 0) this.addLight(b, k, pos, q, into, body, at, att);
+      else if (INST_LIT[k.c] !== undefined && k.br > 0 && k.rg > 0) this.addLight(b, k, pos, q, into, body, at, aq);
     }
   },
   /** a PointLight, SpotLight or SurfaceLight, for lighting.js to shine: from its part's middle, a SpotLight from the middle of
       its Face and a SurfaceLight from the whole of it; in an Attachment, from there, its Face that way in the attachment's own
       frame (a SurfaceLight there is a SpotLight, as Roblox's) */
-  addLight(b, k, pos, q, into, body, at, att) {
-    const o = new THREE.Object3D(), ty = INST_LIT[k.c], l = { o, ty: att && ty === 2 ? 1 : ty, col: new THREE.Color(k.col), br: k.br, rg: k.rg, an: k.an || 0, w: 0, h: 0, sh: !!k.sh, moves: !!body, of: this.of, k };
+  addLight(b, k, pos, q, into, body, at, aq) {
+    const o = new THREE.Object3D(), ty = INST_LIT[k.c], l = { o, ty: aq && ty === 2 ? 1 : ty, col: new THREE.Color(k.col), br: k.br, rg: k.rg, an: k.an || 0, w: 0, h: 0, sh: !!k.sh, moves: !!body, of: this.of, k };
     o.position.copy(at);
     if (ty) {
       const F = INST_FACES[k.face] || INST_FACES.F, n = new THREE.Vector3(...F.n), u = new THREE.Vector3(...F.u), z = n.clone().negate();
       o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(u, z), u, z));
-      if (att) o.quaternion.premultiply(instQuat(att.ori)).premultiply(q);
+      if (aq) o.quaternion.premultiply(aq);
       else {
         o.quaternion.premultiply(q);
         o.position.addScaledVector(n.applyQuaternion(q), Math.abs(F.n[0]) * b[3] / 2 + Math.abs(F.n[1]) * b[4] / 2 + Math.abs(F.n[2]) * b[5] / 2 + 0.01);
@@ -1666,16 +1939,17 @@ const Inst = {
     if (k.far > 0 || px) this.bills.push({ of: this.of, o: s, far: k.far, sz: k.sz, px });
     if (own) this.guis.push({ of: this.of, gui: k, m: s, e: te, top: k.top });
   },
-  /** every frame: a BillboardGui further off than its Max Distance isn't seen; the prompt sits on its part; the GUIs worked
+  /** every frame: a BillboardGui further off than its Max Distance isn't seen; the prompts sit on their parts (prompts.js); the GUIs worked
       (guis.js), those that changed drawn again; the ScreenGuis */
   frame(cam) {
     for (const e of this.bills) {
       e.o.visible = !(e.far > 0) || cam.position.distanceTo(e.o.getWorldPosition(_ip)) <= e.far;
       if (!e.px || !e.o.visible) continue;
-      const deep = Math.max(0.05, e.o.getWorldPosition(_ip).sub(cam.position).dot(cam.getWorldDirection(_iv))), u = 2 * deep * Math.tan(cam.fov * Math.PI / 360) / (innerHeight / (UI.scale || 1));
+      const deep = Math.max(0.05, e.o.getWorldPosition(_ip).sub(cam.position).dot(cam.getWorldDirection(_iv))), u = 2 * deep * Math.tan(cam.fov * Math.PI / 360) / (View.h / View.scale);
       e.o.scale.set(Math.max(1e-4, e.sz[0] + e.px[0] * u), Math.max(1e-4, e.sz[1] + e.px[1] * u), 1);
     }
-    this.placePrompt(cam);
+    if (this.tickF !== G.frame && (this.ups.size || this.rel.length)) this.hideAll();          // (nobody's walking: a menu, watching a match)
+    Prompts.frame(cam, G.dt || 0);
     Guis.frame(G.dt || 0);
     for (const g of this.guis) if (g.e.dirty) { g.e.dirty = false; g.e.draw(); g.e.tex.needsUpdate = true; }
     this.drawScreen();
@@ -1711,12 +1985,12 @@ const Inst = {
       this.screenDirty = true;
     }
     cv.hidden = false;
-    const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
+    const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(View.w * dpr), H = Math.round(View.h * dpr);
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; this.screenDirty = true; }
     if (!this.screenDirty) return;
     if (!only) { this.screenDirty = false; this.drew++; }
     // (laid out in the game's own layout pixels (1366 x 768, zoomed to the window: ui.js UI.scale), as its HUD is)
-    const z = UI.scale || 1, k = z * dpr, g = (only ? this.pen() : cv).getContext('2d');
+    const z = View.scale, k = z * dpr, g = (only ? this.pen() : cv).getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
     const top = document.getElementById('topbar'), inset = top ? top.getBoundingClientRect().bottom / z : 0;
     this.screens = [];
@@ -1731,7 +2005,7 @@ const Inst = {
   },
 
   // ---------------------------------------------------------------- ProximityPrompts and RangeDoors
-  /** where a prompt's part is now (one that falls: where it's got to) */
+  /** where a prompt is now: its part's middle, its Attachment's point, its Model's middle (on one that falls: where it's got to) */
   centre(pr, out) {
     out.copy(pr.c);
     if (pr.body) out.applyQuaternion(pr.body.grp.quaternion).add(pr.body.grp.position);
@@ -1751,75 +2025,132 @@ const Inst = {
     _iv.set(pos.x - c.x, pos.y + 0.6 - c.y, pos.z - c.z).applyQuaternion(this.quatOf(pr, _iq).invert());
     return Math.abs(_iv.x) <= b[3] / 2 + 0.3 && Math.abs(_iv.y) <= b[4] / 2 + 0.6 && Math.abs(_iv.z) <= b[5] / 2 + 0.3;
   },
-  /** each frame you can walk (the lobby, the range, a test in the Map Studio): the nearest prompt in reach, what it shows
-      (null: none), its key or tap and hold; a touch one or a RangeDoor that's walked into, done. The caller shows what it
-      returns (on its part: placePrompt) */
+  /** each frame you can walk (the lobby, the range, a match, a test in the Map Studio): the prompts in your reach shown
+      (prompts.js), their keys, taps and holds; a touch one or a RangeDoor that's walked into, done. p null: none for anybody */
   tick(dt, p) {
-    const h = this.tick1(dt, p);
-    this.html = h;
-    const el = document.getElementById('prompt');
-    if (el) el.classList.toggle('tap', !!h && (Input.scheme === 'touch' || !!(this.cur && this.cur.k.cp)));
-    return h;
-  },
-  tick1(dt, p) {
-    if (!p || !p.alive || G.uiOpen || Chat.isTyping()) { this.cur = null; this.hold = 0; return null; }
+    this.tickF = G.frame;
+    if (!p || !p.alive || G.uiOpen || Chat.isTyping()) { this.hideAll(); return; }
     for (const d of this.doors) {
       const on = this.inside(d, p.pos);
-      if (on && d.armed) { d.armed = false; this.door(); return null; }
+      if (on && d.armed) { d.armed = false; this.door(); return; }
       if (!on) d.armed = true;
     }
-    let best = null, bd = Infinity;
-    const eye = _iw.set(p.pos.x, p.pos.y + 1, p.pos.z), c = new THREE.Vector3();
     for (const pr of this.prompts) {
-      if (pr.k.trig === 'touch') {
-        // (walked into: done once, then not again until you've come out of it)
-        const on = this.inside(pr, p.pos);
-        if (on && pr.k.armed !== false) { pr.k.armed = false; this.fire(pr); return null; }
-        if (!on) pr.k.armed = true;
-        continue;
-      }
-      const d = eye.distanceTo(this.centre(pr, c));
-      if (d > pr.k.dist || d >= bd) continue;
-      // (RequiresLineOfSight: not through a wall; the part itself doesn't count)
-      if (pr.k.rlos) {
-        const dir = c.clone().sub(eye), L = dir.length();
-        if (L > 0.05) {
-          dir.multiplyScalar(1 / L);
-          const into = this.enterAt(pr, eye, dir);
-          if (into > 0.05 && World.raycast(eye, dir, into) < into - 0.05) continue;
-        }
-      }
-      bd = d; best = pr;
+      if (pr.k.trig !== 'touch' || this.away(pr)) continue;
+      // (walked into: done once, then not again until you've come out of it)
+      const on = this.inside(pr, p.pos);
+      if (on && pr.k.armed !== false) { pr.k.armed = false; this.rel.push({ k: pr.k, pr }); this.fire(pr); return; }
+      if (!on) pr.k.armed = true;
     }
-    // (its own key: that key itself, whatever it's bound to here (E and B are, to things of the game's: they never came); 'use': the
-    // Interact hotkey. code: a key that's no letter, which a script may give it. With a controller its GamepadKeyCode (pad), else Interact)
-    const pad = Input.scheme === 'pad', own = !best ? '' : pad ? best.k.pad || '' : best.k.code || (best.k.kc && best.k.kc !== 'use' ? 'Key' + best.k.kc : ''), down = own ? Input.codes.has(own) : Input.down('Act:use'), hit = own ? Input.codesHit.has(own) : Input.pressed('Act:use');
-    // (the same one built again, a script having changed something of its part's: still that one)
-    if (!(best && this.cur && best.k === this.cur.k) && best !== this.cur) { this.cur = best; this.hold = 0; this.needUp = down; }
-    this.cur = best;
-    if (best ? !this.shown || this.shown.k !== best.k : this.shown) { if (this.shown) this.said('Hidden', this.shown); this.shown = best; if (best) this.said('Shown', best); }
-    if (!best) return null;
-    const k = best.k, held = down || this.tap;
-    if (!held) { this.needUp = false; if (this.fired) { const f = this.fired; this.fired = null; this.said('Ended', f); } }
-    if (k.hold > 0) {
-      if (held && !this.needUp) {
-        if (!this.hold) this.said('HoldBegan', best);
-        this.hold += dt;
-        if (this.hold >= k.hold) { this.hold = 0; this.needUp = true; this.said('HoldEnded', best); this.fire(best); return null; }
-      } else { if (this.hold) this.said('HoldEnded', best); this.hold = 0; }
-    } else if (hit && !this.needUp) { this.fire(best); return null; }
-    const touch = Input.scheme === 'touch', key = touch ? 'Tap' : pad ? escapeHtml(k.pad ? Binds.name(k.pad) : Binds.label('use')) : escapeHtml(k.kc && k.kc !== 'use' ? k.kc : Binds.label('use'));
-    // (as Roblox's: the key in its box on the left, its hold filling round it; ObjectText small over the ActionText)
-    const f = k.hold > 0 ? Math.min(1, this.hold / k.hold) : 0;
-    return `<span class="pp-k${k.hold > 0 ? ' hold' : ''}" style="--pp:${Math.round(f * 100)}%"><b>${key}</b></span><span class="pp-t">`
-      + `${k.ot ? `<small class="pp-ot">${escapeHtml(k.ot)}</small>` : ''}<span class="pp-at">${escapeHtml(k.at || 'Interact')}</span></span>`;
+    const now = this.reach(p);
+    for (const st of [...this.ups.values()]) if (!now.some(pr => pr.k === st.k)) this.unshow(st);
+    for (const pr of now) {
+      const st = this.ups.get(pr.k);
+      if (st) { st.pr = pr; continue; }          // (the same one built again, a script having changed something of its part's: still that one)
+      const n = { k: pr.k, pr, hold: 0, holding: false, needUp: this.keyOf(pr.k).down, fired: false, tap: false, ask: false };
+      this.ups.set(pr.k, n);
+      Prompts.show(n);
+      this.said('Shown', pr);
+    }
+    for (const st of [...this.ups.values()]) {
+      const k = st.k, key = this.keyOf(k), held = key.down || st.tap || st.ask;
+      if (!held) { st.needUp = false; if (st.fired) { st.fired = false; this.said('Ended', st.pr); } }
+      if (k.hold > 0) {
+        if (held && !st.needUp) {
+          if (!st.holding) { st.holding = true; st.hold = 0; this.said('HoldBegan', st.pr); }
+          st.hold += dt;
+          if (st.hold >= k.hold) { st.holding = false; this.said('HoldEnded', st.pr); this.use(st); }
+        } else if (st.holding) { st.holding = false; this.said('HoldEnded', st.pr); }
+      } else if ((key.hit || st.ask) && !st.needUp) this.use(st);
+      if (this.tickF !== G.frame || G.uiOpen) break;          // (it took you somewhere)
+    }
+    this.letUp();
   },
-  /** how far along a ray (from o, the way d) it gets into a prompt's part (its own turned box): 0 from inside it */
-  enterAt(pr, o, d) {
-    // (its own vectors: tick1's eye is _iw)
-    const T = this._ea || (this._ea = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Quaternion()]);
-    const b = pr.b, qi = this.quatOf(pr, T[3]).invert(), c = this.partCentre(pr, T[0]);
-    const lo = T[1].copy(o).sub(c).applyQuaternion(qi), ld = T[2].copy(d).applyQuaternion(qi);
+  /** the prompts in p's reach now, as Roblox picks them (its docs, and the tests that come with its own prompt: their ask,
+      2026-12-23, "you should check how it works"): on your screen; its MaxActivationDistance from your HumanoidRootPart; with
+      RequiresLineOfSight, nothing between the camera and it (its own part, or Model, doesn't count). Of those with one key
+      (Exclusivity OnePerButton), and of all the OneGlobally ones, the one nearest to where you look; AlwaysShow: every one */
+  reach(p) {
+    if (!this.prompts.length) return [];
+    const cam = World.camera, root = _iw.set(p.pos.x, p.pos.y + 1.5, p.pos.z), look = cam.getWorldDirection(this._pd || (this._pd = new THREE.Vector3())), l = [];
+    for (const pr of this.prompts) {
+      const k = pr.k;
+      if (k.trig === 'touch' || this.away(pr)) continue;
+      const c = this.centre(pr, this._pc || (this._pc = new THREE.Vector3()));
+      if (root.distanceTo(c) > k.dist) continue;
+      const n = _iv.copy(c).project(cam);
+      if (n.z >= 1 || Math.abs(n.x) > 1 || Math.abs(n.y) > 1) continue;
+      if (k.rlos && !this.sees(pr, c, cam.position)) continue;
+      // (how far off where you look; the one that's up keeps it till another's a little nearer, so two don't flicker)
+      l.push({ pr, a: _iv.copy(c).sub(cam.position).normalize().dot(look) + (this.ups.has(k) ? 0.002 : 0) });
+    }
+    l.sort((a, b) => b.a - a.a);
+    const out = [], keys = new Set();
+    let glob = false;
+    for (const { pr } of l) {
+      const x = pr.k.exc;
+      if (x === 'glob') { if (glob) continue; glob = true; }
+      else if (x !== 'always') { const id = Input.scheme === 'touch' ? pr.k.kc : this.keyName(pr.k); if (keys.has(id)) continue; keys.add(id); }
+      out.push(pr);
+      if (out.length >= 16) break;          // (ProximityPromptService.MaxPromptsVisible)
+    }
+    return out;
+  },
+  /** what it's on isn't there now: a Rig that's down */
+  away(pr) { return !!(pr.body && pr.body.grp && !pr.body.grp.visible); },
+  /** nothing between a prompt (at c) and there but what it's on: its part, or any part of its Model (own) */
+  sees(pr, c, from) {
+    const d = this._ps || (this._ps = new THREE.Vector3()), L = d.copy(c).sub(from).length();
+    if (L < 0.05) return true;
+    d.multiplyScalar(1 / L);
+    let into = L;
+    if (typeof pr.own === 'function') { for (const b of pr.own()) into = Math.min(into, this.enterAt(b, _ip.set(b[0], b[1], b[2]), instQuat(b[11], _iq), from, d)); }
+    else if (pr.own) {
+      // (they fall: from where they were made)
+      const g = pr.body && pr.body.grp, qi = g && g.quaternion.clone().invert(), o = g ? from.clone().sub(g.position).applyQuaternion(qi) : from, w = g ? d.clone().applyQuaternion(qi) : d;
+      for (const b of pr.own) into = Math.min(into, this.enterAt(b, _ip.set(b[0], b[1], b[2]), instQuat(b[11], _iq), o, w));
+    }
+    else if (pr.b && pr.b[3] > 0) into = Math.min(into, this.enterAt(pr.b, this.partCentre(pr, _ip), this.quatOf(pr, _iq), from, d));
+    return into <= 0.05 || World.raycast(from, d, into) >= into - 0.05;
+  },
+  /** a prompt's key now: that key itself, whatever it's bound to here (E and B are, to things of the game's: they never came).
+      'use' (one kept from before 2026-12-23, and a controller with no GamepadKeyCode of its own): the Interact hotkey. code: a
+      key that's no letter, which a script may give it */
+  keyOf(k) {
+    const own = Input.scheme === 'pad' ? k.pad || '' : k.code || (k.kc && k.kc !== 'use' ? 'Key' + k.kc : '');
+    return own ? { down: Input.codes.has(own), hit: Input.codesHit.has(own) } : { down: Input.down('Act:use'), hit: Input.pressed('Act:use') };
+  },
+  /** and what's on it */
+  keyName(k) { return Input.scheme === 'pad' ? (k.pad ? Binds.name(k.pad) : Binds.label('use')) : k.kc && k.kc !== 'use' ? k.kc : Binds.label('use'); },
+  /** a prompt used: not again till its key's been let go of */
+  use(st) { st.needUp = true; st.fired = true; this.fire(st.pr); },
+  /** a finger (or the mouse, ClickablePrompt) down on a prompt: its key's. true: it's taken it. (Used there and then where it has
+      no HoldDuration: a browser only opens a page from the press itself) */
+  press(st) {
+    if (G.uiOpen || this.ups.get(st.k) !== st || (Input.scheme !== 'touch' && !st.k.cp)) return false;
+    st.tap = true;
+    if (!(st.k.hold > 0) && !st.needUp) this.use(st);
+    return true;
+  },
+  /** a script's InputHoldBegin (on) and InputHoldEnd, on the prompt that's k */
+  ask(k, on) { const st = this.ups.get(k); if (st) st.ask = on; },
+  /** a prompt goes: out of reach, or off */
+  unshow(st) {
+    if (st.holding) { st.holding = false; this.said('HoldEnded', st.pr); }
+    if (st.fired) this.rel.push(st);
+    this.ups.delete(st.k);
+    Prompts.hide(st);
+    this.said('Hidden', st.pr);
+  },
+  hideAll() { for (const st of [...this.ups.values()]) this.unshow(st); this.letUp(); },
+  /** those that went while their key was still down (TriggerEnded: once it's let go of) */
+  letUp() {
+    if (this.rel.length) this.rel = this.rel.filter(st => { if (st.pr.k.trig !== 'touch' && (this.keyOf(st.k).down || st.tap)) return true; this.said('Ended', st.pr); return false; });
+  },
+  /** how far along a ray (from o, the way d) it gets into a part (b, its middle at c, turned q: its own turned box): 0 from inside it */
+  enterAt(b, c, q, o, d) {
+    const T = this._ea || (this._ea = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Quaternion()]), qi = T[2].copy(q).invert();
+    const lo = T[0].copy(o).sub(c).applyQuaternion(qi), ld = T[1].copy(d).applyQuaternion(qi);
     let t0 = 0, t1 = Infinity;
     for (const [p, v, h] of [[lo.x, ld.x, b[3] / 2], [lo.y, ld.y, b[4] / 2], [lo.z, ld.z, b[5] / 2]]) {
       if (Math.abs(v) < 1e-9) { if (Math.abs(p) > h) return Infinity; continue; }
@@ -1829,38 +2160,8 @@ const Inst = {
     }
     return t0 <= t1 ? t0 : Infinity;
   },
-  /** tick, for a place where nothing else uses the prompt: shows it (and takes it away once it's gone) */
-  tickUi(dt, p) {
-    const h = this.tick(dt, p);
-    if (h || this.had) UI.prompt(h);
-    this.had = !!h;
-  },
-  /** the prompt showing (ours, not the lobby's own words in the same spot): on its part, as Roblox's is (their ask,
-      2026-12-21: "it should be like on the part like roblox studio's proximity prompt") */
-  placePrompt(cam) {
-    const el = document.getElementById('prompt');
-    if (!el) return;
-    const mine = !!(this.cur && this.html && UI.promptHtml === this.html);
-    if (!mine) { if (el.classList.contains('world')) { el.classList.remove('world'); el.style.transform = ''; } return; }
-    const c = this.centre(this.cur, _iv);
-    c.project(cam);
-    const z = UI.scale || 1, on = c.z < 1 && Math.abs(c.x) <= 1.05 && Math.abs(c.y) <= 1.05;
-    el.classList.add('world');
-    el.classList.toggle('off', !on);
-    if (!on) return;
-    const uo = this.cur.k.uo || [0, 0];
-    // (from what it's laid out in: the HUD, which a gamepad's padding (padhud) moves in from the edges)
-    const par = el.offsetParent, pr = par ? par.getBoundingClientRect() : null;
-    const x = (c.x + 1) / 2 * innerWidth / z + uo[0] - (pr ? pr.left / z : 0), y = (1 - c.y) / 2 * innerHeight / z + uo[1] - (pr ? pr.top / z : 0);
-    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
-  },
   /** out of a place that ticked (a test stopped): no prompt left up */
-  stop() {
-    if (this.had || this.html) UI.prompt(null);
-    this.had = false; this.html = null; this.cur = null; this.hold = 0; this.tap = false;
-    const el = document.getElementById('prompt');
-    if (el) { el.classList.remove('tap', 'world', 'off'); el.style.transform = ''; }
-  },
+  stop() { this.ups.clear(); this.rel = []; Prompts.clear(); },
   /** a RangeDoor walked into: the Shooting Range (from the lobby) */
   door() {
     const testing = typeof Studio !== 'undefined' && Studio.on && Studio.testing;
@@ -1868,12 +2169,12 @@ const Inst = {
     if (G.state === 'lobby') { Sfx.play('click', 0.6); Range.enter(); }
   },
   /** what happens to a prompt, told to the map's scripts (hear: rbx_game.js): 'Shown', 'Hidden', 'HoldBegan', 'HoldEnded', 'Triggered', 'Ended' */
-  hear: null, shown: null, fired: null,
+  hear: null,
   said(what, pr) { if (this.hear) this.hear(what, pr); },
   /** a prompt used: its Action */
   fire(pr) {
     const k = pr.k, arg = (k.arg || '').trim();
-    this.fired = pr; this.said('Triggered', pr);
+    this.said('Triggered', pr);
     Sfx.play('click', 0.6);
     const testing = typeof Studio !== 'undefined' && Studio.on && Studio.testing;
     if (testing && (k.act === 'range' || k.act === 'lobby')) { UI.toast(`In the game this goes ${k.act === 'range' ? 'to the Shooting Range' : 'back to the Lobby'}.`); return; }
@@ -1926,13 +2227,25 @@ const Inst = {
     if (c === 'TextBox' && !screen) o.ph = 'Type here';
     return o;
   },
-  /** what's in it: a part's objects (its properties' k), or a service's (the StarterGui's ScreenGuis, Lighting's Sky...) */
+  /** what's in it: a part's objects (its properties' k), a service's (the StarterGui's ScreenGuis, Lighting's Sky...), a Rig's: its body, and what's been
+      put in it (rigList: their ask, 2026-12-23) */
   kids(v) {
     if (Array.isArray(v)) { const p = v[12]; return p && Array.isArray(p.k) ? p.k : []; }
+    if (v && v.rg) { let l = this.bodies.get(v); if (!l) this.bodies.set(v, l = rigList(v)); return l; }          // (a map's values are replaced, never changed)
     return v && Array.isArray(v.k) ? v.k : [];
   },
-  /** what the top of what's in v goes in: 'part', a service's key ('sgui', 'light'), 'grp' (a Model, a Folder, a rig) */
-  rootOf(v) { return Array.isArray(v) || !v ? 'part' : v.u || 'grp'; },
+  bodies: new WeakMap(),
+  /** which of a body's own things (RIG_BODY's: its Head, the Neck in that) is at path in v, a Rig: null, none of them */
+  std(v, path) {
+    if (!v || !v.rg || !path || !path.length) return null;
+    let l = RIG_BODY, s = null;
+    for (const i of path) { s = (l || []).find(x => x.i === i); if (!s) return null; l = s.k; }
+    return s;
+  },
+  /** ... and the part of the body that is, or is in: its name; '': none */
+  limb(v, path) { return v && v.rg && path && RIG_ROLE[path[0]] !== undefined ? path[0] : ''; },
+  /** what the top of what's in v goes in: 'part', a service's key ('sgui', 'light'), 'rig', 'grp' (a Model, a Folder) */
+  rootOf(v) { return Array.isArray(v) || !v ? 'part' : v.u || (v.rg ? 'rig' : 'grp'); },
   /** one in v by its path (its id and those it's in, outermost first): { kid, gui (what it's in, or null), chain (all of
       them, outermost first) } */
   find(v, path) {
@@ -1949,6 +2262,7 @@ const Inst = {
   },
   /** v (a copy) with what's in it as list (packed, as the server keeps it) */
   withList(v, list) {
+    if (v && v.rg) return INST_K.rig(v, list);
     const l = instPackList(list, this.rootOf(v));
     if (Array.isArray(v)) return sdWithProps(v, { k: l.length ? l : null });
     const n = Object.assign({}, v);
@@ -1976,27 +2290,28 @@ const Inst = {
       if (!x) return null;
       arr = x.k = x.k || [];
     }
-    if (arr.length >= INST_MAX || this.count(list) + this.count([o]) > INST_ALL) return null;
+    if (arr.length >= INST_MAX || this.count(list) + this.count([o]) > INST_ALL + (v && v.rg ? this.count(RIG_BODY) : 0)) return null;
     arr.push(o);
     return this.withList(v, list);
   },
   /** how many objects, however deep */
   count(list) { let n = 0; for (const o of list || []) n += 1 + this.count(o.k); return n; },
-  /** what can go in a part ('part'), a service (its key: 'sgui', 'light') or one of these classes */
-  canHold(inside) { return Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].in.includes(inside)); },
+  /** what can go in a part ('part'), a service (its key: 'sgui', 'light') or one of these classes; list: what's in it already (a body has one Humanoid, one Animator) */
+  canHold(inside, list) { return Object.keys(INST_SCHEMA).filter(c => INST_SCHEMA[c].in.includes(inside) && !(INST_SCHEMA[c].t === 'rig' && (list || []).some(k => k.c === c))); },
   /** what the Properties panel shows of an object that isn't kept (Roblox's read-only ones): its AbsolutePosition,
       AbsoluteSize, AbsoluteRotation; a text's ContentText, TextBounds, TextFits. v: its part (or the StarterGui), path */
   info(v, path) {
     const f = this.find(v, path);
     if (!f) return null;
-    const top = f.chain[0];
-    if (!INST_GUIS.includes(top.c) || f.kid === top) return null;
+    // (the GUI it's in: straight in a part, or in an Attachment, a Folder or one of a Rig's parts that's in one)
+    const at = f.chain.findIndex(k => INST_GUIS.includes(k.c)), top = f.chain[at];
+    if (!top || f.kid === top) return null;
     // (the GUI, every property, drawn on a canvas of its own size in pixels, to see where it all goes)
-    const gui = instCleanList([top], this.rootOf(v))[0];
+    const gui = instCleanList([top], top.c === 'ScreenGui' ? 'sgui' : 'part')[0], p = Array.isArray(v) ? v : at === 1 ? Studio.limbOf(v, path[0]) : null;
     if (!gui) return null;
     let gw, gh;
     if (top.c === 'ScreenGui') { const V = Studio.viewRect(); gw = V.w; gh = V.h; }
-    else if (top.c === 'SurfaceGui' && Array.isArray(v)) { const F = INST_FACES[gui.face] || INST_FACES.F, fc = instFaceOf(v, gui.face), on = fc && fc !== 'none'; [gw, gh] = this.guiPx(gui, on ? fc.s1 - fc.s0 : v[F.w], on ? fc.t1 - fc.t0 : v[F.h]); }
+    else if (top.c === 'SurfaceGui' && p) { const F = INST_FACES[gui.face] || INST_FACES.F, fc = instFaceOf(p, gui.face), on = fc && fc !== 'none'; [gw, gh] = this.guiPx(gui, on ? fc.s1 - fc.s0 : p[F.w], on ? fc.t1 - fc.t0 : p[F.h]); }
     else [gw, gh] = this.guiPx(gui, gui.sz ? gui.sz[0] : 1, gui.sz ? gui.sz[1] : 1);
     const cv = this._icv || (this._icv = document.createElement('canvas'));
     cv.width = Math.max(1, Math.min(2048, Math.round(gw))); cv.height = Math.max(1, Math.min(2048, Math.round(gh)));

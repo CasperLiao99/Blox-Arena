@@ -5,7 +5,9 @@
    and run on the map while you edit it; all that a command changes is one
    Undo. What it runs on: rbx_edit.js.
      As Roblox Studio's: two lines high, up to ten as more's typed; Enter is a
-   new line, Ctrl+Enter (or Run) runs it; Up and Down go through the
+   new line, Ctrl+Enter (or Run) runs it, and it stays there (their ask,
+   2026-12-23: "run a command shouldnt remove the texts in the command
+   bar"); Up and Down go through the
    commands before (from one with more lines: Ctrl+Up, Ctrl+Down); History
    has the last ten of them and those you've saved (Ctrl+B); Ctrl+9 comes here
    from anywhere, Ctrl+K clears Output. The typing is the script editor's
@@ -20,6 +22,7 @@ const SCB_LAST = 10, SCB_KEEP = 200, SCB_LONG = 50000;   // commands before, sav
 const SdCmd = Object.setPrototypeOf({
   tabs: [], cur: null, cm: null, plain: null, el: null, pal: null, find: null,
   S: null,                  // { open, ret (Enter runs it), size, min (lines, as it's been dragged), last: [the commands before, newest first], kept: [saved] }
+  ran: false,               // what's in it is what was run last, nothing typed since: Ctrl+Z is the map's (what it did)
   hi: -1, draft: '',        // where in S.last Up and Down are (-1: what's being typed: draft)
   pop: null,                // the History list, open: { el, tab: 'last' | 'kept', l: [the commands in it], i }
   busy: false, want: false, waking: false, zs: 0, seenT: 0,
@@ -32,7 +35,7 @@ const SdCmd = Object.setPrototypeOf({
     const l = (x, n) => (Array.isArray(x) ? x.filter(t => typeof t === 'string' && t.trim()).slice(0, n) : []);
     // (on a phone it's shut till it's opened: View)
     this.S = { open: typeof s.open === 'boolean' ? s.open : Input.scheme !== 'touch', ret: !!s.ret, size: clamp(+s.size || 14, 8, 40), min: clamp(Math.round(+s.min) || SCB_MIN, SCB_MIN, SCB_TALL), last: l(s.last, SCB_LAST), kept: l(s.kept, SCB_KEEP) };
-    this.cur = this.cm = this.plain = this.pop = null; this.hi = -1; this.draft = ''; this.busy = this.want = this.waking = false; this.zs = 0;
+    this.cur = this.cm = this.plain = this.pop = null; this.hi = -1; this.draft = ''; this.busy = this.want = this.waking = this.ran = false; this.zs = 0;
     const el = this.el = document.createElement('div'), B = (k, ic, title, more) => `<button data-c="${k}" title="${title}" aria-label="${title}"${more || ''}>${sduSvg(ic)}`;
     el.className = 'sd-cmd';
     el.innerHTML = '<i class="sd-cmd-sz"></i><i class="sd-cmd-g" title="Drag: taller or shorter. Double-click: two lines again"></i>'
@@ -72,13 +75,14 @@ const SdCmd = Object.setPrototypeOf({
     this.editor(ok);
     if (this.want) { this.want = false; this.cm.focus(); }
   },
-  /** each frame while you edit (studio.js update): what a command left going goes on */
+  /** each frame (studio.js update): what a command left going in the map goes on; not during a test (its commands are the game's own:
+      studiolive.js run) */
   tick(dt) {
     if (!this.el) return;
     if (this.zs !== UI.scale) { this.zs = UI.scale; this.font(); if (this.cm) this.cm.refresh(); this.fit(); }
-    if (!this.busy) RbxEdit.tick(dt);
+    if (!this.busy && !SdLive.on) RbxEdit.tick(dt);
     const now = performance.now();
-    if (now - this.seenT > 250) { this.seenT = now; const b = this.el.querySelector('.stop'), on = RbxEdit.going(); if (b.classList.contains('hidden') === on) { b.classList.toggle('hidden', !on); this.ph(); } }
+    if (now - this.seenT > 250) { this.seenT = now; const b = this.el.querySelector('.stop'), on = !SdLive.on && RbxEdit.going(); if (b.classList.contains('hidden') === on) { b.classList.toggle('hidden', !on); this.ph(); } }
   },
   font() { const z = UI.scale || 1, h = this.el.querySelector('.sc-host'); h.style.zoom = 1 / z; h.style.fontSize = this.S.size * z + 'px'; },
   fsize() { return this.S.size; },
@@ -118,7 +122,7 @@ const SdCmd = Object.setPrototypeOf({
       const p = this.plain = this.cm = document.createElement('textarea');
       p.className = 'sc-plain'; p.spellcheck = false; p.setAttribute('aria-label', 'Command Bar');
       p.refresh = () => undefined;
-      p.addEventListener('input', () => { this.hi = -1; this.drawn(); });
+      p.addEventListener('input', () => { this.hi = -1; this.ran = false; this.drawn(); });
       p.addEventListener('keydown', e => { if (e.key === 'Tab') { e.preventDefault(); p.setRangeText('\t', p.selectionStart, p.selectionEnd, 'end'); this.drawn(); } });
       host.appendChild(p);
       this.drawn();
@@ -133,7 +137,7 @@ const SdCmd = Object.setPrototypeOf({
     // (what the editor's own functions go by: hints, mistakes, where a name's made (studiocode.js))
     this.cur = { c: 'Script', id: null, path: [], doc: cm.getDoc(), marks: [], err: null };
     cm.getInputField().setAttribute('aria-label', 'Command Bar');
-    cm.on('change', (c, ch) => { if (ch.origin !== '+cmd') this.hi = -1; clearTimeout(this.chkT); this.chkT = setTimeout(() => { if (this.cm === c) this.check(); }, 260); this.drawn(); });
+    cm.on('change', (c, ch) => { if (ch.origin !== '+cmd') this.hi = -1; this.ran = false; clearTimeout(this.chkT); this.chkT = setTimeout(() => { if (this.cm === c) this.check(); }, 260); this.drawn(); });
     this.wire(cm);
     this.drawn();
   },
@@ -162,7 +166,7 @@ const SdCmd = Object.setPrototypeOf({
   tabsHtml() { /* nothing */ },
   stat() { /* nothing */ },
   /** the names there are: a command before may have made some (x = 5: rbx.js) */
-  get known() { const s = new Set(SdCode.known), own = RbxEdit.vm && RbxEdit.vm.barOwn; s.delete('script'); if (own) for (const k of own.keys()) s.add(Luau.dec(k)); return s; },
+  get known() { const s = new Set(SdCode.known), vm = SdLive.on ? SdLive.vm() : RbxEdit.vm, own = vm && vm.barOwn; s.delete('script'); if (own) for (const k of own.keys()) s.add(Luau.dec(k)); return s; },
   /** a key while the Studio's open (studio.js key, before anything else). True: done */
   key(e, ctl, alt, shift) {
     const c = e.code;
@@ -171,10 +175,10 @@ const SdCmd = Object.setPrototypeOf({
     if (!this.S.open || !this.el.contains(document.activeElement)) return false;
     if (this.pop && this.pop.el.contains(document.activeElement)) return this.popKey(c);
     if (ctl && !alt && !shift && c === 'KeyB') { this.keep(); return true; }
-    // (nothing in it, nothing typed to take back: Undo is the map's, what the last command did)
-    if (ctl && !alt && (c === 'KeyZ' || c === 'KeyY') && !this.text()) {
+    // (one just run, or nothing in it and nothing typed to take back: Undo is the map's, what the last command did)
+    if (!SdLive.on && ctl && !alt && (c === 'KeyZ' || c === 'KeyY') && (this.ran || !this.text())) {
       const back = c === 'KeyZ' && !shift, h = this.plain || !this.cm ? { undo: 0, redo: 0 } : this.cm.historySize();
-      if (!(back ? h.undo : h.redo)) { if (!e.repeat) { if (back) Studio.undo(); else Studio.redo(); } return true; }
+      if (this.ran || !(back ? h.undo : h.redo)) { if (!e.repeat) { if (back) Studio.undo(); else Studio.redo(); } return true; }
     }
     if (ctl && (c === 'Equal' || c === 'NumpadAdd')) { this.zoom(1); return true; }
     if (ctl && (c === 'Minus' || c === 'NumpadSubtract')) { this.zoom(-1); return true; }
@@ -197,11 +201,12 @@ const SdCmd = Object.setPrototypeOf({
     const l = src.replace(/\s+$/, '').split('\n'), el = this.el;
     StudioUI.out('> ' + l[0].slice(0, 300) + (l.length > 1 ? ` … (${l.length} lines)` : ''), '', { id: null, path: [], line: 0, src: 'Studio' });
     let ok = false;
-    try { ok = await RbxEdit.run(src); } catch (e) { console.error(e); StudioUI.out(`The Command Bar couldn't run that: ${e && e.message ? e.message : e}`, 'err', { id: null, path: [], line: 0, src: 'Studio' }); }
+    try { ok = SdLive.on ? SdLive.run(src) : await RbxEdit.run(src); } catch (e) { console.error(e); StudioUI.out(`The Command Bar couldn't run that: ${e && e.message ? e.message : e}`, 'err', { id: null, path: [], line: 0, src: 'Studio' }); }
     this.busy = false;
-    // (one that can't be read stays, to be put right. One that ran: Up has it back)
-    if (!ok || this.el !== el) return;
-    this.set('');
+    // (it stays, to run again or change: Up from it is the command before it, Down an empty bar)
+    if (!ok || this.el !== el || this.text() !== src) return;
+    this.ran = true; this.hi = this.S.last.indexOf(src);
+    if (!this.plain) this.cm.changeGeneration(true);          // (what's typed next is an Undo of its own)
   },
   halt() { RbxEdit.stop(); this.seenT = 0; StudioUI.out('Stopped what commands had left running.', 'info', { id: null, path: [], line: 0, src: 'Studio' }); },
   /** to the command before (d 1) or after (-1) the one it's at */

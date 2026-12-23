@@ -17,7 +17,8 @@
 /** a part's properties that a map keeps (rbx_map.js toBox), those that are the same ones by another name, and what every thing has */
 const RE_PART = ['CFrame', 'Size', 'Shape', 'Color', 'Material', 'Transparency', 'Reflectance', 'CastShadow', 'Anchored', 'CanCollide', 'Locked'];
 const RE_KEPT = new Set(['Name', 'Parent', 'Source', 'PrimaryPart', 'WorldPivot', 'Position', 'Orientation', 'Rotation', 'BrickColor']);
-const RE_HUM = new Set(['Health', 'MaxHealth', 'DisplayName', 'UseJumpPower']);          // (a Rig's Humanoid's)
+const RE_HUM = ['Health', 'MaxHealth', 'DisplayName', 'RigType'];          // (a Rig's Humanoid's, besides what its Properties have: the Rig has those)
+const RE_LIMB = RE_PART.filter(k => k !== 'Size' && k !== 'Shape');         // (one of a Rig's body: its CFrame, all of the Rig's)
 const RE_MOST = 10000;          // things in a map (server.js SD_MAX)
 const RE_SRC = 200000;          // letters in a script (instances.js src)
 const RE_WAIT = 100;            // ms: how often what a command that goes on has changed is put in the map
@@ -48,6 +49,8 @@ const RbxEdit = {
       }
     });
     vm.hooks.push({ set: (o, k) => this.mark(o, k), par: (o, was) => this.moved(o, was), attr: o => this.mark(o, '@attrs'), tag: o => this.mark(o, '@tags') });
+    vm.rebody = RbxMap.rebody;          // (a Rig's body, one of its joints changed: rbx_lib.js settle)
+    this.stds = new Set([...RbxMap.STD.values()].map(s => s.i));
     const l = vm.onListen;
     vm.onListen = (o, k, s) => { if (l) l(o, k, s); this.sigs.add(s); };
     this.pull();
@@ -129,7 +132,9 @@ const RbxEdit = {
     const V = Studio.view, vm = this.vm, ws = vm.workspace;
     if (this.view === V && this.edits === Studio.edits) return;
     this.view = V; this.edits = Studio.edits;
-    this.quietly(() => {
+    // (building: everything's in its place in the map already, what's joined too: nothing goes anywhere for that)
+    vm.building = true;
+    try { this.quietly(() => {
       const all = [];
       let come = false;
       for (const [id, v] of V) {
@@ -149,10 +154,14 @@ const RbxEdit = {
           all.push([q, null]);
           continue;
         }
-        const f = this.born(v);
-        if (q && !q.dead && q.cls === f.cls && !!q.body === !!f.body) this.like(q, f);
-        else { if (q) { this.ids.delete(q); q.destroy(); } q = f; this.here(id, q); come = true; }
-        this.kidsIn(q, Inst.kids(v), id, []);
+        const f = this.born(v), list = Inst.kids(v);
+        if (q && !q.dead && q.cls === f.cls && !!q.body === !!f.body) { this.like(q, f); this.kidsIn(q, list, id, []); if (q.body) this.hum(q, f); }
+        else {
+          if (q) { this.ids.delete(q); q.destroy(); }
+          q = f; this.here(id, q); come = true;
+          // (a Rig's made with all that's in it)
+          if (q.body) for (const o of list) { const c = q.kids.find(k => k.from && k.from.path[0] === o.i); if (c) this.index(c, o, id, []); } else this.kidsIn(q, list, id, []);
+        }
         all.push([q, sdParent(v)]);
       }
       // (what's new first in what it's in that's new, then the outermost in the game, whole: it's told of once)
@@ -169,8 +178,10 @@ const RbxEdit = {
       }
       for (const [q] of all) this.each(q, x => this.link(x));
       if (come || gone) for (const q of [...this.refs]) { if (q.dead) this.refs.delete(q); else this.link(q); }
+      // (a Rig's body: there, as its Motor6Ds hold it)
+      for (const [q] of all) if (q.body) { const v = q.own; vm.jolted.delete(q); q.bones = undefined; RbxMap.rebody(q, RbxMap.feet(v.x, v.y, v.z, v.yaw)); }
       if (all.length || gone) for (const q of this.at.values()) if (q.cls.name === 'Model' && !q.body) { RbxMap.pivotIn(q, q.own.o); q.wp = q.p.WorldPivot; }
-    });
+    }); } finally { vm.building = false; }
   },
   here(id, q) { this.at.set(id, q); this.ids.set(q, id); if (!q.cls.svc && !this.starter(q)) { q.rid = q.id = id; q.from = { id, path: [] }; } },
   /** f on q and on the objects in it (not on the map's other items in it) */
@@ -190,8 +201,8 @@ const RbxEdit = {
     q.own = v;
     return q;
   },
-  /** the properties of q that the map keeps (no other things: link) */
-  names(q) { return q.is('BasePart') ? RE_PART.filter(k => q.cls.m[k]) : RbxMap.S[q.cls.name] ? RbxMap.tab(q.cls.name).filter(e => !e.ref).map(e => e.n) : []; },
+  /** the properties of q that the map keeps (no other things: link). One of a Rig's body: not where it is (rbx_map.js rebody) */
+  names(q) { return q.is('BasePart') ? (this.std(q) ? RE_LIMB.slice(1) : RE_PART.filter(k => q.cls.m[k])) : RbxMap.S[q.cls.name] ? RbxMap.tab(q.cls.name).filter(e => !e.ref).map(e => e.n) : []; },
   /** one of them given its value: whoever's asked is told */
   one(q, k, b) {
     if (b === undefined || Rbx.same(q.get(q.cls.m[k]), b)) return;
@@ -200,15 +211,17 @@ const RbxEdit = {
   },
   /** q made as f is (the same class): what the map keeps of it */
   like(q, f) {
-    if (q.body) {
-      for (const [n] of RbxMap.BODY) { const a = q.find(n), b = f.find(n); if (a && b) for (const k of ['CFrame', 'Color']) this.one(a, k, b.val(k)); }
-      const a = q.kid('Humanoid'), b = f.kid('Humanoid');
-      if (a && b) for (const k of ['MaxHealth', 'Health', 'DisplayName']) this.one(a, k, b.val(k));
-    } else for (const k of this.names(q)) this.one(q, k, f.get(f.cls.m[k]));
+    if (!q.body) for (const k of this.names(q)) this.one(q, k, f.get(f.cls.m[k]));
     if (q.name !== f.name) { q.name = f.name; q.changed('Name'); }
     if (q.src !== f.src) { q.src = f.src; this.stale(q); q.changed('Source'); }
     q.scale = f.scale; q.auto = f.auto; q.own = f.own;
     this.marks(q, f);
+  },
+  /** a Rig's Humanoid, as f's: what the Rig itself has of it; its PrimaryPart */
+  hum(q, f) {
+    const a = q.kid('Humanoid'), b = f.kid('Humanoid'), r = q.kids.find(k => k.std === 'HumanoidRootPart') || null;
+    if (a && b) for (const k of ['MaxHealth', 'Health', 'DisplayName', 'RigType']) this.one(a, k, b.val(k));
+    if (q.p.PrimaryPart !== r) { q.p.PrimaryPart = r; q.changed('PrimaryPart'); }
   },
   /** Tags and Attributes, as f has them ({ tags, at }) */
   marks(q, f) {
@@ -234,10 +247,13 @@ const RbxEdit = {
       c = RbxMap.toInst(this.vm, o, id, { id, path });
       if (!c) continue;
       this.index(c, o, id, path);
+      if (q.body || q.std) this.back(c, path);
       if (q.top) c.move(q); else { c.parent = q; q.kids.push(c); }
     }
     for (const c of had.values()) c.destroy();
   },
+  /** one of a Rig's own things that's there again (Undo): it's that, with its own in it */
+  back(c, path) { const p = path.concat(c.rid); if (RbxMap.STD.has(p.join('/'))) { c.std = c.rid; for (const k of c.kids) this.back(k, p); } },
   /** object q is o in the map, at path in item id; so with what's in it */
   index(q, o, id, path) {
     q.rid = o.i; q.from = { id, path: path.concat(o.i) }; q.own = Object.assign({}, RbxMap.defs(o.c), o); this.raw.set(q, o);
@@ -276,11 +292,21 @@ const RbxEdit = {
     const h = was && this.home(was);
     if (h) this.homes.add(h);
   },
-  /** a thing that's an item of the map's where it's in the Workspace, a Model or a Folder there; one that such things can be in */
-  item(q) { const n = q.cls.name; return (q.is('BasePart') && !q.char) || (n === 'Camera' && !q.eye) || n === 'Model' || n === 'Folder'; },
-  holds(q) { return q.cls.name === 'Folder' || (q.cls.name === 'Model' && !q.body); },
-  /** a Rig's own: its body, its Humanoid (what the Rig itself is kept as) */
-  limb(q) { return !!q.char || (q.cls.name === 'Humanoid' && !!q.parent && !!q.parent.body); },
+  /** a thing that's an item of the map's where it's in the Workspace, a Model (a Rig's one) or a Folder there; one that such things can be in */
+  item(q) { const n = q.cls.name; return (q.is('BasePart') && !this.std(q)) || (n === 'Camera' && !q.eye) || n === 'Model' || n === 'Folder'; },
+  holds(q) { return q.cls.name === 'Folder' || q.cls.name === 'Model'; },
+  /** which of its Rig's own things q is, where it belongs in it: 'Head', 'Head/Neck' (instances.js RIG_BODY). '': none of them (a second Head isn't one) */
+  std(q) {
+    if (!q.std) return '';
+    for (let x = q; ; x = x.parent) { if (!x.std || !x.parent || x.parent.kids.find(k => k.std === x.std) !== x) return ''; if (x.parent.body) return RbxMap.stdPath(q); }
+  },
+  /** what v is called where q is kept: an item, its id; one of a Rig's body, its name (from outside that Rig 'k3f0a1/Head'); else its own id in what it's in */
+  refOf(q, v) {
+    const id = this.ids.get(v), s = id ? '' : this.std(v);
+    if (id || !s) return id || v.rid || '';
+    const m = RbxLib.bodyOf(v), r = this.ids.get(m);
+    return !s.includes('/') && this.home(q) === m ? s : r ? r + '/' + s : '';
+  },
   /** the item (or the service) that q is kept with: itself, or what it's in. null: it isn't in the game */
   home(q) {
     const up = [];
@@ -300,13 +326,13 @@ const RbxEdit = {
     const id = x && this.ids.get(x);
     return id && Studio.view.has(id) && (!path.length || Inst.find(Studio.view.get(id), path)) ? { id, path } : null;
   },
-  /** every item there is in the copy now, outermost first. One where no map can have it (a part in a part, or in a Rig): put beside that */
+  /** every item there is in the copy now, outermost first. One where no map can have it (a part in a part): put beside that */
   tree() {
     const out = [], odd = [], ws = this.vm.workspace;
-    const walk = q => { for (const c of q.kids) if (this.item(c)) { out.push(c); if (this.holds(c)) walk(c); else for (const d of c.kids) if (this.item(d)) odd.push([d, c]); } };
+    const walk = q => { for (const c of q.kids) { const it = this.item(c); if (it) out.push(c); if (it && this.holds(c)) walk(c); else if (it || c.std) for (const d of c.kids) if (this.item(d)) odd.push([d, c]); } };
     walk(ws);
     if (!odd.length) return out;
-    for (const [d, c] of odd) { this.no(d, `${this.full(d)}: a ${d.cls.name} can't be in a ${c.body ? 'Rig' : c.cls.name} in a map. It's beside it now.`); this.quietly(() => d.move(c.parent)); }
+    for (const [d, c] of odd) { this.no(d, `${this.full(d)}: a ${d.cls.name} can't be in a ${c.cls.name} in a map. It's beside it now.`); this.quietly(() => d.move(c.parent)); }
     return this.tree();
   },
   full(q) { return Luau.dec(q.full()); },
@@ -316,6 +342,7 @@ const RbxEdit = {
   push(apart) {
     if (!this.vm) return;
     this.look();
+    this.quietly(() => RbxLib.settleAll(this.vm));
     // (a Model's Scale and its pivot: nobody's told when they change)
     for (const q of this.at.values()) if (q.cls.name === 'Model' && !q.body && !q.dead && (sdR(q.scale || 1) !== (q.own.sc || 1) || q.p.WorldPivot !== q.wp)) this.mark(q, 'WorldPivot');
     if (this.ch.size || this.homes.size) this.write();
@@ -336,7 +363,7 @@ const RbxEdit = {
         const id = this.ids.get(q);
         if (id === undefined) {
           if (room-- <= 0) { over.push(q); continue; }
-          this.here(q.rid && !V.has(q.rid) && !this.at.has(q.rid) ? q.rid : sdNewId(), q);
+          this.here(q.rid && !V.has(q.rid) && !this.at.has(q.rid) && !this.stds.has(q.rid) ? q.rid : sdNewId(), q);
           fresh.add(q); set.add(q);
         } else if (this.pid(q) !== sdParent(V.get(id))) set.add(q);
       }
@@ -349,7 +376,7 @@ const RbxEdit = {
       if (!h) continue;
       if (!this.ids.has(h)) { if (o.parent === h) this.no(o, `${this.full(o)}: nothing can be kept in ${h.cls.name} in a map.`); continue; }
       homes.add(h);
-      if (this.raw.has(o) || this.limb(o)) this.odd(o, ks);
+      if (this.raw.has(o)) this.odd(o, ks);
     }
     for (const h of homes) if (this.ids.has(h)) set.add(h);
     // (every new thing its id first: then what goes by another knows it)
@@ -358,6 +385,7 @@ const RbxEdit = {
     for (const q of set) {
       const id = this.ids.get(q), old = V.get(id), v = this.value(q, fresh.has(q) ? null : old, ch.get(q) || RE_NONE, homes.has(q) || fresh.has(q));
       if (fresh.has(q)) this.odd(q);
+      if (q.body) { this.seen.delete(id); this.view = null; }          // (it stays upright, and keeps its HumanoidRootPart, whatever a command did: looked at again, pull)
       if (v && JSON.stringify(v) !== JSON.stringify(old)) val.push([id, v, q]);
     }
     this.was = null;
@@ -378,14 +406,15 @@ const RbxEdit = {
       const by = new Map();
       for (const c of q.kids) if (!this.ids.has(c)) by.set(c.rid, c);
       for (const o of Inst.kids(v)) { const c = by.get(o.i); if (c) this.index(c, o, id, []); }
+      if (q.body) this.seen.delete(id);
     }
   },
   /** the id of the Model or the Folder item q is in (null: the Workspace) */
   pid(q) { return q.parent && q.parent !== this.vm.workspace ? this.ids.get(q.parent) || null : null; },
-  /** what's in q that's new: an id each, none twice in one thing */
+  /** what's in q that's new: an id each, none twice in one thing (a Rig's own: their names, and nobody else those) */
   mint(q) {
     const had = new Set();
-    for (const c of q.kids) { if (this.ids.has(c) || this.limb(c) || c.eye) continue; if (!c.rid || had.has(c.rid)) c.rid = sdNewId(); had.add(c.rid); this.mint(c); }
+    for (const c of q.kids) { if (this.ids.has(c) || c.eye) continue; if (this.std(c)) c.rid = c.std; else if (!c.rid || had.has(c.rid) || this.stds.has(c.rid)) c.rid = sdNewId(); had.add(c.rid); this.mint(c); }
   },
 
   // ---------------------------------------------------------------- a thing as the map keeps it
@@ -400,8 +429,7 @@ const RbxEdit = {
       return INST_K.svc(n, true);
     }
     const p = this.pid(q);
-    if (this.holds(q)) return this.group(q, v, has, kids, p);
-    return q.body ? this.rig(q, v, kids, p) : this.part(q, v, has, kids, p);
+    return q.body ? this.rig(q, v, kids, p) : this.holds(q) ? this.group(q, v, has, kids, p) : this.part(q, v, has, kids, p);
   },
   part(q, v, has, kids, p) {
     const cam = q.cls.name === 'Camera', n = v ? v.slice() : [], pr = v ? Object.assign({}, sdProps(v)) : cam ? { cn: 'Camera', cs: 0 } : {}, r = x => Math.round(x * 1e4) / 1e4;
@@ -446,24 +474,29 @@ const RbxEdit = {
     if (k && k.length) n.k = k;
     return has('@tags', '@attrs') ? this.own(q, n) : instMarks(v, n);
   },
-  /** a Rig: where its HumanoidRootPart is, its Humanoid's Health and DisplayName, its three colours */
+  /** a Rig: where its HumanoidRootPart is, its Humanoid's Health and DisplayName, and what of its body isn't as it's made, or was put in it (instances.js
+      INST_K.rig). Its own keep their names, and their size; its HumanoidRootPart and its Humanoid stay */
   rig(q, v, kids, p) {
-    const o = v || q.own, n = { rg: o.rg, x: o.x, y: o.y, z: o.z, yaw: o.yaw }, root = q.find('HumanoidRootPart'), h = q.kid('Humanoid'), r = x => Math.round(x * 1e4) / 1e4, D = SD_RIGS[o.rg];
-    if (root) { const f = RbxMap.feetOf('HumanoidRootPart', root.val('CFrame')), k = (a, b) => (Math.abs(a - b) < 1e-3 ? b : r(a)); n.x = k(f.x, o.x); n.y = k(f.y, o.y); n.z = k(f.z, o.z); if (f.yaw !== null) n.yaw = Math.abs(Math.sin((f.yaw - o.yaw) / 2)) < 1e-3 ? o.yaw : r(f.yaw); }
+    const o = v || q.own, n = Object.assign({}, o), root = q.kids.find(k => this.std(k) === 'HumanoidRootPart'), h = q.kids.find(k => this.std(k) === 'Humanoid'), r = x => Math.round(x * 1e4) / 1e4, D = SD_RIGS[o.rg];
+    if (root) { const f = RbxMap.feetOf(root, root.val('CFrame')), k = (a, b) => (Math.abs(a - b) < 1e-3 ? b : r(a)); n.x = k(f.x, o.x); n.y = k(f.y, o.y); n.z = k(f.z, o.z); if (f.yaw !== null) n.yaw = Math.abs(Math.sin((f.yaw - o.yaw) / 2)) < 1e-3 ? o.yaw : r(f.yaw); }
     n.n = this.name(q, D.n);
     if (h) {
       const hp = x => (x === Infinity ? 'inf' : Math.round(x * 100) / 100), m = hp(h.val('MaxHealth')), a = hp(h.val('Health')), dn = Luau.dec(h.val('DisplayName')).slice(0, 32);
-      if (dn) n.dn = dn;
+      if (dn) n.dn = dn; else delete n.dn;
       if (m !== D.mhp || o.mhp !== undefined) n.mhp = m;
       if (a !== m || o.hp !== undefined) n.hp = a;
-    } else for (const k of ['dn', 'mhp', 'hp']) if (o[k] !== undefined) n[k] = o[k];
-    const col = k => { const b = q.find(k); return b ? RbxT.toHex(b.val('Color')) : null; }, was = o.c || D.c, c = [col('Head') || was[0], col('Torso') || was[1], col('Left Leg') || was[2]];
-    if (o.c || c.some((x, i) => x !== D.c[i])) n.c = c;
-    if (o.rs !== undefined) n.rs = o.rs;
-    if (p) n.p = p;
-    const k = kids ? instPackList(this.list(q, 'grp'), 'grp') : v.k;
-    if (k && k.length) n.k = k;
-    return this.own(q, n);
+    }
+    if (p) n.p = p; else delete n.p;
+    this.own(q, n);
+    if (q.scale && q.scale !== 1) { this.no(null, `${this.full(q)}: a Rig is as big as it is in a map.`); q.scale = 1; }
+    if (root && q.p.PrimaryPart !== root) { this.no(null, `${this.full(q)}: a Rig's PrimaryPart is its HumanoidRootPart in a map.`); this.quietly(() => { q.p.PrimaryPart = root; q.changed('PrimaryPart'); }); }
+    if (!kids) return n;
+    if (!root || !h) this.no(null, `${this.full(q)}: a Rig needs its HumanoidRootPart and its Humanoid: it has them still in the map.`);
+    for (const c of q.all()) {
+      const s = c.std && RbxMap.STD.get(this.std(c));
+      if (s && c.name !== Luau.enc(s.n)) { this.no(null, `${this.full(q)}: what a Rig's made of keeps its names in a map: "${Luau.dec(c.name)}" is "${s.n}" again.`); this.quietly(() => { c.name = Luau.enc(s.n); c.changed('Name'); }); }
+    }
+    return INST_K.rig(n, this.list(q, 'grp'));
   },
   /** an item's Name as a map keeps it: 32 letters at most, no spaces at its ends */
   name(q, d) {
@@ -483,40 +516,45 @@ const RbxEdit = {
   /** the objects in q (not the map's items), as they're kept in `inside` (instances.js's in) */
   list(q, inside) {
     const l = [];
-    for (const c of q.kids) { if (this.ids.has(c) || this.limb(c) || c.eye) continue; const o = this.obj(c, inside); if (o) l.push(o); }
+    for (const c of q.kids) { if (this.ids.has(c) || c.eye) continue; const o = this.obj(c, inside); if (o) l.push(o); }
     if (l.length > INST_MAX) { this.no(null, `${this.full(q)} is full: ${INST_MAX} objects in one thing at most. ${l.length - INST_MAX} aren't kept in the map.`); l.length = INST_MAX; }
     return l;
   },
   obj(q, inside) {
-    const c = RbxMap.kindOf(q), S = INST_SCHEMA[c], what = q.body ? 'Rig' : q.cls.name;
-    if (!S || q.body || !S.in.includes(inside)) {
+    const c = RbxMap.kindOf(q), S = INST_SCHEMA[c], what = q.body ? 'Rig' : q.cls.name, s = this.std(q);
+    if (!S || q.body || !(s || S.in.includes(inside))) {
       this.no(q, `${this.full(q)}: a ${what} ${!S || (q.body && inside !== 'grp') ? 'can\'t be kept in a map' + (q.body ? ' but in the Workspace' : '') : `can't be kept in ${q.parent.is('BasePart') ? 'a part' : /^Starter|^Server|^Replicated|Service$|^Workspace$|^Lighting$/.test(q.parent.cls.name) ? q.parent.cls.name : 'a ' + q.parent.cls.name} in a map`}.`);
       return null;
     }
-    const was = this.raw.get(q);
+    const was = this.raw.get(q), ks = this.was.get(q) || RE_NONE;
     let r;
-    if (was && !this.was.has(q) && c !== 'Model') r = Object.assign({}, was);
+    if (was && !this.was.has(q) && c !== 'Model') { r = Object.assign({}, was); if (this.refs.has(q)) for (const e of RbxMap.tab(c)) { const v = e.ref && q.p[e.n]; if (v && !v.dead && v.top) r[e.ref] = this.refOf(q, v); } }
     else {
       r = RbxMap.toRaw(q, false);
       if (r.n === c) delete r.n;
       delete r.tags; delete r.attrs;
       this.own(q, r);
       if (INST_SCRIPTS.includes(c)) { r.src = q.src || ''; if (r.src.length > RE_SRC) { r.src = r.src.slice(0, RE_SRC); this.no(null, `${this.full(q)}: a script in a map is ${RE_SRC} letters at most. The rest of it isn't kept.`); } }
-      for (const e of RbxMap.tab(c)) if (e.ref) { const v = q.p[e.n]; r[e.ref] = v && !v.dead && v.top ? this.ids.get(v) || v.rid || '' : ''; }
+      // (what it goes by isn't there now, and nobody's changed that: it's still what it goes by)
+      for (const e of RbxMap.tab(c)) if (e.ref) { const v = q.p[e.n]; r[e.ref] = v && !v.dead && v.top ? this.refOf(q, v) : (was && !ks.has(e.n) && was[e.ref]) || ''; }
       if (c === 'Model') { const w = q.p.WorldPivot; r.sc = q.scale || 1; r.ori = w && !r.pp ? RbxMap.degOf(w) : [0, 0, 0]; }
       if (r.px) this.no(q, `${this.full(q)}: a BillboardGui's Size is in studs in a map (its Scale); its Offset, ${r.px.join(', ')}, isn't kept.`);
       if (!was) this.odd(q);
     }
     r.i = q.rid; delete r.k;
+    // (one of a Rig's body: where it is, the Rig is; and what its Body Colors say, its parts are)
+    if (s && c === 'Part') for (const k of ['pos', 'ori', 'sz', 'shp']) delete r[k];
+    if (s && c === 'BodyColors') for (const k of Object.keys(RIG_SKINS)) delete r[k];
     const k = this.list(q, c);
     if (k.length) r.k = k;
     return r;
   },
   /** what's been set on q that a map doesn't keep, said once each (ks: which; none: all that's not as a new one's) */
   odd(q, ks) {
-    const mine = this.limb(q) ? (q.char ? ['CFrame', 'Color'] : [...RE_HUM]) : q.is('BasePart') ? RE_PART : RbxMap.S[q.cls.name] ? RbxMap.tab(q.cls.name).map(e => e.n) : [];
+    const s = this.std(q), limb = !!s && q.is('BasePart'), mine = q.is('BasePart') ? RE_PART : (RbxMap.S[q.cls.name] ? RbxMap.tab(q.cls.name).map(e => e.n) : []).concat(s === 'Humanoid' ? RE_HUM : []);
     for (const k of ks || Object.keys(q.p)) {
       const m = q.cls.m[k];
+      if (limb && ks && (k === 'Size' || k === 'Shape')) { this.no(q, `${this.full(q)}: what a Rig's made of is as big as it is in a map.`); continue; }
       if (k[0] === '@' || RE_KEPT.has(k) || mine.includes(k) || !m || m.k !== 'p' || (!ks && Rbx.same(q.get(m), m.d))) continue;
       const n = `${q.cls.name}.${k}`;
       if (!this.toldP.has(n)) { this.toldP.add(n); this.no(null, `${n} isn't kept in a map: a Script can set it as the game starts.`); }

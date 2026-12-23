@@ -1315,6 +1315,7 @@ class Agent {
         this.rig.joints.Head.quaternion.premultiply(_q1);
       }
     }
+    if (this.bend) Assets.bendRig(this.rig, this.bend);          // (a Motor6D of theirs that a script, or the Map Studio, has changed: rbx_game.js, rigs.js)
     if (this.flash) {
       this.flash.visible = this.muzzleT > 0;
       if (this.flash.visible) flashLook(this.flash);

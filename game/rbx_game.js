@@ -52,7 +52,7 @@ const RG_ABS = new Set(['AbsolutePosition', 'AbsoluteSize', 'AbsoluteContentSize
 const RG_SAID = { Shown: 'PromptShown', Hidden: 'PromptHidden', HoldBegan: 'PromptButtonHoldBegan', HoldEnded: 'PromptButtonHoldEnded', Triggered: 'Triggered', Ended: 'TriggerEnded' };
 /** the sounds a Sound can play: the game's own, by the names its SoundId has in the Map Studio */
 const SOUND_IDS = new Set(INST_SCHEMA.Sound.p.find(x => x[0] === 'sid')[2].filter(x => x !== 'none'));
-const _rbxV = new THREE.Vector3();
+const _rbxV = new THREE.Vector3(), _rbxQ = new THREE.Quaternion();
 
 const RbxGame = {
   on: false, ready: false, want: null, due: null,
@@ -102,6 +102,7 @@ const RbxGame = {
     this.def = def; this.on = true; this.bs = new Map(); this.byRaw = new WeakMap(); this.rids = 0; this.nth = 0;
     this.comes = []; this.goes = []; this.clicks = new Set(); this.vfs = new Set(); this.adorned = new Map(); this.carried = new Map(); this.carryDue = new Set(); this.voices = new Map(); this.sizeL = new Map(); this.noSound = new Set();
     this.heard = new Set(); this.aim = null; this.fov = null; this.ownCam = false; this.guiDue = true; this.litDue = false; this.litAt = 0; this.broken = 0; this.pg = null; this.ptr = null; this.vps = ''; this.insetT = 0;
+    this.bends = new Set(); this.dyes = new Set(); this.twists = new Set();          // (bodies whose joints, whose looks have been changed; Motor6Ds with a Transform of a script's)
     this.mail = []; this.mailT = 0; this.zT = 0; this.zOff = null; this.slides = new Map(); this.loose = new Set(); this.looseT = 0; this.owner = false; this.clock = 0; this.there = !far; this.rigTo = new Map();
     const sv = this.sv = far ? null : new Rbx.VM({ side: 'server', studio, out: say('Server'), host: this.host(false) });
     const cv = this.cv = new Rbx.VM({ side: 'client', studio, out: say('Client'), host: this.host(true) });
@@ -109,12 +110,16 @@ const RbxGame = {
     const mine = RbxMap.build(cv, D).rigs;
     this.rigM = far ? mine : RbxMap.build(sv, D).rigs;
     Live.start(cv, q => this.raws(q));
+    Live.limb = q => this.limb(q);
+    // (what's on somebody: gone with their body while that's a ragdoll; what they wear, with their body in their own eyes)
+    Live.unseen = (q, on) => { const m = on.char, a = m && m.ag && m.ag.a; return !!a && !a.rig.root.visible && (!a.alive || q.within(m)); };
     this.follow(cv); if (sv) this.bodies(sv); this.bodies(cv);
-    // (what the map has of those already)
+    // (what the map has of those already. Its Attachments in no part: theirs to draw from here on)
+    Inst.dropLoose();
     cv.game.each(q => {
       if (q.cls.name === 'ClickDetector') { if (q.top === cv.workspace) this.clicks.add(q); }
       else if (q.is('LayerCollector') && q.p.Adornee) this.adorn(q);
-      else if (q.char && q.top === cv.workspace && q.kids.some(k => this.drawn(k))) this.carryDue.add(q);
+      else if (q.char ? q.top === cv.workspace && q.kids.some(k => this.drawn(k) && !this.bare(k)) : this.floats(q)) this.carryDue.add(q);
     });
     const sn = this.sn = far ? null : new RbxNet.Server(sv, (p, l) => this.cn.got(l), true);
     const cn = this.cn = new RbxNet.Client(cv, far ? m => { this.mail.push(m); } : m => sn.got(this.me, m), !far, { me: o => this.mine(o), char: (p, m) => { if (p === cv.me) cv.myChar = m; if (!far) this.link(); },
@@ -270,11 +275,11 @@ const RbxGame = {
     this.on = false; this.n = 0; this.owner = false; this.rigTo = new Map();
     for (const v of this.voices.values()) if (v.h) v.h.stop();
     for (const [a, b] of this.bs) {
-      a.ws = a.jp = undefined; a.belt = a.goal = null; a.held = a.led = a.lead = false;
-      if (b.made) this.rigGone(a); else if (b.dyed && a === G.player) { a.colors = Avatar.of(Settings.data); Assets.colorRig(a.rig, a.colors); VM.setColors(a.colors); }
+      a.ws = a.jp = undefined; a.belt = a.goal = null; a.held = a.led = a.lead = a.noTurn = a.headless = false;
+      if (b.made) this.rigGone(a); else this.undress(b);
     }
     for (const c of this.carried.values()) { Inst.drop(c.q); if (c.grp.parent) c.grp.parent.remove(c.grp); }
-    Inst.hear = null; Inst.shown = Inst.fired = null; Guis.emit = null; Guis.hand = false;
+    Inst.hear = null; Guis.emit = null; Guis.hand = false;
     Live.clear();
     if (this.acts) this.acts.innerHTML = '';
     // (a FieldOfView of a script's: gone with it. In the Studio nobody else would put it back)
@@ -298,13 +303,16 @@ const RbxGame = {
     if (!this.on || !this.there) return;
     try {
       const { sv, cv, sn, far } = this;
+      this.G0 = G.frame;
+      this.untwist();
       if (far) { this.lead(); this.crowd(); } else this.people();
-      Live.sync(far ? q => { if (this.owner) this.loose.add(q); return null; } : q => (q.id !== null ? sn.get(q.id) : null));
+      Live.sync(far ? (q, on) => { if (this.owner && !on) this.loose.add(q); return null; } : q => (q.id !== null ? sn.get(q.id) : null));
       for (const c of this.carried.values()) this.ride(c);
       this.eye(); this.hover(); this.moves(); this.sizes();
       if (far) this.glide(); else { sv.step(dt); sn.flush(); this.link(); }
       cv.step(dt); cv.render(dt);
       // what they've made of it
+      this.dress();
       Live.settle();
       this.carry();
       this.screens();
@@ -344,7 +352,11 @@ const RbxGame = {
         return undefined;
       },
       kick: (p, why) => this.kick(p, why), spawn: () => this.respawn(),
-      move: (m, part, c) => { if (!this.far || (m.ag && m.ag.a === G.player)) this.move(m, part, c); },
+      move: (m, part, c) => (!this.far || (m.ag && m.ag.a === G.player) ? this.move(m, part, c) : false),
+      joints: m => { const b = m.ag; if (!b) return; b.key = ''; if (m === (b.c || b.s)) { this.bends.add(b); this.dyes.add(b); } },
+      // (a body's part that nothing holds any more: a part by itself from here on, so it falls; or it's been put back on)
+      loosed: q => { if (!mine) return; if (!q.char) Live.flag(q, LV_FORM); else if (q.lv) { const l = new Set(); Live.take(q, l); for (const p of l) Live.flag(p, LV_FORM); } this.carryDue.add(q); },
+      pose: w => { const q = w.parent, b = q && q.char && q.char.ag; return b ? this.pose(b, q.std) : null; },
       walk: (h, p, part, dir) => { const b = bodyOf(h.parent); if (b && (!this.far || b.a === G.player)) b.a.goal = p ? { h, p, part, t: 0 } : dir.len() > 0.01 ? { h, dir } : null; },
       speed: (o, k) => {
         const lin = k === 'AssemblyLinearVelocity', b = o.char && bodyOf(o.char);
@@ -366,7 +378,7 @@ const RbxGame = {
       binds: l => { if (mine) this.buttons(l); },
       abs: (o, k) => (mine ? this.abs(o, k) : undefined),
       focus: (o, on, sent) => this.focus(o, on, sent),
-      hold: (o, on) => { if (Inst.cur && o.raw && Inst.cur.k === o.raw) Inst.tap = on; },
+      hold: (o, on) => { if (o.raw) Inst.ask(o.raw, on); },
       core: (n, v) => this.core(n, v),
       now: () => Date.now() + this.clock
     };
@@ -404,7 +416,7 @@ const RbxGame = {
   /** what a world's scripts do with bodies: one put in the Workspace (a Rig copied), one taken out, Jump */
   bodies(vm) {
     vm.hooks.push({
-      set: (o, k) => { if (k === 'Jump' && o.is('Humanoid') && o.p.Jump) { o.p.Jump = false; const b = o.parent && o.parent.ag; if (b && b.a.alive && (!this.far || b.a === G.player)) { b.a.frozen = false; b.a.jump(true); } } },
+      set: (o, k) => { if (k === 'Transform' && o.std) this.twists.add(o); if (k === 'Jump' && o.is('Humanoid') && o.p.Jump) { o.p.Jump = false; const b = o.parent && o.parent.ag; if (b && b.a.alive && (!this.far || b.a === G.player)) { b.a.frozen = false; b.a.jump(true); } } },
       top: (o, was, now) => { if (!o.body) return; if (now === vm.workspace) { if (!o.ag && (vm === this.sv || this.far || o.id === null)) this.comes.push(o); } else if (was === vm.workspace && o.ag) this.goes.push(o); }
     });
   },
@@ -443,7 +455,7 @@ const RbxGame = {
       const np = id === Net.id ? null : Net.players.get(id), a = id === Net.id ? (this.see ? null : G.player) : np && np.agent;
       if (!a || a.netHidden || !G.agents.includes(a)) continue;
       const was = this.bs.get(a);
-      if (!was || was.c !== m) { if (was) was.c.ag = null; this.join(a, m); }
+      if (!was || was.c !== m) { if (was) { was.c.ag = null; this.undress(was); } this.join(a, m); }
       this.tell(this.bs.get(a));
     }
     for (const a of Rigs.list) {
@@ -457,6 +469,7 @@ const RbxGame = {
     const h = m.kid('Humanoid'), b = { a, s: null, c: m, hs: null, hc: h, life: a.lives, hp: h ? h.val('Health') : 0, mhp: h ? h.val('MaxHealth') : 0, st: 'Running', stT: 0, spd: 0, key: '' };
     m.ag = b;
     this.bs.set(a, b);
+    this.bends.add(b); this.dyes.add(b);
     if (a === G.player) { this.cv.myChar = m; a.goal = null; a.held = false; }
     // (a Rig is as healthy as the server says)
     if (a.mapRig && h) { a.led = true; a.maxHp = a.rigMax = b.mhp; this.rigHp(b, b.hp); }
@@ -477,6 +490,7 @@ const RbxGame = {
       const c = this.cn.get(b.s.id);
       if (!c) continue;
       b.c = c; b.hc = c.kid('Humanoid'); c.ag = b; b.key = '';
+      this.bends.add(b); this.dyes.add(b);
       if (b.a === G.player) this.cv.myChar = c;
       this.stand(b);
     }
@@ -491,6 +505,7 @@ const RbxGame = {
   born(a, was) {
     const sv = this.sv, hp = a.alive ? a.hp : 0;
     if (was && a.mapRig) { was.life = a.lives; return was; }
+    if (was) this.undress(was);
     let m = a.rigI !== undefined && this.rigM[a.rigI];
     if (a.rigI !== undefined && (!m || m.dead || m.top !== sv.workspace)) return null;
     const at = RbxMap.feet(a.pos.x, a.pos.y, a.pos.z, a.bodyYaw), b = { a, s: null, c: null, hs: null, hc: null, life: a.lives, hp, mhp: a.maxHp, st: 'Running', stT: 0, spd: 0, key: '' };
@@ -508,17 +523,18 @@ const RbxGame = {
   },
   /** a Rig's Model a script has copied into the Workspace: somebody standing there, who walks where it's told and stays down once it's down */
   rigOf(m) {
-    const h = m.kid('Humanoid'), r = m.find('HumanoidRootPart'), col = (n, d) => { const p = m.find(n); return p ? RbxT.toHex(p.val('Color')) : d; };
+    const h = m.kid('Humanoid'), r = m.kids.find(q => q.std === RbxMap.ROOT && q.char === m);
     // (none in a match: its sides and its count are its own)
     if (!h || !r || G.state === 'match' || G.state === 'spec') return;
-    const f = RbxMap.feetOf('HumanoidRootPart', RbxLib.cfOf(r)), dn = Luau.dec(h.val('DisplayName')) || Luau.dec(m.name);
-    const a = new Agent({ name: dn.slice(0, 32), team: 'dummy', kind: 'dummy', unarmed: true, colors: { skin: col('Head', '#a3a2a5'), shirt: col('Torso', '#a3a2a5'), pants: col('Left Leg', '#a3a2a5') } });
+    const f = RbxMap.feetOf(r, RbxLib.cfOf(r)), dn = Luau.dec(h.val('DisplayName')) || Luau.dec(m.name), L = RbxMap.lookOf(m);
+    const a = new Agent({ name: dn.slice(0, 32), team: 'dummy', kind: 'dummy', unarmed: true, colors: { skin: L.skin, shirt: L.shirt, pants: L.pants, limbs: L.limbs, tr: L.tr, faceT: L.face } });
     a.rigKind = 'n'; a.mapRig = true; a.home = { x: f.x, y: f.y, z: f.z, yaw: f.yaw }; a.rigMax = h.val('MaxHealth'); a.rigHp = h.val('Health'); a.rigRs = 0;
     Rigs.up(a); Rigs.list.push(a); G.agents.push(a);
     if (this.far && m.id !== null) a.led = true;          // (the server's: up again when it says)
     const s = !this.far && m.vm === this.sv, b = { a, s: s ? m : null, c: s ? null : m, hs: s ? h : null, hc: s ? null : h, life: a.lives, hp: a.hp, mhp: a.maxHp, st: 'Running', stT: 0, spd: 0, key: '', made: true };
     m.ag = b;
     this.bs.set(a, b);
+    this.bends.add(b);
   },
   /** the game's word on b, told to both worlds: how healthy, where, what it's doing */
   tell(b) {
@@ -547,10 +563,11 @@ const RbxGame = {
   /** a script puts a body somewhere (its HumanoidRootPart's CFrame, PivotTo, MoveTo...): it's there at once, standing */
   move(m, part, c) {
     const b = m.ag;
-    if (!b || !b.a.alive) return;
-    this.put(b.a, RbxMap.feetOf(Luau.dec(part.name), c));
+    if (!b || !b.a.alive) return false;
+    this.put(b.a, RbxMap.feetOf(part, c));
     b.key = '';
     this.stand(b);
+    return true;
   },
   /** a's feet there (units), facing that way (yaw null: as it was) */
   put(a, f) {
@@ -570,6 +587,70 @@ const RbxGame = {
     a.jp = clamp(h.val('UseJumpPower') ? n(h.val('JumpPower')) / 50 : Math.sqrt(Math.max(0, n(h.val('JumpHeight'))) / 7.2 * g), 0, 20);
     a.held = !!((r && r.val('Anchored')) || (r2 && r2.val('Anchored')));
     a.belt = Live.belts.size && a.grounded ? Live.belt(a.pos.x, a.pos.y, a.pos.z) : null;
+    // (a Rig: it turns the way it walks, unless it's told not to; what's shown over it)
+    if (a.mapRig) { a.noTurn = !h.val('AutoRotate'); a.tagOff = h.val('DisplayDistanceType').name === 'None'; a.tagBar = { AlwaysOn: 'on', AlwaysOff: 'off' }[h.val('HealthDisplayType').name] || 'd'; }
+  },
+
+  // ---------------------------------------------------------------- a body's parts and joints (their ask, 2026-12-23: Motor6Ds, as Roblox's characters)
+  /** what a script last turned a player's joint by (Motor6D.Transform) was for a frame, as on Roblox: what they're playing goes over it. (A Rig
+      plays nothing a script knows of: there it stays) */
+  untwist() {
+    for (const w of this.twists) { const m = RbxLib.bodyOf(w), b = m && m.ag; if (b && !b.a.mapRig && w.p.Transform) { w.p.Transform = null; RbxLib.jolt(m); } }
+    this.twists.clear();
+  },
+  /** what's been done to bodies since the last frame, on them */
+  dress() {
+    for (const vm of [this.sv, this.cv]) if (vm && vm.jolted.size) RbxLib.settleAll(vm);
+    for (const b of this.bends) this.bend(b);
+    for (const b of this.dyes) this.relook(b);
+    this.bends.clear(); this.dyes.clear();
+  },
+  /** b's body drawn as its joints hold it (assets.js bendRig) */
+  bend(b) {
+    const m = b.c || b.s, v = c => [[c.x / 2, c.y / 2, c.z / 2], c.quat()], l = [];
+    if (!m || m.dead) return;
+    for (const [n, j] of RbxMap.bones(m).turned) l.push([n, v(j.w ? j.c0.mul(RbxT.ofXYZ(0, 0, j.w)) : j.c0), v(j.c1), j.t ? v(j.t) : null]);
+    b.a.bend = l.length ? Assets.bends(l) : null;
+    b.a.headless = !RbxLib.headOn(b.s && !b.s.dead ? b.s : m);
+  },
+  /** and in its parts' colours, less those that aren't seen or aren't there. What no script has changed stays as the game has it: their own look */
+  relook(b) {
+    const m = b.c || b.s, a = b.a;
+    if (!m || m.dead) return;
+    const L = RbxMap.lookOf(m), C = m.cols || [], was = a.colors, own = b.dye && was === b.dye ? b.base : was;
+    let n = own;
+    if (!RbxMap.plain(m, L)) { n = Object.assign({}, own, { limbs: L.limbs, tr: L.tr, faceT: L.face }); ['skin', 'shirt', 'pants'].forEach((k, i) => { if (L[k] !== C[i]) n[k] = L[k]; }); }
+    else if (own.limbs || own.tr || own.faceT) n = Object.assign({}, own, { limbs: null, tr: null, faceT: 0 });
+    b.base = own; b.dye = n === own ? null : n;
+    b.ghost = !!L.tr && RbxMap.LIMBS.every(k => k === RbxMap.ROOT || L.tr[k] >= 1);          // (all of it: what's in its hands too)
+    if (n === was) return;
+    a.colors = n;
+    this.recolour(a);
+  },
+  recolour(a) { Assets.colorRig(a.rig, a.colors); if (a === G.player) VM.setColors(a.colors); else if (VM.rig && VM.of(a)) Assets.colorRig(VM.rig, a.colors); },
+  /** its body is another one, or the scripts have stopped: theirs again, as the game has it */
+  undress(b) {
+    const a = b.a;
+    this.bends.delete(b); this.dyes.delete(b);
+    if (!a.mapRig) a.bend = null;
+    b.ghost = false;
+    if (b.dye && a.colors === b.dye) { a.colors = b.base; this.recolour(a); }
+    b.dye = b.base = null;
+  },
+  /** where part q of a body is drawn now, in what it's doing (to scripts it stands: its CFrame); null: as it stands */
+  limb(q) {
+    const b = q.char && q.char.ag, J = b && b.a.alive ? b.a.rig.joints[q.std] : null;
+    if (!J) return null;
+    if (b.limbT !== G.frame) { b.limbT = G.frame; b.a.rig.root.updateMatrixWorld(true); }
+    const M = RbxMap.MID[q.std], p = _rbxV.set(M[0], M[1], M[2]).applyMatrix4(J.matrixWorld), r = _rbxQ.setFromRotationMatrix(J.matrixWorld);
+    return RbxT.ofQuat(p.x * 2, p.y * 2, p.z * 2, r.x, r.y, r.z, r.w);
+  },
+  /** what b's playing turns its part n by: the Transform of its Motor6D */
+  pose(b, n) {
+    const rig = b.a.rig, J = rig.joints[n], i = rig.jointIndex[n] * 3, R = rig.rest;
+    if (!J) return null;
+    const w = b.a.bend && b.a.bend.some(x => x.n === n) && rig.posed && rig.posed[n], p = w ? w.p : _rbxV.set(J.position.x - R[i], J.position.y - R[i + 1], J.position.z - R[i + 2]), r = w ? w.q : J.quaternion;
+    return RbxT.ofQuat(p.x * 2, p.y * 2, p.z * 2, r.x, r.y, r.z, r.w);
   },
   /** an Agent told to go somewhere (Humanoid:MoveTo, Move): the way it wants to go now (character.js update, rigs.js). true: it's going */
   steer(a, dt) {
@@ -580,7 +661,7 @@ const RbxGame = {
     if (!w) { a.goal = null; a.wish.set(0, 0, 0); return false; }
     if (Math.hypot(w.x, w.z) < 0.01) return false;
     a.wish.set(w.x, 0, w.z);
-    if (!a.isPlayer) a.yaw = a.bodyYaw = lerpAngle(a.bodyYaw, Math.atan2(-w.x, -w.z), Math.min(1, dt * 10));
+    if (!a.isPlayer && !a.noTurn) a.yaw = a.bodyYaw = lerpAngle(a.bodyYaw, Math.atan2(-w.x, -w.z), Math.min(1, dt * 10));
     return true;
   },
 
@@ -604,24 +685,45 @@ const RbxGame = {
     return r;
   },
   /** what's in it that's drawn: in a GUI everything but scripts and values, its ViewportFrames' parts, Models and Folders too */
-  kidsRaw(q) { return q.kids.filter(k => this.drawn(k) || (!q.is('Attachment') && ((k.is('PVInstance') || k.cls.name === 'Folder') && RbxMap.kindOf(k)))).map(k => this.rawOf(k)).filter(Boolean); },
-  /** what's drawn on part p: what's in it, and the GUIs whose Adornee it is */
+  kidsRaw(q) { const at = q.is('Attachment'); return q.kids.filter(k => (this.drawn(k) && !(at && this.adorned.has(k))) || (!at && ((k.is('PVInstance') || k.cls.name === 'Folder') && RbxMap.kindOf(k)))).map(k => this.rawOf(k)).filter(Boolean); },
+  /** what's drawn on p (hostPart's): what's in it (in its scripts and Folders, the Attachments: they go by it too), and the GUIs whose
+      Adornee is it or an Attachment on it: those are there */
   raws(p) {
-    const l = [];
-    for (const k of p.kids) if (this.drawn(k) && !(k.is('LayerCollector') && this.adorned.has(k) && this.adorned.get(k) !== p) && !(p.char && k.is('Decal'))) l.push(this.rawOf(k));
-    for (const [g, q] of this.adorned) if (q === p && g.parent !== p && !g.dead) l.push(this.rawOf(g));
+    const l = [], part = p.is('BasePart'), at = g => (g.p.Adornee && g.p.Adornee.is('Attachment') ? g.p.Adornee : null);
+    const own = (q, deep) => { for (const k of q.kids) { if (this.drawn(k)) { if ((!deep || k.is('Attachment')) && !this.bare(k) && !(k.is('LayerCollector') && this.adorned.has(k) && (this.adorned.get(k) !== p || at(k)))) l.push(this.rawOf(k)); } else if (k.kids.length && !k.is('PVInstance')) own(k, true); } };
+    if (part) own(p); else l.push(this.rawOf(p));
+    for (const [g, q] of this.adorned) {
+      if (q !== p || g.dead || (g.parent === p && !at(g))) continue;
+      const a = at(g), f = a && (part ? RbxLib.cfOf(p) : RbxLib.attBase(p)).inv().mul(RbxLib.attW(a));
+      l.push(a ? { i: 'at', c: 'Attachment', pos: RbxMap.posOf(f), ori: RbxMap.degOf(f), vis: false, k: [this.rawOf(g)] } : this.rawOf(g));
+    }
     return l;
   },
+  /** an Attachment with nothing to show (a body has fifty): not Visible, nothing drawn in it; a body's own face (that's the game's, till it has a picture) */
+  bare(q) { return q.is('Attachment') ? !q.val('Visible') && !q.kids.some(k => this.drawn(k) && !this.bare(k)) : q.std === 'face' && !q.val('Texture'); },
+  /** the Model q is in, the nearest (not the Workspace); null: none */
+  modelOf(q) { const p = q.parent && (q.parent.is('PVInstance') ? q.parent : q.parent.up('PVInstance')); return p && p.is('Model') && !p.is('WorldRoot') ? p : null; },
+  /** is q something in the Workspace that's drawn on no part (hostPart gives itself): their ask, 2026-12-23, an Attachment anywhere */
+  floats(q) { return (q.is('Attachment') || q.cls.name === 'ProximityPrompt') && q.top === this.cv.workspace && !this.bare(q) && this.hostPart(q) === q; },
   /** the key it's used by: E by itself is the one things are used with here (Settings, Hotkeys: Interact) */
   promptKey(q, r) { const n = q.val('KeyboardKeyCode').name, g = RBX_PADS.indexOf(q.val('GamepadKeyCode').name); r.pad = g >= 0 && g !== 2 ? 'Pad' + g : null;          // (ButtonX, what they all begin with: the game's Interact)
-    if (n === 'E') { r.kc = 'use'; r.code = null; } else { r.kc = n; r.code = rbxCode(n); } },
-  /** the part of the map something is drawn on */
+    r.kc = n; r.code = rbxCode(n); },
+  /** what something's drawn on: a part of the map; in none, the outermost Attachment it's in (that goes by its Model, or by the world), or
+      itself, a ProximityPrompt straight in a Model */
   hostPart(q) {
-    for (let x = q; x; x = x.parent) { if (this.adorned.has(x)) return this.adorned.get(x); if (x.is('BasePart') && !x.up('LayerCollector')) return x; }
-    return null;
+    let a = null;
+    for (let x = q; x; x = x.parent) {
+      if (this.adorned.has(x)) return this.adorned.get(x);
+      if (x.is('Attachment')) a = x;
+      else if (x.is('LayerCollector')) a = null;
+      else if (x.is('BasePart')) return x.up('LayerCollector') ? null : x;
+      else if (x.is('PVInstance')) { if (!a && q.parent === x && q.cls.name === 'ProximityPrompt' && !x.is('WorldRoot')) a = q; break; }
+    }
+    return a && !a.up('LayerCollector') ? a : null;
   },
-  /** what's on q's part, built again */
-  again(q) { const p = this.hostPart(q); if (!p || p.dead) return; if (p.char) this.carryDue.add(p); else if (p.top === this.cv.workspace) Live.flag(p, LV_OBJS); },
+  /** what's on q's part, built again; what's on p itself */
+  again(q) { this.fresh(this.hostPart(q)); },
+  fresh(p) { if (!p || p.dead) return; if (p.char || !p.is('BasePart')) this.carryDue.add(p); else if (p.top === this.cv.workspace) Live.flag(p, LV_OBJS); },
   /** the GUI q is in (or q itself), drawn again */
   redraw(q) {
     const g = q.is('LayerCollector') ? q : q.up('LayerCollector');
@@ -634,12 +736,12 @@ const RbxGame = {
   },
   /** the part a SurfaceGui or a BillboardGui is shown on instead of the one it's in */
   adorn(g) {
-    const was = this.adorned.get(g), a = g.dead || !g.top || g.cls.name === 'ScreenGui' ? null : g.p.Adornee, p = !a ? null : a.is('BasePart') ? a : a.is('Attachment') ? a.up('BasePart') : a.is('Model') ? a.val('PrimaryPart') || a.kid('BasePart') : null;
+    const was = this.adorned.get(g), a = g.dead || !g.top || g.cls.name === 'ScreenGui' ? null : g.p.Adornee, p = !a ? null : a.is('BasePart') ? a : a.is('Attachment') ? this.hostPart(a) : a.is('Model') ? a.val('PrimaryPart') || a.kid('BasePart') : null;
     if (was === (p || undefined)) return;
     if (was) { this.again(g); this.adorned.delete(g); }
     if (p) this.adorned.set(g, p);
     this.again(g);
-    if (was && !was.dead) { if (was.char) this.carryDue.add(was); else if (was.top === this.cv.workspace) Live.flag(was, LV_OBJS); }
+    this.fresh(was);
   },
   /** property k of q, which has a raw, changed */
   changed(q, k) {
@@ -652,14 +754,11 @@ const RbxGame = {
     if (q.is('Light')) { if (!Inst.relight(r)) this.again(q); return; }
     this.redraw(q);
   },
-  /** a body's own colours (the game's has three: skin, shirt, trousers), its name over it, and seen or not (its Torso's Transparency 1) */
+  /** a body's part of another colour, or seen through; its face; a Rig's name over it */
   bodyLook(q, k) {
-    const b = (q.char || q.parent || {}).ag, a = b && b.a, n = Luau.dec(q.name);
-    if (!a) return;
-    if (k === 'Color') {
-      const z = n === 'Torso' ? 'shirt' : /Leg$/.test(n) ? 'pants' : n === 'Head' || /Arm$/.test(n) ? 'skin' : '', h = RbxT.toHex(q.val('Color'));
-      if (z && a.colors[z] !== h) { a.colors = Object.assign({}, a.colors, { [z]: h }); Assets.colorRig(a.rig, a.colors); if (a === G.player) VM.setColors(a.colors); b.dyed = true; }
-    } else if (k === 'Transparency') { if (n === 'Torso') b.ghost = q.val('Transparency') >= 1; } else if (k === 'DisplayName' && a.mapRig) a.name = Luau.dec(q.val('DisplayName')).slice(0, 32) || Luau.dec(q.parent.name);
+    const m = RbxLib.bodyOf(q), b = m && m.ag;
+    if (!b) return;
+    if (k !== 'DisplayName') this.dyes.add(b); else if (b.a.mapRig) b.a.name = Luau.dec(q.val('DisplayName')).slice(0, 32) || Luau.dec(m.name);
   },
   /** everything a script does to this player's world, followed: what has to be drawn again */
   follow(cv) {
@@ -667,7 +766,7 @@ const RbxGame = {
     cv.hooks.push({
       set: (q, k) => {
         if (k === 'Adornee') this.adorn(q);
-        if (q.char ? k === 'Color' || k === 'Transparency' : k === 'DisplayName' && q.is('Humanoid')) this.bodyLook(q, k);
+        if (q.char ? k === 'Color' || k === 'Transparency' : q.std === 'face' ? k === 'Transparency' || k === 'Texture' : k === 'DisplayName' && q.is('Humanoid')) this.bodyLook(q, k);
         if (q.raw) this.changed(q, k);
         else if (q.top === ws && this.drawn(q)) { const g = q.is('LayerCollector') ? q : q.up('LayerCollector'); if (g) g.live = true; this.again(q); }
         if (q === L || q.parent === L) this.litDue = true;
@@ -683,39 +782,62 @@ const RbxGame = {
           if (p === L) this.litDue = true;
         }
         if (q.is('LayerCollector') && q.p.Adornee) this.adorn(q);
+        // (Attachments go by what they're in, however far in: into a part, out of one)
+        if (q.is('BasePart') || q.is('GuiBase2d')) return;
+        const on = this.drawn(q);
+        for (const x of on ? [q] : q.all()) if (x.is('Attachment') || x.cls.name === 'ProximityPrompt') {
+          if (this.carried.has(x) || this.floats(x)) this.carryDue.add(x);
+          if (!on) for (const p of [was, to]) if (p && !p.dead) this.fresh(p.is('BasePart') ? p : p.up('BasePart'));
+        }
       },
       top: (q, was, now) => {
         if (q.cls.name === 'ClickDetector') { if (now === ws) this.clicks.add(q); else this.clicks.delete(q); }
         else if (q.cls.name === 'Sound' && !now) { if (q.val('PlayOnRemove')) { const o = q.clone(); this.sound(o, 'Play'); const v = this.voices.get(o); if (v) v.free = true; } gone(q); }
-        else if (q.char && now === ws && q.kids.some(k => this.drawn(k))) this.carryDue.add(q);
+        else if (q.char && now === ws && q.kids.some(k => this.drawn(k) && !this.bare(k))) this.carryDue.add(q);
         else if (q.char && was === ws && now !== ws) { const c = this.carried.get(q); if (c) { Inst.drop(q); if (c.grp.parent) c.grp.parent.remove(c.grp); this.carried.delete(q); } }
         else if (q.cls.name === 'ViewportFrame' && !now) this.vfs.delete(q);
         else if (this.adorned.has(q) && !now) this.adorn(q);
+        else if (this.carried.has(q) || (now === ws && this.floats(q))) this.carryDue.add(q);
       }
     });
     // (who asks to be told of a GUI object's size: looked at each time the screen's been drawn)
     const was = cv.onListen;
     cv.onListen = (o, k, s) => { was(o, k, s); if (RG_ABS.has(k)) { const m = this.sizeL.get(o) || {}; m[k.slice(2)] = o.val(k.slice(2)); this.sizeL.set(o, m); } };
   },
-  /** what's on a body's part (a name over its Head, a light, a prompt): on a group of its own that goes with it */
+  /** what's on a body's part (a name over its Head, a light, a prompt), and what's on no part (an Attachment in a Model, a Folder, the
+      Workspace; a prompt straight in a Model): on a group of its own that goes with it */
   carry() {
     for (const q of this.carryDue) {
       let c = this.carried.get(q);
       Inst.drop(q);
-      const l = q.dead || q.top !== this.cv.workspace ? [] : this.raws(q);
+      const l = q.dead || q.top !== this.cv.workspace || !(q.is('BasePart') ? q.char : this.hostPart(q) === q) ? [] : this.raws(q).filter(r => r && (r.c !== 'Attachment' || instShows(r)));
       if (!l.length) { if (c) { if (c.grp.parent) c.grp.parent.remove(c.grp); this.carried.delete(q); } continue; }
       if (!c) this.carried.set(q, c = { q, grp: new THREE.Group() });
       if (c.grp.parent !== World.mapGroup) World.mapGroup.add(c.grp);
-      const s = RbxLib.szOf(q);
-      Inst.buildPart([0, 0, 0, s.x / 2, s.y / 2, s.z / 2, '#ffffff', 'smooth', false, null, '', 0, {}], World.mapGroup, c, l, q);
+      const m = q.char ? null : this.modelOf(q), p = q.char ? q : q.is('Attachment') ? null : m && m.val('PrimaryPart'), s = p ? RbxLib.szOf(p) : RbxT.O3;
+      Inst.buildPart([0, 0, 0, s.x / 2, s.y / 2, s.z / 2, '#ffffff', 'smooth', false, null, '', 0, {}], World.mapGroup, c, l, q, m ? () => this.around(c) : null);
       this.ride(c);
     }
     this.carryDue.clear();
   },
   ride(c) {
-    const f = RbxLib.cfOf(c.q), r = f.quat(), b = c.q.char && c.q.char.ag;
+    const q = c.q, m = q.char || this.modelOf(q), b = m && m.ag;
+    let f = null;
+    if (q.char) f = this.limb(q) || RbxLib.cfOf(q);
+    else if (!q.is('Attachment')) { const p = m && m.val('PrimaryPart'); if (p) f = RbxLib.cfOf(p); }
+    // (a Model with no PrimaryPart: where its middle is has to be worked out from all its parts, so not every frame)
+    else if (m && !m.p.PrimaryPart && !m.p.WorldPivot && c.at && this.G0 - c.atT < 12) f = c.at;
+    else { f = c.at = RbxLib.attBase(q); c.atT = this.G0; }
+    if (!(c.grp.visible = !!f && (!b || b.a.alive))) return;
+    const r = f.quat();
     c.grp.position.set(f.x / 2, f.y / 2, f.z / 2); c.grp.quaternion.set(r[0], r[1], r[2], r[3]);
-    c.grp.visible = !b || b.a.alive;
+  },
+  /** the parts of the Model c's in: they don't hide its prompt */
+  around(c) {
+    if (c.own && this.G0 - c.ownT < 15) return c.own;
+    const m = this.modelOf(c.q);
+    c.ownT = this.G0;
+    return (c.own = m ? RbxLib.partsIn(m).slice(0, 2000).map(p => RbxMap.toBox(p)) : []);
   },
   /** this player's own Player, in their game: what's in the StarterPlayerScripts begins, their PlayerGui's what's on the screen */
   mine(me) {
@@ -741,7 +863,7 @@ const RbxGame = {
     if (flat) {
       if (Inst.screenDirty) Inst.drawScreen(true);
       const E = Inst.screens.find(s => s.gui === g.raw);
-      if (!E) return q === g ? (k === 'AbsoluteSize' ? T.v2(innerWidth / (UI.scale || 1), innerHeight / (UI.scale || 1) - (g.val('IgnoreGuiInset') ? 0 : inset)) : T.v2(0, g.val('IgnoreGuiInset') ? -inset : 0)) : undefined;
+      if (!E) return q === g ? (k === 'AbsoluteSize' ? T.v2(View.w / View.scale, View.h / View.scale - (g.val('IgnoreGuiInset') ? 0 : inset)) : T.v2(0, g.val('IgnoreGuiInset') ? -inset : 0)) : undefined;
       if (q === g) return k === 'AbsoluteSize' ? T.v2(E.w, E.h) : T.v2(E.x0, E.y0 - inset);
       hits = E.hits; x0 = E.x0; y0 = E.y0 - inset;
     } else {
@@ -819,13 +941,13 @@ const RbxGame = {
   },
   /** this player's hand on something, in their game and on the server */
   hand(q, ev) { RbxNet.hand(this.cv, q, ev, this.cv.me); if (q.id !== null) this.cn.send(['h', q.id, ev]); },
-  /** where on the page the pointer is, or a tap was: what ClickDetector's there, near enough and nothing before it */
+  /** where on the 3D view the pointer is, or a tap was: what ClickDetector's there, near enough and nothing before it */
   clickAt(x, y) {
     if (!this.clicks.size) return null;
     const cv = this.cv, C = World.camera, T = RbxT, me = cv.myChar && cv.myChar.find('HumanoidRootPart');
     if (!me) return null;
     const rc = this.rc || (this.rc = new THREE.Raycaster());
-    rc.setFromCamera({ x: x / innerWidth * 2 - 1, y: 1 - y / innerHeight * 2 }, C);
+    rc.setFromCamera({ x: x / View.w * 2 - 1, y: 1 - y / View.h * 2 }, C);
     const o = T.v3(rc.ray.origin.x * 2, rc.ray.origin.y * 2, rc.ray.origin.z * 2), d = T.v3(rc.ray.direction.x, rc.ray.direction.y, rc.ray.direction.z), at = RbxLib.cfOf(me).pos();
     let best = null, t = 2000;
     const done = new Set();
@@ -857,7 +979,7 @@ const RbxGame = {
   // ================================================================ the keys, the mouse, a controller, fingers
   /** a key or a mouse button (the browser's name for it) down or up. used: a GUI's had it. true: a script keeps it (the game doesn't get it) */
   ears(code, down, used) {
-    if (!this.on || !this.cv) return false;
+    if (!this.on || !this.cv || this.loosed()) return false;
     if (down) { if (this.heard.has(code)) return false; this.heard.add(code); } else if (!this.heard.delete(code)) return false;
     try {
       const cv = this.cv, m = /^Mouse(\d)$/.exec(code), st = down ? 'Begin' : 'End';
@@ -888,7 +1010,7 @@ const RbxGame = {
   /** (x, y) as an InputObject's Position has it: from under the topbar, as Roblox's (GetMouseLocation's is from the top) */
   io(x, y, z) { return RbxT.v3(x, y - (this.cv.inset || 0), z || 0); },
   /** the pointer, in the pixels GUIs are laid out in */
-  at() { const [x, y] = Guis.at(), z = UI.scale || 1; return [x / z, y / z]; },
+  at() { const [x, y] = Guis.at(), z = View.scale; return [x / z, y / z]; },
   /** a controller there, or gone: told once */
   padHere() { const cv = this.cv, on = Pad.here; if (on !== !!cv.pad) { cv.pad = on; this.devices(cv); cv.service('UserInputService').fire(on ? 'GamepadConnected' : 'GamepadDisconnected', RbxT.en('UserInputType', 'Gamepad1')); } return on; },
   /** the mouse's moves (once a frame, if anybody's listening), a controller's sticks and triggers, and its buttons while a menu's
@@ -923,7 +1045,7 @@ const RbxGame = {
     addEventListener('blur', () => { if (this.on) for (const c of [...this.heard]) if (!/^Pad/.test(c)) this.ears(c, false); });
     const say = (e, st, kept) => {
       if (!this.on) return;
-      const z = UI.scale || 1, x = e.clientX / z, y = e.clientY / z, T = RbxT, cv = this.cv;
+      const z = View.scale, x = (e.clientX - View.x) / z, y = (e.clientY - View.y) / z, T = RbxT, cv = this.cv;
       let f = this.fingers.get(e.pointerId);
       if (st === 'Begin') { this.fingers.set(e.pointerId, f = { x, y, t: performance.now(), far: 0, used: kept || (e.target !== Input.canvas && e.target.id !== 't-pad') }); const m = Mobile.fingers && Mobile.fingers.get(e.pointerId); if (m && (m.gui || m.b)) f.used = true; }
       if (!f) return;
@@ -937,7 +1059,7 @@ const RbxGame = {
       if (f.used || f.far > 12 || performance.now() - f.t > 450) return;
       const p = T.v2(x, y);
       U.fire('TouchTap', L_table([p]), false); U.fire('TouchTapInWorld', p, false);
-      const q = this.clickAt(e.clientX, e.clientY);
+      const q = this.clickAt(e.clientX - View.x, e.clientY - View.y);
       if (q) this.hand(q, 'MouseClick');
     }, L_table = l => { const t = new Luau.LuaTable(); l.forEach((v, i) => t.set(i + 1, v)); return t; };
     // (right after mobile.js has had it, so it's known whose the finger is, however slow the frame. What a button of the page's keeps to
@@ -995,18 +1117,21 @@ const RbxGame = {
   },
   /** the camera as the game has put it, told to this player's scripts */
   eye() {
-    const cv = this.cv, C = World.camera, cam = this.camera(), z = UI.scale || 1, T = RbxT, w = innerWidth / z, h = innerHeight / z, vp = w + 'x' + h;
+    const cv = this.cv, C = World.camera, cam = this.camera(), z = View.scale, T = RbxT, w = View.w / z, h = View.h / z, vp = w + 'x' + h;
     if (vp !== this.vps) { this.vps = vp; cam.p.ViewportSize = T.v2(w, h); cam.changed('ViewportSize'); this.insetT = 0; }
     if (performance.now() > this.insetT) { this.insetT = performance.now() + 1000; const t = document.getElementById('topbar'); cv.inset = t ? t.getBoundingClientRect().bottom / z : 0; }
-    if (cam.val('CameraType').name !== 'Scriptable') {
+    if (cam.val('CameraType').name !== 'Scriptable' && !this.loosed()) {
       const f = T.ofQuat(C.position.x * 2, C.position.y * 2, C.position.z * 2, C.quaternion.x, C.quaternion.y, C.quaternion.z, C.quaternion.w), told = cam.heard('p:CFrame') && !(cam.p.CFrame && cam.p.CFrame.leq(f));
       this.eyeAt = cam.p.CFrame = f;
       if (told) cam.signal('p:CFrame').fire();
     }
     if (this.fov === null) cam.p.FieldOfView = Math.fround(C.fov);
   },
+  /** a test in the Map Studio with its panels on the server's game: the 3D view's is the editor's camera, not the player's (studiolive.js) */
+  loosed() { return typeof SdLive !== 'undefined' && SdLive.free; },
   /** and what they've made of it */
   look() {
+    if (this.loosed()) { this.ownCam = false; for (const b of this.bs.values()) if (b.ghost) b.a.rig.root.visible = false; return; }
     const C = World.camera, cam = this.camera(), own = this.ownCam = cam.val('CameraType').name === 'Scriptable';
     // (Custom: the game's own camera; what a script has made of it this frame (a shake) is seen too)
     if (own || cam.p.CFrame !== this.eyeAt) { const f = cam.val('CFrame'), r = f.quat(); if (Number.isFinite(f.x + f.y + f.z + r[0] + r[1] + r[2] + r[3])) { C.position.set(f.x / 2, f.y / 2, f.z / 2); C.quaternion.set(r[0], r[1], r[2], r[3]); } }

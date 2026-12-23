@@ -12,7 +12,6 @@ const SKULL_PATH = 'M12 2C6.9 2 3 5.6 3 10.3c0 2.7 1.3 4.6 3 5.8V19a1 1 0 0 0 1 
 const DMG_ARC_SVG = '<svg viewBox="0 0 128 44"><path d="M5.3 10.1A176 176 0 0 1 122.7 10.1" fill="none" stroke="rgb(255,59,59)" stroke-width="7" stroke-linecap="round"/>'
   + '<path d="M54 -2 64 -14 74 -2z" fill="rgb(255,59,59)"/></svg>';
 
-const UI_REF_W = 1366, UI_REF_H = 768;          // the screen the UI is laid out for (it scales to yours)
 // name tags: full size at TAG_NEAR metres from the camera, smaller further (as far as TAG_K's first), bigger nearer (its
 // second); none past TAG_FAR (Roblox's NameDisplayDistance, 100 studs). Bubbles shrink the same way, within BUB_K
 const TAG_NEAR = 10, TAG_K = [0.45, 1.6], TAG_FAR = 50, BUB_K = [0.5, 1.25];
@@ -27,7 +26,7 @@ const UI = {
     const ids = ['hud', 'score', 'pill', 'killfeed', 'hpbox', 'hp-num', 'hp-bar', 'ammo', 'ammo-cur', 'ammo-max', 'ammo-name',
       'hotbar', 'crosshair', 'hitmarker', 'prompt', 'banner', 'banner-t', 'banner-s', 'spec', 'spec-who', 'hurt', 'flash', 'scope',
       'lockhint', 'hint-range', 'board', 'vote', 'vote-top', 'vote-maps', 'vsbar', 'vs-row', 'vs-count',
-      'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub',
+      'picker', 'pk-title', 'pk-timer', 'pk-slots', 'pk-slotname', 'pk-grid', 'pk-sub', 'pk-keep',
       'menu', 'results', 'r-title', 'r-sub', 'r-score', 'r-card', 'r-t', 'nametags', 'bubbles', 'cook', 'toast',
       'rld', 'rld-ring', 'rld-bullets', 'rld-fill', 'rld-arrow', 'rld-clock', 'm-body', 'bowchg', 'bc-pct', 'bc-fill',
       'lowhp', 'adsvig', 'dmgdir', 'roundbox', 'mpoint', 'killer', 'swap', 'curtain', 'boardbg', 'pkblur', 'spec-keys'];
@@ -36,7 +35,7 @@ const UI = {
     // 2026-12-09): laid out for 1366 x 768, the page's zoom (--ui, index.html) fits it to yours.
     // Anything placed by screen coordinates on the zoomed page divides them by this.scale
     const uiScale = () => {
-      this.scale = clamp(Math.min(innerWidth / UI_REF_W, innerHeight / UI_REF_H), 0.5, 3);
+      this.scale = uiFit(innerWidth, innerHeight);
       document.documentElement.style.setProperty('--ui', this.scale.toFixed(3));
     };
     uiScale(); addEventListener('resize', uiScale);
@@ -55,7 +54,9 @@ const UI = {
       const r = e.target.closest('.pr[data-id]');
       if (r && G.state === 'lobby' && !G.uiOpen && e.button === 0) { e.preventDefault(); Social.openCard(r); this.plistT = 0; }
     });
-    this.el.picker.addEventListener('mousedown', e => { if (e.target === this.el.picker && this.picker && this.picker.closable) this.closePicker(false); });
+    // (a click beside it shuts one you opened yourself; not the pick a match gives you: a stray click or tap mustn't end that)
+    this.el['pk-keep'].onclick = () => { if (this.picker && this.picker.closable && !this.picker.done) this.closePicker(false); };
+    this.el.picker.addEventListener('mousedown', e => { if (e.target === this.el.picker && this.picker && this.picker.closable && this.picker.mode !== 'match') this.closePicker(false); });
     // (on touch the gear opens its pill first, as their Rivals video's: close, Settings, edit the button layout. mobile.js)
     $('btn-gear').onclick = () => { if (Input.scheme === 'touch' && typeof Mobile !== 'undefined') Mobile.gear(!Mobile.gearOn); else this.toggleMenu(true); };
     $('btn-leave').onclick = () => { if (G.state === 'match') Match.leave(); else if (G.state === 'range') Range.backToLobby(); else if (G.state === 'spec') Spec.stop(); };
@@ -536,7 +537,7 @@ const UI = {
       random 20 times a second, stronger the faster you go */
   drawSpeedLines(k) {
     const c = $('speedlines');
-    const w = innerWidth, h = innerHeight;
+    const w = View.w, h = View.h;
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const g = c.getContext('2d');
     g.clearRect(0, 0, w, h);
@@ -1148,15 +1149,16 @@ const UI = {
     // a match's first pick is headed with the map, as in their video ("Map: Arena")
     const titles = { range: 'SHOOTING RANGE', rangeChange: 'SHOOTING RANGE', match: 'Map: ' + (Match.map ? Match.map.name : ''), repick: 'CHANGE WEAPONS' };
     const keyName = Binds.label(opts.key === 'Act:weapons' ? 'weapons' : 'swap');      // (yours: Hotkeys, binds.js)
+    const by = Input.scheme === 'touch' ? this.pickOut() : `${keyName} or ${this.pickOut()}`;
     const subs = {
       range: `Pick a weapon for each slot. In the range: ${Binds.label('weapons')} = change weapons, ${Binds.label('leave')} = back to the lobby.`,
       match: '',
-      rangeChange: `Weapons cleared: pick one for each slot. ${keyName} or Esc closes (unpicked slots keep theirs).`,
-      repick: `Weapons cleared: pick one for each slot (used when the round starts). ${keyName} or Esc closes.`
+      rangeChange: `Weapons cleared: pick one for each slot. ${by} closes (unpicked slots keep theirs).`,
+      repick: `Weapons cleared: pick one for each slot (used when the round starts). ${by} closes.`
     };
     this.el['pk-title'].textContent = titles[opts.mode] || 'WEAPONS';
-    this.el['pk-sub'].textContent = opts.sub || subs[opts.mode] || '';
-    this.el['pk-timer'].textContent = '';
+    this.setText('pk-sub', opts.sub || subs[opts.mode] || '');
+    this.setText('pk-timer', '');
     // in a match it opens under the top bar, whose clock shows the time left to pick (their video)
     const pe = this.el.picker;
     pe.classList.toggle('below-bar', opts.mode === 'match' || opts.mode === 'repick');
@@ -1175,8 +1177,7 @@ const UI = {
   },
   pickerTimer(t) {
     // (a match's first pick: the top bar's clock has it; between rounds it's the next round's start)
-    if (G.uiOpen === 'picker' && this.picker && (this.picker.mode === 'repick' || this.picker.join))      // (joining the FFA server's match: till you're in anyway)
-      this.setText('pk-timer', Math.max(0, Math.ceil(t)) + 's');
+    if (G.uiOpen === 'picker' && this.picker && this.picker.mode === 'repick') this.setText('pk-timer', Math.max(0, Math.ceil(t)) + 's');
   },
   pickSlot(s) { if (!this.picker || this.picker.done) return; this.picker.slot = s; this.renderPicker(); Sfx.play('click', 0.5); },
   /** the four the picker fills: the range's own, or your match loadout */
@@ -1184,6 +1185,7 @@ const UI = {
   pickIcon(id) { return Progress.wrapIcon(id, Progress.wearOf(id)) || this.icons[id]; },
   renderPicker() {
     const pk = this.picker, lo = this.pickLoadout(pk);
+    this.pickKeep();
     this.el['pk-slots'].innerHTML = [0, 1, 2, 3].map(s => `<button class="pk-slot ${s === pk.slot ? 'on' : ''} ${pk.filled[s] ? '' : 'open'}" data-s="${s}" style="--i:${s}">${pk.filled[s] ? `<img src="${this.pickIcon(lo[s])}" alt="">` : ''}<span>${SLOT_NAMES[s]}</span></button>`).join('');
     this.el['pk-slots'].querySelectorAll('.pk-slot').forEach(b => b.onclick = () => this.pickSlot(+b.dataset.s));
     this.el['pk-slotname'].textContent = pk.done ? 'Ready!' : 'Choose your ' + SLOT_NAMES[pk.slot].toLowerCase();
@@ -1261,16 +1263,25 @@ const UI = {
     p.setUnarmed(on);
     this.onWeaponChanged();
   },
-  /** the round has started with the picker still open (their ask, 2026-12-14: it stays open; you're in the
-      round empty-handed, seen so, and can walk about while you pick once the fight's on): it can be shut
-      now, as the one between rounds can (Esc, its key, a click outside it: the slots not picked keep what
-      they had) */
+  /** the round has started, or you're back up, with the picker still open (their ask, 2026-12-14: it stays open;
+      you're in the round empty-handed, seen so, and can walk about while you pick once the fight's on). Nothing but
+      you shuts it till the match is over (their ask, 2026-12-23): all four picked, Esc, its key (the slots not
+      picked keep what they had) */
   pickerLive() {
-    const pk = this.picker;
-    if (G.uiOpen !== 'picker' || !pk || pk.live) return;
+    const pk = this.picker, p = G.player;
+    if (G.uiOpen !== 'picker' || !pk) return;
     pk.live = true; pk.closable = true;
-    if (!pk.done) this.el['pk-sub'].textContent = `The round's on: you can move while you pick. Esc shuts it (slots you haven't picked keep their weapons).`;
+    this.setText('pk-timer', '');
+    this.pickKeep();
+    if (pk.done) return;
+    // (walking about meanwhile: with a keyboard. A controller's sticks and a touch screen's are the menu's till it's shut)
+    const keys = Input.scheme === 'mkb', out = `${this.pickOut()} shuts this (slots you haven't picked keep theirs).`;
+    this.setText('pk-sub', Combat.ffa && p.alive && p.shieldT > 0 ? `You're back up, behind your shield: it holds while you pick${keys ? ', moving drops it' : ''}. ${out}`
+      : `The round's on, but take your time${keys ? ': you can move while you pick' : ''}. ${out}`);
   },
+  /** what shuts the picker, the way you're playing: a key, a controller's button, or on a touch screen, which has neither, its own (pickKeep) */
+  pickOut() { return { touch: 'Done', pad: 'B' }[Input.scheme] || 'Esc'; },
+  pickKeep() { const pk = this.picker; this.el['pk-keep'].classList.toggle('hidden', !pk || !pk.closable || !!pk.done || Input.scheme !== 'touch'); },
   /** silent = closed by the game (timer / round start), not by the player */
   closePicker(silent) {
     if (G.uiOpen !== 'picker') return;
@@ -1477,7 +1488,7 @@ const UI = {
   },
   _p: new THREE.Vector3(), _d: new THREE.Vector3(),
   updateTags(dt) {
-    const cam = World.camera, W = innerWidth, H = innerHeight;
+    const cam = World.camera, W = View.w, H = View.h;
     this.losT -= dt;
     const doLos = this.losT <= 0;
     if (doLos) this.losT = 0.15;
@@ -1520,7 +1531,7 @@ const UI = {
         // (a DPS Rig's: only while it counts, none till it's hit: their correction, 2026-12-22)
         const dps = a.rigKind === 'd' ? Rigs.numbers(a) : null;
         const show = self ? a.alive && onScreen
-          : a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < far && a.tagVisible && !results && !hideTeam && (a.rigKind !== 'd' || !!dps);
+          : a.alive && !enemy && !VM.of(a) && !a.netHidden && onScreen && dist < far && a.tagVisible && !results && !hideTeam && (a.rigKind !== 'd' || !!dps) && !a.tagOff;          // (tagOff: a Humanoid's DisplayDistanceType None)
         // (yours is drawn again when your name, level, name colour or account change)
         const sig = self ? [Account.user ? Account.shownName() + '@' + Account.user.name : a.name, Progress.badgeOf(a).lv, Settings.data.paint].join() : '';
         if (self && a.tagEl && a.tagSig !== sig) { a.tagEl.remove(); a.tagEl = null; }
@@ -1533,7 +1544,7 @@ const UI = {
           a.tagHp = a.tagEl.querySelector('.hp i');
           if (a.rigKind === 'd') { const b = a.tagEl.querySelectorAll('b'); a.tagDps = b[0]; a.tagTot = b[1]; a.tagRst = a.tagEl.querySelector('.tg-rst i'); a.tagNums = ''; }
           a.tagH = a.tagEl.firstChild.offsetHeight;
-          a.tagShown = false; a.tagKey = '';
+          a.tagShown = false; a.tagKey = ''; a.tagBarOn = true;
         }
         if (show !== a.tagShown) { a.tagEl.classList.toggle('off', !show); a.tagShown = show; }
         // (placed while it shows, and while it fades out)
@@ -1554,6 +1565,9 @@ const UI = {
             // (Health "inf" (a Rig's, rigs.js): always full)
             const f = a.hp / a.maxHp, w = Number.isFinite(f) ? Math.round(clamp(f, 0, 1) * 100) : 100;
             if (w !== a.tagHpW) { a.tagHp.style.width = w + '%'; a.tagHp.style.background = w > 50 ? '#41d67a' : w > 25 ? '#ffd24a' : '#ff5a52'; a.tagHpW = w; }
+            // (a map's Rig's: when its Humanoid's HealthDisplayType says. As Roblox's do by themselves: once it's hurt)
+            const bar = !a.mapRig || a.tagBar === 'on' || (a.tagBar !== 'off' && f < 1);
+            if (bar !== a.tagBarOn) { a.tagBarOn = bar; a.tagHp.parentNode.style.visibility = bar ? '' : 'hidden'; }
           }
         }
       }

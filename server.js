@@ -1185,10 +1185,10 @@ const SD_INST = (() => {
   try {
     const src = fs.readFileSync(path.join(ROOT, 'game', 'instances.js'), 'utf8');
     const m = /\/\*SCHEMA\*\/([\s\S]*?)\/\*END\*\//.exec(src), sh = /\/\*SHARED\*\/([\s\S]*?)\/\*SHAREDEND\*\//.exec(src);
-    const api = new Function(sh[1] + '\nreturn { instExpand, instCleanWith, instTree, instSum, instMerge, instMarks, INST_MAX };')();
+    const api = new Function(sh[1] + '\nreturn { instExpand, instCleanWith, instTree, instLoose, instSum, instMerge, instMarks, instWelds, rigLook, INST_MAX };')();
     const S = api.instExpand(JSON.parse(m[1]));
-    return { S, K: api.instCleanWith(S), max: api.INST_MAX, tree: api.instTree, sum: api.instSum, merge: api.instMerge, marks: api.instMarks };
-  } catch (e) { console.log('game/instances.js: its schema could not be read, so parts hold nothing:', e.message); return { S: {}, K: { list: () => [], svc: () => null, svcs: {}, set: () => null }, max: 0, tree: () => null, sum: String, merge: (o, a, b) => b, marks: (f, t) => t }; }
+    return { S, K: api.instCleanWith(S), max: api.INST_MAX, tree: api.instTree, loose: api.instLoose, sum: api.instSum, merge: api.instMerge, marks: api.instMarks, welds: api.instWelds, look: api.rigLook };
+  } catch (e) { console.log('game/instances.js: its schema could not be read, so parts hold nothing:', e.message); return { S: {}, K: { list: () => [], svc: () => null, svcs: {}, set: () => null, rig: v => v }, max: 0, tree: () => null, loose: () => [], sum: String, merge: (o, a, b) => b, marks: (f, t) => t, welds: () => false, look: () => null }; }
 })();
 /** a part's objects (inside 'part'), or the StarterGui's ScreenGuis ('sgui'), each as it's kept: only what's not its default */
 function sdKids(list, inside) { return SD_INST.K.list(list, inside || 'part', true); }
@@ -1281,9 +1281,15 @@ function sdItem(v) {
     if (Array.isArray(v.c) && v.c.length === 3 && v.c.every(c => typeof c === 'string' && SD_HEX.test(c))) o.c = v.c.map(c => c.toLowerCase());
     if (sdNum(v.rs, 0, 60)) o.rs = Math.round(v.rs * 100) / 100;
     if (sdPid(v.p)) o.p = v.p;
-    const kids = sdKids(v.k, 'grp');           // (a Script in it...)
-    if (kids.length) o.k = kids;
-    return SD_INST.marks(v, o);
+    // (its body (their ask, 2026-12-23: its parts, Motor6Ds, Humanoid): what's been changed in it, put in it, taken out of it, and what else
+    // is in the Rig, a Script: instances.js rigList. All of it checked there; no good: a Rig as any other)
+    let q = o;
+    if (Array.isArray(v.k) || Array.isArray(v.rm)) {
+      try { q = SD_INST.K.rig(Object.assign({}, o, { k: Array.isArray(v.k) ? v.k.slice(0, SD_INST.max) : [], rm: Array.isArray(v.rm) ? v.rm.filter(x => typeof x === 'string').slice(0, 200) : [] })); } catch (e) { q = o; }
+      if (!Array.isArray(q.k)) delete q.k;
+      if (!Array.isArray(q.rm)) delete q.rm;
+    }
+    return SD_INST.marks(v, q);
   }
   return null;
 }
@@ -1625,8 +1631,8 @@ function sdDef(s, m, rev, by, at) {
   // of the place (where the lobby's walkers go, the range's firing line): game/mapstore.js place)
   const place = d.id === 'lobby' || d.id === 'range' ? d.id : null;
   // (a part's name goes only where a ProximityPrompt's Teleport looks for it: game/instances.js)
-  const tpTo = new Set();
-  for (const v of s.items.values()) for (const k of (Array.isArray(v) && v[12] && v[12].k) || []) if (k.c === 'ProximityPrompt' && k.act === 'tp' && k.arg) tpTo.add(k.arg.trim());
+  const tpTo = new Set(), tps = l => { for (const k of l || []) { if (k.c === 'ProximityPrompt' && k.act === 'tp' && k.arg) tpTo.add(k.arg.trim()); if (k.k) tps(k.k); } };
+  for (const v of s.items.values()) tps(Array.isArray(v) ? v[12] && v[12].k : v && v.k);
   let mx = 10, mz = 10;            // (how far out it reaches: its size, for its picture, its ground and its bots. No edge: open)
   const rigs = [], ui = [];        // (its Rigs; its StarterGui's ScreenGuis: game/rigs.js, game/instances.js)
   let light = null;                // (its Lighting: game/lighting.js. None: an older map's, what its theme says)
@@ -1635,7 +1641,11 @@ function sdDef(s, m, rev, by, at) {
   const ids = [];                  // (its parts' ids: they go along only if something in it goes by them, a weld's Part0 and Part1: game/welds.js)
   let byId = false;
   const cams = [];                 // (its Cameras, which aren't parts of the game: what a ViewportFrame's CurrentCamera sees by: game/view3d.js)
-  for (const [iid, v] of s.items) {
+  // (what's in a Rig, a sword in its hand: the last of the parts, inRigs of them. A match has no Rigs, so not those either: game/mapstore.js norm)
+  const upOf = v => sdPid(Array.isArray(v) ? v[12] && v[12].p : v && v.p), inRig = v => { for (let p = upOf(v), n = 0; p && n < 64; n++) { const g = s.items.get(p); if (!g) return false; if (g.rg) return true; p = upOf(g); } return false; };
+  const lastOf = new Set(); let inRigs = 0;
+  if ([...s.items.values()].some(v => v && v.rg)) for (const [iid, v] of s.items) if (Array.isArray(v) && inRig(v)) lastOf.add(iid);
+  for (const [iid, v] of lastOf.size ? [...s.items].sort((a, b) => lastOf.has(a[0]) - lastOf.has(b[0])) : s.items) {
     if (Array.isArray(v) && v[12] && v[12].cn === 'Camera' && v[10] !== 'ThumbnailCamera') { cams.push([iid, v[0], v[1], v[2], Array.isArray(v[11]) ? v[11] : 0, v[12].fov || 70]); continue; }
     if (v && v.u) {
       if (v.u === 'sgui') { if (Array.isArray(v.k)) ui.push(...v.k); }
@@ -1646,7 +1656,9 @@ function sdDef(s, m, rev, by, at) {
     }
     if (v && (v.rg === 'd' || v.rg === 'n')) {
       const r = { t: v.rg, x: v.x, y: v.y, z: v.z, yaw: v.yaw };
-      for (const k of ['n', 'dn', 'hp', 'mhp', 'c', 'rs']) if (v[k] !== undefined) r[k] = v[k];
+      for (const k of ['n', 'dn', 'hp', 'mhp', 'c', 'rs', 'rm']) if (v[k] !== undefined) r[k] = v[k];
+      const lk = SD_INST.look(v);          // (how its body looks, where its colours don't say it)
+      if (lk) r.lk = lk;
       rigs.push(r); rigIds.push(iid);
       mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2);
       continue;
@@ -1661,7 +1673,8 @@ function sdDef(s, m, rev, by, at) {
       if (pr && pr.p) { pr = Object.assign({}, pr); delete pr.p; if (!Object.keys(pr).length) pr = null; }
       if (pr) { b[10] = nm; b[11] = Array.isArray(v[11]) ? v[11] : 0; b[12] = pr; }
       boxes.push(b); ids.push(iid);
-      if (pr && (pr.k || []).some(k => k.c === 'Weld' || k.c === 'WeldConstraint')) byId = true;
+      if (lastOf.has(iid)) inRigs++;
+      if (pr && (pr.k || []).some(k => SD_INST.welds(k.c))) byId = true;
       const r = Array.isArray(v[11]) ? Math.hypot(v[3], v[4], v[5]) / 2 : 0;
       mx = Math.max(mx, Math.abs(v[0]) + (r || v[3] / 2)); mz = Math.max(mz, Math.abs(v[2]) + (r || v[5] / 2));
     } else if (v && sp[v.sp]) { sp[v.sp].push({ x: v.x, y: v.y, z: v.z, yaw: v.yaw }); mx = Math.max(mx, Math.abs(v.x) + 2); mz = Math.max(mz, Math.abs(v.z) + 2); }
@@ -1674,10 +1687,16 @@ function sdDef(s, m, rev, by, at) {
     spawns: { a: sp.a, b: sp.b, ffa: sp.f.length >= 4 ? sp.f : sp.a.concat(sp.b, sp.c, sp.d, sp.f) },
     exits: [], waypoints: wp.length ? wp : [[0, 0]], custom: 1, base: d.base || null, rev, by, at };
   if (cams.length) def.cams = cams.slice(0, 200);
+  if (inRigs) def.inRigs = inRigs;
   // (scripts in it (their ask, 2026-12-22): what they go by, its parts' Names, its Models and Folders, its services: instances.js instTree)
   const tree = SD_INST.tree(s.items, ids, (def.cams || []).map(c => c[0]), rigIds.slice(0, 200));
   if (tree) def.tree = tree;
+  // (its Attachments that are in no part, and what's in them: their ask, 2026-12-23)
+  const loose = SD_INST.loose(s.items, ids, rigIds.slice(0, 200));
+  if (loose.length) def.loose = loose;
   if (byId || tree) def.ids = ids;
+  // (what's in its Rigs: in the tree; with none, on them: a draft made from this one has it all)
+  if (!tree) rigs.forEach((r, i) => { const k = s.items.get(rigIds[i]).k; if (k) r.k = k; });
   if (start) def.start = start;
   if (d.meta.pcam) def.pcam = d.meta.pcam;          // (its picture's camera, game/ui.js makeMapThumb)
   if (sp.c.length) def.spawns.c = sp.c;

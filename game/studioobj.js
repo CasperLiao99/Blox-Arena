@@ -92,30 +92,38 @@ const SdObj = {
     const d = f.chain.findIndex(k => INST_GUIS.includes(k.c));
     return d < 0 ? null : path.slice(0, d + 1);
   },
+  /** what the GUI at gp in item id (v) is on: { b (a part, or one of a Rig's body: its faces; null: an Attachment), c, q (where that is, its turn) }. null: on
+      nothing that's in the world (in storage, straight in a Model) */
+  on(id, v, gp) {
+    const up = gp.length > 1 ? Inst.find(v, gp.slice(0, -1)) : null;
+    if (gp.length > 1 ? !up || (up.kid.c !== 'Attachment' && up.kid.c !== 'Part') : !sdIsPart(v)) return null;
+    const b = Studio.attBase(v, id, gp);
+    return b && { b: !up ? v : up.kid.c === 'Part' && sdIsRig(v) ? Studio.limbOf(v, gp[0]) : null, c: b.p, q: b.q };
+  },
   /** the GUI at gp in item id, as it's drawn now: { gui (every property), hits (instDraw's), gw, gh (its size, its own pixels), to
       (its pixels -> the page's, or null), from (the page's -> [x, y, how far off], or null), back (its face is turned away from
       you) }; null: it isn't shown */
   frame(id, gp) {
     const v = Studio.view.get(id), z = UI.scale || 1;
-    if (sdIsSvc(v)) {
+    if (sdIsSvc(v) && v.u !== 'ws') {
       const s = this.showUi && Inst.screens.find(x => x.gui.i === gp[0]);
       return s ? { gui: s.gui, hits: s.hits, gw: s.w, gh: s.h, screen: true, to: (x, y) => [(x + s.x0) * z, (y + s.y0) * z], from: (X, Y) => [X / z - s.x0, Y / z - s.y0, 0] } : null;
     }
-    if (!sdIsPart(v)) return null;
+    const at = v && Inst.find(v, gp) ? this.on(id, v, gp) : null;
+    if (!at) return null;
     const key = id + '|' + gp.join('/');
     let L = this.laid.get(key);
-    if (!L || L.v !== v) { L = this.lay(v, gp); if (this.laid.size > 60) this.laid.clear(); this.laid.set(key, L || { v, no: true }); }
+    if (!L || L.v !== v) { L = this.lay(v, gp, at.b); if (this.laid.size > 60) this.laid.clear(); this.laid.set(key, L || { v, no: true }); }
     if (!L || L.no) return null;
     if (L.stale) this.hits(L);
-    const q = sdQuat(v, new THREE.Quaternion()), c = new THREE.Vector3(v[0], v[1], v[2]);
+    const q = at.q, c = at.c.clone();
     if (L.fc) {
       const qi = q.clone().invert(), fc = L.fc;
-      return { gui: L.gui, hits: L.hits, gw: L.gw, gh: L.gh, L, back: this.behind(fc, v),
+      return { gui: L.gui, hits: L.hits, gw: L.gw, gh: L.gh, L, back: this.behind(fc, at.b),
         to: (x, y) => { const p = this.onFace(fc, fc.s0 + x / L.gw * fc.w, fc.t1 - y / L.gh * fc.h); return p && this.page(new THREE.Vector3(...p).applyQuaternion(q).add(c)); },
         from: (X, Y) => { const R = Studio.rayAt(X, Y), h = this.hitFace(fc, R.origin.clone().sub(c).applyQuaternion(qi), R.direction.clone().applyQuaternion(qi)); return h && [(h.s - fc.s0) / fc.w * L.gw, (fc.t1 - h.u) / fc.h * L.gh, h.t]; } };
     }
     // (a BillboardGui: flat to the screen, over its part or its Attachment)
-    if (L.att) instAttPos(L.att, c.clone(), q, c);
     c.x += L.gui.off[0]; c.y += L.gui.off[1]; c.z += L.gui.off[2];
     const r = new THREE.Vector3(), u = new THREE.Vector3(), n = new THREE.Vector3(), [w, h] = L.gui.sz;
     World.camera.matrixWorld.extractBasis(r, u, n);
@@ -128,13 +136,13 @@ const SdObj = {
     const e = World.camera.position.clone().sub(new THREE.Vector3(v[0], v[1], v[2])).applyQuaternion(sdQuat(v, new THREE.Quaternion()).invert());
     return !fc.tris.some(([A]) => (e.x - A[0][0]) * A[1][0] + (e.y - A[0][1]) * A[1][1] + (e.z - A[0][2]) * A[1][2] > 0);
   },
-  /** the GUI at gp in part v laid out: { v, gui, gw, gh, hits, fc (its face) or att (the Attachment a BillboardGui's in) } */
-  lay(v, gp) {
+  /** the GUI at gp in item v laid out: { v, gui, gw, gh, hits, fc (a SurfaceGui: its face of b, the part it's on) } */
+  lay(v, gp, b) {
     const f = Inst.find(v, gp), inside = f && f.gui ? f.gui.c : 'part', gui = f && instCleanList([f.kid], inside)[0];
     if (!gui || gui.on === false) return null;
-    const L = { v, gui, hits: [], fc: null, att: f.gui && f.gui.c === 'Attachment' ? instFull(f.gui) : null };
+    const L = { v, gui, hits: [], fc: null };
     let w, h;
-    if (gui.c === 'SurfaceGui') { L.fc = this.face(v, gui.face); if (!L.fc) return null; w = L.fc.w; h = L.fc.h; } else [w, h] = gui.sz;
+    if (gui.c === 'SurfaceGui') { L.fc = b && this.face(b, gui.face); if (!L.fc) return null; w = L.fc.w; h = L.fc.h; } else [w, h] = gui.sz;
     [L.gw, L.gh] = Inst.guiPx(gui, w, h);
     this.hits(L);
     return L;
@@ -158,7 +166,7 @@ const SdObj = {
     const add = (id, gp, F) => { const p = F && F.from(x, y); if (p) for (const h of Guis.under(F.hits, p[0], p[1])) if (this.seen(h.o)) out.push({ id, path: this.pathOf(gp, h), gp, F, h }); };
     if (S) for (let i = Inst.screens.length - 1; i >= 0; i--) { const gp = [Inst.screens[i].gui.i]; add(S[0], gp, this.frame(S[0], gp)); }
     if (out.length) return out;
-    const ob = Studio.objNow(), id = ob && Studio.obj.id, gp = ob && sdIsPart(ob.v) ? this.guiPath(ob.v, Studio.obj.path) : null, F = gp && this.frame(id, gp), p = F && F.from(x, y);
+    const ob = Studio.objNow(), id = ob && Studio.obj.id, gp = ob && !(sdIsSvc(ob.v) && ob.v.u !== 'ws') ? this.guiPath(ob.v, Studio.obj.path) : null, F = gp && this.frame(id, gp), p = F && F.from(x, y);
     if (!p) return out;
     // (not through a part in front of it)
     const f = F.gui.top ? null : this.faceAt(x, y);
@@ -284,8 +292,8 @@ const SdObj = {
     if (this.showUi && this.at(x, y).some(a => a.F.screen)) return false;
     const near = [];
     for (const [id, v] of Studio.view) {
-      if (!sdIsPart(v)) continue;
-      const walk = (list, path) => { for (const k of list || []) { if (k.c === 'BillboardGui') { const gp = path.concat(k.i), F = this.frame(id, gp), p = F && F.from(x, y), h = p && Guis.under(F.hits, p[0], p[1]).find(q => this.seen(q.o)); if (h) near.push({ t: p[2], id, path: this.pathOf(gp, h) }); } else if (k.c === 'Attachment') walk(k.k, path.concat(k.i)); } };
+      if (sdIsSvc(v) && v.u !== 'ws') continue;
+      const walk = (list, path) => { for (const k of list || []) { if (k.c === 'BillboardGui') { const gp = path.concat(k.i), F = this.frame(id, gp), p = F && F.from(x, y), h = p && Guis.under(F.hits, p[0], p[1]).find(q => this.seen(q.o)); if (h) near.push({ t: p[2], id, path: this.pathOf(gp, h) }); } else if (k.k && (k.c === 'Attachment' || (k.c === 'Part' && sdIsRig(v)))) walk(k.k, path.concat(k.i)); } };
       walk(Inst.kids(v), []);
     }
     const f = this.faceAt(x, y);

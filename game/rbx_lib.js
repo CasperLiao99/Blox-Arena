@@ -23,22 +23,35 @@ const RbxLib = ((L, T, R) => {
   const bool = (v, d) => (v === undefined ? d : v !== false);
 
   // ================================================================ parts
-  const cfOf = o => { const c = o.p.CFrame; return c === undefined || c === null ? T.CF0 : c; }, szOf = o => { const s = o.p.Size; return s === undefined || s === null ? o.cls.m.Size.d : s; };
+  const cfOf = o => { if (o.char && o.char.bones === null) settle(o.char); const c = o.p.CFrame; return c === undefined || c === null ? T.CF0 : c; }, szOf = o => { const s = o.p.Size; return s === undefined || s === null ? o.cls.m.Size.d : s; };
   /** what a part is shaped as: 'box', 'ball', 'cyl', 'wedge', 'corner' */
   const shapeOf = o => { const n = o.cls.name; if (n === 'WedgePart') return 'wedge'; if (n === 'CornerWedgePart') return 'corner'; if (n !== 'Part') return 'box'; const s = o.p.Shape; return s ? { Ball: 'ball', Cylinder: 'cyl', Wedge: 'wedge', CornerWedge: 'corner' }[s.name] || 'box' : 'box'; };
 
-  /** the parts welded to o, it too (Roblox's assembly); just it: [o] */
+  /** the parts welded to o, it too (Roblox's assembly); just it: [o]. A body's own parts are one by themselves (their char: its joints between
+      those aren't among vm.welds, so a hundred bodies cost nothing here) */
   function asm(o) {
     const vm = o.vm;
+    if (o.char && o.char.bones === null) settle(o.char);
     if (!vm.weldAt) {
       const at = vm.weldAt = new Map(), put = (a, b) => { const l = at.get(a); if (l) l.push(b); else at.set(a, [b]); };
       for (const w of vm.welds) { const a = w.val('Part0'), b = w.val('Part1'); if (a && b && a !== b && w.val('Enabled') && a.top === vm.workspace && b.top === vm.workspace) { put(a, b); put(b, a); } }
     }
-    if (!vm.weldAt.has(o)) return [o];
-    const out = [o], got = new Set(out);
-    for (let i = 0; i < out.length; i++) for (const b of vm.weldAt.get(out[i]) || []) if (!got.has(b)) { got.add(b); out.push(b); }
+    if (!o.char && !vm.weldAt.has(o)) return [o];
+    const out = [o], got = new Set(out), had = new Set(), add = b => { if (!got.has(b)) { got.add(b); out.push(b); } };
+    for (let i = 0; i < out.length; i++) {
+      const q = out[i], m = q.char;
+      for (const b of vm.weldAt.get(q) || []) add(b);
+      if (m && !had.has(m)) { had.add(m); for (const b of m.kids) if (b.char === m) add(b); }
+    }
     return out;
   }
+  const isJoint = o => o.is('WeldConstraint') || o.is('JointInstance');
+  /** both what w joins are the same body's */
+  const inBody = w => { const a = w.val('Part0'), b = w.val('Part1'); return !!a && !!b && !!a.char && a.char === b.char; };
+  /** w holds what it joins from now on. A body one of those is a part of: put together as it is first, so what's on it is where it's on it */
+  function hold(w) { const vm = w.vm; for (const k of ['Part0', 'Part1']) { const q = w.val(k); if (q && q.char && q.char.bones === null) settle(q.char); } if (!vm.welds.has(w)) { vm.welds.add(w); vm.weldAt = null; } }
+  /** all that joins o to something */
+  const jointsOf = o => { const l = [...o.vm.welds], m = o.char; if (m) for (const q of m.all()) if (isJoint(q) && q.top === o.vm.workspace && !o.vm.welds.has(q)) l.push(q); return l.filter(w => w.val('Part0') === o || w.val('Part1') === o); };
   /** a part put at c. alone: only it (Position's way with a WeldConstraint; what's welded to it is left, and held from there) */
   function place(o, c) {
     if (cfOf(o).leq(c)) return;
@@ -47,11 +60,14 @@ const RbxLib = ((L, T, R) => {
     if (o.sig !== null) for (const k of ['Position', 'Orientation', 'Rotation']) { if (o.sig['p:' + k]) o.sig['p:' + k].fire(); if (o.sig.Changed) o.sig.Changed.fire(k); }
   }
   function moveTo(o, c) {
-    const as = o.top === o.vm.workspace && o.vm.welds.size ? asm(o) : null;
+    const h = o.vm.host, as = o.char || (o.top === o.vm.workspace && o.vm.welds.size) ? asm(o) : null;
+    // (somebody's body: the game puts them there, on their feet, and what's on them with them)
+    if (o.char && h.move && o.top === o.vm.workspace) {
+      const at = cfOf(o).inv(), on = as.filter(b => !b.char).map(b => [b, at.mul(cfOf(b))]);
+      if (h.move(o.char, o, c)) { o.changed('CFrame'); for (const [b, r] of on) place(b, cfOf(o).mul(r)); return; }
+    }
     if (as && as.length > 1) { const d = c.mul(cfOf(o).inv()); for (const b of as) if (b !== o) place(b, d.mul(cfOf(b))); }
     place(o, c);
-    const h = o.vm.host;
-    if (o.char && h.move) h.move(o.char, o, c);          // (a player's own: they're put there)
   }
   prop('BasePart', 'CFrame', { get: cfOf, set: (o, c) => { if (!c.m.every(Number.isFinite) || !Number.isFinite(c.x + c.y + c.z)) return; moveTo(o, c); } });
   prop('BasePart', 'Position', { get: o => cfOf(o).pos(), set: (o, v) => { if (!Number.isFinite(v.x + v.y + v.z)) return; if (o.char) moveTo(o, cfOf(o).at(v)); else place(o, cfOf(o).at(v)); } });
@@ -66,7 +82,7 @@ const RbxLib = ((L, T, R) => {
   const mass = o => (o.val('Massless') ? 0 : fr(volume(o) * made(o).a[0]));
   const massAll = o => asm(o).reduce((a, b) => a + mass(b), 0);
   prop('BasePart', 'Mass', { get: mass }); prop('BasePart', 'AssemblyMass', { get: o => (asm(o).some(b => b.val('Anchored')) ? Infinity : fr(massAll(o))) });
-  prop('BasePart', 'AssemblyRootPart', { get: o => asm(o).find(b => b.val('Anchored')) || o }); prop('BasePart', 'CenterOfMass', { get: () => T.O3 }); prop('BasePart', 'AssemblyCenterOfMass', { get: o => cfOf(o).pos() });
+  prop('BasePart', 'AssemblyRootPart', { get: o => { const l = asm(o); return l.find(b => b.val('Anchored')) || l.find(b => b.char && b === b.char.val('PrimaryPart')) || o; } }); prop('BasePart', 'CenterOfMass', { get: () => T.O3 }); prop('BasePart', 'AssemblyCenterOfMass', { get: o => cfOf(o).pos() });
   prop('BasePart', 'ExtentsSize', { get: szOf }); prop('BasePart', 'ExtentsCFrame', { get: cfOf });
   // (how fast it goes: the page's physics says, where there is one: rbx_game.js; else what a script last gave it)
   const spd = k => ({ get: o => (o.vm.host.speed && o.top === o.vm.workspace && o.vm.host.speed(o, k)) || o.p[k] || T.O3, set: (o, v) => { o.p[k] = v; if (o.vm.host.push) o.vm.host.push(o, k, v); o.changed(k); } });
@@ -78,20 +94,96 @@ const RbxLib = ((L, T, R) => {
   meth('BasePart', 'GetMass', mass); meth('BasePart', 'GetRootPart', o => o.val('AssemblyRootPart')); meth('BasePart', 'GetRenderCFrame', cfOf);
   meth('BasePart', 'GetVelocityAtPosition', (o, p) => o.val('AssemblyLinearVelocity').add(o.val('AssemblyAngularVelocity').cross(aV3(p, 1, 'GetVelocityAtPosition').sub(cfOf(o).pos()))));
   meth('BasePart', 'GetConnectedParts', (o, deep) => mkT(asm(o))); meth('BasePart', 'IsGrounded', o => asm(o).some(b => b.val('Anchored')));
-  meth('BasePart', 'GetJoints', o => mkT([...o.vm.welds].filter(w => w.val('Part0') === o || w.val('Part1') === o))); meth('BasePart', 'BreakJoints', o => { for (const w of [...o.vm.welds]) if (w.val('Part0') === o || w.val('Part1') === o) w.destroy(); });
+  meth('BasePart', 'GetJoints', o => mkT(jointsOf(o))); meth('BasePart', 'BreakJoints', o => { for (const w of jointsOf(o)) w.destroy(); });
   meth('BasePart', 'CanCollideWith', (o, q) => o.val('CanCollide') && aInst(q, 1, 'CanCollideWith', 'BasePart').val('CanCollide')); meth('BasePart', 'CanSetNetworkOwnership', () => true);
   for (const k of ['SetNetworkOwner', 'SetNetworkOwnershipAuto', 'MakeJoints']) meth('BasePart', k, () => undefined);
   meth('BasePart', 'GetNetworkOwner', () => undefined);
   meth('BasePart', 'Resize', (o, side, by) => { const f = T.toEnum('NormalId', side) || argErr(1, 'Resize', 'NormalId', side), n = { Right: [1, 0, 0], Top: [0, 1, 0], Back: [0, 0, 1], Left: [-1, 0, 0], Bottom: [0, -1, 0], Front: [0, 0, -1] }[f.name], s = szOf(o), d = aN(by, 2, 'Resize'); o.set('Size', v3(s.x + Math.abs(n[0]) * d, s.y + Math.abs(n[1]) * d, s.z + Math.abs(n[2]) * d)); place(o, cfOf(o).mul(cf(n[0] * d / 2, n[1] * d / 2, n[2] * d / 2))); return true; });
   meth('BasePart', 'GetClosestPointOnSurface', (o, p) => { const c = cfOf(o), s = szOf(o), q = c.ipt(aV3(p, 1, 'GetClosestPointOnSurface')), k = (n, h) => Math.max(-h, Math.min(h, n)); return c.pt(v3(k(q.x, s.x / 2), k(q.y, s.y / 2), k(q.z, s.z / 2))); });
   meth('BasePart', 'GetTouchingParts', o => mkT(over(o.vm, solid(o), 0.05, null, q => q !== o)));
-  // (an Attachment: its place in the world, from its part's)
-  const attCF = o => { const p = o.p.CFrame || T.CF0; return p; }, attW = o => (o.parent && o.parent.is('BasePart') ? cfOf(o.parent).mul(attCF(o)) : o.parent && o.parent.is('Attachment') ? attW(o.parent).mul(attCF(o)) : attCF(o));
+  // (an Attachment: its place in the world, from what it goes by, as Roblox's: the nearest it's in of a part, an Attachment, a Model (its
+  // pivot), a Camera; in none of them, the world's own)
+  const attBase = o => {
+    for (let p = o.parent; p; p = p.parent) { if (p.is('BasePart')) return cfOf(p); if (p.is('Attachment')) return attW(p); if (p.is('PVInstance')) return p.is('WorldRoot') ? T.CF0 : pivot(p); }
+    return T.CF0;
+  };
+  const attCF = o => o.p.CFrame || T.CF0, attW = o => attBase(o).mul(attCF(o));
   const attSet = (o, c) => { if (attCF(o).leq(c)) return; o.p.CFrame = c; o.changed('CFrame'); };
   prop('Attachment', 'CFrame', { get: attCF, set: attSet }); prop('Attachment', 'Position', { get: o => attCF(o).pos(), set: (o, v) => attSet(o, attCF(o).at(v)) }); prop('Attachment', 'Orientation', { get: o => r2d(attCF(o).yxz()), set: (o, v) => attSet(o, T.ofYXZ(...d2r(v)).at(attCF(o))) });
   prop('Attachment', 'Rotation', { get: o => r2d(attCF(o).xyz()), set: (o, v) => attSet(o, T.ofXYZ(...d2r(v)).at(attCF(o))) });
-  prop('Attachment', 'WorldCFrame', { get: attW, set: (o, c) => attSet(o, o.parent && o.parent.is('BasePart') ? cfOf(o.parent).inv().mul(c) : c) });
+  prop('Attachment', 'WorldCFrame', { get: attW, set: (o, c) => attSet(o, attBase(o).inv().mul(c)) });
   prop('Attachment', 'WorldPosition', { get: o => attW(o).pos(), set: (o, v) => o.set('WorldCFrame', attW(o).at(v)) }); prop('Attachment', 'WorldOrientation', { get: o => r2d(attW(o).yxz()), set: (o, v) => o.set('WorldCFrame', T.ofYXZ(...d2r(v)).at(attW(o))) });
+
+  // ================================================================ joints: a Weld, a Motor6D (their ask, 2026-12-23)
+  /** where a joint has its Part1 to its Part0: Part1.CFrame = Part0.CFrame * C0 * Transform * C1:Inverse() (a Motor's angle: round C0's own Z) */
+  function joint(w) {
+    let c = w.val('C0');
+    if (w.turned) c = c.mul(T.ofXYZ(0, 0, w.turned));
+    if (w.p.Transform) c = c.mul(w.p.Transform);
+    return c.mul(w.val('C1').inv());
+  }
+  /** the body q is in (a character, a Rig: its Model), or null */
+  const bodyOf = q => { for (let x = q; x; x = x.parent) if (x.body) return x; return null; };
+  /** body m's been changed (a joint, a part of its): how it's put together is looked at again, the next time it matters */
+  function jolt(m) { if (m.bones === null) return; m.bones = null; m.vm.jolted.add(m); }
+  /** and that's now: its parts where its joints have them, one that nothing holds a part by itself (rbx_map.js rebody); what's drawn of it (vm.host.joints).
+      Its Head off, it dies, as Roblox's do (Humanoid.RequiresNeck) */
+  function settle(m) {
+    const vm = m.vm, h = m.kid('Humanoid');
+    vm.jolted.delete(m); m.bones = undefined;
+    if (m.dead || !vm.rebody) return;
+    vm.rebody(m);
+    if (vm.host.joints) vm.host.joints(m);
+    if (m.top === vm.workspace && h && vm.side !== 'edit' && (vm.side !== 'client' || m === vm.myChar) && h.val('Health') > 0 && !headOn(m)) h.set('Health', 0);
+  }
+  /** can it live as it is: its Head's on it, or it needs none */
+  const headOn = m => { const h = m.kid('Humanoid'); return !h || !h.val('RequiresNeck') || m.kids.some(q => q.std === 'Head' && q.char === m); };
+  const settleAll = vm => { for (const m of [...vm.jolted]) if (m.bones === null) settle(m); else vm.jolted.delete(m); };
+  /** a joint's been made, changed or broken. In a body: jolt. Of parts: Part1 goes where it says it is to Part0, with what's welded to it; Part0 to
+      Part1, if it's Part1 that's Anchored, or somebody's body, and Part0 isn't */
+  function joined(w) {
+    const vm = w.vm, a = w.val('Part0'), b = w.val('Part1'), ws = vm.workspace;
+    if (vm.building) return;
+    for (const q of [w, a, b]) { const m = q && q.std && bodyOf(q); if (m) jolt(m); }
+    if (w.top === ws) { if (inBody(w)) vm.welds.delete(w); else hold(w); }
+    if (!w.is('JointInstance') || !a || !b || a === b || !w.val('Enabled') || w.top !== ws || a.top !== ws || b.top !== ws || (a.std && b.std && bodyOf(a) === bodyOf(b))) return;
+    const want = cfOf(a).mul(joint(w)), now = cfOf(b);
+    if (Math.abs(want.x - now.x) + Math.abs(want.y - now.y) + Math.abs(want.z - now.z) < 1e-3 && want.m.every((x, i) => Math.abs(x - now.m[i]) < 1e-4)) return;
+    // (each side by itself: what it's joined to but by this one)
+    vm.welds.delete(w); vm.weldAt = null;
+    const A = asm(a), rank = l => (l.some(q => q.val('Anchored')) ? 2 : l.some(q => q.char) ? 1 : 0), other = A.includes(b), ra = rank(A), rb = other ? ra : rank(asm(b));
+    if (!other) { if (rb > ra) moveTo(a, now.mul(joint(w).inv())); else moveTo(b, want); }
+    vm.welds.add(w); vm.weldAt = null;
+  }
+  const NAMEOF = (k, p) => prop('Motor6D', k, { get: o => { const q = o.val(p); return q ? q.name : ''; } });
+  NAMEOF('ChildName', 'Part1'); NAMEOF('ParentName', 'Part0');
+  prop('Motor', 'CurrentAngle', { get: o => fr(o.turned || 0), set: (o, v) => { if (v === (o.turned || 0) || !Number.isFinite(v)) return; o.turned = v; o.vm.turning.add(o); joined(o); o.changed('CurrentAngle'); } });
+  meth('Motor', 'SetDesiredAngle', (o, v) => o.set('DesiredAngle', fr(aN(v, 1, 'SetDesiredAngle'))));
+  // (its pose in what the game plays, where there's one: rbx_game.js; else what a script last gave it)
+  prop('Motor6D', 'Transform', { get: o => o.p.Transform || (o.std && o.vm.host.pose && o.vm.host.pose(o)) || T.CF0, set: (o, v) => { if (!v.m.every(Number.isFinite) || !Number.isFinite(v.x + v.y + v.z) || (o.p.Transform && o.p.Transform.leq(v))) return; o.p.Transform = v; o.changed('Transform'); } });
+  const active = o => { const a = o.val('Part0'), b = o.val('Part1'), ws = o.vm.workspace; return !!a && !!b && a !== b && o.val('Enabled') && o.top === ws && a.top === ws && b.top === ws; };
+  prop('JointInstance', 'Active', { get: active }); prop('WeldConstraint', 'Active', { get: active });
+  meth('Animator', 'GetPlayingAnimationTracks', () => mkT([]));
+  /** the motors on their way to their DesiredAngle, MaxVelocity a frame (a sixtieth of a second) */
+  function motors(vm, dt) {
+    for (const o of [...vm.turning]) {
+      const d = o.val('DesiredAngle') - (o.turned || 0), s = Math.max(0, o.val('MaxVelocity')) * dt * 60;
+      if (o.dead || !d || !s) { vm.turning.delete(o); continue; }
+      o.turned = Math.abs(d) <= s ? o.val('DesiredAngle') : (o.turned || 0) + Math.sign(d) * s;
+      joined(o);
+    }
+  }
+  /* Body Colors: each of its colours is the Color of the body's parts of that name (what it says is the first one's); by itself it only keeps them */
+  const SKINS = { Head: ['Head'], Torso: ['UpperTorso', 'LowerTorso'] };
+  for (const s of ['Left', 'Right']) { SKINS[s + 'Arm'] = [s + 'UpperArm', s + 'LowerArm', s + 'Hand']; SKINS[s + 'Leg'] = [s + 'UpperLeg', s + 'LowerLeg', s + 'Foot']; }
+  const skinOf = (o, k) => { const m = o.parent && o.parent.body ? o.parent : null; return m ? SKINS[k].map(n => m.kids.find(q => q.std === n && q.char === m)).filter(Boolean) : []; }, GREY = T.rgb(163, 162, 165);
+  for (const k of Object.keys(SKINS)) {
+    const get = o => { const l = skinOf(o, k); return l.length ? l[0].val('Color') : o.p[k + 'Color3'] || GREY; };
+    prop('BodyColors', k + 'Color3', { get, set: (o, v) => { const l = skinOf(o, k); if (l.length ? l.every(q => q.val('Color').leq(v)) : get(o).leq(v)) return; o.p[k + 'Color3'] = v; for (const q of l) q.set('Color', v); o.changed(k + 'Color3'); } });
+    prop('BodyColors', k + 'Color', { get: o => { const c = get(o); return T.near(c.r, c.g, c.b); }, set: (o, v) => o.set(k + 'Color3', v.b.c) });
+  }
+  /** one put in a body: it's that colour from now on */
+  function skins(o) { const w = Object.keys(SKINS).map(k => [k + 'Color3', o.p[k + 'Color3']]); for (const [k, v] of w) if (v) { o.p[k] = null; o.set(k, v); } }
 
   // ================================================================ Models: a pivot, a box round them
   const partsIn = o => { const l = o.is('BasePart') ? [o] : []; for (const c of o.all()) if (c.is('BasePart')) l.push(c); return l; };
@@ -110,7 +202,8 @@ const RbxLib = ((L, T, R) => {
     if (o.is('BasePart')) { moveTo(o, c.mul(own(o).inv())); return; }
     if (o.is('Camera')) { o.set('CFrame', c); return; }
     const d = c.mul(pivot(o).inv()), pp = prim(o);
-    if (o.body && o.vm.host.move) { const r = o.find('HumanoidRootPart'); if (r) { moveTo(r, d.mul(cfOf(r))); return; } }
+    // (somebody's body: by its HumanoidRootPart, with all that's on it; what's in the Model but on nothing, too)
+    if (o.body) { const r = o.kids.find(q => q.std === 'HumanoidRootPart' && q.char === o); if (r) { const as = new Set(asm(r)), l = partsIn(o).filter(p => !as.has(p)); moveTo(r, d.mul(cfOf(r))); for (const p of l) place(p, d.mul(cfOf(p))); return; } }
     for (const p of partsIn(o)) place(p, p === pp ? c.mul(own(p).inv()) : d.mul(cfOf(p)));
     if (!pp) o.p.WorldPivot = c;
     for (const q of o.all()) if (q.is('Model') && q.p.WorldPivot) q.p.WorldPivot = d.mul(q.p.WorldPivot);
@@ -121,9 +214,9 @@ const RbxLib = ((L, T, R) => {
   meth('Model', 'GetBoundingBox', o => { const b = bounds(o, facing(o)); return [b.cf, b.size]; }); meth('Model', 'GetExtentsSize', o => bounds(o, facing(o)).size); meth('Model', 'GetModelSize', o => bounds(o, facing(o)).size); meth('Model', 'GetModelCFrame', o => bounds(o, facing(o)).cf);
   meth('Model', 'MoveTo', (o, p) => { const c = pivot(o); pivotTo(o, c.at(aV3(p, 1, 'MoveTo'))); }); meth('Model', 'TranslateBy', (o, v) => { const c = pivot(o); pivotTo(o, c.at(c.pos().add(aV3(v, 1, 'TranslateBy')))); });
   const noPP = (o, n) => prim(o) || fail(`Model:${n}() failed because no PrimaryPart has been set, or the PrimaryPart no longer exists. Please set Model.PrimaryPart before using this.`);
-  meth('Model', 'SetPrimaryPartCFrame', (o, c) => { const p = noPP(o, 'SetPrimaryPartCFrame'), d = aCF(c, 1, 'SetPrimaryPartCFrame').mul(cfOf(p).inv()); if (o.body && o.vm.host.move) { moveTo(p, c); return; } for (const q of partsIn(o)) place(q, q === p ? c : d.mul(cfOf(q))); }); meth('Model', 'GetPrimaryPartCFrame', o => cfOf(noPP(o, 'GetPrimaryPartCFrame')));
+  meth('Model', 'SetPrimaryPartCFrame', (o, c) => { const p = noPP(o, 'SetPrimaryPartCFrame'), d = aCF(c, 1, 'SetPrimaryPartCFrame').mul(cfOf(p).inv()); if (p.char) { moveTo(p, c); return; } for (const q of partsIn(o)) place(q, q === p ? c : d.mul(cfOf(q))); }); meth('Model', 'GetPrimaryPartCFrame', o => cfOf(noPP(o, 'GetPrimaryPartCFrame')));
   meth('Model', 'GetScale', o => o.scale || 1);
-  meth('Model', 'ScaleTo', (o, s) => { s = aN(s, 1, 'ScaleTo'); if (!(s > 0)) fail('Scale must be greater than 0'); const k = s / (o.scale || 1), c = pivot(o), i = c.inv(); for (const p of partsIn(o)) { const q = i.mul(cfOf(p)); p.set('Size', szOf(p).mul(k)); place(p, c.mul(cf(q.x * k, q.y * k, q.z * k, q.m))); } o.scale = s; });
+  meth('Model', 'ScaleTo', (o, s) => { s = aN(s, 1, 'ScaleTo'); if (!(s > 0)) fail('Scale must be greater than 0'); const k = s / (o.scale || 1), c = pivot(o), i = c.inv(); for (const p of partsIn(o)) { if (p.char) continue; const q = i.mul(cfOf(p)); p.set('Size', szOf(p).mul(k)); place(p, c.mul(cf(q.x * k, q.y * k, q.z * k, q.m))); } for (const a of o.all()) if (a.is('Attachment') && !a.std) attSet(a, attCF(a).at(attCF(a).pos().mul(k))); o.scale = s; });          // (a body stays as big as the game's are)
   meth('Model', 'BreakJoints', o => { for (const p of o.all()) if (p.is('Humanoid')) p.set('Health', 0); }); meth('Model', 'MakeJoints', () => undefined);
 
   // ================================================================ what's where: rays, boxes, touching
@@ -270,6 +363,10 @@ const RbxLib = ((L, T, R) => {
   meth('Humanoid', 'Move', (o, d) => { aV3(d, 1, 'Move'); if (o.vm.host.walk) o.vm.host.walk(o, null, null, d); });
   /** what it stands on (Air: nothing) */
   prop('Humanoid', 'FloorMaterial', { get: o => { const r = o.parent && o.parent.find('HumanoidRootPart'), c = r && cast(o.vm, cfOf(r).pos(), v3(0, -3.4, 0), q => q.char !== o.parent && q.val('CanCollide')); return c ? c.mt : en('Material', 'Air'); } });
+  // (which of its parts one is)
+  const LIMB = n => (n === 'Head' ? 'Head' : /Torso$/.test(n) ? 'Torso' : /^(Left|Right)(Upper|Lower)?(Arm|Hand|Leg|Foot)$/.test(n) ? n.replace(/Upper|Lower/, '').replace('Hand', 'Arm').replace('Foot', 'Leg') : 'Unknown');
+  meth('Humanoid', 'GetLimb', (o, p) => { aInst(p, 1, 'GetLimb', 'Instance'); return en('Limb', p.std && p.char === o.parent ? LIMB(p.std) : 'Unknown'); });
+  meth('Humanoid', 'GetBodyPartR15', (o, p) => { aInst(p, 1, 'GetBodyPartR15', 'Instance'); return en('BodyPartR15', p.std && p.char === o.parent ? (p.std === 'HumanoidRootPart' ? 'RootPart' : p.std) : 'Unknown'); });
   meth('Humanoid', 'GetAccessories', () => mkT([])); meth('Humanoid', 'UnequipTools', () => undefined); meth('Humanoid', 'SetStateEnabled', () => undefined); meth('Humanoid', 'GetStateEnabled', () => true); meth('Humanoid', 'GetPlayingAnimationTracks', () => mkT([]));
   meth('Players', 'GetPlayers', o => mkT(o.kids.filter(k => k.cls.name === 'Player'))); prop('Players', 'NumPlayers', { get: o => o.kids.filter(k => k.cls.name === 'Player').length });
   meth('Players', 'GetPlayerFromCharacter', (o, c) => (c === undefined ? undefined : o.kids.find(p => p.cls.name === 'Player' && p.val('Character') === c))); meth('Players', 'GetPlayerByUserId', (o, n) => o.kids.find(p => p.cls.name === 'Player' && p.val('UserId') === aN(n, 1, 'GetPlayerByUserId')));
@@ -387,8 +484,9 @@ const RbxLib = ((L, T, R) => {
   CO('GetTagged', (s, t) => mkT([...(s.vm.tagIdx.get(aS(t, 1, 'GetTagged')) || [])])); CO('GetAllTags', s => mkT([...s.vm.tagIdx].filter(([, q]) => q.size).map(([t]) => t)));
   const tagSig = (s, t, k) => { let g = s.vm.tagSig.get(k + t); if (!g) s.vm.tagSig.set(k + t, g = new R.Signal(s.vm, t)); return g; };
   CO('GetInstanceAddedSignal', (s, t) => tagSig(s, aS(t, 1, 'GetInstanceAddedSignal'), '+')); CO('GetInstanceRemovedSignal', (s, t) => tagSig(s, aS(t, 1, 'GetInstanceRemovedSignal'), '-'));
-  /* ---- the Studio's own: only the Command Bar has them (side 'edit': vm.host is rbx_edit.js's): Selection, ChangeHistoryService */
-  const plug = (o, n) => (o.vm.side === 'edit' ? o.vm.host : fail(`The current thread cannot call '${n}' (lacking capability Plugin)`)), listOf = (t, n) => aT(t, 1, n).a.filter(q => q instanceof Inst && !q.dead);
+  /* ---- the Studio's own: only the Command Bar has them (side 'edit': vm.host is rbx_edit.js's; in a test, Selection alone: studiolive.js run):
+     Selection, ChangeHistoryService */
+  const plug = (o, n) => (o.vm.side === 'edit' || (o.vm.host.sel && o.cls.name === 'Selection') ? o.vm.host : fail(`The current thread cannot call '${n}' (lacking capability Plugin)`)), listOf = (t, n) => aT(t, 1, n).a.filter(q => q instanceof Inst && !q.dead);
   const SE = (n, f) => meth('Selection', n, (s, t) => f(plug(s, n), n === 'Get' ? null : listOf(t, n)));
   SE('Get', h => mkT(h.sel())); SE('Set', (h, l) => { h.pick(l); }); SE('Add', (h, l) => { const s = h.sel(); h.pick(s.concat(l.filter(q => !s.includes(q)))); }); SE('Remove', (h, l) => { h.pick(h.sel().filter(q => !l.includes(q))); });
   const CH = (n, f) => meth('ChangeHistoryService', n, (s, ...a) => f(plug(s, n), ...a));
@@ -545,26 +643,39 @@ const RbxLib = ((L, T, R) => {
 
   // ================================================================ what each world keeps of its own
   VM.setup.push(vm => {
-    vm.parts = new Set(); vm.welds = new Set(); vm.weldAt = null; vm.touchy = new Set(); vm.tweens = new Set(); vm.keys = new Set(); vm.binds = []; vm.run_ = vm.service('RunService');
+    vm.parts = new Set(); vm.welds = new Set(); vm.weldAt = null; vm.turning = new Set(); vm.jolted = new Set(); vm.touchy = new Set(); vm.tweens = new Set(); vm.keys = new Set(); vm.binds = []; vm.run_ = vm.service('RunService');
     vm.onListen = (o, k, s) => {
       if ((k === 'Touched' || k === 'TouchEnded') && o.is('BasePart')) s.heard = () => { if (o.heard('Touched') || o.heard('TouchEnded')) vm.touchy.add(o); else vm.touchy.delete(o); };
       // (what came before anybody listened: now: rbx_net.js)
       else if ((k === 'OnClientEvent' || k === 'OnServerEvent') && o.is('BaseRemoteEvent')) s.heard = n => { const l = o.late; if (!n || !l) return; o.late = null; for (const [, a] of l) s.fire(...a); };
     };
-    const weld = o => o.is('WeldConstraint') || o.is('JointInstance');
+    const JSET = new Set(['C0', 'C1', 'Transform', 'Part0', 'Part1', 'Enabled']);
     vm.hooks.push({
-      set: (o, k) => { if (k === 'Part0' || k === 'Part1' || k === 'Enabled') { if (weld(o)) vm.weldAt = null; } },
+      set: (o, k) => {
+        // (one of a body's own things isn't as it was made: rbx_net.js tells the players' games)
+        if (o.std && !vm.building && !(o.char && k === 'CFrame')) (o.touched || (o.touched = new Set())).add(k);
+        if (k === 'DesiredAngle' || k === 'MaxVelocity') { if (o.is('Motor')) vm.turning.add(o); } else if (JSET.has(k) && isJoint(o)) { if (k[0] === 'P' || k === 'Enabled') vm.weldAt = null; joined(o); }
+      },
       top: (o, was, now) => {
         const ws = vm.workspace;
         if (o.is('BasePart')) { if (now === ws) vm.parts.add(o); else if (was === ws) { vm.parts.delete(o); vm.touchy.delete(o); } vm.weldAt = null; }
-        else if (weld(o)) { if (now === ws) vm.welds.add(o); else vm.welds.delete(o); vm.weldAt = null; }
+        // (told once all that's come with it is there: its parts too)
+        else if (isJoint(o)) { if (now === ws && !inBody(o)) hold(o); else if (vm.welds.delete(o)) vm.weldAt = null; if (now === ws && !vm.building && !o.std) vm.defer(() => { if (!o.dead) joined(o); }); }
         else if (o.cls.name === 'Explosion' && now === ws) vm.defer(() => explode(o));
+      },
+      // (one of a body's own parts or joints, taken out or put in)
+      par: (o, was) => {
+        if (vm.building) return;
+        if (o.std || isJoint(o)) for (const p of [was, o.parent]) { const m = p && bodyOf(p); if (m) jolt(m); }
+        // (one of its parts with nobody round it any more: a part like any other)
+        if (o.char && o.parent !== o.char) { o.char = null; vm.weldAt = null; for (const w of o.kids) if (isJoint(w) && w.top === vm.workspace) vm.welds.add(w); if (vm.host.loosed) vm.host.loosed(o); }
+        if (o.cls.name === 'BodyColors' && o.parent && o.parent.body && vm.side !== 'client') skins(o);
       }
     });
-    vm.steps.push(dt => { if (vm.side !== 'client') for (const t of [...vm.tweens]) if (tween(vm, t, dt)) vm.tweens.delete(t); touches(vm); });
+    vm.steps.push(dt => { if (vm.side !== 'client') for (const t of [...vm.tweens]) if (tween(vm, t, dt)) vm.tweens.delete(t); if (vm.turning.size) motors(vm, dt); if (vm.jolted.size) settleAll(vm); touches(vm); });
     vm.onRender = dt => { for (const t of [...vm.tweens]) if (tween(vm, t, dt)) vm.tweens.delete(t); for (const b of (vm.bound || []).slice()) vm.run(new Thread(b.f, b.C), [dt]); };
   });
 
-  return { told, way, cfOf, szOf, shapeOf, asm, place, moveTo, pivot, pivotTo, bounds, partsIn, solid, meet, gap, ray, cast, over, filter, touches, hurt, act, ask, copy, input, inputObj, press, explode, attW, volume, mass, toJson, ofJson };
+  return { told, way, cfOf, szOf, shapeOf, asm, isJoint, inBody, joint, joined, jolt, settle, settleAll, headOn, bodyOf, place, moveTo, pivot, pivotTo, bounds, partsIn, solid, meet, gap, ray, cast, over, filter, touches, hurt, act, ask, copy, input, inputObj, press, explode, attBase, attW, volume, mass, toJson, ofJson };
 })(typeof Luau !== 'undefined' ? Luau : require('./luau.js'), typeof RbxT !== 'undefined' ? RbxT : require('./rbx_types.js'), typeof Rbx !== 'undefined' ? Rbx : require('./rbx.js'));
 if (typeof module !== 'undefined') module.exports = RbxLib;

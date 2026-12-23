@@ -13,7 +13,8 @@
    ===================================================================== */
 'use strict';
 
-/** X: the schema and its names (INST_SCHEMA, instLabel, INST_LEN: instances.js), the materials (MAT_LIST: matlib.js) */
+/** X: the schema and its names (INST_SCHEMA, instLabel, INST_LEN: instances.js), its bodies (RIG_PARTS, RIG_JOINTS, RIG_BODY, RIG_KINDS, rigList), the
+    materials (MAT_LIST: matlib.js) */
 function rbxMapOf(X, L, T, R, B) {
   const { enc, dec, LuaTable } = L, { en, cf, v3, v2, u2, hex3, toHex } = T, { CLS, same } = R, { cfOf, szOf, shapeOf } = B;
   const S = X.INST_SCHEMA, STUD = 2, fr = Math.fround, D2R = Math.PI / 180, { bounds } = B;
@@ -71,7 +72,7 @@ function rbxMapOf(X, L, T, R, B) {
   const text = [{ n: 'FontFace', ks: ['f', 'b', 'it'], near: true, to: o => T.font(T.FAM + FAMS[o.f] + '.json', en('FontWeight', o.b ? 'Bold' : 'Regular'), en('FontStyle', o.it ? 'Italic' : 'Normal')), of: (v, r) => { r.f = famOf(v.f); r.b = v.w.v >= 600; r.it = v.s.name === 'Italic'; } }];
   const MORE = {
     TextLabel: text, TextButton: text, TextBox: text,
-    Camera: [frame('CFrame', 'pos', 'ori')], Attachment: [frame('CFrame', 'pos', 'ori')], Weld: [frame('C0', 'c0', 'r0'), frame('C1', 'c1', 'r1')],
+    Camera: [frame('CFrame', 'pos', 'ori')], Attachment: [frame('CFrame', 'pos', 'ori')], Weld: [frame('C0', 'c0', 'r0'), frame('C1', 'c1', 'r1')], Motor6D: [frame('C0', 'c0', 'r0'), frame('C1', 'c1', 'r1')],
     // (a BillboardGui's Size here is in studs, a UDim2's Scale; its Offset (pixels, however far it is) only a script gives it: px)
     BillboardGui: [{ n: 'Size', ks: ['sz'], to: o => (o.px ? u2(o.sz[0] * STUD, o.px[0], o.sz[1] * STUD, o.px[1]) : u2(o.sz[0] * STUD, 0, o.sz[1] * STUD, 0)), of: (v, r) => { r.sz = [Math.max(0, v.xs / STUD), Math.max(0, v.ys / STUD)]; if (v.xo || v.yo) r.px = [v.xo, v.yo]; else delete r.px; } }],
     ProximityPrompt: [{ n: 'KeyboardKeyCode', ks: ['kc'], near: true, to: o => en('KeyCode', o.kc === 'use' ? 'E' : o.kc), of: (v, r) => { r.kc = v.name; } }]
@@ -126,7 +127,8 @@ function rbxMapOf(X, L, T, R, B) {
     q.own = b;
     return q;
   }
-  /** object o (as it's kept: only what isn't its default) and all in it. at: the id of what it's in; from: where it is in the Map Studio */
+  /** object o (as it's kept: only what isn't its default) and all in it. at: the id of what it's in; from: where it is in the Map Studio (null: it
+      isn't there: a player's body) */
   function toInst(vm, o, at, from) {
     if (!S[o.c] || !CLS.get(o.c)) return null;
     const f = Object.assign({}, defs(o.c), o), c = o.c;
@@ -141,7 +143,7 @@ function rbxMapOf(X, L, T, R, B) {
       if (f.src !== undefined) q.src = f.src;
       if (c === 'Sound' && f.pl) { q.p.Playing = null; q.auto = true; }          // (it plays once the game's on: start)
     }
-    q.own = f; q.id = at + '/' + o.i; q.from = { id: from.id, path: from.path.concat(o.i) };
+    q.own = f; q.id = at + '/' + o.i; q.from = from && { id: from.id, path: from.path.concat(o.i) };
     q.name = enc(o.n || c);
     marks(q, o);
     for (const k of o.k || []) { const i = toInst(vm, k, q.id, q.from); if (i) { i.parent = q; q.kids.push(i); } }
@@ -154,48 +156,150 @@ function rbxMapOf(X, L, T, R, B) {
   /** a list of objects put in q */
   function fill(vm, q, list, id) { for (const o of list || []) { const i = toInst(vm, o, q.id, { id, path: [] }); if (i) i.move(q); } }
 
-  /* a body as Roblox's older ones (R6): what a script looks for in a character, where the game's own is standing: each part's
-     size and its middle from the feet, studs */
-  const BODY = [['HumanoidRootPart', [2, 2, 1], [0, 3, 0]], ['Torso', [2, 2, 1], [0, 3, 0]], ['Head', [1.2, 1.2, 1.2], [0, 4.62, 0]], ['Left Arm', [1, 2, 1], [-1.5, 3, 0]], ['Right Arm', [1, 2, 1], [1.5, 3, 0]], ['Left Leg', [1, 2, 1], [-0.5, 1, 0]], ['Right Leg', [1, 2, 1], [0.5, 1, 0]]].map(([n, s, p]) => [n, v3(...s), cf(...p)]);
-  /** a character: a Model with a Humanoid and a body. o: { hp, mhp, dn (DisplayName), col {skin, shirt, pants}, id }. at: its feet and how it's turned */
+  /* a character, as Roblox's own R15 ones (instances.js RIG_BODY: their ask, 2026-12-23): a Model whose PrimaryPart is its HumanoidRootPart, its body's parts,
+     each hung on another by the Motor6D in it, a Humanoid with its Animator, Body Colors. Its own things know which of them they are (std: 'Head', 'Neck',
+     'NeckRigAttachment'), whatever a script calls them */
+  const REST = new Map(X.RIG_PARTS.map(([n, , p]) => [n, cf(...p)])), JOINT = new Map(X.RIG_JOINTS.map(([n, a, b, p]) => [b, { n, a, c0: REST.get(a).inv().mul(cf(...p)), c1: REST.get(b).inv().mul(cf(...p)) }])), LIMBS = [...REST.keys()], ROOT = 'HumanoidRootPart';
+  const STD = new Map();          // (which of its own things each path is: 'Head/Neck')
+  { const all = (l, p) => { for (const s of l) { STD.set(p + s.i, s); if (s.k) all(s.k, p + s.i + '/'); } }; all(X.RIG_BODY, ''); }
+  /** which of a body's own things q is: its path in it, '' none (or it's been taken out of where it was) */
+  function stdPath(q) { let s = ''; for (let x = q; x && x.std; x = x.parent) { s = x.std + (s ? '/' + s : ''); if (x.parent && x.parent.body) return STD.has(s) ? s : ''; } return ''; }
+  /** o: { id, hp, mhp, dn (DisplayName), col {skin, shirt, pants}, r (a Rig of the map's, with what's in it: what it's changed of the body, and put in it),
+      from (whose it is in the Map Studio: its id) }. at: its feet and how it's turned */
   function character(vm, name, o, at) {
-    const m = vm.make('Model'), h = vm.make('Humanoid'), c = Object.assign({ skin: '#f5cd30', shirt: '#2f6fdb', pants: '#2b3445' }, o.col);
-    m.name = name; m.id = o.id; m.body = true;
-    for (const [n, s, p] of BODY) {
-      const q = vm.make('Part');
-      q.name = n; q.id = `${o.id}/${n}`; q.char = m; q.p.Size = s; q.p.CFrame = at.mul(p);
-      put(q, 'Color', hex3(n === 'Torso' ? c.shirt : / Leg$/.test(n) ? c.pants : c.skin));
-      if (n === 'HumanoidRootPart') q.p.Transparency = 1;
-      if (n === 'HumanoidRootPart' || / (Arm|Leg)$/.test(n)) q.p.CanCollide = false;
+    const m = vm.make('Model'), c = Object.assign({ skin: '#f5cd30', shirt: '#2f6fdb', pants: '#2b3445' }, o.col), from = o.from ? { id: o.from, path: [] } : null, by = new Map();
+    m.name = name; m.id = o.id; m.body = true; m.cols = o.r ? X.rigCols(o.r) : [c.skin, c.shirt, c.pants];
+    // (q is the body's own s: as the table has it, or with something changed in the Map Studio: touched)
+    const eq = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b), as = (q, s, z) => {
+      q.std = s.i;
+      for (const k of new Set([...Object.keys(q.own), ...Object.keys(s)])) if (k !== 'k' && k !== 'n' && k !== 'pos' && k !== 'ori' && !(k === 'col' ? eq(q.own.col, z) : eq(q.own[k], s[k]) || (s[k] === undefined && !(q.own[k] && q.own[k].some && q.own[k].some(Boolean))))) { q.touched = new Set(Object.keys(q.p).filter(p => p !== 'CFrame' || q.is('Attachment'))); break; }
+    };
+    const own = (q, l) => { for (const k of q.kids) { const s = l.find(x => q.id + '/' + x.i === k.id); if (s) { as(k, s); if (s.k) own(k, s.k); } } };
+    for (const s of X.rigList(o.r || { c: [c.skin, c.shirt, c.pants] }, true)) {
+      const q = toInst(vm, s, o.id, from), b = X.RIG_BODY.find(x => x.i === s.i);
+      if (!q) continue;
       q.parent = m; m.kids.push(q);
-      if (n === 'HumanoidRootPart') m.p.PrimaryPart = q;
+      if (!b) continue;
+      if (s.i === 'BodyColors') q.std = s.i; else as(q, b, s.c === 'Part' ? (X.RIG_ROLE[s.i] < 0 ? '#a3a2a5' : m.cols[X.RIG_ROLE[s.i]]) : undefined);
+      if (b.k) own(q, b.k);
+      if (REST.has(s.i)) { q.char = m; q.p.CFrame = at.mul(q.p.CFrame); by.set(s.i, q); }
     }
-    h.id = o.id + '/Humanoid';
-    put(h, 'MaxHealth', o.mhp); put(h, 'Health', o.hp); put(h, 'DisplayName', enc(o.dn || '')); put(h, 'UseJumpPower', false);
-    h.parent = m; m.kids.push(h);
+    m.p.PrimaryPart = by.get(ROOT);
+    for (const q of by.values()) for (const k of q.kids) if (k.std && k.cls.name === 'Motor6D') { const j = k.own; if (by.has(j.p0)) k.p.Part0 = by.get(j.p0); if (by.has(j.p1)) k.p.Part1 = by.get(j.p1); }
+    const h = m.kid('Humanoid');
+    put(h, 'MaxHealth', o.mhp); put(h, 'Health', o.hp); put(h, 'DisplayName', enc(o.dn || '')); put(h, 'UseJumpPower', h.own.ujp); h.p.RigType = en('HumanoidRigType', 'R15');
     return m;
   }
-  /** a Rig of the map's, r as the map keeps it: its Name, Health ("inf": as much as you like; a DPS Rig's, unless it's set: studio.js SD_RIGS,
-      sdHp), its three colours (its kind's own where it says none) */
-  const RIGS = { d: ['DPS Rig', '#8f45d6', Infinity], n: ['Rig', '#a3a2a5', 100] };
-  function rig(vm, r, id, name) {
-    const K = RIGS[r.rg || r.t] || RIGS.n, hpOf = (x, d) => (x === 'inf' ? Infinity : typeof x === 'number' && Number.isFinite(x) ? x : d), mhp = hpOf(r.mhp, K[2]), c = Array.isArray(r.c) && r.c.length === 3 ? r.c : [K[1], K[1], K[1]];
-    return marks(character(vm, enc(name || r.n || K[0]), { id, hp: Math.min(hpOf(r.hp, mhp), mhp), mhp, dn: r.dn || '', col: { skin: c[0], shirt: c[1], pants: c[2] } }, feet(r.x, r.y, r.z, r.yaw)), r);
+  /** how m's body is put together now: { at: [[a part of it, its CFrame from the feet]...], root, turned: which Motor6Ds hold their part other than the body has
+      it by itself: Map(the part's name -> { c0, c1, t (its Transform), }), off: its parts that nothing holds to the HumanoidRootPart any more }. Kept till one of its
+      joints or its parts is changed (rbx_lib.js: m.bones) */
+  function bones(m) {
+    if (m.bones) return m.bones;
+    const by = new Map(), J = [], at = new Map(), turned = new Map();
+    for (const q of m.kids) if (REST.has(q.std) && q.is('BasePart')) by.set(q, q.std);
+    for (const q of m.all()) if ((q.is('JointInstance') || q.is('WeldConstraint')) && q.val('Enabled')) { const a = q.val('Part0'), b = q.val('Part1'); if (a !== b && by.has(a) && by.has(b)) J.push([q, a, b]); }
+    const root = m.kids.find(q => q.std === ROOT) || null;
+    if (root) at.set(root, REST.get(ROOT));
+    for (let more = true; more;) {
+      more = false;
+      for (const [q, a, b] of J) {
+        if (at.has(a) === at.has(b)) continue;
+        // (a WeldConstraint: as they are to each other by themselves)
+        const r = q.is('WeldConstraint') ? REST.get(by.get(a)).inv().mul(REST.get(by.get(b))) : B.joint(q);
+        if (at.has(a)) at.set(b, at.get(a).mul(r)); else at.set(a, at.get(b).mul(r.inv()));
+        more = true;
+        const n = by.get(b), s = JOINT.get(n), t = q.p.Transform || null, w = q.is('Motor') && q.turned ? q.turned : 0;
+        if (s && by.get(a) === s.a && q.is('JointInstance')) { const c0 = q.val('C0'), c1 = q.val('C1'); if ((t && !t.leq(T.CF0)) || w || !close(c0, s.c0) || !close(c1, s.c1)) turned.set(n, { c0: s.c0.inv().mul(c0), c1: c1.inv().mul(s.c1), t: t && !t.leq(T.CF0) ? t : null, w }); }
+      }
+    }
+    const B0 = { at: [...at].map(([q, c]) => [q, c]), root, turned, off: [...by.keys()].filter(q => !at.has(q)) };
+    B0.of = new Map(B0.at);
+    return (m.bones = B0);
   }
-  /** the body put with its feet at c (upright), standing */
-  function stand(m, c) { for (const [n, , p] of BODY) { const q = m.find(n); if (q) q.p.CFrame = c.mul(p); } }
+  const close = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.z - b.z) < 1e-4 && a.m.every((x, i) => Math.abs(x - b.m[i]) < 1e-5);
+  /** a Rig of the map's, r as the map keeps it, k what's in it (its tree's row has that): its Name, Health ("inf": as much as you like; a DPS Rig's, unless it's
+      set: studio.js SD_RIGS, sdHp) */
+  const RIGS = { d: ['DPS Rig', Infinity], n: ['Rig', 100] };
+  function rig(vm, r, id, name, k) {
+    const K = RIGS[r.rg || r.t] || RIGS.n, hpOf = (x, d) => (x === 'inf' ? Infinity : typeof x === 'number' && Number.isFinite(x) ? x : d), mhp = hpOf(r.mhp, K[1]);
+    return marks(character(vm, enc(name || r.n || K[0]), { id, from: id, hp: Math.min(hpOf(r.hp, mhp), mhp), mhp, dn: r.dn || '', r: { rg: r.rg || r.t, c: r.c, rm: r.rm, k: k || r.k } }, feet(r.x, r.y, r.z, r.yaw)), r);
+  }
+  /** the body put with its feet at c (upright), standing, as its Motor6Ds hold it; what's welded to it with it */
+  function stand(m, c) {
+    const vm = m.vm, B0 = bones(m), on = [];
+    if (vm.welds.size && B0.root && m.top === vm.workspace) for (const q of B.asm(B0.root)) if (!q.char) { const l = B.asm(q).find(p => p.char === m); if (l) on.push([q, l, l.p.CFrame.inv().mul(B.cfOf(q))]); }
+    for (const [q, p] of B0.at) if (q.char === m) q.p.CFrame = c.mul(p);
+    for (const [q, l, r] of on) q.p.CFrame = l.p.CFrame.mul(r);
+  }
+  /** body m put together as its joints have it now: each part where they hold it; one that nothing holds to its HumanoidRootPart is a part by itself
+      from then on (char null), till something does. c: with its feet there, it alone: what's on it has its own place (the Map Studio's Command Bar: rbx_edit.js) */
+  function rebody(m, c) {
+    const vm = m.vm, B0 = bones(m), root = B0.root;
+    for (const q of m.kids) {
+      if (!REST.has(q.std) || !q.is('BasePart')) continue;
+      const to = B0.of.has(q) ? m : null;
+      if ((q.char || null) === to) continue;
+      q.char = to; vm.weldAt = null;
+      if (vm.host.loosed) vm.host.loosed(q);
+    }
+    for (const w of m.all()) if (B.isJoint(w) && w.top === vm.workspace) { if (!B.inBody(w)) { if (!vm.welds.has(w)) { vm.welds.add(w); vm.weldAt = null; } } else if (vm.welds.delete(w)) vm.weldAt = null; }
+    if (c) {
+      const to = (q, p) => { const w = c.mul(p), was = q.p.CFrame; q.p.CFrame = w; if (was && !was.leq(w)) q.changed('CFrame'); };
+      for (const [q, p] of B0.at) to(q, p);
+      for (const q of B0.off) to(q, REST.get(q.std));
+    } else if (root && root.p.CFrame) stand(m, root.p.CFrame.mul(REST.get(ROOT).inv()));
+  }
+  /* a body as rbx_net.js sends it: its own things are as every body's, so only whose colours, where, and how its Humanoid is; the rest (what a script has
+     changed of it, taken out, put in) after it */
+  const BODIES = {
+    /** its own things, each by its path ('Head/Neck'); null: they've other ids than theirs, so it's told in full */
+    own(m) {
+      const out = new Map(), look = (q, l, p) => { for (const s of l) { const k = q.kids.find(x => x.std === s.i && (x.id === null || x.id === m.id + '/' + p + s.i)); if (!k) continue; out.set(p + s.i, k); if (s.k) look(k, s.k, p + s.i + '/'); } };
+      if (!m.cols || m.kids.some(q => q.std && q.id !== null && q.id !== m.id + '/' + q.std && STD.has(q.std))) return null;
+      look(m, X.RIG_BODY, '');
+      return out;
+    },
+    paths: [...STD.keys()],
+    word(m, pack) { const r = m.kids.find(q => q.std === ROOT), h = m.kids.find(q => q.std === 'Humanoid'), p = {}; if (h) for (const k of Object.keys(h.p)) p[k] = pack(h.p[k]); return { c: m.cols, f: r && r.p.CFrame ? pack(r.p.CFrame) : null, h: p }; },
+    make(vm, id, name, s, open) {
+      const f = s.f ? open(s.f) : null, m = character(vm, name, { id, col: { skin: s.c[0], shirt: s.c[1], pants: s.c[2] }, hp: 100, mhp: 100 }, f ? f.mul(REST.get(ROOT).inv()) : T.CF0), h = m.kid('Humanoid');
+      h.p = Object.create(null);
+      for (const k of Object.keys(s.h)) { const v = open(s.h[k]); h.p[k] = v === undefined ? null : v; }
+      return m;
+    }
+  };
+  /** from a joint of the game's own body (assets.js) to the middle of its part, units: { 'Head': [x, y, z] ... } */
+  const MID = {};
+  for (const [n, j] of JOINT) { const c = j.c1.inv(); MID[n] = [c.x / STUD, c.y / STUD, c.z / STUD]; }
+  /** m's look is its own still: nothing of it dyed, hidden or taken off */
+  const plain = (m, L) => !!m.cols && !L.limbs && !L.tr && !L.face && [L.skin, L.shirt, L.pants].every((c, i) => c === m.cols[i]);
   const feet = (x, y, z, yaw) => T.ofYXZ(0, yaw || 0, 0).at({ x: x * STUD, y: y * STUD, z: z * STUD });
-  /** and back: where the feet are (units) of a body whose part of that name is at c, and which way it faces (yaw null: straight up or down) */
-  function feetOf(part, c) {
-    const o = BODY.find(x => x[0] === part), f = o ? c.mul(o[2].inv()) : c, d = f.vec(v3(0, 0, -1));
+  /** and back: where the feet are (units) of the body whose part q is at c, and which way it faces (yaw null: straight up or down) */
+  function feetOf(q, c) {
+    const o = (q.char && bones(q.char).of.get(q)) || REST.get(q.std), f = o ? c.mul(o.inv()) : c, d = f.vec(v3(0, 0, -1));
     return { x: f.x / STUD, y: Math.max(0, f.y / STUD), z: f.z / STUD, yaw: Math.hypot(d.x, d.z) > 0.01 ? Math.atan2(-d.x, -d.z) : null };
+  }
+  /** a body's colours as the game draws it (character.js): { skin, shirt, pants, limbs (a part whose colour isn't its kind's: its name -> #rrggbb), tr (one that's
+      see-through, or gone: 0 to 1), face (its face's Transparency) } */
+  function lookOf(m) {
+    const by = new Map(m.kids.filter(q => q.char === m && q.std).map(q => [q.std, q])), hex = n => { const q = by.get(n); return q && toHex(q.val('Color')); }, of = l => l.map(hex).find(Boolean) || '#a3a2a5';
+    const C = [of(['Head', 'LeftHand', 'RightHand']), of(['UpperTorso', 'LowerTorso', 'LeftUpperArm', 'RightUpperArm']), of(['LeftUpperLeg', 'RightUpperLeg', 'LeftLowerLeg', 'RightLowerLeg'])], out = { skin: C[0], shirt: C[1], pants: C[2], limbs: null, tr: null, face: 0 };
+    for (const [n, , , z] of X.RIG_PARTS) {
+      if (z < 0) continue;
+      const q = by.get(n), h = hex(n), t = q ? q.val('Transparency') : 1;
+      if (q && h !== C[z]) (out.limbs = out.limbs || {})[n] = h;
+      if (t > 0) (out.tr = out.tr || {})[n] = Math.min(1, t);
+    }
+    const f = by.get('Head') && by.get('Head').kids.find(k => k.std === 'face');
+    out.face = !f || f.val('Texture') ? 1 : Math.max(0, Math.min(1, f.val('Transparency')));
+    return out;
   }
 
   /** the whole map in a VM: what's in its Workspace, its services. What it gives: { items: what each id became, rigs: its Rigs' Models,
       in their order } */
   function build(vm, def) {
     const t = def.tree || { n: [], p: [], g: [], c: [], r: [], s: [] }, ws = vm.workspace, items = new Map(), rigs = [], here = [];
-    ws.id = 'Workspace';
+    ws.id = 'Workspace'; vm.building = true; vm.rebody = rebody; vm.bodies = BODIES;          // (building: its joints hold what they hold already: rbx_lib.js joined)
     const add = (q, id, name, up, kids) => { q.id = id; q.name = enc(name); q.from = { id, path: [] }; items.set(id, q); here.push([q, up]); for (const o of kids || []) { const i = toInst(vm, o, id, q.from); if (i) { i.parent = q; q.kids.push(i); } } return q; };
     for (const [gid, g] of t.g) { const q = add(vm.make(g.g === 'f' ? 'Folder' : 'Model'), gid, g.n || (g.g === 'f' ? 'Folder' : 'Model'), g.p, g.k); q.own = g; if (g.sc && g.sc !== 1) q.scale = g.sc; marks(q, g); }
     def.boxes.forEach((b, i) => {
@@ -213,8 +317,8 @@ function rbxMapOf(X, L, T, R, B) {
       if (mk) marks(q, mk);
     });
     (def.rigs || []).forEach((r, i) => {
-      const row = t.r[i] || ['rig' + i, r.n, 0], m = rig(vm, r, row[0], row[1]);
-      add(m, row[0], dec(m.name), row[2], row[3]);
+      const row = t.r[i] || ['rig' + i, r.n, 0], m = rig(vm, r, row[0], row[1], row[3]);
+      add(m, row[0], dec(m.name), row[2]);
       m.rig = i; rigs.push(m);
     });
     // (into what they're in, outermost first: each into the Workspace whole, once)
@@ -234,11 +338,14 @@ function rbxMapOf(X, L, T, R, B) {
     // (a player's game has nothing in ServerScriptService and ServerStorage, as Roblox's hasn't)
     for (const o of t.s) if (X.svcs[o.u] && !(vm.side === 'client' && (o.u === 'sss' || o.u === 'sstore'))) svc(X.svcs[o.u], o, 'svc' + o.u);
     refs(vm.game, items);
-    vm.items = items;
+    vm.items = items; vm.building = false;
     return { items, rigs };
   }
   /** what each thing goes by (a Weld's Part0, a Model's PrimaryPart, an ObjectValue's Value): the object with that id nearest to it */
-  const nearest = (q, i, items) => { for (let p = q.parent; p; p = p.parent) { for (const k of p.kids) if (k.from && k.from.path[k.from.path.length - 1] === i) return k; const d = p.kids.length < 400 && p.all().find(k => k.from && k.from.path[k.from.path.length - 1] === i); if (d) return d; } return items.get(i); };
+  const nearest = (q, i, items) => {
+    // (a part of a Rig's body, said from outside it: 'k3f0a1/RightHand')
+    if (i.includes('/')) { const [a, ...l] = i.split('/'); let m = items.get(a); for (const n of l) m = m && m.kids.find(k => k.from && k.from.path[k.from.path.length - 1] === n); return m; }
+    for (let p = q.parent; p; p = p.parent) { for (const k of p.kids) if (k.from && k.from.path[k.from.path.length - 1] === i) return k; const d = p.kids.length < 400 && p.all().find(k => k.from && k.from.path[k.from.path.length - 1] === i); if (d) return d; } return items.get(i); };
   function refs(root, items) {
     const near = (q, i) => nearest(q, i, items);
     root.each(q => {
@@ -295,7 +402,7 @@ function rbxMapOf(X, L, T, R, B) {
     return [c.x / STUD, c.y / STUD, c.z / STUD, s.x / STUD, s.y / STUD, s.z / STUD, toHex(q.val('Color')), matBack(q), q.val('CanCollide'), k === 'wedge' ? '+z' : null, dec(q.name), turned ? d : 0, pr];
   }
 
-  return { STUD, BODY, S, tab, defs, toInst, fill, build, refs, nearest, pivotIn, ofBox, character, rig, stand, feet, feetOf, toRaw, touch, toBox, ridOf, kindOf, matTo, matOf, turnOf, degOf, posOf, famOf, attrTo, attrOf, marks };
+  return { STUD, REST, LIMBS, STD, MID, ROOT, S, tab, defs, toInst, fill, build, refs, nearest, pivotIn, ofBox, character, rig, stand, bones, rebody, stdPath, lookOf, plain, feet, feetOf, toRaw, touch, toBox, ridOf, kindOf, matTo, matOf, turnOf, degOf, posOf, famOf, attrTo, attrOf, marks, close };
 }
-const RbxMap = typeof INST_SCHEMA !== 'undefined' ? rbxMapOf({ INST_SCHEMA, instLabel, INST_LEN, INST_IMG_BUILTIN, MAT_LIST, svcs: INST_K.svcs }, Luau, RbxT, Rbx, RbxLib) : null;
+const RbxMap = typeof INST_SCHEMA !== 'undefined' ? rbxMapOf({ INST_SCHEMA, instLabel, INST_LEN, INST_IMG_BUILTIN, MAT_LIST, RIG_PARTS, RIG_JOINTS, RIG_BODY, RIG_ROLE, rigCols, rigList, svcs: INST_K.svcs }, Luau, RbxT, Rbx, RbxLib) : null;
 if (typeof module !== 'undefined') module.exports = rbxMapOf;

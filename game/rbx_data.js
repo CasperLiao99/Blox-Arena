@@ -28,6 +28,8 @@ NormalId:Right,Top,Back,Left,Bottom,Front
 Axis:X,Y,Z
 HumanoidStateType:FallingDown,Ragdoll,GettingUp,Jumping,Swimming,Freefall,Flying,Landed,Running,RunningNoPhysics=10,StrafingNoPhysics,Climbing,Seated,PlatformStanding,Dead,Physics,None=18
 HumanoidRigType:R6,R15
+Limb:Head,Torso,LeftArm,RightArm,LeftLeg,RightLeg,Unknown
+BodyPartR15:Head,UpperTorso,LowerTorso,LeftFoot,LeftLowerLeg,LeftUpperLeg,RightFoot,RightLowerLeg,RightUpperLeg,LeftHand,LeftLowerArm,LeftUpperArm,RightHand,RightLowerArm,RightUpperArm,RootPart,Unknown=17
 HumanoidDisplayDistanceType:Viewer,Subject,None
 HumanoidHealthDisplayType:DisplayWhenDamaged,AlwaysOn,AlwaysOff
 CameraType:Fixed,Attach,Watch,Track,Follow,Custom,Scriptable,Orbital
@@ -244,6 +246,11 @@ UIComponent-<UIBase|||
 UnreliableRemoteEvent<BaseRemoteEvent||FireAllClients-,FireClient-,FireServer-|OnClientEvent,OnServerEvent
 Vector3Value<ValueBase|Value:V3||Changed
 Weld<JointInstance|||
+Motor<JointInstance|CurrentAngle:n,DesiredAngle:n,MaxVelocity:n|SetDesiredAngle-|
+Motor6D<Motor|ChildName:s!,ParentName:s!,Transform:CF||
+CharacterAppearance-<Instance|||
+BodyColors<CharacterAppearance|HeadColor:BC,HeadColor3:C3,LeftArmColor:BC,LeftArmColor3:C3,LeftLegColor:BC,LeftLegColor3:C3,RightArmColor:BC,RightArmColor3:C3,RightLegColor:BC,RightLegColor3:C3,TorsoColor:BC,TorsoColor3:C3||
+Animator<Instance|EvaluationThrottled:b!,PreferLodEnabled:b=1|GetPlayingAnimationTracks|AnimationPlayed
 CornerWedgePart<BasePart|||
 FormFactorPart-<BasePart|FormFactor:EFormFactor||
 GuiObject-<GuiBase2d|Active:b,AnchorPoint:V2,AutomaticSize:EAutomaticSize,BackgroundColor:BC,BackgroundColor3:C3,BackgroundTransparency:n,BorderColor:BC,BorderColor3:C3,BorderMode:EBorderMode,BorderSizePixel:i,ClipsDescendants:b,Draggable:b,GuiState:EGuiState!,InputSink:EInputSink,Interactable:b,LayoutOrder:i,NextSelectionDown:IGuiObject,NextSelectionLeft:IGuiObject,NextSelectionRight:IGuiObject,NextSelectionUp:IGuiObject,Position:U2,Rotation:n,Selectable:b,SelectionImageObject:IGuiObject,SelectionOrder:i,Size:U2,SizeConstraint:ESizeConstraint,Transparency:n,Visible:b,ZIndex:i|TweenPosition,TweenSize,TweenSizeAndPosition|DragBegin,DragStopped,InputBegan,InputChanged,InputEnded,MouseEnter,MouseLeave,MouseMoved,MouseWheelBackward,MouseWheelForward,SelectionGained,SelectionLost,TouchLongPress,TouchPan,TouchPinch,TouchRotate,TouchSwipe,TouchTap

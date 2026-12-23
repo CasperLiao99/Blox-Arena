@@ -78,7 +78,7 @@ const Range = {
     for (const d of this.dummies) Bots.updateDummy(d, dt);
     Rigs.update(dt);
     if (!p.alive && p.deadT > 1.5) { p.spawn(MAPS.range.spawn); G.cam.yaw = 0; UI.onAmmo(); }
-    Inst.tickUi(dt, p);                 // (any ProximityPrompt an admin put in the range: instances.js)
+    Inst.tick(dt, p);                 // (any ProximityPrompt an admin put in the range: instances.js)
     if (G.state !== 'range') return;    // (one took you back to the lobby)
     for (const a of G.agents) a.animate(dt, a !== p || PlayerCtl.showBody());   // your body: only in third person (emote)
     PlayerCtl.placeCamera(dt);

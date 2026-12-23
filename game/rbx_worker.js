@@ -38,7 +38,7 @@ const { parentPort, workerData } = require('worker_threads'), fs = require('fs')
 const ENG = (() => {
   const file = f => fs.readFileSync(path.join(__dirname, f), 'utf8'), cut = (s, a, b) => s.slice(s.indexOf(a) + a.length, s.indexOf(b)), src = file('instances.js');
   const X = new Function(cut(src, '/*SHARED*/', '/*SHAREDEND*/') + '\nconst INST_SCHEMA = instExpand(' + cut(src, '/*SCHEMA*/', '/*END*/') + ');\nconst INST_K = instCleanWith(INST_SCHEMA);\n'
-    + cut(src, '/*LABELS*/', '/*LABELSEND*/') + '\nreturn { INST_SCHEMA, INST_K, INST_UI, instLabel, INST_LEN, INST_IMG_BUILTIN, svcs: INST_K.svcs };')();
+    + cut(src, '/*LABELS*/', '/*LABELSEND*/') + '\nreturn { INST_SCHEMA, INST_K, INST_UI, instLabel, INST_LEN, INST_IMG_BUILTIN, RIG_PARTS, RIG_JOINTS, RIG_BODY, RIG_ROLE, rigCols, rigList, svcs: INST_K.svcs };')();
   X.MAT_LIST = new Function(/const MAT_LIST = \[[\s\S]*?\];/.exec(file('matlib.js'))[0] + '\nreturn MAT_LIST;')();
   X.litOfTheme = new Function(cut(file('lighting.js'), '/*OFTHEME*/', '/*OFTHEMEEND*/') + '\nreturn litOfTheme;')();
   return X;
@@ -91,13 +91,14 @@ const host = {
   spawn(p) { const b = who.get(p.nid); if (!b || b.p !== p || !b.key) return; b.up = true; b.skip = true; b.q++; body(b, b.full); say({ k: 'spawn', i: b.i, q: b.q }); },
   move(m, part, c) {
     const b = m.ag;
-    if (!b || !b.up || !ok3(c)) return;
-    const f = M.feetOf(L.dec(part.name), c);
+    if (!b || !b.up || !ok3(c)) return false;
+    const f = M.feetOf(part, c);
     b.x = f.x; b.y = f.y; b.z = f.z;
     if (f.yaw !== null) b.yaw = f.yaw;
     if (b.rig) { b.home = { x: f.x, y: f.y, z: f.z, yaw: b.yaw }; b.vy = 0; b.moved = true; b.still = false; b.near = null; }
     else { b.n++; net.event({ k: 'do', to: b.p, m: ['do', 'move', r3(f.x), r3(f.y), r3(f.z), f.yaw === null ? null : r3(f.yaw)] }); }
     stand(b);
+    return true;
   },
   walk(h, p, part, dir) {
     const b = h.parent && h.parent.ag, v = l => [r3(l.x), r3(l.y), r3(l.z)];
@@ -133,6 +134,7 @@ const vm = new R.VM({ side: 'server', out, host });
   for (const [k, , , d] of ENG.INST_SCHEMA.Lighting.p) light[k] = d;
   // (as the page has it: rbx_game.js defOf. No Rigs in a match: its sides and its count are its own)
   const D = Object.assign({}, def, { light: def.light || ENG.litOfTheme(def.theme, light), rigs: match ? [] : def.rigs || [], tree: Object.assign({}, t, { r: match ? [] : t.r }) });
+  if (match && def.inRigs > 0) D.boxes = def.boxes.slice(0, Math.max(0, def.boxes.length - def.inRigs));          // (nor what's in one: mapstore.js norm)
   M.build(vm, D).rigs.forEach((m, i) => rig(m, D.rigs[i]));
 }
 vm.hooks.push({
@@ -155,9 +157,9 @@ const post = [], net = new N.Server(vm, (p, l) => { const c = post[post.length -
 
 /** a Rig's Model: its body. r: the map's own word on it (its RespawnTime); null: one a script made */
 function rig(m, r) {
-  const h = m.kid('Humanoid'), q = m.find('HumanoidRootPart');
+  const h = m.kid('Humanoid'), q = m.kids.find(x => x.std === M.ROOT && x.char === m);
   if (!h || !q) return;
-  const f = M.feetOf('HumanoidRootPart', B.cfOf(q)), b = { rig: true, m, h, up: h.val('Health') > 0, x: f.x, y: f.y, z: f.z, yaw: f.yaw || 0, vx: 0, vy: 0, vz: 0, on: true, goal: null, st: 'Running', stT: 0, spd: 0,
+  const f = M.feetOf(q, B.cfOf(q)), b = { rig: true, m, h, up: h.val('Health') > 0, x: f.x, y: f.y, z: f.z, yaw: f.yaw || 0, vx: 0, vy: 0, vz: 0, on: true, goal: null, st: 'Running', stT: 0, spd: 0,
     hp0: h.val('Health') || h.val('MaxHealth'), rs: r ? (Number.isFinite(r.rs) ? r.rs : 3) : 0, t: 0, near: null, nearT: 0, moved: false, still: !!r };
   b.home = { x: b.x, y: b.y, z: b.z, yaw: b.yaw };
   m.ag = b;
@@ -258,10 +260,10 @@ const HEAR = {
 // ================================================================ its frames
 /** a Rig: down till it stands up again; walking where it's told, falling */
 function walk(b, dt, now) {
-  const h = b.h, root = b.m.find('HumanoidRootPart');
+  const h = b.h, root = b.m.kids.find(q => q.std === M.ROOT && q.char === b.m);
   if (!b.up) {
     b.t += dt;
-    if (b.rs > 0 && b.t > b.rs) { const o = b.home; b.up = true; b.x = o.x; b.y = o.y; b.z = o.z; b.yaw = o.yaw; b.on = true; b.moved = true; b.still = false; stand(b); B.hurt(h, Math.min(b.hp0, h.val('MaxHealth'))); }
+    if (b.rs > 0 && b.t > b.rs && B.headOn(b.m)) { const o = b.home; b.up = true; b.x = o.x; b.y = o.y; b.z = o.z; b.yaw = o.yaw; b.on = true; b.moved = true; b.still = false; stand(b); B.hurt(h, Math.min(b.hp0, h.val('MaxHealth'))); }
     return;
   }
   if (!root || root.val('Anchored')) { b.vx = b.vz = b.vy = 0; b.still = true; return; }
@@ -276,7 +278,7 @@ function walk(b, dt, now) {
   let x = b.x * 2, y = b.y * 2, z = b.z * 2;
   const was = [x, y, z, b.yaw];
   if (b.on && !b.fly) { const v = way ? Math.max(0, h.val('WalkSpeed')) : 0; b.vx = way ? way.x * v : 0; b.vz = way ? way.z * v : 0; }
-  if (way) { let d = Math.atan2(-way.x, -way.z) - b.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); b.yaw += d * Math.min(1, dt * 10); }
+  if (way && h.val('AutoRotate')) { let d = Math.atan2(-way.x, -way.z) - b.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); b.yaw += d * Math.min(1, dt * 10); }
   const go = Math.hypot(b.vx, b.vz), s = go * dt;
   if (s > 1e-4) {
     const dx = b.vx / go, dz = b.vz / go;
@@ -331,6 +333,7 @@ function pick(now) {
 }
 /** what's changed, to their games */
 function send() {
+  if (vm.jolted.size) B.settleAll(vm);
   for (const b of rigs) if (b.moved && !b.m.dead && b.m.id !== null) { b.moved = false; net.push({ k: 'b', m: spot(b) }); }
   net.flush();
   // (when it was so, by this world's clock: what moves is drawn a moment behind it, evenly: rbx_game.js)
@@ -347,7 +350,7 @@ function plan() {
   clearTimeout(timer);
   const since = clock() - last, s = vm.sleep[0];
   let w = 250;
-  if (vm.tweens.size || playing.size || rigs.some(b => (b.up ? !b.still || b.goal : b.rs > 0)) || FRAMES.some(k => vm.run_.heard(k))) w = FRAME;
+  if (vm.tweens.size || playing.size || rigs.some(b => (b.up ? !b.still || b.goal : b.rs > 0 && b.t <= b.rs)) || FRAMES.some(k => vm.run_.heard(k))) w = FRAME;
   else if (vm.touchy.size) w = 1000 / 30;
   if (net.ops.length) w = Math.min(w, net.hurry ? FRAME : SEND);
   if (s) w = Math.min(w, Math.max(FRAME, (s.at - vm.time) * 1000));

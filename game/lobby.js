@@ -520,10 +520,10 @@ const Lobby = {
     // the map's ProximityPrompts (instances.js): the avatar booth's (E: the website's Avatar Editor), the range door's
     // (walked into: the Shooting Range), and any an admin has put in the lobby in the Map Studio (buildLobby's are parts
     // like any other since 2026-12-18, to edit there)
-    const ip = this.myPad ? null : Inst.tick(dt, p);
+    Inst.tick(dt, this.myPad ? null : p);
     if (G.state !== 'lobby') return;          // (one took you somewhere: the range)
     if (this.myPad && Net.online && this.onIt(this.myPad) < 0) UI.prompt(this.count(this.myPad) >= this.myPad.def.size ? 'This side is full' : 'Joining…');
-    else UI.prompt(this.myPad ? null : ip);          // (on a pad: the VS bar at the bottom says it all)
+    else UI.prompt(null);          // (on a pad: the VS bar at the bottom says it all)
     UI.vsBar(G.uiOpen ? null : this.vsInfo());
     for (const a of G.agents) a.animate(dt, a !== p || PlayerCtl.showBody());
     PlayerCtl.placeCamera(dt);

@@ -155,7 +155,7 @@ const World = {
   pixelRatio() {
     const q = QUALITY[Settings.data.quality] || QUALITY.medium;
     let r = Math.min(devicePixelRatio || 1, q.ratio);
-    if (q.px) r = Math.min(r, Math.max(1, Math.sqrt(q.px / Math.max(1, innerWidth * innerHeight))));
+    if (q.px) r = Math.min(r, Math.max(1, Math.sqrt(q.px / Math.max(1, View.w * View.h))));
     return r * (Settings.data.dynRes ? this.resScale : 1);
   },
   /** dynamic resolution: when most frames over a stretch miss the screen's refresh, render fewer
@@ -189,7 +189,7 @@ const World = {
     if (s !== this.resScale) {
       this.resScale = s;
       this.renderer.setPixelRatio(this.pixelRatio());
-      this.renderer.setSize(innerWidth, innerHeight);
+      this.renderer.setSize(View.w, View.h, false);
     }
   },
   /** compile every shader up front so the first grenade / gib / muzzle flash doesn't hitch */
@@ -245,8 +245,8 @@ const World = {
   resize() {
     if (!this.renderer) return;
     this.renderer.setPixelRatio(this.pixelRatio());          // (its pixel budget depends on the window's size)
-    this.renderer.setSize(innerWidth, innerHeight);
-    this.camera.aspect = this.vmCamera.aspect = innerWidth / innerHeight;
+    this.renderer.setSize(View.w, View.h, false);          // (its place on the page: index.html #game-canvas)
+    this.camera.aspect = this.vmCamera.aspect = View.w / View.h;
     this.camera.updateProjectionMatrix();
     this.vmCamera.updateProjectionMatrix();
   },
@@ -494,7 +494,7 @@ const World = {
     this.mapGroup.add(ground);
     this.ground = ground;
     ground.userData.follow = !!def.open;
-    this.setBoxes(def.boxes, !!th.roofShadow, def.ids);
+    this.setBoxes(def.boxes, !!th.roofShadow, def.ids, def.loose);
     if (typeof Inst !== 'undefined') Inst.setScreen(def.ui, true);      // (its ScreenGuis, the Map Studio's StarterGui: instances.js)
     if (def.extras) def.extras(this.mapGroup);
     this.softTag(this.mapGroup);
@@ -510,18 +510,20 @@ const World = {
     Lighting.set(def);
     if (this.ground) this.ground.material.color.set((def.theme || {}).ground || '#7cb368');
     this.bounds = def.open ? null : { x: def.size[0] / 2, z: def.size[1] / 2 };
-    this.setBoxes(def.boxes, !!(def.theme || {}).roofShadow, def.ids);
+    this.setBoxes(def.boxes, !!(def.theme || {}).roofShadow, def.ids, def.loose);
     RbxGame.loaded(def);
   },
   /** the map's boxes (and ramps: a 10th entry, the side they rise toward): their colliders and merged meshes, built
       again. load's, and the Map Studio's after every change (studio.js): the sky, the ground and the rest stay. ids: each
-      one's id, if the map has something that goes by them (a weld's Part0 and Part1: welds.js) */
-  setBoxes(boxes, roofShadow, ids) {
+      one's id, if the map has something that goes by them (a weld's Part0 and Part1: welds.js). loose: its Attachments
+      that are in no part (instances.js instLoose) */
+  setBoxes(boxes, roofShadow, ids, loose) {
     for (const m of this.boxMeshes || []) { this.mapGroup.remove(m); m.geometry.dispose(); }
     this.colliders = []; this.grid.clear(); this.skins = []; this.skinGrid.clear();
     if (typeof Physics !== 'undefined') Physics.clear();
     if (typeof Live !== 'undefined') Live.clear();          // (what the map's scripts had changed: liveparts.js)
     const idOf = this.idOf = ids && ids.length === boxes.length ? new Map(boxes.map((b, i) => [b, ids[i]])) : null;
+    const free = Array.isArray(loose) && loose.length ? loose.map(l => ({ b: l.b, rig: l.rig, of: l.of, limb: l.limb, on: boxes[l.on] || null, own: l.own ? l.own.map(i => boxes[i]).filter(Boolean) : null })) : null;
     // (a Camera: the Map Studio's alone (where the map's picture is taken from: ui.js makeMapThumb), never in the game)
     if (!(typeof Studio !== 'undefined' && Studio.on && !Studio.testing) && boxes.some(isCam)) { const on = boxes.map(b => !isCam(b)); if (ids) ids = ids.filter((x, i) => on[i]); boxes = boxes.filter((b, i) => on[i]); }
     let list = this.prepParts(boxes);
@@ -559,7 +561,7 @@ const World = {
     Lighting.clearLights();
     Lighting.changed(list);
     // (what's in the parts: SurfaceGuis, BillboardGuis, ProximityPrompts, lights: instances.js; a falling part's go with it)
-    if (typeof Inst !== 'undefined') Inst.build(boxes, this.mapGroup, dyn ? b => Physics.bodyOf(b) : null);
+    if (typeof Inst !== 'undefined') Inst.build(boxes, this.mapGroup, dyn ? b => Physics.bodyOf(b) : null, free);
   },
   /** the parts as the map is built from them: one turned only in quarter turns as the plain box it is (axisPart), one at
       an angle with its rotation on it (.rm); the rest as they are. (The same list back when nothing's turned) */

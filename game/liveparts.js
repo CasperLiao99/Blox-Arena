@@ -19,7 +19,7 @@ const LV_LOOK = 1, LV_PLACE = 2, LV_FORM = 4, LV_OBJS = 8;
 const _lvQ = new THREE.Quaternion(), _lvP = new THREE.Vector3();
 
 const Live = {
-  vm: null, dirty: new Map(), char: null, raws: null,
+  vm: null, dirty: new Map(), char: null, raws: null, limb: null, unseen: null,          // (limb(q): where a body's part is drawn; unseen(q, on): what's on it isn't: rbx_game.js)
   idx: null, at: null, cols: null,          // the map's parts by their entry in its boxes; where each one's faces are in the merged meshes; its collider
   out: new Set(), gone: new Set(), patch: new Set(), mesh: [], redo: false, riders: new Set(), belts: new Set(),
 
@@ -39,13 +39,15 @@ const Live = {
         else if (q.is('JointInstance') || q.is('WeldConstraint')) this.welded(q);
       }
     });
+    // (what the map has on somebody's body from the start, a sword in a Rig's hand: it goes with that, it doesn't fall)
+    for (const w of vm.welds) if (['Part0', 'Part1'].some(k => { const p = w.val(k); return p && p.char; })) this.welded(w);
   },
   /** the map's built anew, or gone (world.js) */
   clear() {
     // (those that stay where they're put: a group each in the map's; the ones that fall, physics.js's own)
     if (this.vm) for (const q of this.vm.parts) if (q.lv) { if (q.lv.still) Physics.unpart(q.lv.b); q.lv = null; }
     for (const m of this.mesh) { if (m.parent) m.parent.remove(m); m.geometry.dispose(); }
-    this.vm = null; this.raws = null; this.dirty = new Map(); this.idx = this.at = this.cols = null; this.mesh = []; this.redo = false; this.voxT = 0;
+    this.vm = null; this.raws = this.limb = this.unseen = null; this.dirty = new Map(); this.idx = this.at = this.cols = null; this.mesh = []; this.redo = false; this.voxT = 0;
     for (const s of [this.out, this.gone, this.patch, this.riders, this.belts]) s.clear();
   },
   flag(q, f) { this.dirty.set(q, (this.dirty.get(q) || 0) | f); },
@@ -248,8 +250,8 @@ const Live = {
     }
     this.mend();
   },
-  /** where the loose ones have got to, told to both sides' scripts (two(q): it on the server's): nobody's told it changed, as
-      Roblox's physics tells nobody */
+  /** where the loose ones have got to, told to both sides' scripts (two(q, on): it on the server's; on: it's on somebody's body, which the
+      server puts it on itself): nobody's told it changed, as Roblox's physics tells nobody */
   sync(two) {
     for (const A of Physics.asms) {
       const still = A.cb ? A.slept : A.sb.sleep;
@@ -264,11 +266,13 @@ const Live = {
     }
     for (const q of this.riders) {
       const on = q.lv && q.lv.on;
-      if (!on || on.p.dead) { this.riders.delete(q); if (q.lv && !q.dead) this.flag(q, LV_FORM); continue; }
-      const c = q.p.CFrame = RbxLib.cfOf(on.p).mul(on.rel), r = c.quat(), b = q.lv.b, s = two(q);
+      if (!on || on.p.dead || !on.p.char) { this.riders.delete(q); if (q.lv && !q.dead) this.flag(q, LV_FORM); continue; }
+      // (to scripts it's on the body as that stands, as the body's own parts are; it's drawn on it as it moves: a sword swings with the hand)
+      const c = q.p.CFrame = RbxLib.cfOf(on.p).mul(on.rel), d = this.limb ? this.limb(on.p) : null, e = d ? d.mul(on.rel) : c, r = e.quat(), b = q.lv.b, s = two(q, true);
       if (s) s.p.CFrame = c;
-      b.pos.set(c.x / 2, c.y / 2, c.z / 2); b.quat.set(r[0], r[1], r[2], r[3]).multiply(q.lv.ki);
+      b.pos.set(e.x / 2, e.y / 2, e.z / 2); b.quat.set(r[0], r[1], r[2], r[3]).multiply(q.lv.ki);
       Physics.place(b);
+      if (b.grp) b.grp.visible = !(this.unseen && this.unseen(q, on.p));
     }
   },
   /** what carries whoever stands at (x, y, z), feet, units: an Anchored part a script gave a speed (Roblox's conveyor); null: nothing */

@@ -221,7 +221,7 @@ const Wraps = {
   hands(rig, spec) {
     if (!rig) return;
     const p = this.parse(spec);
-    if (rig.skin) { rig.skin.material = p ? this.handsMaterial(rig, p.w, p.inv) : Assets.skinMat; return; }
+    if (rig.skin) { rig.wrap = p ? this.handsMaterial(rig, p.w, p.inv) : null; Assets.skinOf(rig); return; }
     for (const role of ['Skin', 'Shirt']) for (const o of (rig.roles && rig.roles[role]) || []) {      // (first person: the hands are Skin, the arms Shirt)
       if (!o.userData.baseMat || !o.material.userData.wrapU) o.userData.baseMat = o.material;
       o.material = p ? this.material(o.userData.baseMat, 'fists', p.w, p.inv, role === 'Skin' ? WRAP_ONE : WRAP_ARM) : o.userData.baseMat;

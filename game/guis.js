@@ -46,7 +46,7 @@ const Guis = {
     // (typing with a finger: a tap anywhere else ends it, on a touch button too (those don't ask down: mobile.js))
     addEventListener('pointerdown', e => {
       if (!this.typing || e.pointerType !== 'touch') return;
-      const P = this.pick(this.layers(e.clientX, e.clientY));
+      const P = this.pick(this.layers(e.clientX - View.x, e.clientY - View.y));
       if (!(P && P.h.o === this.typing.o)) this.blur(false);
     }, true);
     addEventListener('keydown', e => {
@@ -56,7 +56,7 @@ const Guis = {
     });
   },
   /** are they worked now: where you play (the lobby, the range, a match, a test in the Map Studio), no menu open */
-  on() { return !G.uiOpen && (G.state === 'lobby' || G.state === 'range' || G.state === 'match' || (G.state === 'studio' && Studio.testing)); },
+  on() { return !G.uiOpen && (G.state === 'lobby' || G.state === 'range' || G.state === 'match' || (G.state === 'studio' && Studio.testing && !SdLive.free)); },
   /** a map (or a test) begins or ends: nothing held, nothing typed */
   reset() {
     if (this.typing) this.blur(false);
@@ -68,8 +68,8 @@ const Guis = {
   modal() { return Inst.screens.some(s => s.modal); },
 
   // ---------------------------------------------------------------- what's under the pointer
-  /** where the pointer is on the page: the cursor, or the middle while the mouse is locked, or with a controller (its crosshair) */
-  at() { return Input.locked || Input.scheme === 'pad' ? [innerWidth / 2, innerHeight / 2] : [Input.mouse.x, Input.mouse.y]; },
+  /** where the pointer is on the 3D view (View, core.js): the cursor, or the middle while the mouse is locked, or with a controller (its crosshair) */
+  at() { return Input.locked || Input.scheme === 'pad' ? [View.w / 2, View.h / 2] : [Input.mouse.x, Input.mouse.y]; },
   /** the objects of a GUI (its hits) at a point in its own pixels, the front one first: not where they're cut off */
   under(hits, x, y) {
     const out = [];
@@ -85,10 +85,10 @@ const Guis = {
   /** where (x, y) on the page is on GUI g, in its own pixels; null: off it. t: how far off it is */
   on2(g, x, y) {
     g = this.now(g);
-    if (g.screen) { const z = UI.scale || 1; return { x: x / z - g.x0, y: y / z - g.y0, t: 0 }; }
+    if (g.screen) { const z = View.scale; return { x: x / z - g.x0, y: y / z - g.y0, t: 0 }; }
     for (let m = g.m; m; m = m.parent) if (!m.visible) return null;
     const rc = this.rc, H = this._hit;
-    rc.setFromCamera({ x: x / innerWidth * 2 - 1, y: 1 - y / innerHeight * 2 }, World.camera);
+    rc.setFromCamera({ x: x / View.w * 2 - 1, y: 1 - y / View.h * 2 }, World.camera);
     rc.camera = World.camera;
     H.length = 0;
     g.m.updateWorldMatrix(true, false);
@@ -199,7 +199,7 @@ const Guis = {
     if (!pr) return false;
     pr.x = x; pr.y = y;
     if (pr.kind === 'bar') { this.hold(pr); return true; }
-    if (pr.sc && pr.kind !== 'drag' && Math.hypot(x - pr.x0, y - pr.y0) > 9 * (UI.scale || 1)) {
+    if (pr.sc && pr.kind !== 'drag' && Math.hypot(x - pr.x0, y - pr.y0) > 9 * View.scale) {
       // (a finger that slides: the frame it's in goes with it, and the button under it isn't pressed after all)
       if (pr.kind === 'btn') this.mark(pr.g, pr.o, { p: false, h: false });
       pr.kind = 'drag'; pr.lx = x; pr.ly = y;

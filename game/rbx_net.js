@@ -103,8 +103,8 @@ const RbxNet = ((L, T, R, B) => {
     if (o.cls.name === 'ProximityPrompt') return { act: w.act, arg: w.arg, trig: w.trig, kc: w.kc };
     return 0;
   }
-  // (kept by what they do, not as they are)
-  const NOT = new Set(['Playing', 'Parent', 'Source']);
+  // (kept by what they do, not as they are; a Motor6D's Transform is each side's own, as Roblox's)
+  const NOT = new Set(['Playing', 'Parent', 'Source', 'Transform']);
 
   // ================================================================ asking the other side (a RemoteFunction)
   /** f waits till the answer's here. sends: how it's asked, n its number */
@@ -147,7 +147,8 @@ const RbxNet = ((L, T, R, B) => {
     const c = p.val('Character'), r = c && c.find('HumanoidRootPart'), P = o.parent;
     if (!r || !P || !(o.cls.name === 'ClickDetector' || (o.cls.name === 'ProximityPrompt' && o.val('Enabled')))) return false;
     const at = B.cfOf(r).pos(), far = o.val('MaxActivationDistance') + 10;
-    return (P.is('BasePart') ? [P] : P.is('Attachment') ? [P.up('BasePart')] : P.all().filter(q => q.is('BasePart'))).some(q => q && B.gap(B.solid(q), at) <= far);
+    if (P.is('Attachment')) return B.attW(P).pos().sub(at).len() <= far;
+    return (P.is('BasePart') ? [P] : P.all().filter(q => q.is('BasePart'))).some(q => B.gap(B.solid(q), at) <= far);
   }
 
   // ================================================================ the server's side
@@ -156,8 +157,8 @@ const RbxNet = ((L, T, R, B) => {
      ['e', id, values] ['f', id, number, values] ['r', number, ok, values] ['me', the player's own id] ['go', the time] (the whole map's there)
      and online, what the page's game does itself (rbx_worker.js sends them): ['do', what, ...] to this player's own body, ['b', id, ...] where a
      Rig is, ['own', on] whether this game says where the parts that aren't Anchored have got to, ['z', ms] when what follows was so, by that world's clock
-     an object: [id, class, Name, {properties}, [attributes], [tags], [what's in it], { src, own, b (a character), c (a part of its), sc, n (which
-     of the game's players a Player is) }] */
+     an object: [id, class, Name, {properties}, [attributes], [tags], [what's in it], { src, own, b (a character), c (a part of its), t (which of its
+     own things), s (a character told shortly: rbx_map.js BODIES), sc, n (which of the game's players a Player is) }] */
   class Server {
     /** send(player, list); local: both in one page */
     constructor(vm, send, local) {
@@ -195,24 +196,42 @@ const RbxNet = ((L, T, R, B) => {
         if (known) this.push({ k: '-', id: o.id, to });
       }
     }
-    /** object o as it's sent; what's in it that the players have already stays out (its own 'p' says it's here now) */
-    whole(o, all) {
-      const p = {}, P = v => this.X.pack(v, this.ref), x = {};
+    /** object o as it's sent; what's in it that the players have already stays out (its own 'p' says it's here now). A character's own things their
+        games make themselves (seventy objects each time somebody stands up again): told are only those that aren't as every body's are, in more, after it */
+    whole(o, all, more) {
+      const p = {}, P = v => this.X.pack(v, this.ref), x = {}, id = this.idOf(o), S = o.body ? this.vm.bodies : null, own = S ? S.own(o) : null, mine = new Set(own ? own.values() : []);
+      if (own) for (const [i, q] of own) { q.id = id + '/' + i; this.ids.set(q.id, q); if (!all) q.net = 1; q.wh = whose(o); }
       for (const k of Object.keys(o.p)) if (!NOT.has(k)) p[k] = P(o.p[k]);
-      const kids = [];
-      for (const c of o.kids) if (all ? c.id === null || c.id[0] === '~' : c.net === 2) { if (c.cls.name === 'PlayerGui' && all && all !== o) continue; kids.push(this.whole(c, all)); }
+      const kids = [], fresh = c => (all ? c.id === null || c.id[0] === '~' : c.net === 2);
+      for (const c of o.kids) if (!mine.has(c) && fresh(c)) { if (c.cls.name === 'PlayerGui' && all && all !== o) continue; kids.push(this.whole(c, all, more)); }
+      if (own) {
+        x.s = S.word(o, P);
+        for (const i of S.paths) if (!own.has(i) && (!i.includes('/') || own.has(i.slice(0, i.lastIndexOf('/'))))) more.push(['-', id + '/' + i]);
+        const put = [];          // (what's been put in them last: a sword goes by the hand as that's held)
+        for (const q of mine) {
+          const v = {};
+          for (const k of q.touched || []) if (k === 'Name') v.Name = q.name; else if (!NOT.has(k) && q.p[k] !== undefined && !q.is('Humanoid')) v[k] = P(q.p[k]);
+          if (q.is('BasePart') && !q.char && q.p.CFrame) v.CFrame = P(q.p.CFrame);          // (come off: it's wherever it is)
+          if (Object.keys(v).length) more.push(['s', q.id, v]);
+          for (const [k, w] of q.at || []) more.push(['a', q.id, k, P(w)]);
+          for (const t of q.tags || []) more.push(['t', q.id, t, true]);
+          for (const c of q.kids) if (!mine.has(c) && fresh(c)) { const l = [], w = this.whole(c, all, l); put.push(['+', q.id, w], ...l); }
+        }
+        more.push(...put);
+      }
       if (o.is('LuaSourceContainer') && !(o.cls.name === 'Script' && o.val('RunContext').name !== 'Client')) x.src = o.src;
       const w = this.local ? o.own : ownOf(o);
       if (w) x.own = w;
       if (this.local && o.from) x.from = o.from;
       if (o.body) x.b = 1;
       if (o.char) x.c = 1;
+      if (o.std) x.t = o.std;
       if (o.scale) x.sc = o.scale;
       if (o.on) x.on = 1;
       if (o.nid !== undefined) x.n = o.nid;
       if (!all) o.net = 1;
       o.wh = whose(o);
-      return [this.idOf(o), o.cls.name, o.name, p, o.at && o.at.size ? [...o.at].map(([k, v]) => [k, P(v)]) : 0, o.tags && o.tags.size ? [...o.tags] : 0, kids, x];
+      return [id, o.cls.name, o.name, p, o.at && o.at.size ? [...o.at].map(([k, v]) => [k, P(v)]) : 0, o.tags && o.tags.size ? [...o.tags] : 0, kids, x];
     }
     /** what's happened since the last time, sent */
     flush() {
@@ -221,10 +240,10 @@ const RbxNet = ((L, T, R, B) => {
       this.ops = []; this.chg = new Map();
       const P = v => this.X.pack(v, this.ref), out = [];
       for (const e of ops) {
-        const o = e.o;
+        const o = e.o, more = [];
         let m = null;
         switch (e.k) {
-          case '+': if (o.net === 2 && o.parent) m = ['+', o.parent.id, this.whole(o)]; break;
+          case '+': if (o.net === 2 && o.parent) m = ['+', o.parent.id, this.whole(o, false, more)]; break;
           case '-': m = ['-', e.id]; break;
           case 'p': if (o.net === 1 && o.parent) m = ['p', o.id, this.idOf(o.parent)]; break;
           case 's': if (o.net === 1) { const v = {}; let any = false; for (const k of e.n) if (k === 'Name' || o.p[k] !== undefined) { v[k] = k === 'Name' ? o.name : P(o.p[k]); any = true; } if (any) m = ['s', o.id, v]; } break;
@@ -234,7 +253,7 @@ const RbxNet = ((L, T, R, B) => {
           case 'c': if (o.net === 1 && e.src.net === 1) m = ['c', e.src.id, o.parent.id, e.n0, e.c]; break;
           default: m = e.m;          // (an event, a question, an answer: made when they were sent)
         }
-        if (m) out.push([e.to !== undefined ? e.to : o ? whose(o) : null, m]);
+        if (m) for (const w of [m, ...more]) out.push([e.to !== undefined ? e.to : o ? whose(o) : null, w]);
       }
       if (!out.length) return;
       const all = out.every(x => !x[0]) ? out.map(x => x[1]) : null;
@@ -246,7 +265,7 @@ const RbxNet = ((L, T, R, B) => {
       this.flush();
       const l = [], P = v => this.X.pack(v, this.ref), isNew = o => o.id !== null && o.id[0] === '~', mine = o => { const w = whose(o); return !w || w === p; };
       for (const i of this.gone) l.push(['-', i]);
-      this.vm.game.each(o => { if (o.net && isNew(o) && o.parent && !isNew(o.parent) && mine(o)) l.push(['+', o.parent.id, this.whole(o, p || true)]); });
+      this.vm.game.each(o => { if (o.net && isNew(o) && o.parent && !isNew(o.parent) && mine(o)) { const more = []; l.push(['+', o.parent.id, this.whole(o, p || true, more)], ...more); } });
       for (const o of this.moved) if (o.net === 1 && o.parent && !isNew(o) && mine(o)) l.push(['p', o.id, o.parent.id]);
       for (const [o, w] of this.was) {
         if (o.net !== 1 || isNew(o) || !mine(o)) continue;
@@ -317,8 +336,9 @@ const RbxNet = ((L, T, R, B) => {
       return v;
     }
     make(d) {
-      const [id, c, name, p, at, tags, kids, x] = d, C = CLS.get(c), o = new Inst(this.vm, C);
+      const [id, c, name, p, at, tags, kids, x] = d, C = CLS.get(c), o = x.s ? this.vm.bodies.make(this.vm, id, name, x.s, v => this.X.open(v, this.get)) : new Inst(this.vm, C);
       o.id = id; o.name = name; this.ids.set(id, o);
+      if (x.s) o.each(q => this.ids.set(q.id, q));
       for (const k of Object.keys(p)) { const v = this.val(o, k, p[k]); o.p[k] = v === undefined ? null : v; }
       if (at) o.at = new Map(at.map(([k, v]) => [k, this.X.open(v, this.get)]));
       if (tags) o.tags = new Set(tags);
@@ -327,6 +347,7 @@ const RbxNet = ((L, T, R, B) => {
       if (x.from) o.from = x.from;
       if (x.sc) o.scale = x.sc;
       if (x.b) o.body = true;
+      if (x.t) o.std = x.t;
       if (x.n !== undefined) o.nid = x.n;
       for (const k of kids) { const q = this.make(k); q.parent = o; o.kids.push(q); if (k[7].c) q.char = o; }
       if (x.on) this.vm.defer(() => { if (!o.dead) this.doing(o, 'Play', []); });

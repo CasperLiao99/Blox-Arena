@@ -43,6 +43,27 @@ const SC_DT = {
   RaycastParams: 'FilterDescendantsInstances FilterType IgnoreWater CollisionGroup RespectCanCollide AddToFilter()', OverlapParams: 'FilterDescendantsInstances FilterType MaxParts CollisionGroup RespectCanCollide AddToFilter()',
   TweenInfo: 'Time EasingStyle EasingDirection RepeatCount Reverses DelayTime', Random: 'NextNumber() NextInteger() NextUnitVector() Shuffle() Clone()', DateTime: 'UnixTimestamp UnixTimestampMillis ToIsoDate() ToUniversalTime() ToLocalTime() FormatLocalTime() FormatUniversalTime()'
 };
+/** the script engine's own functions (rbx.js; the rest are luau.js's, rbx_types.js's), and what task has */
+const SC_VMFN = ['wait', 'spawn', 'delay', 'tick', 'time', 'elapsedTime', 'require', 'settings', 'UserSettings', 'version', 'getfenv'];
+const SC_TASK = ['wait', 'spawn', 'defer', 'delay', 'cancel', 'synchronize', 'desynchronize'];
+/** functions that take nothing: their ( ) with the cursor after it, not in it, as Roblox Studio's */
+const SC_NOARG = new Set(('Clone ClearAllChildren Destroy Remove GetActor GetAttributes GetChildren GetDescendants GetFullName GetTags GetAxis GetSecondaryAxis GetConstraints GetCanRedo GetCanUndo ResetWaypoints Redo Undo CreateCollection GetAllTags GetAllBoundActionInfo '
+  + 'GetCurrentLocalToolIcon UnbindAllActions CloseInspectMenu DismissNotification GetEmotesMenuOpen GetGameplayPausedNotificationEnabled GetGuiInset GetInspectMenuEnabled IsTenFootInterface GetAccessories GetAppliedDescription GetMoveVelocity GetPlayingAnimationTracks GetState '
+  + 'GetStatuses RemoveAccessories UnequipTools GetMinutesAfterMidnight GetMoonDirection GetMoonPhase GetSunDirection GetPivot ClearCharacterAppearance GetJoinData GetMouse GetNetworkPing HasAppearanceLoaded IsVerified LoadCharacter LoadCharacterAsync GetPlayers InputHoldBegin '
+  + 'InputHoldEnd RemoveDefaultLoadingScreen IsClient IsEdit IsRunMode IsRunning IsServer IsStudio Pause Play Resume Stop GetTeams RebalanceTeams Cancel GetConnectedGamepads GetDeviceAcceleration GetDeviceGravity GetDeviceRotation GetFocusedTextBox GetKeysPressed GetLastInputType '
+  + 'GetMouseButtonsPressed GetMouseDelta GetMouseLocation GetNavigationGamepads RecenterUserHeadCFrame BreakJoints MakeJoints CanSetNetworkOwnership GetJoints GetMass GetNetworkOwner GetNetworkOwnershipAuto GetNoCollisionConstraints GetRenderCFrame GetRootPart GetTouchingParts '
+  + 'IsGrounded SetNetworkOwnershipAuto GetLargestCutoffDistance GetPanSpeed GetRoll GetTiltSpeed ZoomToExtents GetBoundingBox GetExtentsSize GetModelCFrame GetModelSize GetPersistentPlayers GetPrimaryPartCFrame GetScale ResetOrientationToIdentity SetIdentityOrientation '
+  + 'GetServerTimeNow IsLoaded CaptureFocus IsFocused GetScrollVelocity ResetScrollVelocity GetMaxCollisionGroups GetRegisteredCollisionGroups GetNumAwakeParts GetPhysicsThrottling GetRealPhysicsFPS Next Previous Wait Disconnect Inverse Orthonormalize GetComponents '
+  + 'ToEulerAnglesXYZ ToEulerAnglesYXZ ToOrientation ToAxisAngle ToHSV ToHex Abs Floor Ceil NextUnitVector ToIsoDate ToUniversalTime ToLocalTime synchronize desynchronize now clock running isyieldable tick time elapsedTime settings UserSettings version gcinfo').split(' '));
+/** what an event gives the function that's connected to it (the names Roblox's docs have) */
+const SC_EV = { Touched: 'otherPart', TouchEnded: 'otherPart', PlayerAdded: 'player', PlayerRemoving: 'player', CharacterAdded: 'character', CharacterRemoving: 'character', Chatted: 'message', Triggered: 'playerWhoTriggered', TriggerEnded: 'player', PromptButtonHoldBegan: 'player',
+  PromptButtonHoldEnded: 'player', PromptShown: 'inputType', PromptTriggered: 'prompt, player', MouseClick: 'player', RightMouseClick: 'player', MouseHoverEnter: 'player', MouseHoverLeave: 'player', OnServerEvent: 'player, ...', OnClientEvent: '...', Event: '...', InputBegan: 'input, gameProcessed', InputEnded: 'input, gameProcessed',
+  InputChanged: 'input, gameProcessed', Heartbeat: 'deltaTime', RenderStepped: 'deltaTime', PreRender: 'deltaTime', PreSimulation: 'deltaTime', PostSimulation: 'deltaTime', PreAnimation: 'deltaTime', Stepped: 'time, deltaTime', ChildAdded: 'child', ChildRemoved: 'child', DescendantAdded: 'descendant',
+  DescendantRemoving: 'descendant', Changed: 'property', AttributeChanged: 'attribute', AncestryChanged: 'child, parent', HealthChanged: 'health', StateChanged: 'old, new', Running: 'speed', Jumping: 'active', MoveToFinished: 'reached', Completed: 'playbackState', Activated: 'inputObject, clickCount', FocusLost: 'enterPressed, inputObject',
+  MouseEnter: 'x, y', MouseLeave: 'x, y' };
+/** where a function itself is what's wanted (a name of one goes in as it is, no ( )), and what's shown as soon as one of these is typed */
+const SC_WANT = /(?:([A-Za-z_]\w*)(?:\([^()]*\))?\s*:\s*(?:Connect|Once|ConnectParallel)\s*\(|\b(?:task\s*\.\s*)?(?:spawn|defer)\s*\(|\bx?pcall\s*\(|\b(?:task\s*\.\s*)?delay\s*\([^,()]*,|\bOn(?:Server|Client)?Invoke\s*=)\s*$/;
+const SC_THEN = /^(?:Connect|Once|ConnectParallel|spawn|defer|x?pcall|GetService|WaitForChild|FindFirst\w+|IsA|new)$/;
 const SC_API = { C3: 'Color3', V3: 'Vector3', V2: 'Vector2', CF: 'CFrame', U2: 'UDim2', UD: 'UDim', BC: 'BrickColor', NR: 'NumberRange', RY: 'Ray' };
 
 const SdCode = {
@@ -68,7 +89,7 @@ const SdCode = {
   },
   /** Luau for CodeMirror: its colours, its indents */
   lang() {
-    const known = new Set([...Luau.std().keys()].concat([...RbxT.G.keys()], ['game', 'workspace', 'script', 'plugin', 'shared', '_G', 'Instance', 'Enum', 'wait', 'spawn', 'delay', 'tick', 'time', 'elapsedTime', 'require', 'settings', 'UserSettings', 'Game', 'Workspace']));
+    const known = new Set([...Luau.std().keys()].concat([...RbxT.G.keys()], ['game', 'workspace', 'script', 'plugin', 'shared', '_G', 'Instance', 'Enum', 'task', 'Game', 'Workspace'], SC_VMFN));
     this.known = known;
     const long = (s, st) => { const end = ']' + '='.repeat(st.long) + ']'; if (s.skipTo(end)) { s.match(end); st.long = -1; } else s.skipToEnd(); return st.cls; };
     // (a string in `backquotes`: {what's in these} is Lua again)
@@ -167,7 +188,7 @@ const SdCode = {
 
   // ---------------------------------------------------------------- open, show, close
   async open(id, path, line, col) {
-    if (!Studio.on || Studio.testing) return;
+    if (!Studio.on) return;
     if (!this.el || !this.el.isConnected) { this.make(); this.box = ''; }
     const v = Studio.view.get(id), f = v && Inst.find(v, path);
     if (!f || !INST_SCRIPTS.includes(f.kid.c)) return;
@@ -288,6 +309,12 @@ const SdCode = {
   },
   /** what else both do: names finished as they're typed, Ctrl+click to where one's made, Ctrl and the wheel for its size */
   wire(cm) {
+    // (Enter or Tab so soon after a letter that the list hasn't caught up with it: that's on the next frame, late on a computer that's busy, and
+    // CodeMirror takes an Enter in between and forgets it. The list catches up now, and has the key as it always does)
+    cm.on('keydown', (c, e) => {
+      const q = c.state.completionActive, w = q && q.widget;
+      if (w && w.keyMap && !w.keyMap.Down && ['Enter', 'NumpadEnter', 'Tab'].includes(e.code)) { cancelAnimationFrame(q.debounce); q.update(false); }
+    });
     cm.on('inputRead', (c, ch) => { if (ch.origin === '+input' && ch.text.length === 1 && /^[\w.:"']$/.test(ch.text[0].slice(-1)) && !c.state.completionActive) this.hint(false); });
     cm.on('mousedown', (c, e) => { if (e.button === 0 && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); this.decl(c.coordsChar({ left: e.clientX, top: e.clientY })); } });
     cm.getWrapperElement().addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); this.zoom(e.deltaY < 0 ? 1 : -1); } }, { passive: false });
@@ -319,6 +346,7 @@ const SdCode = {
     if (!t) return;
     if (!t.dirty) { t.dirty = true; t.from = now; }
     t.at = now;
+    SdLive.typed();
   },
   /** (the Command Bar's may run it: studiocmd.js) */
   onEnter() { this.enter(); },
@@ -349,7 +377,7 @@ const SdCode = {
     if (ctl && (c === 'Equal' || c === 'NumpadAdd')) { this.zoom(1); return true; }
     if (ctl && (c === 'Minus' || c === 'NumpadSubtract')) { this.zoom(-1); return true; }
     if (ctl && (c === 'Digit0' || c === 'Numpad0')) { this.zoom(0); return true; }
-    if (ctl && alt && c === 'KeyK') { const t = this.cur; Studio.selectObj(t.id, t.path); SdDock.open('explorer'); return true; }
+    if (ctl && alt && c === 'KeyK') { const t = this.cur; if (SdLive.on) SdLive.show(t.id, t.path); else Studio.selectObj(t.id, t.path); SdDock.open('explorer'); return true; }
     if (!this.plain && ctl && !alt && !shift && c === 'KeyP') { this.palette('open'); return true; }
     if (!this.plain && ctl && !alt && shift && c === 'KeyF') { this.palette('all'); return true; }
     if (!this.plain && ctl && !alt && !shift && (c === 'KeyF' || c === 'KeyG' || c === 'KeyH')) { if (c === 'KeyG') this.palette('line'); else this.findOn(c === 'KeyH'); return true; }
@@ -520,14 +548,14 @@ const SdCode = {
         if (ty) T = Rbx.CLS.has(ty) ? { cls: ty } : SC_DT[ty] ? { dt: ty } : null;
         else if (q[2]) T = this.typeOf(q[2].replace(/;$/, ''), (deep || 0) + 1) || { none: true }; else T = { cls: /GetPlayers|Players/.test(q[4] || '') ? 'Player' : 'Instance' };
       }
-      if (!T && (RbxT.G.has(n) || H.has(n) || n === 'Instance')) T = { lib: n };
+      if (!T && (RbxT.G.has(n) || H.has(n) || n === 'Instance' || n === 'task')) T = { lib: n };
       if (T && T.none) return null;
     }
     for (const st of m[3].matchAll(/([.:])\s*([A-Za-z_]\w*)\s*(\([^()]*(?:\([^()]*\)[^()]*)*\))?/g)) {
       if (!T) return null;
       const [, , k, call] = st, arg = call ? (call.match(/["']([^"']+)["']/) || [])[1] : null;
       if (T.en !== undefined) { T = T.en ? { dt: 'EnumItem' } : { en: k }; continue; }
-      if (T.lib) { T = T.lib === 'Instance' && k === 'new' ? { cls: arg || 'Instance' } : SC_DT[T.lib] ? { dt: T.lib } : T.lib === 'task' ? null : null; continue; }
+      if (T.lib) { T = T.lib === 'Instance' && k === 'new' ? { cls: arg || 'Instance' } : SC_DT[T.lib] ? { dt: T.lib } : null; continue; }
       if (T.dt) { const V3s = /^(Position|LookVector|RightVector|UpVector|XVector|YVector|ZVector|Unit|Normal|Origin|Direction)$/; T = T.dt === 'RaycastResult' && k === 'Instance' ? { cls: 'BasePart' } : V3s.test(k) ? { dt: 'Vector3' } : /^(Rotation|Inverse|Lerp|ToWorldSpace|ToObjectSpace)$/.test(k) ? { dt: T.dt } : k === 'Connect' || k === 'Once' ? { dt: 'RBXScriptConnection' } : null; continue; }
       const C = Rbx.CLS.get(T.cls), M = C && C.m[k];
       if (k === 'Parent' && T.at) { T = this.upAt(T.at); continue; }
@@ -546,14 +574,21 @@ const SdCode = {
   names(forced) {
     const cm = this.cm, p = cm.getCursor(), L = cm.getLine(p.line), before = L.slice(0, p.ch), tok = cm.getTokenAt(p), out = [];
     if (tok.type === 'comment') return null;
-    const add = (n, k, tip) => out.push({ text: n, displayText: n, className: 'sc-h ' + k, tip }), word = /[A-Za-z_]\w*$/.exec(before), w = word ? word[0] : '', from = p.ch - w.length;
+    // (fn: it's a function: 1, or 0 if it takes nothing: accepted, its ( ) comes with it: call)
+    const want = SC_WANT.exec(before.replace(/\w*$/, '')), call = (c, d, x) => this.call(c, d, x), arg = n => (SC_NOARG.has(n) ? 0 : 1);
+    const add = (n, k, tip, fn) => out.push(Object.assign({ text: n, displayText: n, className: 'sc-h ' + k, tip }, fn === undefined || want ? null : { fn, hint: call })), word = /[A-Za-z_]\w*$/.exec(before), w = word ? word[0] : '', from = p.ch - w.length;
     // (in quotes: a service's name, a class's, a child's)
-    const q = /([\w.:]*?)([.:])(GetService|new|IsA|FindFirstChildOfClass|FindFirstChildWhichIsA|FindFirstAncestorOfClass|WaitForChild|FindFirstChild)\s*\(?\s*["']([\w ]*)$/.exec(before);
+    // (or none yet, "GetService(": they come with it)
+    const names = 'GetService|new|IsA|FindFirstChildOfClass|FindFirstChildWhichIsA|FindFirstAncestorOfClass|WaitForChild|FindFirstChild', bare = new RegExp(`([\\w.:]*?)([.:])(${names})\\s*\\(\\s*(\\w*)$`).exec(before);
+    const q = new RegExp(`([\\w.:]*?)([.:])(${names})\\s*\\(?\\s*["']([\\w ]*)$`).exec(before) || (tok.type !== 'string' && bare && (bare[3] !== 'new' || /Instance$/.test(bare[1])) ? bare : null);
     if (q) {
       const f = p.ch - q[4].length;
       if (q[3] === 'GetService') { for (const [n, C] of Rbx.CLS) if (C.svc) add(n, 'c'); } else if (q[3] === 'new') { if (!/Instance$/.test(q[1])) return null; for (const [n, C] of Rbx.CLS) if (C.make) add(n, 'c'); }
       else if (/Child$/.test(q[3]) && !/IsA/.test(q[3])) { const T = this.typeOf(q[1], 0); for (const k of this.kidsAt(T && T.at)) add(k.n, 'o', k.c); } else for (const n of Rbx.CLS.keys()) add(n, 'c');
-      return this.pick(out, q[4], f, p, forced);
+      if (q === bare) for (const x of out) { x.key = x.text; x.text = x.displayText = '"' + x.text + '"'; }
+      const l = this.pick(out, q[4], f, p, forced);
+      if (l || q !== bare || !w) return l;          // (a variable's name typed there: the names, as anywhere)
+      out.length = 0;
     }
     if (tok.type === 'string') return null;
     const mem = /([A-Za-z_][\w.:]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[\w.:]*)*)\s*([.:])$/.exec(before.slice(0, from));
@@ -561,28 +596,57 @@ const SdCode = {
       const T = this.typeOf(mem[1], 0), col = mem[2] === ':';
       if (!T) return null;
       if (T.en !== undefined) { if (T.en) { const e = RbxT.ENUMS.get(T.en); for (const i of e ? e.items : []) add(i.name, 'v'); } else for (const n of RbxT.ENUMS.keys()) add(n, 'c'); }
-      else if (T.lib) { if (T.lib === 'Instance') add('new', 'm'); else { const t = RbxT.G.get(T.lib) || Luau.std().get(T.lib); if (t && t.h) for (const [k, v] of t.h) add(Luau.dec(k), typeof v === 'object' && v && v.n !== undefined ? 'm' : 'v'); } }
-      else if (T.dt) for (const n of (SC_DT[T.dt] || '').split(' ')) { const fn = n.endsWith('()'); if (fn === col) add(fn ? n.slice(0, -2) : n, fn ? 'm' : 'p'); }
+      else if (T.lib) { if (T.lib === 'Instance') { add('new', 'm', '', 1); add('fromExisting', 'm', '', 1); } else if (T.lib === 'task') for (const k of SC_TASK) add(k, 'm', '', arg(k)); else { const t = RbxT.G.get(T.lib) || Luau.std().get(T.lib); if (t && t.h) for (const [k, v] of t.h) { const n = Luau.dec(k), f = v instanceof Luau.LFn; add(n, f ? 'm' : 'v', '', f ? (/^(?:Raycast|Overlap)Params$/.test(T.lib) ? 0 : arg(n)) : undefined); } } }
+      else if (T.dt) for (const n of (SC_DT[T.dt] || '').split(' ')) { const fn = n.endsWith('()'); if (fn === col) add(fn ? n.slice(0, -2) : n, fn ? 'm' : 'p', '', fn ? arg(n.slice(0, -2)) : undefined); }
       else {
         const C = Rbx.CLS.get(T.cls) || Rbx.CLS.get('Instance');
-        for (const k in C.m) { const M = C.m[k]; if (col ? M.k === 'm' : M.k !== 'm') add(k, M.k === 'm' ? 'm' : M.k === 'e' ? 'e' : 'p'); }
+        for (const k in C.m) { const M = C.m[k]; if (col ? M.k === 'm' : M.k !== 'm') add(k, M.k === 'm' ? 'm' : M.k === 'e' ? 'e' : 'p', '', M.k === 'm' ? arg(k) : undefined); }
         if (!col) for (const k of this.kidsAt(T.at)) if (/^[A-Za-z_]\w*$/.test(k.n)) add(k.n, 'o', k.c);
       }
       return this.pick(out, w, from, p, forced);
     }
-    if (!w && !forced) return null;
+    if (!w && !forced && !want) return null;
     if (/\b(?:local|const|function)\s+\w*$/.test(before) && !forced) return null;
-    const seen = new Set(), once = (n, k) => { if (!seen.has(n)) { seen.add(n); add(n, k); } };
-    for (const m of cm.getRange({ line: 0, ch: 0 }, { line: p.line, ch: from }).replace(/--\[\[[\s\S]*?\]\]|--.*|"[^"\n]*"|'[^'\n]*'/g, ' ').matchAll(/\b(?:(?:local|const)\s+(?:function\s+)?|function\s+(?:[\w.:]*\()?|for\s+|[(,]\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)/g)) for (const n of m[1].split(/\s*,\s*/)) if (n !== 'function' && !SC_KW.has(n)) once(n, 'v');
+    const text = cm.getRange({ line: 0, ch: 0 }, { line: p.line, ch: from }).replace(/--\[\[[\s\S]*?\]\]|--.*|"[^"\n]*"|'[^'\n]*'/g, ' ');
+    // (this script's own functions: whether each takes anything)
+    const fns = new Map(), std = Luau.std();
+    for (const m of text.matchAll(/\bfunction\s+([A-Za-z_]\w*)\s*(?:<[^<>()]*>\s*)?\(\s*(\)?)|\b([A-Za-z_]\w*)\s*=\s*function\s*\(\s*(\)?)/g)) fns.set(m[1] || m[3], (m[1] ? m[2] : m[4]) ? 0 : 1);
+    const isFn = n => (fns.has(n) ? fns.get(n) : std.get(n) instanceof Luau.LFn || SC_VMFN.includes(n) ? arg(n) : undefined);
+    const seen = new Set(), once = (n, k) => { if (!seen.has(n)) { seen.add(n); add(n, k, '', k === 'k' ? undefined : isFn(n)); } };
+    // (a function wanted there: a new one, with what the event gives it, then this script's own)
+    if (want) {
+      const ps = SC_EV[want[1]] || '';
+      out.push({ text: 'function', key: 'function', displayText: `function(${ps}) … end`, className: 'sc-h m', hint: (c, d) => this.newFn(c, d, ps) });
+      if (!w && !forced) { for (const n of fns.keys()) once(n, 'v'); return this.pick(out, '', from, p, true); }
+    }
+    for (const m of text.matchAll(/\b(?:(?:local|const)\s+(?:function\s+)?|function\s+(?:[\w.:]*\()?|for\s+|[(,]\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)/g)) for (const n of m[1].split(/\s*,\s*/)) if (n !== 'function' && !SC_KW.has(n)) once(n, 'v');
     for (const n of SC_KW) once(n, 'k'); once('const', 'k'); for (const n of SC_ATOM) once(n, 'k'); for (const n of this.known) once(Luau.dec(n), 'g');
     return this.pick(out, w, from, p, forced);
   },
   /** those that start with what's typed (then those that have it in them), a few of them */
   pick(l, w, from, p, forced) {
-    const lo = w.toLowerCase(), a = l.filter(x => x.text.toLowerCase().startsWith(lo)), b = lo.length > 1 ? l.filter(x => { const t = x.text.toLowerCase(); return !t.startsWith(lo) && t.includes(lo); }) : [];
-    const s = x => (x.text.startsWith(w) ? 0 : 1), all = a.sort((x, y) => s(x) - s(y) || (x.text < y.text ? -1 : 1)).concat(b.sort((x, y) => (x.text < y.text ? -1 : 1))).slice(0, 80);
-    if (!all.length || (all.length === 1 && all[0].text === w && !forced)) return null;
+    const lo = w.toLowerCase(), key = x => x.key || x.text, a = l.filter(x => key(x).toLowerCase().startsWith(lo)), b = lo.length > 1 ? l.filter(x => { const t = key(x).toLowerCase(); return !t.startsWith(lo) && t.includes(lo); }) : [];
+    const s = x => (x.hint && x.fn === undefined ? -1 : key(x).startsWith(w) ? 0 : 1), all = a.sort((x, y) => s(x) - s(y) || (x.text < y.text ? -1 : 1)).concat(b.sort((x, y) => (x.text < y.text ? -1 : 1))).slice(0, 80);
+    if (!all.length || (all.length === 1 && all[0].text === w && !forced && (all[0].fn === undefined || this.called(p)))) return null;
     return { list: all, from: CodeMirror.Pos(p.line, from), to: p };
+  },
+  /** is what's right after p a call's already: "(", a string, a table? */
+  called(p) { return /^\s*(?:[({"'`]|\[=*\[)/.test(this.cm.getLine(p.line).slice(p.ch)); },
+  /** a function's name accepted (Enter, Tab, a click): its ( ) with it (their ask, 2026-12-23: "add "()" like when enter on a function or
+      other need "()""), as Roblox Studio's: the cursor in it, or after it if it takes nothing. One that's given a function or a name in
+      quotes: what that can be, shown at once */
+  call(cm, d, x) {
+    const has = this.called(d.to), at = d.from.ch + x.text.length;
+    cm.operation(() => {
+      cm.replaceRange(x.text + (has ? '' : '()'), d.from, d.to, 'complete');
+      cm.setCursor({ line: d.from.line, ch: at + (has ? 0 : x.fn ? 1 : 2) });
+    });
+    if (!has && SC_THEN.test(x.text)) setTimeout(() => { if (this.cm === cm && cm.hasFocus() && !cm.state.completionActive) this.hint(false); }, 0);
+  },
+  /** a new function written where one's wanted: its names, a line to write in, its end */
+  newFn(cm, d, ps) {
+    const ind = cm.getLine(d.from.line).match(/^\s*/)[0];
+    cm.operation(() => { cm.replaceRange(`function(${ps})\n${ind}\t\n${ind}end`, d.from, d.to, 'complete'); cm.setCursor({ line: d.from.line + 1, ch: ind.length + 1 }); });
   },
   /** what the hints are shown in, the editor's and the Command Bar's: over the whole page, from its corner. (In a box further in, CodeMirror's
       show-hint puts a list that has to open upward far off: it adds the box's place where it should take it off) */
@@ -599,6 +663,6 @@ const SdCode = {
     // (Enter on a name that's typed in full is a new line, not just the list shut: "do", Enter)
     const full = c => { const p = c.getCursor(), w = /\w*$/.exec(c.getLine(p.line).slice(0, p.ch))[0]; return !!this.hintAt && this.hintAt.text === w; };
     cm.showHint({ hint: () => { try { const d = this.names(forced); if (d) CodeMirror.on(d, 'select', x => { this.hintAt = x; }); return d; } catch (e) { return null; } }, completeSingle: forced, alignWithWord: true, closeCharacters: /[\s()[\]{};,"']/, container: this.popIn(),
-      extraKeys: { Enter: (c, h) => { if (full(c)) { h.close(); this.onEnter(); } else h.pick(); }, Tab: (c, h) => { h.pick(); } } });
+      extraKeys: { Enter: (c, h) => { if (full(c) && (this.hintAt.fn === undefined || this.called(c.getCursor()))) { h.close(); this.onEnter(); } else h.pick(); }, Tab: (c, h) => { h.pick(); } } });
   }
 };

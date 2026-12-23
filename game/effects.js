@@ -516,7 +516,7 @@ const FX = {
     t.core.material.color.set(color || 0xfff1a8).lerp(_white, 0.6);
     t.mesh.visible = false;
     // its wake: how long it lasts, its strongest, how wide (a sniper's longer, stronger, wider), its colours
-    const big = (width || 0.035) >= 0.05, px = innerHeight / 2 / Math.tan(World.camera.fov * Math.PI / 360);
+    const big = (width || 0.035) >= 0.05, px = View.h / 2 / Math.tan(World.camera.fov * Math.PI / 360);
     t.wake = big ? 0.55 : 0.24; t.wa = big ? 0.8 : 0.6;
     t.wu.uW.value = (big ? 3.4 : 2.2) / px;
     t.wu.uA.value.copy(a); t.wu.uB.value.copy(a);
@@ -1169,7 +1169,7 @@ const DmgNumbers = {
   },
   hide(n, i) { n.el.style.opacity = 0; n.who = null; n.immune = false; this.live.splice(i, 1); },
   update(dt) {
-    const S = UI.scale || 1;                                       // the UI's scale (--ui), as their font
+    const S = View.scale;                                          // the UI's scale (--ui), as their font
     for (let i = this.live.length - 1; i >= 0; i--) {
       const n = this.live[i];
       if (!Settings.data.damageNumbers) { this.hide(n, i); continue; }
@@ -1184,7 +1184,7 @@ const DmgNumbers = {
       } else if ((n.ft += dt) >= this.FLY) { this.hide(n, i); continue; }
       const p = this._p.copy(n.pos).project(World.camera);
       if (p.z > 1) { n.el.style.opacity = 0; continue; }
-      let x = (p.x * 0.5 + 0.5) * innerWidth, y = (-p.y * 0.5 + 0.5) * innerHeight - 22 * S;
+      let x = (p.x * 0.5 + 0.5) * View.w, y = (-p.y * 0.5 + 0.5) * View.h - 22 * S;
       const q = 1 - Math.min(1, n.pop / this.POP);
       let rot = 0, sc = 1 + 0.3 * q * q, op = 1;                  // the pop: 1.3x back to 1
       if (n.fly) {

@@ -145,7 +145,7 @@ const Mobile = {
   mirrored(b) { return !!Settings.data.touchLeft && b.x != null; },
   /** its own spot: a share of the screen, or layout pixels from an edge, as shares */
   home(b) {
-    const k = UI.scale || 1, W = innerWidth / k, H = innerHeight / k;
+    const k = View.scale, W = View.w / k, H = View.h / k;
     if (b.x != null) return { x: b.x, y: b.y };
     return { x: b.lx != null ? b.lx / W : 1 - b.rx / W, y: b.ty / H };
   },
@@ -185,7 +185,7 @@ const Mobile = {
     for (const b of MOB_EDIT) {
       const el = this.btnEl[b.id];
       if (!el) continue;                  // (the slots: buttons only while you edit)
-      const p = this.spot(b), px = Math.round(clamp(b.s * p.s, MOB_MIN_PX, innerHeight / (UI.scale || 1)));
+      const p = this.spot(b), px = Math.round(clamp(b.s * p.s, MOB_MIN_PX, View.h / View.scale));
       el.style.left = (p.x * 100) + '%'; el.style.top = (p.y * 100) + '%';
       el.style.width = el.style.height = px + 'px';
       el.style.setProperty('--a', alpha);
@@ -207,7 +207,7 @@ const Mobile = {
       if (!touch || !b) { el.style.left = el.style.top = el.style.scale = ''; el.classList.remove('t-own', 'gone'); return; }
       const p = this.spot(b);
       el.classList.add('t-own'); el.classList.toggle('gone', p.h);
-      const sc = clamp(p.s, MOB_MIN_PX / b.s, innerHeight / (UI.scale || 1) / b.s);
+      const sc = clamp(p.s, MOB_MIN_PX / b.s, View.h / View.scale / b.s);
       el.style.left = (p.x * 100) + '%'; el.style.top = (p.y * 100) + '%'; el.style.scale = sc === 1 ? '' : sc;
     });
   },
@@ -260,7 +260,7 @@ const Mobile = {
     // the joystick into the move
     const f = this.stickF;
     if (f) {
-      const r = MOB_STICK_R * (UI.scale || 1), dx = (f.x - f.x0) / r, dy = (f.y - f.y0) / r, m = Math.hypot(dx, dy), dz = clamp(Settings.data.touchDead, 0, 0.6);
+      const r = MOB_STICK_R * View.scale, dx = (f.x - f.x0) / r, dy = (f.y - f.y0) / r, m = Math.hypot(dx, dy), dz = clamp(Settings.data.touchDead, 0, 0.6);
       const k = m <= dz ? 0 : Math.min(1, (m - dz) / (1 - dz)) / m;
       Input.stick.x = dx * k; Input.stick.y = -dy * k;
       this.drawStick(f);
@@ -272,10 +272,11 @@ const Mobile = {
     if (e.pointerType === 'mouse' && !this.editing) return;
     e.preventDefault();
     try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* (gone) */ }
-    const f = { id: e.pointerId, b: id, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t0: performance.now(), moved: false };
+    const x = e.clientX - View.x, y = e.clientY - View.y;          // (on the 3D view: in a Studio test it's only a part of the page)
+    const f = { id: e.pointerId, b: id, x0: x, y0: y, x, y, lx: x, ly: y, t0: performance.now(), moved: false };
     if (this.editing) { this.editDown(f, e); this.fingers.set(e.pointerId, f); return; }
     // (on a map's button, text box or ScrollingFrame: its. guis.js)
-    if (!id && Guis.down(e.clientX, e.clientY, e.pointerId, true)) { f.gui = true; this.fingers.set(e.pointerId, f); return; }
+    if (!id && Guis.down(x, y, e.pointerId, true)) { f.gui = true; this.fingers.set(e.pointerId, f); return; }
     if (id) {
       // a button: what it does, held while the finger's down
       const b = MOB_BY_ID[id];
@@ -287,18 +288,18 @@ const Mobile = {
       this.btnEl[id].classList.add('on');
       Sfx.init && Sfx.init();
     } else {
-      if (!this.stickF && this.inStickZone(e.clientX / innerWidth, e.clientY / innerHeight)) {
+      if (!this.stickF && this.inStickZone(x / View.w, y / View.h)) {
         // the joystick, where the thumb landed (kept a reach in from the edge)
-        const r = MOB_STICK_R * (UI.scale || 1);
+        const r = MOB_STICK_R * View.scale;
         f.stick = true;
-        f.x0 = clamp(e.clientX, r + 8, innerWidth - r - 8); f.y0 = clamp(e.clientY, r + 8, innerHeight - r - 8);
+        f.x0 = clamp(x, r + 8, View.w - r - 8); f.y0 = clamp(y, r + 8, View.h - r - 8);
         this.stickF = f; this.stickUsed = true;
         this.stickEl.classList.remove('hint'); this.stickEl.classList.add('on');
         this.drawStick(f);
       } else {
         // the camera: and a second tap soon after a first, held, shoots (Double Tap to Shoot)
         const now = performance.now();
-        if (Settings.data.touchShoot2 && now - this.tapT < 300 && this.tapAt && Math.hypot(e.clientX - this.tapAt.x, e.clientY - this.tapAt.y) < innerWidth * 0.12) { f.act = 'lmb'; this.hold('lmb', true); }
+        if (Settings.data.touchShoot2 && now - this.tapT < 300 && this.tapAt && Math.hypot(x - this.tapAt.x, y - this.tapAt.y) < View.w * 0.12) { f.act = 'lmb'; this.hold('lmb', true); }
         f.look = true;
       }
     }
@@ -307,7 +308,7 @@ const Mobile = {
   move(e) {
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
-    f.x = e.clientX; f.y = e.clientY;
+    f.x = e.clientX - View.x; f.y = e.clientY - View.y;
     if (Math.hypot(f.x - f.x0, f.y - f.y0) > 8) f.moved = true;
     if (this.editing) { this.editMove(f); return; }
     if (f.gui) { Guis.move(f.x, f.y, e.pointerId); return; }
@@ -326,7 +327,7 @@ const Mobile = {
     // turning: a finger on the empty screen; one on a button too, if it's moved off its spot (Turn While
     // Holding Buttons)
     if (f.look || (f.b && f.moved && Settings.data.touchSink)) {
-      const k = MOB_LOOK * Settings.data.touchSens / innerWidth;
+      const k = MOB_LOOK * Settings.data.touchSens / View.w;
       Input.look.x += (f.x - f.lx) * k; Input.look.y += (f.y - f.ly) * k;
     }
     f.lx = f.x; f.ly = f.y;
@@ -337,7 +338,7 @@ const Mobile = {
     this.fingers.delete(e.pointerId);
     this.pinchD = 0;
     if (this.editing) { this.editUp(f); return; }
-    if (f.gui) { Guis.up(e.clientX, e.clientY, e.pointerId, e.type === 'pointercancel'); return; }
+    if (f.gui) { Guis.up(e.clientX - View.x, e.clientY - View.y, e.pointerId, e.type === 'pointercancel'); return; }
     this.endFinger(f);
     // a quick tap on the empty screen: the first of a double tap
     if (f.look && !f.moved && performance.now() - f.t0 < 250) { this.tapT = performance.now(); this.tapAt = { x: f.x, y: f.y }; Profile.tap(f.x, f.y); }      // (on someone in the lobby: their profile, profile.js)
@@ -379,13 +380,13 @@ const Mobile = {
   /** the joystick's part of the screen, Roblox's: the left 40% under the top third (Left Handed: the right);
       held upright, the bottom 40% all the way across */
   inStickZone(sx, sy) {
-    if (innerHeight > innerWidth) return sy > 0.6;
+    if (View.h > View.w) return sy > 0.6;
     return (Settings.data.touchLeft ? sx > 1 - MOB_STICK_AREA : sx < MOB_STICK_AREA) && sy > MOB_STICK_TOP;
   },
   /** the joystick drawn, Roblox's way: the disc under the thumb, the dots from it back to where the touch
       began (a long pull spreads them out to reach) */
   drawStick(f) {
-    const s = UI.scale || 1, ex = f.x / s, ey = f.y / s, L = Math.hypot(f.x0 / s - ex, f.y0 / s - ey);
+    const s = View.scale, ex = f.x / s, ey = f.y / s, L = Math.hypot(f.x0 / s - ex, f.y0 / s - ey);
     const ux = L ? (f.x0 / s - ex) / L : 0, uy = L ? (f.y0 / s - ey) / L : 0;
     this.knob.style.left = ex + 'px'; this.knob.style.top = ey + 'px';
     const n = this.dots.length, first = MOB_DISC / 2 + MOB_DOT_GAP, avail = L - MOB_DOT * 1.5;
@@ -402,7 +403,7 @@ const Mobile = {
   stickRest() {
     if (this.stickF) return;
     for (const d of this.dots) { d._a = 0; d.style.opacity = 0; }
-    const k = UI.scale || 1, W = innerWidth / k, H = innerHeight / k, left = Settings.data.touchLeft;
+    const k = View.scale, W = View.w / k, H = View.h / k, left = Settings.data.touchLeft;
     this.knob.style.left = (left ? W - 130 : 130) + 'px'; this.knob.style.top = (H - 110) + 'px';
     this.stickEl.classList.toggle('hint', !this.stickUsed);
   },
@@ -456,7 +457,7 @@ const Mobile = {
     document.body.classList.add('tedit');
     const E = $('t-edit'), tb = (a, i, n) => `<button data-te="${a}" aria-label="${n}" title="${n}">${mobI(i)}</button>`;
     E.classList.remove('hidden');
-    const zc = (d.touchLeft ? ' flip' : '') + (innerHeight > innerWidth ? ' port' : '');
+    const zc = (d.touchLeft ? ' flip' : '') + (View.h > View.w ? ' port' : '');
     E.innerHTML = `<div class="te-zone l${zc}"><span>Joystick</span></div>` + (d.touchShoot2 ? `<div class="te-zone r${zc}"><span>Double Tap To Attack</span></div>` : '')
       + `<div class="te-pill">${tb('done', 'close', 'Close')}${tb('set', 'gear', 'Edit your settings')}${tb('reset', 'reset', 'Double tap to reset this layout')}${tb('share', 'share', 'Share & import this layout')}`
       + [0, 1, 2].map(i => `<button class="te-n${i === this.slotN ? ' on' : ''}" data-te="slot" data-i="${i}" aria-label="Layout ${i + 1}">${i + 1}</button>`).join('') + '</div>'
@@ -483,9 +484,9 @@ const Mobile = {
   editMove(f) {
     if (!f.b) return;
     const o = this.draft[f.b];
-    if (f.rs) { const b = MOB_BY_ID[f.b]; o.s = clamp(f.s0 * Math.hypot(f.x - f.cx, f.y - f.cy) / f.d0, MOB_MIN_PX / b.s, innerHeight / (UI.scale || 1) / b.s); }
+    if (f.rs) { const b = MOB_BY_ID[f.b]; o.s = clamp(f.s0 * Math.hypot(f.x - f.cx, f.y - f.cy) / f.d0, MOB_MIN_PX / b.s, View.h / View.scale / b.s); }
     else {
-      const dx = (f.x - f.x0) / innerWidth, dy = (f.y - f.y0) / innerHeight;
+      const dx = (f.x - f.x0) / View.w, dy = (f.y - f.y0) / View.h;
       o.x = clamp(f.ox + (this.mirrored(MOB_BY_ID[f.b]) ? -dx : dx), 0.02, 0.98); o.y = clamp(f.oy + dy, 0.03, 0.97);
     }
     this.showDraft();
